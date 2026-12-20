@@ -274,6 +274,13 @@ end
     @test length(chart.cells) == 1
     @test isempty(chart.skipped)
 
+    # All three blocks share the subject table. Only p needs new effects.
+    binder = rk_design_binder(fit; resample_groups=:subject)
+    @test keys(binder.level_inputs) == (:b_p_subject,)
+    U = randn(Xoshiro(7), fit.model.layout.total, 2)
+    effects = rk_new_population_effects(binder, (; subject=[9, 8, 9]), U; seed=41)
+    @test size(effects.b_p_subject) == (2, 1, 2)
+
     # Both the explicit ID and the grouping-column address still configure
     # their blocks when the other responses are observed.
     full = rk_buckets(BRM._brm_rk_plan(separate(RKM.DF)))

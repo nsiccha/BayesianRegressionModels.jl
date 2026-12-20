@@ -12,6 +12,56 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.78
+
+- **Breaking:** RKBRMI needs ReactiveKernels 0.2.80 or later. Move its pin
+  with the BRM pin. Before that version, the C++ `:data` entry of a model
+  with an anchored `hsgp` term stops with a `CppEmissionError` about a
+  transposed vector.
+- **Breaking:** On RK, the same seed can give different new-group effects
+  after upgrading. `rk_new_population_effects` now uses RKPPL's
+  `prepare_generated` for `resample_groups`. To reproduce earlier values
+  exactly, keep the generated arrays or rerun with the original package
+  versions, seed and draw positions. Give cached predictions a new
+  version or rebuild each paired set together. Mixing old and new
+  predictions can break the pairing even at the same seed.
+- Group effects retain their fitted population laws. At known labels, a
+  partially redrawn correlated block keeps the fitted effects in the other
+  columns and the Student-t row's mixing weight. At new labels it draws
+  the row jointly. Matching seeds and absolute draw positions still pair
+  draws across schedules and chunks, including reordered draws. Each record
+  member keeps its own stream when another member's level count changes.
+- For multiple membership terms such as `mm(g1, g2; weights=(w1, w2))`,
+  new-group draws now accept missing member labels even when the training
+  labels were complete. Only present labels contribute effects. Two
+  fitted blocks that use the same membership columns each get their
+  own effect array. Live and reopened fits accept renamed labels when
+  the opening rows preserve the fitted coordinate layout. Select all
+  member columns in `resample_groups`. Later designs can then draw
+  effects for a different number of membership levels.
+- For a joined block with a shared random-effect R2D2M2 budget, asking
+  `rk_new_population_effects` to redraw one margin now keeps the other
+  fitted effects at known labels. Full replay of such budgets remains
+  unsupported.
+- When a response was omitted during fitting, a generated completion
+  can share a grouping column with a fitted effect. The binder now
+  uses RKPPL's fitted layout to request only the effects that have
+  fitted coordinates. Selecting only generated effects returns an
+  empty named tuple.
+- Saved fits with grouped HSGP curves in repeated components now keep
+  the fitted level count for each member when reading posterior draws.
+  Each member can have a different number of levels in the new design.
+- For repeated components with a shared R2D2 budget per record,
+  `rk_new_population_effects` uses each record's fitted scale when drawing
+  intercepts for new levels, including after reopening the fit.
+- Missing from the 0.3.59 notes: since that release, which requires
+  ReactiveKernelsPPL 0.2.70, the C++ `:data` entry of a model with an `hsgp`
+  term also returns the term's basis matrix (`rk_<term>_PHI`, with `data`,
+  `rows` and `cols`), and the `:sampler` entry takes it as an input instead of
+  computing it on every call. A hand-written host must allocate that buffer
+  and pass it on. Regenerate the header, source and bindings of both entries
+  together.
+
 ## 0.3.77
 
 - A component (`@brm function f(entry) ... end`) can write `nothing` for an

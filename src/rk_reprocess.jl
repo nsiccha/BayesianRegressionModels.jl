@@ -59,7 +59,9 @@ through [`rk_bound_plan`](@ref).
   each member, including margins joined through `parentblock`. Member-own
   group effects and grouped HSGPs follow the same selection. A partial
   selection of a joined block requires `freeze_constants=true` to retain the
-  other margins; use the binder and population helper for fitted-draw replay.
+  other margins. To draw those effects for a fitted draw, pass the binder
+  to [`rk_new_population_effects`](@ref). It asks RKPPL to generate the
+  selected effects at the fitted hyperparameters.
 - `resample_covariates=[:x], keep_observed=true`: forecast new rows of a fit
   with an `mi(x)` covariate. The design's observed `x` values are used as
   given; its missing entries are coordinates of the replay, in place of the

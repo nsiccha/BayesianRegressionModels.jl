@@ -46,6 +46,10 @@ function read_mu(rk, binder, design, U, effects; schedule=(;))
     result isa Tuple ? only(result) : result
 end
 
+# The generated declarations draw one variate per element in column-major
+# order. Xoshiro can use a different sequence for a bulk matrix of normals.
+site_draws(rng, law, dims...) = map(_ -> rand(rng, law), CartesianIndices(dims))
+
 # An independent calculation given the same random innovations. Its transform
 # uses constrained fit parameters and an explicit per-subject scale mixture.
 function expected_effects(rk, u, n, d; heavy)
@@ -54,10 +58,10 @@ function expected_effects(rk, u, n, d; heavy)
         key = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)._rk_population_key(seed, (:subject,), name)
         Xoshiro(UInt128(key) << 64 | UInt128(d))
     end
-    z = rand(rng(Symbol("b_p_subject.z")), Normal(), n, 2)
+    z = site_draws(rng(Symbol("b_p_subject.z")), Normal(), n, 2)
     e = z * transpose(Diagonal(c.b_p_subject.tau) * c.b_p_subject.L)
     if heavy
-        w = rand(rng(Symbol("b_p_subject.w")), InverseGamma(c.nu / 2, c.nu / 2), n)
+        w = site_draws(rng(Symbol("b_p_subject.w")), InverseGamma(c.nu / 2, c.nu / 2), n)
         e .*= sqrt.(w)
     end
     e
@@ -113,7 +117,7 @@ end
         for j in axes(U, 2)
             scale = only(constrain(rk.model.layout, U[:, j])[name].tau)
             rng = Xoshiro(UInt128(key) << 64 | UInt128(j))
-            @test effect[:, :, j] ≈ scale .* rand(rng, Normal(), 2, 1)
+            @test effect[:, :, j] ≈ scale .* site_draws(rng, Normal(), 2, 1)
         end
     end
     @test all(isfinite, read_mu(rk, binder, design, U, effects))
@@ -138,10 +142,10 @@ end
         rng(group, name) = Xoshiro(UInt128(ext._rk_population_key(seed, (group,), name)) << 64 | UInt128(j))
         c = constrain(rk.model.layout, U[:, j])
         @test e.b_subject[:, :, j] ≈ c.b_subject.tau[1] .*
-            rand(rng(:subject, Symbol("b_subject.z")), Normal(), 4, 1)
-        @test weights[:, :, j] == rand(rng(:series, Symbol("hsgp_x.z")), Normal(), 2, 4)
-        @test scales[:, j] == rand(rng(:series, Symbol("hsgp_x.sigma_z")), Normal(), 2)
-        @test lengths[:, j] == rand(rng(:series, Symbol("hsgp_x.rho_z")), Normal(), 2)
+            site_draws(rng(:subject, Symbol("b_subject.z")), Normal(), 4, 1)
+        @test weights[:, :, j] == site_draws(rng(:series, Symbol("hsgp_x.z")), Normal(), 2, 4)
+        @test scales[:, j] == site_draws(rng(:series, Symbol("hsgp_x.sigma_z")), Normal(), 2)
+        @test lengths[:, j] == site_draws(rng(:series, Symbol("hsgp_x.rho_z")), Normal(), 2)
     end
     tasks = map(([4,2], [1,3])) do J
         Threads.@spawn rk_new_population_effects(binder, d, U[:,J]; seed, draw_positions=J)
@@ -201,13 +205,35 @@ end
     end
 end
 
-# The docstring's cost contract: one prepared draw per binder (snag
-# rk-new-populatio-8838a472), which reads a design only through the level sets
-# of its resampled groupings (snag rk-new-populatio-249be1bc). A cut of the
-# model computes them from those columns: the draws take the shapes the
-# design's own binding lays out, the design is never bound, and a design that
-# changes no level set (other amounts, times, covariates or rows) draws the
-# same effects. Checking the design is `binder(design)`'s.
+# Opening with resampling changes the local shapes in the active layout.
+# Posterior columns still pack the original fit, including its mixing weights.
+@stestset "Reopening with a different number of levels keeps the fitted hyperparameters" begin
+    fit = RKBRMI(student(training))
+    state = brm_fitted_state(fit)
+    smaller = (; subject=[9, 9], series=[1, 1], x=[0.0, 0.2], y=[0.1, 0.3])
+    reopened = RKBRMI(student(smaller), state; resample_groups=:subject)
+    @test reopened.model.layout.total != fit.model.layout.total
+    binder = rk_design_binder(reopened; resample_groups=:subject)
+    U = randn(Xoshiro(67), fit.model.layout.total, 3) ./ 3
+    labels = (; subject=[11, 12, 12])
+    J = [3, 1, 3]
+    reference = rk_new_population_effects(
+        rk_design_binder(fit; resample_groups=:subject), labels, U; seed)
+    actual = rk_new_population_effects(binder, labels, U[:, J]; seed, draw_positions=J)
+    @test size(actual.b_p_subject) == (2, 2, 3)
+    @test actual.b_p_subject == reference.b_p_subject[:, :, J]
+    for (j, d) in pairs(J)
+        @test actual.b_p_subject[:, :, j] ≈ expected_effects(fit, U[:, d], 2, d; heavy=true)
+    end
+    @test isempty(binder.classes)
+    empty = rk_new_population_effects(binder, labels, U[:, 1:0]; seed)
+    @test size(empty.b_p_subject) == (2, 2, 0)
+end
+
+# One set of fitted readers per binder and one generated query per site
+# at the current level counts. Changing times, covariates or the number
+# of observations leaves both the query and the draws unchanged.
+# See rk-new-populatio-8838a472 and rk-new-populatio-249be1bc.
 @stestset "one prepared draw per binder, which reads a design only through its resampled level sets" begin
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     # The shapes the design's own binding lays out, which the draw used to read.
@@ -234,12 +260,14 @@ end
         binder = rk_design_binder(rk; resample_groups=groups)
         e = rk_new_population_effects(binder, design, U; seed)
         @test keys(e) == keys(binder.level_inputs)
-        # Drawn without binding the design.
+        # No full design binding, even on the first request.
+        population = binder.population.value
+        cached = population.cache[]
+        @test !isempty(cached.queries.draws)
         @test isempty(binder.classes)
         # The level-set cut needs no response, covariate or schedule columns.
         grouping_only = NamedTuple{groups}(map(name -> design[name], groups))
         @test rk_new_population_effects(binder, grouping_only, U; seed) == e
-        population = binder.population.value
         shapes, _ = ext._rk_population_shapes(binder, population, design)
         @test shapes == bound_shapes(binder, design)
         sized = NamedTuple{population.sites}(shapes)
@@ -257,8 +285,16 @@ end
             draw_positions=[3, 1]) == map(x -> selectdim(x, ndims(x), [3, 1]), e)
         @test rk_new_population_effects(binder, design, U; seed=seed+1) != e
         @test binder.population.value === population
+        @test population.cache[] === cached
         @test rk_new_population_effects(rk_design_binder(rk; resample_groups=groups), design, U;
             seed) == e
+        # The caller can reuse a previous design's buffers. The independent
+        # request still has the original number of levels in each grouping.
+        for column in values(grouping_only)
+            fill!(column, first(column))
+        end
+        @test rk_new_population_effects(binder, twice, U; seed) == e
+        @test population.cache[] === cached
     end
     rk = RKBRMI(curves(training))
     U = randn(Xoshiro(5), rk.model.layout.total, 3) ./ 3
@@ -273,4 +309,233 @@ end
     # The resampled grouping's column is the one the draw needs.
     @test_throws ArgumentError rk_new_population_effects(binder, Base.structdiff(d, (; subject=0)),
         U; seed)
+end
+
+# A missing member contributes zero to the row and has no level of its own.
+# The same fitted reader serves designs with and without absent members.
+@stestset "Weighted membership draws use only present labels" begin
+    weighted = @brm begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + (1 | mm(g1, g2; weights=(w1, w2)))
+        y .~ Normal.(mu, sigma)
+    end
+    train = (; g1=["a","b","c","a","d"], g2=["b","c","a","d","c"],
+        w1=[2.,1.,1.,3.,1.], w2=[1.,1.,3.,1.,1.], y=zeros(5))
+    labels = (; g1=Union{Missing,String}["x",missing,"y"],
+        g2=Union{Missing,String}["y","x",missing])
+    design = (; labels..., w1=Union{Missing,Float64}[2.,missing,1.],
+        w2=Union{Missing,Float64}[1.,4.,0.], y=zeros(3))
+    complete = (; g1=["x","y"], g2=["y","x"])
+    groups = (:g1, :g2)
+    rk = RKBRMI(weighted(train))
+    binder = rk_design_binder(rk; resample_groups=groups)
+    U = randn(Xoshiro(67), rk.model.layout.total, 3) ./ 3
+    effects = rk_new_population_effects(binder, labels, U; seed)
+    b = only(values(effects))
+    @test size(b) == (2,1,3)
+    @test isempty(binder.classes)
+    @test rk_new_population_effects(binder, complete, U; seed) == effects
+    # The group-only helper draws the one shared table. A full replay
+    # still requires selecting every membership column.
+    one = rk_design_binder(rk; resample_groups=:g1)
+    @test rk_new_population_effects(one, complete, U; seed) == effects
+    @test_throws "do not freeze their group levels" one(design)
+    empty_slot = (; g1=fill(missing, 2), g2=["x","y"])
+    @test rk_new_population_effects(binder, empty_slot, U; seed) == effects
+    empty_second = (; g1=empty_slot.g2, g2=empty_slot.g1)
+    fresh_binder = rk_design_binder(rk; resample_groups=groups)
+    @test rk_new_population_effects(fresh_binder, empty_second, U; seed) == effects
+    mu = read_mu(rk, binder, design, U, effects)
+    for j in axes(U, 2)
+        intercept = constrain(rk.model.layout, U[:, j]).mu_Intercept
+        x, y = b[:, 1, j]
+        @test mu[:, j] ≈ intercept .+ [(2x + y) / 3, x, y]
+    end
+
+    # The opening table can size the fitted coordinates even when none
+    # of its labels are the training labels. The new rows use their own
+    # weights and level positions.
+    state = brm_fitted_state(rk)
+    renamed = merge(train, (; g1=reverse(train.g1 .* "!"), g2=reverse(train.g2 .* "!")))
+    reopened = RKBRMI(weighted(renamed), state; resample_groups=groups)
+    live = reprocess(rk, renamed; resample_groups=groups)
+    for backend in (live, reopened)
+        replay = rk_design_binder(backend; resample_groups=groups)
+        @test rk_new_population_effects(replay, labels, U; seed) == effects
+        @test rk_new_population_effects(replay, empty_slot, U; seed) == effects
+        @test isempty(replay.classes)
+        @test read_mu(backend, replay, design, U, effects) ≈ mu
+    end
+
+    # A saved file contains no pooled labels for an opening of a different size.
+    smaller = RKBRMI(weighted(design), state; resample_groups=groups)
+    changed = rk_design_binder(smaller; resample_groups=groups)
+    @test_throws "other coordinates than the fit" rk_new_population_effects(
+        changed, design, U; seed)
+
+    # Conversely a fit with absent members can take dense label columns.
+    sparse = RKBRMI(weighted(design))
+    bind = rk_design_binder(sparse; resample_groups=groups)
+    V = randn(Xoshiro(43), sparse.model.layout.total, 2) ./ 3
+    @test rk_new_population_effects(bind, complete, V; seed) ==
+        rk_new_population_effects(bind, labels, V; seed)
+
+    # A slot with no members during training can introduce a new label.
+    blank = (; g1=fill(missing,2), g2=["a","b"], w1=zeros(2), w2=ones(2), y=zeros(2))
+    empty_fit = RKBRMI(weighted(blank))
+    binding = rk_design_binder(empty_fit; resample_groups=groups)
+    fresh = (; g1=["x","z"], g2=["x","y"])
+    W = randn(Xoshiro(67), empty_fit.model.layout.total, 3) ./ 3
+    draws = rk_new_population_effects(binding, fresh, W; seed)
+    @test size(only(values(draws))) == (3,1,3)
+    @test rk_new_population_effects(binding, (; g1=fill(missing,3), g2=["x","y","z"]),
+        W; seed) == draws
+end
+
+@stestset "Membership and subject tables resize independently" begin
+    paired = @brm begin
+        mu ~ 1 + (1 | mm(g1, g2)) + (1 | subject)
+        y .~ Normal.(mu, 1)
+    end
+    fit = RKBRMI(paired((; g1=[1, 2, 1, 3], g2=[2, 3, 3, 1],
+        subject=["a", "b", "a", "b"], y=zeros(4))))
+    binder = rk_design_binder(fit; resample_groups=(:g1, :g2, :subject))
+    U = randn(Xoshiro(67), fit.model.layout.total, 3) ./ 3
+    labels = (; g1=Union{Missing,Int32}[missing, 7, 9], g2=Int32[6, 10, 9],
+        subject=["x", "y", "x"])
+    effects = rk_new_population_effects(binder, labels, U; seed)
+    @test size(effects.b_subject) == (2, 1, 3)
+    @test size(effects.b_mm__g1__g2) == (4, 1, 3)
+    complete = (; g1=[7, 6], g2=[9, 10], subject=["x", "y"])
+    @test rk_new_population_effects(binder, complete, U; seed) == effects
+    swapped = (; g1=[7, 7, 7, 7], g2=[8, 8, 7, 7], subject=["a", "b", "c", "d"])
+    other = rk_new_population_effects(binder, swapped, U; seed)
+    @test size(other.b_subject) == (4, 1, 3)
+    @test size(other.b_mm__g1__g2) == (2, 1, 3)
+    @test rk_new_population_effects(binder, labels, U; seed) == effects
+end
+
+@stestset "A group-only request skips blocks with no fitted coordinates" begin
+    model = @brm begin
+        a_loc ~ 1 + x + (1 | h)
+        b_loc ~ 1 + (1 | g) + (1 | gr(k, by=s))
+        ya .~ Normal.(a_loc, 0.5)
+        yb .~ Normal.(b_loc, 0.5)
+    end
+    data = (; x=[1.,2.,3.,1.,2.,3.], h=[1,1,2,2,3,3], g=[1,2,3,1,2,3],
+        k=[1,2,3,1,2,3], s=[1,1,2,1,1,2], ya=[0.3,0.9,-0.2,0.4,0.1,1.2])
+    fit = RKBRMI(model(data))
+    @test :yb in authored_roles(rk_bound_plan(fit)).generated
+    U = randn(Xoshiro(12), fit.model.layout.total, 2) ./ 3
+    inactive = rk_design_binder(fit; resample_groups=:g)
+    @test rk_new_population_effects(inactive, (; g=[8,9]), U; seed) == (;)
+    @test isempty(inactive.classes)
+    @test_throws DimensionMismatch rk_new_population_effects(inactive, (;), U;
+        seed, draw_positions=[1])
+    selected = rk_design_binder(fit; resample_groups=(:h, :g, :k, :s))
+    labels = (; h=[8,9,8])
+    effects = rk_new_population_effects(selected, labels, U; seed)
+    @test keys(effects) == (:b_h,)
+    @test size(effects.b_h) == (2,1,2)
+    @test isempty(selected.classes)
+    @test effects == rk_new_population_effects(
+        rk_design_binder(fit; resample_groups=:h), labels, U; seed)
+
+    # A fitted stratified block still needs a draw at its own level counts.
+    full = RKBRMI(model(merge(data, (; yb=reverse(data.ya)))))
+    unsupported = rk_design_binder(full; resample_groups=(:k, :s))
+    @test_throws "no new-level reader inputs" rk_new_population_effects(
+        unsupported, merge(data, (; yb=data.ya)), zeros(full.model.layout.total, 1); seed)
+end
+
+@stestset "Two fitted membership blocks read their own joint level tables" begin
+    pair = @brm begin
+        a_loc ~ 1 + x + (1 | p | mm(g1, g2))
+        b_loc ~ 1 + x + (1 | q | mm(g1, g2))
+        ya .~ Normal.(a_loc, 0.5)
+        yb .~ Normal.(b_loc, 0.5)
+    end
+    data = (; x=training.x, g1=[1,2,3,2,1,3], g2=[2,3,1,3,2,1], ya=ones(6), yb=zeros(6))
+    labels = (; g1=[11,12], g2=[13,14])
+    for (rows, ids) in ((data, (:p,:q)), (Base.structdiff(data, (; yb=nothing)), (:p,)),
+            (Base.structdiff(data, (; ya=nothing)), (:q,)))
+        fit = RKBRMI(pair(rows))
+        binder = rk_design_binder(fit; resample_groups=(:g1, :g2))
+        U = randn(Xoshiro(12), fit.model.layout.total, 2) ./ 3
+        effects = rk_new_population_effects(binder, labels, U; seed)
+        @test Set(keys(effects)) == Set(Symbol("b_", id, "_mm__g1__g2") for id in ids)
+        @test all(e -> size(e) == (4,1,2), effects)
+        @test all(e -> all(isfinite, e), effects)
+        @test isempty(binder.classes)
+        smaller = (; g1=[11,12], g2=[12,11])
+        reduced = rk_new_population_effects(binder, smaller, U; seed)
+        @test all(e -> size(e) == (2,1,2), reduced)
+        @test effects == rk_new_population_effects(binder, labels, U; seed)
+
+        io = IOBuffer()
+        serialize(io, brm_fitted_state(fit))
+        saved = deserialize(seekstart(io))
+        # The fit decides which blocks to redraw. Supplying the other
+        # response on replay cannot add a block, and omitting one cannot
+        # remove it.
+        designs = rows === data ? (data, Base.structdiff(data, (; ya=nothing)),
+            Base.structdiff(data, (; yb=nothing))) : (rows, data)
+        for design in designs
+            reopened = RKBRMI(pair(design), saved; resample_groups=(:g1, :g2))
+            replay = rk_design_binder(reopened; resample_groups=(:g1, :g2))
+            @test rk_new_population_effects(replay, labels, U; seed) == effects
+            @test rk_new_population_effects(replay, smaller, U; seed) == reduced
+            @test isempty(replay.classes)
+        end
+    end
+end
+
+@stestset "A membership draw leaves the joint response alone" begin
+    joint = @brm begin
+        mu1 ~ 1 + x + (1 | p | mm(g1, g2))
+        mu2 ~ 1 + x
+        aux ~ 1 + x + (1 | q | mm(g1, g2))
+        L_res ~ LKJCovarianceFactor(2; scale_prior=Exponential(1), shape=2)
+        [y1, y2] ~ MvNormalCholesky([mu1, mu2], L_res)
+        z .~ Normal.(aux, 0.5)
+    end
+    rows = (; x=[1.,0.5,-1.,0.], g1=[1,2,3,1], g2=[2,3,1,2],
+        y2=[1.,0.,-0.5,0.], y1=[0.1,0.2,-0.1,0.1])
+    dense = merge(rows, (; z=fill(80., 4)))
+    labels = (; g1=[11,12], g2=[13,14])
+    groups = (:g1, :g2)
+    function redraw(rk, U)
+        binder = rk_design_binder(rk; resample_groups=groups)
+        rk_new_population_effects(binder, labels, U; seed)
+    end
+
+    # Only the first block occurs in a measured response. Its innovations
+    # require neither the joint response simulator nor the new z values.
+    fit = RKBRMI(joint(rows))
+    U = randn(Xoshiro(12), fit.model.layout.total, 2) ./ 3
+    effects = redraw(fit, U)
+    @test keys(effects) == (:b_p_mm__g1__g2,)
+    @test size(only(values(effects))) == (4,1,2)
+    live = reprocess(fit, dense; resample_groups=groups)
+    reopened = RKBRMI(joint(dense), brm_fitted_state(fit); resample_groups=groups)
+    # At zero the joint law has unit scales, zero means and no correlation.
+    expected = sum(logpdf.(Normal(), rows.y1)) + sum(logpdf.(Normal(), rows.y2))
+    for rk in (fit, live, reopened)
+        roles = authored_roles(rk_bound_plan(rk))
+        @test roles.observed == [:y1, :y2]
+        @test :z in roles.generated
+        @test BRM._rk_likelihood_reader(rk)(zeros(size(U,1))) ≈ expected
+        @test redraw(rk, U) == effects
+    end
+
+    # Omitting z only for prediction keeps both fitted blocks.
+    full = RKBRMI(joint(dense))
+    V = randn(Xoshiro(13), full.model.layout.total, 2) ./ 3
+    both = redraw(full, V)
+    @test Set(keys(both)) == Set((:b_p_mm__g1__g2, :b_q_mm__g1__g2))
+    replay = RKBRMI(joint(rows), brm_fitted_state(full); resample_groups=groups)
+    @test :z in authored_roles(rk_bound_plan(replay)).observed
+    @test_throws ReactiveKernelsPPL.ContractValidationError BRM._rk_likelihood_reader(replay)(
+        zeros(size(V,1)))
+    @test redraw(replay, V) == both
 end

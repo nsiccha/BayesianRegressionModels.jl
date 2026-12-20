@@ -940,21 +940,31 @@ predictors, a multi-membership block and a data-free fit, against the fit's own
 values and closed forms at a draw whose coordinates all differ, and the refusal
 of a `gr(g, by = s)` design with other level counts. Run it with
 `julia --project=test test/rk_resample_binder.jl`; it needs no Enzyme.
-`rk_new_population.jl` draws new subjects at known posterior positions. It
-compares Gaussian and Student-t effects with the fitted scales, correlations
-and per-subject mixing law, and supplies the results to a batched reader.
-It also checks grouped HSGP weights and hyperparameter effects, pairing across
-designs, concurrent chunks and replay from a data-free fit. Run it with
+`rk_new_population.jl` compares RKPPL's generated Gaussian and Student-t
+effects with explicit draws at known posterior positions, then supplies them
+to a batched reader. It checks weighted membership with missing labels,
+grouped HSGP weights and hyperparameters, concurrent chunks and saved fits.
+It compares live and reopened draws after renaming membership levels and
+checks which blocks to redraw when a joint response shares the membership
+columns with a response omitted at fit time or only at prediction time.
+It also mutates a previous design's label buffers to check that a cached
+query still draws the requested number of levels. Run it with
 `julia --threads=2 --project=test test/rk_new_population.jl`.
-`rk_joined_resample.jl` checks partial joined-block redraws against Gaussian
-and Student-t conditional moments, including sampled correlations, retained
-labels, saved states and absolute draw positions. `rk_collection_resample.jl`
-checks authored record-field selectors, parentblock and member-own RE=0 and
-population inputs, grouped HSGPs, distinct member Student-t laws, unequal and
-empty member arrays, fitted coordinate metadata and public named returns.
-It also checks complete printed-source replay and a fitted-state fixture
-exported by BRM 0.2.486. Run both in one process with
-`julia --project=test test/run.jl rk_joined_resample rk_collection_resample`.
+`rk_joined_resample.jl` checks conditional Gaussian and Student-t moments,
+both orders of retained effects, changing labels at the same row count,
+shared R2D2M2 scales and independent draws for another grouping.
+`rk_collection_resample.jl` checks record-field selectors, zero and sampled
+effects for parent and member groups, grouped HSGPs, fitted coordinate
+metadata and public named returns. Each Student-t member keeps its fitted
+degrees of freedom and its own random streams when a sibling becomes empty.
+For members with R2D2 budgets, doubling one record's reference scale at a
+fixed draw position doubles only that record's new effects.
+A cached draw stays paired when the caller edits an earlier categorical
+label. A saved fit opened on a different number of curves still accepts
+the original posterior draws. The tests also check printed-source replay
+and a fitted-state fixture exported by BRM 0.2.486. Run each file with
+`julia --project=test test/run.jl rk_joined_resample` or
+`julia --project=test test/run.jl rk_collection_resample`.
 `rk_grouped_anisotropic_hsgp.jl` checks per-axis length scales of grouped
 HSGPs: independent, sampled, known and multigroup correlations, default and
 explicit floor bounds, fixed scales, term starts, shared readers and frozen

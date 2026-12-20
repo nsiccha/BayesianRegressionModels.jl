@@ -458,15 +458,28 @@ parent gives no block-wide R2D2 prior, the same address takes a full
 `sd(shift, parentblock(:p)) = setting.sd`. A direct law or known value cannot
 read a parameter of the member, because the parent samples the SD first.
 
-For RK prediction, select these groupings by the authored field name:
-`rk_design_binder(fit; resample_groups=[:site])` includes both the parent's
-site effects and member margins joined through `parentblock(:p)`. A member's
-own grouping, including `hsgp(...; by=setting.group)`, can be selected with
-`:group`. `binder.level_inputs` names the values to supply as HAVE inputs;
-zeros give RE=0 and `rk_new_population_effects(binder, design, U; seed)` draws
-new effects at the fitted draws in `U`. Member inputs use an outer
-members × draws array of per-member arrays, so their level counts can differ.
-Frozen fitted states support the same replay.
+For RK prediction, select groupings by the authored field name.
+`rk_design_binder(fit; resample_groups=[:site])` selects the parent's
+site effects and member margins joined through `parentblock(:p)`. Select a
+member's own grouping, including `hsgp(...; by=setting.group)`, with
+`:group`. The inputs in `binder.level_inputs` take zeros for a prediction
+without group effects. To draw effects for new levels, use
+`rk_new_population_effects(binder, design, U; seed=42)`, where the columns
+of `U` are posterior draws of the fit.
+
+RKPPL uses the population law at each fitted draw. A member input has
+one array per member and draw, in fitted member order. Changing one
+member's level count leaves every other member's draws unchanged.
+If each member shares an R2D2 budget across its random intercept and
+population slope, the new intercepts use that member's fitted scale.
+A saved fit supports the same group draws.
+
+To pair predictions across designs with the same ordered levels, reuse
+the effects or keep the seed and original draw positions fixed. For example,
+to reproduce the effects for columns 3 and 1 in that order, call
+`rk_new_population_effects(binder, design, U[:, [3, 1]]; seed=42, draw_positions=[3, 1])`.
+The switch from bulk draws to RKPPL's `prepare_generated` can change exact
+values at the same seed. Rebuild paired predictions together after upgrading.
 
 Named returns remain available as RK graph ports even when no parent
 expression consumes them. For example, `return (; curve, scale)` from
