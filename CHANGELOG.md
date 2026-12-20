@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.90
+
+- The R2D2 check now catches a population column whose entries all equal
+  the same floating-point value even when rounding gives it a tiny positive
+  sample variance. For example, a column of repeated `0.1` values could pass
+  the check introduced in 0.3.88. The check uses exact equality, so it
+  preserves small differences between values.
+
 ## 0.3.89
 
 - **Breaking:** `@brm`, `brm(source)`, `merge` of builders and a component's
