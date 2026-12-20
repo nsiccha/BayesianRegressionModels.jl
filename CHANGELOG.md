@@ -12,6 +12,28 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.99
+
+- `brm_descriptor(rk::RKBRMI)` labels four kinds of input as its documentation
+  says, and `columns` lists only fields of the data
+  (`test/rk_descriptor.jl`):
+  - A response that a replay leaves out keeps `transform = nothing`, as in the
+    fit. It was `:computed`.
+  - A `c = constant(...)` has `column = nothing` and `transform = :constant`, as
+    in the Stan descriptor. It was `:computed` or `nothing`, and a number was
+    listed as a dataframe column `c`.
+  - A data field whose name the model assigns again, such as `x` in
+    `x = log.(yp) .+ x`, is the input `x_raw` with `column = :x`, and `columns`
+    lists `x`. The input had no column, and a number `s` was listed as a
+    dataframe column `s_raw`.
+  - An observed value the model computes or states (`ybar = mean(y)`,
+    `target = 0.5`) has `column = nothing`. It was listed as a dataframe column.
+    A stated one is `:constant`.
+
+  Code that finds a constant by `transform === :computed` looks for `:constant`
+  now. Input names, ids, densities and draws are unchanged. A constant inside a
+  component still has no label.
+
 ## 0.3.98
 
 - On Julia 1.11, rebuilding an anonymous function after looking up an
