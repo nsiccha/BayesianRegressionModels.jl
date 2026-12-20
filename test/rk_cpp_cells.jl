@@ -1,6 +1,5 @@
 # test/rk_cpp_cells.jl — C++ entries of RKBRMI models: joint cell latents,
 # factor columns and new-group draws.
-# test/rk_cpp_cells.jl — C++ entries of RKBRMI models: the joint latents of
 # `@plate` cells, the factor columns their data binds, the row partitions of
 # their grouped reads, and a second-order random walk.
 #
