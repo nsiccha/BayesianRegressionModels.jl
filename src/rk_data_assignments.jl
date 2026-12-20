@@ -19,23 +19,31 @@ function _brm_rebind_value(x::ExprColumn{typeof(constant)}, pass::_RKRawAssignme
     inputs = map(input -> _brm_rebind_value(input, pass), Base.tail(getargs(x)))
     ExprColumn(constant, first(getargs(x)), inputs...)
 end
-Base.@nospecializeinfer function _rk_separate_assignment_inputs(@nospecialize(brmi::BRMI))
+# The graph input of each data field whose name an assignment reuses
+# (`x => :x_raw`).
+Base.@nospecializeinfer function _rk_raw_assignment_names(@nospecialize(brmi::BRMI))
+    names = Dict{Symbol,Symbol}()
     assigned = Symbol[]
     for (key, op) in _brm_operation_entries(brmi)
         assignment = _brm_assignment_column(op)
         assignment === nothing && continue
         _brm_is_constant_declaration(parent(assignment)) || push!(assigned, key)
     end
-    isempty(assigned) && return brmi
+    isempty(assigned) && return names
     raw = Dict{Symbol,Any}()
     seen = _BRMVisitedDeclarations()
     for op in _brm_operation_values(brmi)
         _rk_raw_data_columns!(raw, op, seen)
     end
     filter!(key -> haskey(raw, key), assigned)
-    isempty(assigned) && return brmi
+    isempty(assigned) && return names
     taken = union!(Set{Symbol}(_brm_operation_names(brmi)), keys(raw))
-    names = Dict(key => _rk_ast_fresh_name(string(key, "_raw"), taken) for key in assigned)
+    foreach(key -> names[key] = _rk_ast_fresh_name(string(key, "_raw"), taken), assigned)
+    names
+end
+Base.@nospecializeinfer function _rk_separate_assignment_inputs(@nospecialize(brmi::BRMI))
+    names = _rk_raw_assignment_names(brmi)
+    isempty(names) && return brmi
     _brm_rebind_brmi(brmi, _RKRawAssignmentInputs(names, _BRMRebuiltDeclarations()))
 end
 

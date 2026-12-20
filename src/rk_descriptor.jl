@@ -41,10 +41,13 @@ RK program:
 - `constraints` is `(;)` and `inlined` is `false`.
 - `observed`: the program conditions on the input. `held_out` is `false`.
 - `column`: the dataframe column the input is or copies, or `nothing` for a
-  value BRM generates or the program computes.
+  value BRM generates, the program computes or the model states. A column whose
+  name the model assigns again (`x = log.(yp) .+ x`) is bound as `x_raw`, with
+  `column = :x`.
 - `transform`: `nothing` for a dataframe column: the RK graph does the
   preprocessing (`zscale`, group indices, …) itself, so the program reads the
-  raw column. A plate cell's port of a response's nested values (`<cell>_input_y`)
+  raw column. A response the design leaves out is still its column, bound
+  without a value. A plate cell's port of a response's nested values (`<cell>_input_y`)
   is that response's column too. A fit-role input (`<column>_fit`) is `:fit`:
   a copy of `column` that the program fits its preprocessing from (a grouping's
   levels, a `center`/`zscale` mean and SD), so a replay keeps the fit's
@@ -56,7 +59,9 @@ RK program:
   smoothness, spectral log constant and floor factor). A value the program computes from its data (a design
   matrix, a grouping's level table `<g>_fit_levels`, each row's level
   `<g>_level`), which RK preparation evaluates once and binds in place of its
-  definition, is `:computed`; on a frozen replay that is the fit's value.
+  definition, is `:computed`; on a frozen replay that is the fit's value. A
+  `name = constant(...)` is `:constant`, as is an observed literal
+  (`target = 0.5; target ~ Normal(a, 1)`): a replay keeps its value.
 
 No Stan program is built, so the Stan-only readers (`brm_output`,
 `brm_operation`, the coordinate resolvers) have no method for it. The RK
@@ -128,7 +133,13 @@ function _brm_rk_descriptor_inputs(rk, emitted)
     observed = Set{Symbol}(_rk_observed_names(plan))
     generated = _rk_generated_input_entries(plan)
     extents = Set{Symbol}(first(extent) for extent in _rk_extent_bindings(plan))
-    data = union!(_brm_rk_raw_columns(brm_source(rk)), keys(_rk_input_bindings(plan)))
+    brmi = brm_source(rk)
+    data = union!(_brm_rk_raw_columns(brmi), keys(_rk_input_bindings(plan)))
+    # A name the model assigns holds the model's value, also where a data field
+    # has that name; the field is then bound under a name of its own.
+    assigned, constants = _brm_rk_assigned_names(brmi)
+    renamed = Dict{Symbol,Symbol}(input => field
+        for (field, input) in _rk_raw_assignment_names(brmi))
     ports = _brm_rk_port_columns(plan)
     # RK preparation evaluates the program's data-only definitions (a design
     # matrix, group indices) and binds their values in their place; the
@@ -140,12 +151,35 @@ function _brm_rk_descriptor_inputs(rk, emitted)
     function column(name)
         (haskey(generated, name) || name in extents) && return nothing
         copied = _brm_rk_fit_column(fits, name)
+        haskey(renamed, copied) && return renamed[copied]
+        copied in assigned && return nothing
         copied in data ? copied : get(ports, copied, nothing)
     end
+    # A response the design leaves out is bound without a value, so it is no
+    # source column either; nothing computes it.
+    computed(name) = !(name in source) &&
+        (name in assigned || !(get(plan.columns, name, nothing) isa _BRMAbsentResponse))
+    # A value the program neither reads from the data nor computes: a
+    # `constant(...)`, or an observed literal (`target = 0.5; target ~ ...`).
+    constant(name) = name in constants || name in assigned && name in source
     Tuple(_brm_rk_input(name, value; observed=name in observed,
             generated=get(generated, name, nothing), derived=name in extents,
-            column=column(name), fit=haskey(fits, name), computed=!(name in source))
+            column=column(name), fit=haskey(fits, name), constant=constant(name),
+            computed=computed(name))
         for (name, value) in pairs(bound))
+end
+
+# The names a declaration assigns (`name = expr`), and those of them that are
+# `constant(...)` declarations.
+function _brm_rk_assigned_names(brmi::BRMI)
+    assigned, constants = Set{Symbol}(), Set{Symbol}()
+    for (key, op) in _brm_operation_entries(brmi)
+        assignment = _brm_assignment_column(op)
+        assignment === nothing && continue
+        push!(assigned, key)
+        _brm_is_constant_declaration(parent(assignment)) && push!(constants, key)
+    end
+    assigned, constants
 end
 
 # The value a fit-role input copies, followed through a copy of a copy (a
@@ -168,9 +202,10 @@ _brm_rk_port_columns(plan::_RKValuePlan) = Dict{Symbol,Symbol}(
     for input in assignment.inputs
     if input.kind === :element && input.column isa Symbol && input.source !== input.column)
 
-function _brm_rk_input(name, value; observed, generated, derived, column, fit, computed)
+function _brm_rk_input(name, value; observed, generated, derived, column, fit, constant,
+        computed)
     transform = !isnothing(generated) ? generated.kind : fit ? :fit :
-        computed ? :computed : nothing
+        constant ? :constant : computed ? :computed : nothing
     BRMInput(name, _brm_rk_input_type(value), _brm_rk_input_size(value), (;),
         observed, false, derived, false, column, transform)
 end

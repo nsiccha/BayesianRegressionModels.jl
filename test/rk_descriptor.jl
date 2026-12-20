@@ -247,6 +247,115 @@ end
     @test :scale in d.columns
 end
 
+# What an input is labelled: the data field it is, or the kind of value it holds.
+module Labels
+using BayesianRegressionModels, Distributions, Statistics
+constant_number(data) = @brm data begin
+    c = constant(2 * scale)
+    z = x .* c
+    mu ~ 1 + z
+    y .~ Normal.(mu, 1)
+end
+constant_array(data) = @brm data begin
+    c = constant(x .- mean(x))
+    z = x .* c
+    mu ~ 1 + z
+    y .~ Normal.(mu, 1)
+end
+constant_in_a_prior(data) = @brm data begin
+    c = constant(2 * scale)
+    sigma ~ Exponential(c)
+    mu ~ 1 + x
+    y .~ Normal.(mu, sigma)
+end
+reused_column(data) = @brm data begin
+    x = log.(yp) .+ x
+    sigma ~ Exponential(1)
+    mu ~ 1 + zscale(x)
+    y .~ Normal.(mu, sigma)
+end
+reused_number(data) = @brm data begin
+    s = 2 * s
+    sigma ~ Exponential(s)
+    a ~ Normal(0, 1)
+    y .~ Normal.(a .+ x, sigma)
+end
+reused_response(data) = @brm data begin
+    y = log.(y)
+    mu ~ 1 + x
+    y .~ Normal.(mu, 1)
+end
+two_responses(data) = @brm data begin
+    a ~ Normal(0, 1)
+    b ~ Normal(a, 1)
+    y .~ Normal.(a .+ x, 1)
+    k .~ Poisson.(exp.(a .+ x))
+end
+computed_responses(data) = @brm data begin
+    a ~ Normal(0, 1)
+    ly = log.(yp)
+    ly .~ Normal.(a .+ x, 1)
+    ybar = mean(y)
+    ybar ~ Normal(a, 1)
+    target = 0.5
+    target ~ Normal(a, 1)
+end
+end
+label_data = (; x=[0.1, 0.2, 0.4, 0.7], y=[0.2, 0.5, 0.1, 0.4], yp=[1.0, 2.0, 3.0, 1.5],
+    k=[1, 0, 2, 1], b=0.3, s=1.5, scale=1.5)
+label(i) = (i.column, i.transform)
+
+@stestset "a constant is no dataframe column" begin
+    for build in (Labels.constant_number, Labels.constant_array, Labels.constant_in_a_prior)
+        d = brm_descriptor(RKBRMI(build(label_data)))
+        @test label(input(d, :c)) == (nothing, :constant)
+        # `columns` is what a replay form asks for.
+        @test :c ∉ d.columns && issubset(d.columns, keys(label_data))
+        @test classified(d)
+    end
+end
+
+@stestset "a data field whose name the model assigns is listed as that field" begin
+    rk = RKBRMI(Labels.reused_column(label_data))
+    for d in (brm_descriptor(rk), brm_descriptor(reprocess(rk, label_data)))
+        @test label(input(d, :x_raw)) == (:x, nothing)
+        @test label(input(d, :x_raw_fit)) == (:x, :fit)
+        @test d.columns == (:x, :y, :yp)
+        @test classified(d)
+    end
+    d = brm_descriptor(RKBRMI(Labels.reused_number(label_data)))
+    @test label(input(d, :s_raw)) == (:s, nothing)
+    @test d.columns == (:s, :x, :y)
+    # The response holds the assigned value, not the column it is named after.
+    d = brm_descriptor(RKBRMI(Labels.reused_response(label_data)))
+    @test label(input(d, :y_raw)) == (:y, nothing)
+    @test label(input(d, :y)) == (nothing, :computed) && input(d, :y).observed
+    @test d.columns == (:x, :y)
+end
+
+@stestset "a response a replay leaves out is still its column" begin
+    rk = RKBRMI(Labels.two_responses(label_data))
+    fitted = brm_descriptor(rk)
+    design = (; label_data.x)
+    replay = reprocess(rk, design)
+    d = brm_descriptor(replay)
+    for name in (:b, :y, :k)
+        # Control: the design supplies no value.
+        @test occursin("Absent", string(nameof(typeof(rk_bound_data(replay)[name]))))
+        @test label(input(d, name)) == label(input(fitted, name)) == (name, nothing)
+        @test input(d, name).observed
+    end
+    @test d.columns == fitted.columns && d.id == fitted.id
+end
+
+@stestset "an observed value the model states or computes is no dataframe column" begin
+    d = brm_descriptor(RKBRMI(Labels.computed_responses(label_data)))
+    @test label(input(d, :ly)) == label(input(d, :ybar)) == (nothing, :computed)
+    @test label(input(d, :target)) == (nothing, :constant)
+    @test all(name -> input(d, name).observed, (:ly, :ybar, :target))
+    @test d.columns == (:x, :y, :yp)
+end
+
 @stestset "a design without a response keeps the fitted program identity" begin
     fit = RKBRMI(plain_model(plain_data))
     replay = reprocess(fit, (; plain_data.x, plain_data.g, plain_data.y))
