@@ -281,6 +281,14 @@ end
     # A reprocessed binding owns its resized layout; the fitted build keeps
     # its original layout. Metadata must report each one's member shapes.
     member_z = Symbol(member_port, ".z")
+    # At zero coordinates the positive scale is one. Check each member's
+    # actual stream, including the one following the empty member.
+    ext = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsReactiveKernelsExt)
+    site_key = ext._rk_population_key(17, binder.level_inputs[member_port].columns, member_z)
+    for (i, n) in enumerate((3, 2)), d in axes(U, 2)
+        key = reinterpret(Int64, ext._rk_population_key(site_key, (i,), :member))
+        @test vec(effects[member_port][i, d]) ≈ RK.random_normals(RK.random_fold(key, d), 0, n)
+    end
     shapes(layout) = only(p.element_shapes for p in parameter_metadata(layout)
         if Symbol(join(p.path, ".")) === member_z)
     replay = reprocess(fit, collection_design; resample_groups=[:subject, :reading_group])

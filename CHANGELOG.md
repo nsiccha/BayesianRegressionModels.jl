@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.91
+
+- **Breaking:** Each seed's new-level Gaussian draws change once on
+  upgrading. The probability law stays the same. Rebuild cached predictions
+  together to keep them paired, or save the effect arrays for exact replay.
+  `rk_new_population_effects` now draws Gaussian effects and grouped HSGP
+  innovations with ReactiveKernels' counter-based random numbers. RKPPL's
+  keyed `prepare_generated` query can also draw them in a C++ entry.
+  Student-t blocks and draws conditional on readings (`condition_groups`)
+  keep their previous streams. RKBRMI needs ReactiveKernelsPPL 0.2.94 or later
+  for keyed Normal vectors and matrices per plate member.
+
 ## 0.3.90
 
 - `brm_coordinate_transport` now matches categorical random slopes by

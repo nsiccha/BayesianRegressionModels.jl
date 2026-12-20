@@ -1,5 +1,5 @@
 # Seeded new levels through the same vectorized reader a consumer prepares.
-using Test, Random, LinearAlgebra, Serialization
+using Test, Random, LinearAlgebra, Serialization, Statistics
 include(joinpath(@__DIR__, "testset_filter.jl"))
 using BayesianRegressionModels, Distributions, ReactiveKernelsPPL
 import ReactiveKernels as RK
@@ -46,9 +46,15 @@ function read_mu(rk, binder, design, U, effects; schedule=(;))
     result isa Tuple ? only(result) : result
 end
 
-# The generated declarations draw one variate per element in column-major
-# order. Xoshiro can use a different sequence for a bulk matrix of normals.
+# The Student-t declarations draw one variate per element in column-major order.
 site_draws(rng, law, dims...) = map(_ -> rand(rng, law), CartesianIndices(dims))
+
+function keyed_normals(group, site, position, dims...)
+    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
+    key = reinterpret(Int64, ext._rk_population_key(seed, (group,), site))
+    k = RK.random_fold(key, reinterpret(Int64, UInt64(position)))
+    reshape(RK.random_normals(k, 0, prod(dims)), dims)
+end
 
 # An independent calculation given the same random innovations. Its transform
 # uses constrained fit parameters and an explicit per-subject scale mixture.
@@ -58,7 +64,9 @@ function expected_effects(rk, u, n, d; heavy)
         key = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)._rk_population_key(seed, (:subject,), name)
         Xoshiro(UInt128(key) << 64 | UInt128(d))
     end
-    z = site_draws(rng(Symbol("b_p_subject.z")), Normal(), n, 2)
+    site = Symbol("b_p_subject.z")
+    z = heavy ? site_draws(rng(site), Normal(), n, 2) :
+        keyed_normals(:subject, site, d, n, 2)
     e = z * transpose(Diagonal(c.b_p_subject.tau) * c.b_p_subject.L)
     if heavy
         w = site_draws(rng(Symbol("b_p_subject.w")), InverseGamma(c.nu / 2, c.nu / 2), n)
@@ -72,7 +80,7 @@ end
         rk = RKBRMI(builder(training))
         binder = rk_design_binder(rk; resample_groups=(:subject,))
         U = randn(Xoshiro(31), rk.model.layout.total, 5) ./ 2
-        positions = [1, 8, 9, 3, 5]
+        positions = UInt64[1, 8, typemax(UInt64), 3, 5]
         for n in (2, 7)
             design = (; subject=collect(11:10+n), x=collect(range(0., 1.; length=n)), y=zeros(n))
             effects = rk_new_population_effects(binder, design, U; seed, draw_positions=positions)
@@ -102,6 +110,22 @@ end
     end
 end
 
+@stestset "new levels follow the fitted bivariate Gaussian law" begin
+    fit = RKBRMI(gaussian(training))
+    binder = rk_design_binder(fit; resample_groups=:subject)
+    u = fill(0.35, fit.model.layout.total)
+    params = constrain(fit.model.layout, u).b_p_subject
+    rho = (params.L * params.L')[1, 2]
+    # Many levels per position exercise both the counter and the draw key.
+    U = repeat(u, 1, 128)
+    b = rk_new_population_effects(binder, (; subject=collect(1:256)), U; seed).b_p_subject
+    x, y = (vec(b[:, i, :]) ./ params.tau[i] for i in 1:2)
+    @test maximum(abs, (mean(x), mean(y))) < 0.03
+    @test var(x) ≈ 1.0 atol=0.04
+    @test var(y) ≈ 1.0 atol=0.04
+    @test cor(x, y) ≈ rho atol=0.03
+end
+
 @stestset "independent Gaussian intercepts and slopes in the same grouping" begin
     rk = RKBRMI(independent(training))
     binder = rk_design_binder(rk; resample_groups=(:subject,))
@@ -110,14 +134,11 @@ end
     effects = rk_new_population_effects(binder, design, U; seed)
     @test keys(effects) == keys(binder.level_inputs)
     @test length(effects) == 2
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     for (name, effect) in pairs(effects)
         @test size(effect) == (2, 1, 2)
-        key = ext._rk_population_key(seed, (:subject,), Symbol(name, ".z"))
         for j in axes(U, 2)
             scale = only(constrain(rk.model.layout, U[:, j])[name].tau)
-            rng = Xoshiro(UInt128(key) << 64 | UInt128(j))
-            @test effect[:, :, j] ≈ scale .* site_draws(rng, Normal(), 2, 1)
+            @test effect[:, :, j] ≈ scale .* keyed_normals(:subject, Symbol(name, ".z"), j, 2, 1)
         end
     end
     @test all(isfinite, read_mu(rk, binder, design, U, effects))
@@ -137,15 +158,13 @@ end
     @test size(weights) == (2,4,4)
     @test size(scales) == (2,4)
     @test size(lengths) == (2,4)
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     for j in axes(U, 2)
-        rng(group, name) = Xoshiro(UInt128(ext._rk_population_key(seed, (group,), name)) << 64 | UInt128(j))
         c = constrain(rk.model.layout, U[:, j])
         @test e.b_subject[:, :, j] ≈ c.b_subject.tau[1] .*
-            site_draws(rng(:subject, Symbol("b_subject.z")), Normal(), 4, 1)
-        @test weights[:, :, j] == site_draws(rng(:series, Symbol("hsgp_x.z")), Normal(), 2, 4)
-        @test scales[:, j] == site_draws(rng(:series, Symbol("hsgp_x.sigma_z")), Normal(), 2)
-        @test lengths[:, j] == site_draws(rng(:series, Symbol("hsgp_x.rho_z")), Normal(), 2)
+            keyed_normals(:subject, Symbol("b_subject.z"), j, 4, 1)
+        @test weights[:, :, j] == keyed_normals(:series, Symbol("hsgp_x.z"), j, 2, 4)
+        @test scales[:, j] == keyed_normals(:series, Symbol("hsgp_x.sigma_z"), j, 2)
+        @test lengths[:, j] == keyed_normals(:series, Symbol("hsgp_x.rho_z"), j, 2)
     end
     tasks = map(([4,2], [1,3])) do J
         Threads.@spawn rk_new_population_effects(binder, d, U[:,J]; seed, draw_positions=J)
@@ -263,7 +282,7 @@ end
         # No full design binding, even on the first request.
         population = binder.population.value
         cached = population.cache[]
-        @test !isempty(cached.queries.draws)
+        @test length(cached.queries.normals) + length(cached.queries.student) == length(population.fresh)
         @test isempty(binder.classes)
         # The level-set cut needs no response, covariate or schedule columns.
         grouping_only = NamedTuple{groups}(map(name -> design[name], groups))

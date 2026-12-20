@@ -230,10 +230,12 @@ stream. Student-t blocks share one fresh mixing weight across each level's
 terms, using that draw's degrees of freedom. The returned arrays can be kept
 and supplied to multiple readers.
 
-RKPPL generates each site's values in declaration order. The same seed
-can give different effects than BRM's previous bulk draws. For exact
-reproduction across upgrades, save the arrays or keep the original
-environment together with the seed and draw positions.
+RKPPL's keyed `prepare_generated` query draws Gaussian innovations with
+ReactiveKernels' counter-based random numbers. Each record member has its
+own key, so changing another member's level count leaves its draws intact.
+Student-t blocks and draws conditional on readings keep their Julia RNG
+streams. For exact reproduction across upgrades, save the arrays or keep
+the original environment together with the seed and draw positions.
 
 When a joined block retains some margins, fitted labels keep those margins
 exactly and draw the selected ones from their conditional Gaussian law at the

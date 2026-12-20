@@ -478,8 +478,13 @@ To pair predictions across designs with the same ordered levels, reuse
 the effects or keep the seed and original draw positions fixed. For example,
 to reproduce the effects for columns 3 and 1 in that order, call
 `rk_new_population_effects(binder, design, U[:, [3, 1]]; seed=42, draw_positions=[3, 1])`.
-The switch from bulk draws to RKPPL's `prepare_generated` can change exact
-values at the same seed. Rebuild paired predictions together after upgrading.
+RKPPL's keyed `prepare_generated` query draws Gaussian innovations using
+ReactiveKernels' counter-based random numbers. Each record member has its own
+key, so changing another member's level count leaves these draws unchanged.
+The switch changes the values for a given seed once, preserving their law.
+Rebuild paired predictions together after upgrading, or save the effect arrays
+for exact replay. Student-t blocks and draws conditional on readings keep
+their previous streams.
 
 Named returns remain available as RK graph ports even when no parent
 expression consumes them. For example, `return (; curve, scale)` from
