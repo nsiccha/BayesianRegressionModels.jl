@@ -277,7 +277,8 @@ rev = "fbb9bedbd8710d3284791ab52d1df0361443bbdf"
 [sources.MutatingFunctions]
 url = "https://github.com/nsiccha/MutatingFunctions.jl.git"
 # MutatingFunctions 0.1.6: RK's dense arithmetic adapters and concrete-call apply!!.
-rev = "0a288a655832b7cd8fe45907cd5af6c8ba92c743"
+# 0.1.10 (7f029c3e, main) has apply_fixed!! (0.1.9), which RK 0.2.175 requires.
+rev = "7f029c3e7e7bae54c2cda8ff41c3b0d20bc359da"
 
 [sources.ReactiveKernels]
 # RKPPL 0.1.89: read-only constrained parameter metadata for brm_model_view.
@@ -664,7 +665,13 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # RK 0.2.141 translates `similar` and `logbeta`, which a cell `Dirichlet` with a
 # sampled concentration reads, and RK 0.2.145 (c5acef58, main) `length` of a
 # number, which a shares cell with one bound per cell takes (test/rk_cpp_cells.jl).
-rev = "c5acef58e1b0e181d7e6075da6f971f1ad83fd89"
+# RK 0.2.175 keeps a prepared gradient buffer at its seeded length: a cell
+# vector that grew between calls made the next Enzyme gradient write past its
+# buffer, which crashed test/nlme_view.jl in the GC (RK snag
+# brm-nlme-view-gc-1d267d8b). It requires MutatingFunctions 0.1.9. RK 0.2.184
+# (98b36144, main) lets later cells reuse a freshly packed row instead of
+# each allocating its own copy, as they did from 0.2.175.
+rev = "98b36144fb8522eb52a20ededa125f1427fc74f9"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -688,7 +695,7 @@ subdir = "lib/EnzymeCore"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "c5acef58e1b0e181d7e6075da6f971f1ad83fd89"
+rev = "98b36144fb8522eb52a20ededa125f1427fc74f9"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -748,7 +755,7 @@ rev = "69764cef058c10bfe1dc1ac720e952dd2cb71c6a"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "c5acef58e1b0e181d7e6075da6f971f1ad83fd89"
+rev = "98b36144fb8522eb52a20ededa125f1427fc74f9"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

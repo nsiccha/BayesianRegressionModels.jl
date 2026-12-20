@@ -57,7 +57,7 @@ rev = "5dd6bf59efd241883d90f6d01bcc2c04842de01e"
 
 [sources.MutatingFunctions]
 url = "https://github.com/nsiccha/MutatingFunctions.jl.git"
-rev = "0a288a655832b7cd8fe45907cd5af6c8ba92c743"
+rev = "7f029c3e7e7bae54c2cda8ff41c3b0d20bc359da"
 
 [sources.OutputSignatures]
 url = "https://github.com/nsiccha/OutputSignatures.jl.git"
