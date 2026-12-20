@@ -57,9 +57,9 @@ function _same(a, b)
     all(i -> same(getfield(a, i), getfield(b, i)), 1:nfields(a))
 end
 
-# Build with the builder, or the error it throws, as text.
-outcome(builder, df) = try
-    builder(df)
+# Compare results directly and errors by their exact text.
+outcome(f, arg) = try
+    f(arg)
 catch err
     sprint(showerror, err)
 end
@@ -321,12 +321,23 @@ end
     @test_throws UndefKeywordError brm(:(y ~ Normal(0, 1)))
 end
 
+interpret(x) = BRM._brm_interpret(BRM._brm_expand(x, @__MODULE__), BRM._BRMScope(@__MODULE__))
+@testset "missing globals and unassigned locals" begin
+    # Julia 1.12 includes the module in a missing global's diagnostic.
+    name = :missing_builder_helper
+    @test_throws UndefVarError interpret(name)
+    @test outcome(interpret, name) == outcome(n -> getglobal(@__MODULE__, n), name)
+
+    # A declared local shadows the global even before its first assignment.
+    @test interpret(:SCALE) === SCALE
+    @test_throws UndefVarError interpret(:(let SCALE; SCALE end))
+end
+
 # A generative plan, a descriptor and a per-chain copy `deepcopy` the model. A
 # `brm` model holds a constant's evaluator as an interpreted closure over the
 # builder's scope, which holds `mod`, and `deepcopy` refuses a module (snag
 # brm-source-mod-c-37a8e5ec). A copy holds it as it holds a compiled closure:
 # code and module shared, captured variables copied.
-interpret(x) = BRM._brm_interpret(BRM._brm_expand(x, @__MODULE__), BRM._BRMScope(@__MODULE__))
 @testset "copies hold interpreted closures as compiled ones" begin
     # A closure that captures nothing is its own copy, a module in its body too.
     pure = interpret(:(v -> v + 0 * length(names(@__MODULE__))))
@@ -470,7 +481,11 @@ function write_package(root, name, uuid, deps, source)
 end
 function copy_environment(env, project=Base.active_project())
     source = dirname(project)
-    cp(project, joinpath(env, "Project.toml"))
+    # Use the manifest's developed paths, as in setup_env.jl. With URL sources
+    # Julia 1.12 can resolve a nested package to the repository root instead.
+    config = TOML.parsefile(project)
+    delete!(config, "sources")
+    open(io -> TOML.print(io, config), joinpath(env, "Project.toml"), "w")
     manifest = TOML.parsefile(joinpath(source, "Manifest.toml"))
     for entries in values(manifest["deps"]), entry in entries
         haskey(entry, "path") && (entry["path"] = abspath(source, entry["path"]))
