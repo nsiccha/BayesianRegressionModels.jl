@@ -746,9 +746,11 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # its own length to C++ (test/rk_cpp_cells.jl, `ragged_shares`).
 # RKPPL 0.2.83 (d189f42a) finds a sum computed in an earlier `@plate` over
 # another input again, so a cell's factors keep the rows that sum reads
-# (test/rk_producer_plate_locality.jl). The pin is 0.2.86 (e12646b4).
+# (test/rk_producer_plate_locality.jl). Previously pinned at 0.2.86 (e12646b4).
+# RKPPL 0.2.94 (69764cef) draws Normal arrays with each plate member's
+# own key (test/rk_collection_resample.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "e12646b469e6534d9cfedc7607b667e0e4015e3e"
+rev = "69764cef058c10bfe1dc1ac720e952dd2cb71c6a"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"

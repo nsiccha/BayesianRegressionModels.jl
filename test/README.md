@@ -43,7 +43,12 @@ and zero-output models, broader BRM constructs (computed vector/matrix extents,
 fixed HSGP `domain` + `anchor` + `rows` mask, Matérn spectrum), `replay=true`,
 runtime validation, and loud refusals on unsupported host-only constructs.
 
-`rk_cpp_cells.jl` checks the C++ entries of RKBRMI models, on several data
+`julia --project=test test/rk_cpp_cells.jl "C++ keyed new-group draws"`
+compiles the same keyed query that the design binder used for a Gaussian
+random intercept. It compares its C++ output with the native effects at
+nonconsecutive draw positions and checks the generated WebAssembly bindings.
+
+`rk_cpp_cells.jl` also checks the C++ entries of RKBRMI models, on several data
 sets per model:
 - plate cells holding a simplex (`theta ~ Dirichlet(K, a)`,
   `theta ~ Dirichlet(alpha)`, or `Dirichlet(K, a)` with a sampled `a`), or
@@ -948,8 +953,9 @@ values and closed forms at a draw whose coordinates all differ, and the refusal
 of a `gr(g, by = s)` design with other level counts. Run it with
 `julia --project=test test/rk_resample_binder.jl`; it needs no Enzyme.
 `rk_new_population.jl` compares RKPPL's generated Gaussian and Student-t
-effects with explicit draws at known posterior positions, then supplies them
-to a batched reader. It checks weighted membership with missing labels,
+effects with explicit draws at known posterior positions, including the
+largest UInt64 position, then supplies them to a batched reader. It checks
+the Gaussian means, variances and correlation, weighted membership with missing labels,
 grouped HSGP weights and hyperparameters, concurrent chunks and saved fits.
 It compares live and reopened draws after renaming membership levels and
 checks which blocks to redraw when a joint response shares the membership
