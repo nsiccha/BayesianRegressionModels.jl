@@ -60,6 +60,12 @@ const _SB_HS_PLANS_KEY = :__brm_hs_plans__
 # The class-block predictors (`_brm_class_blocks`), each mapped to its
 # `CategoricalLogit` response, for the population emitter.
 const _SB_CLASS_BLOCKS_KEY = :__brm_class_blocks__
+# Set when a construction re-emits a fitted model on other rows
+# (`generative_plan(plan, new_df)`), whose fitted draws are evaluated there.
+# Checks that judge a model by its own data, such as an R2D2 budget's refusal
+# of a constant column, apply only to a construction without it or frozen
+# preprocessing (`_sb_builds_on_own_data`).
+const _SB_REPLAY_KEY = :__brm_replay__
 
 function _sb_stable_fingerprint(s::AbstractString)
     h = UInt64(0xcbf29ce484222325)
@@ -2758,7 +2764,7 @@ function generative_plan(builder::Function, df;
                          centered_groups=Set{Symbol}(),
                          total_groups=(), s2z_groups=(), s2z_rho=nothing,
                          s2z_coordinates=:contrasts, held_out=(),
-                         _frozen_preproc=nothing)
+                         _frozen_preproc=nothing, _replay::Bool=false)
     brmi = Base.invokelatest(builder, df)
     brmi isa BRMI || error(
         "generative_plan: builder returned $(typeof(brmi)); expected a BRMI from `@brm begin ... end`")
@@ -2766,7 +2772,7 @@ function generative_plan(builder::Function, df;
     centered_groups = centered_groups isa Set ? centered_groups : Set{Symbol}(centered_groups)
     _generative_plan(SBBRMI(brmi; mod, cv_groups, centered_groups, total_groups,
                             s2z_groups, s2z_rho, s2z_coordinates, held_out,
-                            _frozen_preproc),
+                            _frozen_preproc, _replay),
                       builder, cv_groups)
 end
 
@@ -2790,14 +2796,15 @@ function generative_plan(plan::GenerativePlan, new_df;
     # preserves an explicit conventional opt-out.
     selected = [b.group => b.predictor for b in total_effect_blocks(plan)]
     # A rebuild for new groups keeps every `constant(...)` at its fitted value;
-    # the new data need not carry what it was computed from.
+    # the new data need not carry what it was computed from. It evaluates the
+    # fit's draws on the new rows (`_replay`).
     constants = filter(((_, entry),) -> entry.kind === :constant, plan.preproc)
     isempty(selected) && return generative_plan(plan.builder,new_df;
         mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=(),
-        _frozen_preproc=isempty(constants) ? nothing : constants)
+        _frozen_preproc=isempty(constants) ? nothing : constants, _replay=true)
     brmi = Base.invokelatest(plan.builder,new_df)
     sb = SBBRMI(brmi;mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=selected,
-                _frozen_preproc=plan.preproc)
+                _frozen_preproc=plan.preproc, _replay=true)
     _generative_plan(sb,plan.builder,cv_groups)
 end
 
@@ -6700,10 +6707,13 @@ function _sb_linear_predictor!(stmts, data, target::Symbol, rhs;
                 # Joint block-wide budget: the same `_popefs_normal` emission
                 # as the whole-predictor form, indexing the block's ONE global
                 # simplex and scaled by this predictor's margin reference.
+                _sb_check_r2d2_variances(data, brmi_key, joint_spec, shared_design;
+                                         joint=true)
                 _sb_emit_r2d2_popefs!(stmts, data, brmi_key, X_name, pop_name,
                                       length(col_exprs), joint_spec, joint_spec,
                                       overrides; n_phi=joint_spec.n_phi)
             elseif !isnothing(r2d2_spec) && r2d2_spec.n_shares > 0
+                _sb_check_r2d2_variances(data, brmi_key, r2d2_spec, shared_design)
                 _sb_emit_r2d2_popefs!(stmts, data, brmi_key, X_name, pop_name,
                                       length(col_exprs), r2d2_spec,
                                       r2d2.names[brmi_key], overrides)
@@ -9783,6 +9793,22 @@ function _sb_emit_r2d2_popefs!(stmts, data, target, X_name, pop_name,
         dims($X_name)[2], $n_phi)))
     push!(stmts, :($pop_name ~ _popefs_normal(;
         X=$X_name, beta_loc=$loc, beta_scale=$scale_name)))
+end
+
+# Whether this construction builds a model on its own data: neither a frozen
+# re-emission nor a rebuild of a fitted model on other rows (`_SB_REPLAY_KEY`).
+_sb_builds_on_own_data(data) =
+    !get(data, _SB_REPLAY_KEY, false) && isnothing(_sb_frozen_preproc(data))
+
+# Refuse an R2D2-allocated population column with sample variance 0 on the data
+# the model is built on (`_brm_check_r2d2_column_variances`). The shared design
+# holds every column's values; without one (a term the shared design surface
+# does not materialize) the columns are Stan expressions and are not checked.
+function _sb_check_r2d2_variances(data, target, spec, design; joint=false)
+    isnothing(design) && return nothing
+    _sb_builds_on_own_data(data) || return nothing
+    _brm_check_r2d2_column_variances("sbimpl", target, spec.labels, spec.share_idx,
+        Any[column.values for column in design.columns]; joint)
 end
 
 # The loc/scale vectors of an R2D2 predictor's share-0 columns. An all-numeric
@@ -13213,7 +13239,7 @@ _sb_is_side_channel_key(k::Symbol) =
     k === _SB_TOTAL_PLANS_KEY || k === _SB_S2Z_PLANS_KEY ||
     k === _SB_HS_PLANS_KEY || k === _SB_GROUP_COLUMNS_KEY ||
     k === _SB_SKIPPED_ROWS_KEY || k === _SB_KERNEL_OUTPUT_READS_KEY ||
-    k === _SB_STICK_CELLS_KEY || k === _SB_MEMBER_CV_KEY
+    k === _SB_STICK_CELLS_KEY || k === _SB_MEMBER_CV_KEY || k === _SB_REPLAY_KEY
 
 # Return `k` if `v` is a flat (non-ragged) vector, else `nothing` — replaces
 # the old `_is_flat_vec` Bool predicate so the caller composes via the

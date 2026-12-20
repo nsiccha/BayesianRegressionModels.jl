@@ -197,6 +197,66 @@ Base.@nospecializeinfer function _brm_whole_predictor_r2d2(@nospecialize(brmi::B
     _BRMR2D2Plan(prior, shares, Float64(alpha), total)
 end
 
+# An R2D2 budget divides each allocated population coefficient's prior variance
+# by its design column's sample variance, `scale = sqrt(phi * R2 * tau^2 /
+# Var(x_k))`, on both backends and in both address forms. A column that takes
+# one value on every row (an indicator that is 0 throughout, one dose level)
+# has variance 0, so its scale is infinite and the log density is -Inf at every
+# point. A model built on such data therefore fails here, naming the columns,
+# instead of failing every initialization of a sampler later.
+#
+# `columns[i]` holds column `i`'s values in the order of `labels`/`share_idx`;
+# share 0 marks a column outside the budget. Only a column of present numbers is
+# judged: a model-valued column (a covariate computed from parameters, a
+# gathered latent field: `missing` placeholders on RK, `nothing` where the
+# caller has no values) or a partly observed `mi(...)` covariate has its
+# variance computed by the program, per draw. Callers run it only when they
+# build a model on its own data: a frozen replay or a rebuild from a fit
+# evaluates the fitted draws on other rows, where a constant column is ordinary
+# (a prediction schedule with one level).
+_brm_constant_design_column(_) = false
+function _brm_constant_design_column(values::AbstractVector)
+    all(v -> v isa Real, values) || return false
+    length(values) < 2 && return true
+    v = var(values)
+    !(v > 0)
+end
+
+Base.@nospecializeinfer function _brm_check_r2d2_column_variances(prefix::AbstractString, target::Symbol,
+        @nospecialize(labels), share_idx::AbstractVector{<:Integer}, @nospecialize(columns);
+        joint::Bool=false)
+    length(labels) == length(share_idx) == length(columns) || error(
+        "$prefix: internal r2d2 alignment error for `$target`: $(length(labels)) " *
+        "labels, $(length(share_idx)) shares and $(length(columns)) design columns")
+    constant = Symbol[]
+    for i in eachindex(share_idx)
+        share_idx[i] == 0 && continue
+        _brm_constant_design_column(columns[i]) && push!(constant, Symbol(labels[i]))
+    end
+    isempty(constant) && return nothing
+    shown = join(("`$label`" for label in constant), ", ")
+    them = length(constant) == 1 ? "it" : "each"
+    statement = joint ?
+        "the joint budget `sd(:, ID) ~ r2d2(...; include=(:population, ...))` over `$target`'s block" :
+        "`effect($target, :) ~ r2d2(...)`"
+    escape = if joint
+        "The joint budget owns every non-intercept population column of " *
+        "`$target`, so drop the column from `$target`'s formula, or leave " *
+        "`:population` out of `include=`."
+    else
+        overrides = join(("`effect($target, $label) ~ Normal(0, s)`"
+            for label in constant), ", ")
+        "Give $(length(constant) == 1 ? "the column its" : "each column its") own " *
+        "prior ($overrides), which takes it out of the allocation, or drop it " *
+        "from `$target`'s formula."
+    end
+    error("$prefix: $statement cannot allocate to population column(s) $shown of " *
+        "`$target`: $them takes the same value on every row of this model's data " *
+        "(sample variance 0). R2D2 divides each allocated coefficient's prior " *
+        "variance by its column's sample variance, so this prior scale would be " *
+        "infinite and the log density -Inf at every point. $escape")
+end
+
 function _brm_lkj_covariance_factor_spec(target::Symbol, op::ExprColumn;
                                           prefix="BRM preparation")
     args = getargs(op)

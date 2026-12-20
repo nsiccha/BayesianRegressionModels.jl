@@ -12,6 +12,33 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.88
+
+- An R2D2 budget refuses a population column that takes one value on every row
+  of the data the model is built on. The budget divides each allocated
+  column's prior variance by its sample variance, so such a column (an
+  indicator that is 0 throughout, a single dose level) had an infinite prior
+  scale, and the log density was -Inf at every point. Before, `SBBRMI` and
+  `RKBRMI` built that model silently, and every sampler initialization failed
+  without naming a column. Now `SBBRMI`, `RKBRMI` and
+  `generative_plan(builder, data)` fail at construction and name the predictor
+  and the columns. This holds for `effect(lp, :) ~ r2d2(...)` and for the joint
+  `sd(:, ID) ~ r2d2(...; include=(:population, ...))` budget. Replays of a fit
+  are not checked against their rows: a frozen `reprocess` (plain or
+  `resample_groups`) and `generative_plan(plan, new_data)`.
+  `reprocess(...; freeze_constants=false)` rebuilds on the new rows, so it is
+  checked against them (`test/r2d2_constant_columns.jl`). Only a column of
+  present numbers is judged: a model-valued column (a covariate computed from
+  parameters, a gathered latent field) or a partly observed `mi(...)`
+  covariate keeps its per-draw variance and is not checked.
+  **Breaking:** a model built fresh on data where an R2D2-scoped column is
+  constant no longer constructs. In the whole-predictor form, give the column
+  its own prior, `effect(lp, col) ~ Normal(0, s)`, or drop it. In the joint
+  form, drop it or leave `:population` out of `include=`. To evaluate fitted
+  draws on a prediction schedule, replay the fit with `reprocess(fit, schedule)`
+  or `generative_plan(plan, schedule)`, instead of building a new model of the
+  schedule.
+
 ## 0.3.87
 
 - `RKBRMI(source, state)` can reopen a BRM 0.2 fit whose `@plate` used
