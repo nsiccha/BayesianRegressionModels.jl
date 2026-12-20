@@ -333,12 +333,28 @@ function tables(plan)
     raw, full = entry_data(plan; derived = false), entry_data(plan)
     raw, Tuple(full[k] for k in keys(full) if !haskey(raw, k))
 end
+# An entry whose inputs are only numbers and vectors of numbers takes them as C
+# arguments, a vector as its data pointer and length, instead of one record
+# (`entry.record === nothing`); the result's pointer comes last.
+arguments(x::AbstractFloat) = (Float64(x),)
+arguments(x::Integer) = (Int64(x),)
+arguments(x::Vector{<:Number}) = (pointer(x), Int64(length(x)))
+function call_arguments(f, inputs, value)
+    args = (Iterators.flatten(map(arguments, inputs))..., pointer(value))
+    types = Expr(:tuple, map(typeof, args)...)
+    GC.@preserve inputs value Core.eval(@__MODULE__, :(ccall($f, Cint, $types, $(args...))))
+end
 # The compiled sampler's status and log density at `u`.
-function sampler_value(f, u, raw, computed)
-    inputs, keep = record((u, values(raw)..., computed...))
-    value = [reinterpret(UInt64, NaN)]
-    status = GC.@preserve(keep, call(f, inputs, value))
-    status, reinterpret(Float64, only(value))
+function sampler_value(entry, f, u, raw, computed)
+    values_in = (u, values(raw)..., computed...)
+    value = [NaN]
+    if entry.record === nothing
+        status = call_arguments(f, values_in, value)
+    else
+        inputs, keep = record(values_in)
+        status = GC.@preserve(keep, value, call(f, inputs, Ptr{UInt64}(pointer(value))))
+    end
+    status, only(value)
 end
 
 function check_case(c)
@@ -387,7 +403,7 @@ function check_case(c)
                 f = Libdl.dlsym(sampler, names.sampler)
                 native = prepare_query(rk.model, plan, :sampler)
                 for u in (point(dimension(rk)), zeros(dimension(rk)))
-                    status, value = sampler_value(f, u, raw, computed)
+                    status, value = sampler_value(first(entries).sampler, f, u, raw, computed)
                     @test status == 0
                     @test value ≈ Base.invokelatest(native, u) rtol = 1e-12
                 end
@@ -526,7 +542,7 @@ end
             raw, prepared = tables(plan)
             # The compiled sampler rejects the misaligned cell: status 1, a
             # `DimensionMismatch` in ReactiveKernels' portable runtime.
-            status, _ = sampler_value(Libdl.dlsym(sampler, :mismatch_lp), u, raw, collect(prepared))
+            status, _ = sampler_value(entry, Libdl.dlsym(sampler, :mismatch_lp), u, raw, collect(prepared))
             @test status == 1
         finally
             Libdl.dlclose(sampler)
