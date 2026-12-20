@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.95
+
+- On Julia 1.12 and later, model identity checks for streaming, sequential
+  Monte Carlo, variational inference, filtering and Laplace approximation
+  can again compare anonymous functions and closures. Rebuilding the same
+  function preserves its identity. Changing a method body or captured value
+  changes it. Previously these checks tried to read the removed
+  `Core.TypeName.mt` field (`test/smc_window_identity.jl`,
+  `test/nlme_svi_optimizer.jl`).
+
 ## 0.3.94
 
 - `brm_descriptor(rk::RKBRMI)` lists a number the model reads from the data

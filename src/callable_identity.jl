@@ -42,6 +42,20 @@ end
 _brm_method_form(m::Method) = (m.sig, m.nargs, m.isva,
     m.source === nothing ? nothing : Base.uncompressed_ast(m).code)
 
+# Follow Serialization.serialize_typename: keep the original method order on
+# Julia 1.10–1.11. With Julia 1.12's shared method table, look up all calls
+# to the wrapper, including closures for which we have only the type.
+function _brm_serialize_methods(s, name::Core.TypeName)
+    @static if hasfield(Core.TypeName, :mt)
+        positional = collect(Base.MethodList(name.mt))
+    else
+        matches = Base._methods_by_ftype(Tuple{name.wrapper, Vararg}, -1, Base.get_world_counter())
+        positional = Method[m.method for m in matches]
+    end
+    serialize(s, map(_brm_method_form, positional))
+    serialize(s, map(_brm_method_form, collect(methods(Core.kwcall, (Any, name.wrapper, Vararg)))))
+end
+
 function Serialization.serialize_type_data(s::_BRMCallableSerializer, @nospecialize(t::DataType))
     _brm_generated_function_type(t) ||
         return invoke(Serialization.serialize_type_data, Tuple{Any,DataType}, s, t)
@@ -50,8 +64,9 @@ function Serialization.serialize_type_data(s::_BRMCallableSerializer, @nospecial
         serialize(s, s.generated[name])
     else
         s.generated[name] = length(s.generated)
-        serialize(s, map(_brm_method_form, collect(Base.MethodList(name.mt))))
-        serialize(s, map(_brm_method_form, collect(methods(Core.kwcall, (Any, name.wrapper, Vararg)))))
+        # Reflection sees the latest methods. Read their global bindings in
+        # that world too, including a freshly defined inner or keyword body.
+        Base.invokelatest(_brm_serialize_methods, s, name)
     end
     serialize(s, t.parameters)
 end
