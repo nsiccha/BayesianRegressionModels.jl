@@ -547,7 +547,7 @@ end
 # spelling (`_rk_emit_standardized!`) is recorded as the definition's standard
 # overlay, which the backend merges in (`_rk_law_overlay`).
 function _rk_emit_missing_value!(definitions, statements, bindings, taken, completion;
-        laws=nothing)
+        collection_cell=false, laws=nothing)
     geometry = _rk_ast_statistical_call!(definitions, taken,
         :brm_covariate_geometry, completion.observed, completion.observed_rows,
         completion.missing_rows; kernel=true)
@@ -570,8 +570,11 @@ function _rk_emit_missing_value!(definitions, statements, bindings, taken, compl
     rows = _rk_block_argument!(block, :rows, completion.missing_rows)
     order = _rk_block_argument!(block, :order, completion.order)
     overlay = laws !== nothing && part.noncentered && !part.bounded ? Any[] : nothing
-    entry, missing = _rk_emit_mi_free!(definitions, taken, block, part, rows; draws=:z_mis,
-        value=:y_mis, overlay)
+    # A sized draw in a plate cell uses a 1:n range. Its length is the
+    # member's own missing count, including zero.
+    extent = collection_cell ? :(1:length($rows)) : :(axes($rows, 1))
+    entry, missing = _rk_emit_mi_free!(definitions, taken, block, part, extent;
+        draws=:z_mis, value=:y_mis, overlay)
     # Completion is a whole covariate value on its original row axis. Keep
     # its gather in an explicit graph when downstream likelihoods have
     # different observation axes, rather than inferring a scalar recipe; an
@@ -600,14 +603,14 @@ end
 # centred lowering samples (`brm_coordinate_transport`). The value reads the
 # law's expressions, not those locals, so no density reads them: the graph
 # RK differentiates is the one without them.
-function _rk_emit_standardized!(block, part, rows, draws, value)
+function _rk_emit_standardized!(block, part, extent, draws, value)
     location = _rk_block_local!(block, Symbol(value, "_location"))
     push!(block.statements, Expr(:(=), location, part.location))
     scale = _rk_block_local!(block, Symbol(value, "_scale"))
     push!(block.statements, Expr(:(=), scale, part.scale))
     sampled = _rk_block_local!(block, draws)
     push!(block.statements, Expr(:call, :.~,
-        Expr(:ref, sampled, Expr(:call, :axes, rows, 1)), _rk_ast_dotted(:Normal, 0, 1)))
+        Expr(:ref, sampled, extent), _rk_ast_dotted(:Normal, 0, 1)))
     completed = _rk_block_local!(block, value)
     affine = Expr(:call, :.+, part.location, Expr(:call, :.*, part.scale, sampled))
     push!(block.statements, Expr(:(=), completed,
@@ -646,8 +649,8 @@ function _rk_emit_missing_totals!(definitions, statements, bindings, taken, comp
     order = _rk_block_argument!(block, :order, completion.order)
     grouped_data = _rk_mi_grouped_arguments!(block, completion)
     overlay = stated ? Any[] : nothing
-    free_entry, free = _rk_emit_mi_free!(definitions, taken, block, free_part, free_rows;
-        overlay)
+    free_entry, free = _rk_emit_mi_free!(definitions, taken, block, free_part,
+        :(axes($free_rows, 1)); overlay)
     shares_sampled, shares = _rk_emit_mi_grouped_law!(definitions, taken, block, grouped_part,
         grouped_rows, grouped_data, law_part, overlay)
     missing = _rk_block_local!(block, :y_mis)
@@ -746,13 +749,13 @@ end
 
 # `overlay`, a vector, states a standardized part as its law and collects its
 # standardized statements there instead (`_rk_emit_missing_value!`).
-function _rk_emit_mi_free!(definitions, taken, block, part, free_rows; draws=:z_free, value=:y_free,
+function _rk_emit_mi_free!(definitions, taken, block, part, extent; draws=:z_free, value=:y_free,
         overlay=nothing)
     if part.noncentered
         if part.bounded
             sampled = _rk_block_local!(block, draws)
             push!(block.statements, Expr(:call, :.~,
-                Expr(:ref, sampled, Expr(:call, :axes, free_rows, 1)),
+                Expr(:ref, sampled, extent),
                 _rk_ast_dotted(:Normal, 0, 1)))
             free = _rk_block_local!(block, value)
             push!(block.statements, Expr(:(=), free, part.value === nothing ?
@@ -776,20 +779,20 @@ function _rk_emit_mi_free!(definitions, taken, block, part, free_rows; draws=:z_
             end
             return (; sampled, standardized=nothing, carrier=free), free
         end
-        entry = _rk_emit_standardized!(block, part, free_rows, draws, value)
+        entry = _rk_emit_standardized!(block, part, extent, draws, value)
         if overlay !== nothing
             # The four standardized statements become the overlay; the block
             # declares the value under the law they re-spell.
             append!(overlay, splice!(block.statements, length(block.statements)-3:length(block.statements)))
             law = _rk_ast_dotted(nameof(part.callable), part.location, part.scale)
             push!(block.statements, Expr(:call, :.~,
-                Expr(:ref, entry.standardized.value, Expr(:call, :axes, free_rows, 1)), law))
+                Expr(:ref, entry.standardized.value, extent), law))
         end
         return entry, entry.standardized.value
     end
     free = _rk_block_local!(block, value)
     push!(block.statements, Expr(:call, :.~,
-        Expr(:ref, free, Expr(:call, :axes, free_rows, 1)), part.law))
+        Expr(:ref, free, extent), part.law))
     (; sampled=free, standardized=nothing), free
 end
 

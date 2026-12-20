@@ -1,5 +1,15 @@
 # Moved from src/component_backends.jl: the definitions that use StanBlocks.
 
+# mi(v) declares v locally. The submodel receives its observed entries and
+# row indices, even when the caller supplied a complete vector.
+function _sb_component_reads(compiled, body)
+    reads = _rk_source_symbols!(Set{Symbol}(), body)
+    for entry in values(compiled.preproc)
+        entry.kind === :missing_response && delete!(reads, entry.raw_ref)
+    end
+    reads
+end
+
 function _sb_submodel_rhs!(statements, data, target::Symbol,
         component::BRMComponent, call)
     instance = _brm_component_instance(component, call)
@@ -9,7 +19,7 @@ function _sb_submodel_rhs!(statements, data, target::Symbol,
     # Pass only the inputs the compiled body reads. A grouping input's labels
     # are prepared into the component's own index data (`unit_idx`), and the
     # raw label column is not Stan data in the parent.
-    read = _rk_source_symbols!(Set{Symbol}(), compiled.model.model)
+    read = _sb_component_reads(compiled, compiled.model.model)
     inputs = Pair{Symbol,Any}[input => _sb_scalar_expr(value, data)
         for (input, value) in zip(component.inputs, args) if input in read]
     columns = Dict{Symbol,Symbol}()

@@ -431,6 +431,10 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     used = component.builder.f isa _BRMGuardedComponentBody ?
         findall(input -> _brm_has_operation(instance, input), component.inputs) :
         eachindex(component.inputs)
+    # mi(v) declares the completed v locally. Only its values and presence
+    # mask are inputs of the submodel.
+    completed = Set{Symbol}(c.source for c in plan.completions)
+    used = filter(i -> !(component.inputs[i] in completed), used)
     params = Symbol[component.inputs[i] for i in used]
     args = Any[_rk_value_expr!(bindings, _brm_prepare_expr(arguments[i]), taken) for i in used]
     columns = merge(_rk_source_data_columns(plan, emitted), Dict(_rk_extent_bindings(plan)))
@@ -480,7 +484,11 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # twin themselves.
     outer_fits = Dict{Symbol,Symbol}(column_names[input] =>
         get(column_names, source, column_names[input]) for (input, source) in fit_inputs)
-    observed = Tuple(column_names[name] for name in _rk_observed_names(plan))
+    # Condition on an input under its caller's name, or on a computed
+    # response (mi(v)'s observed entries) under its submodel path. Passing
+    # the latter as data would redefine the local graph value.
+    observed = Tuple(get(column_names, name, Symbol(target, ".", name))
+        for name in _rk_observed_names(plan))
     # A plate invocation lifts these same fit computations over the collection
     # in the parent graph. Its caller supplies their per-member summaries.
     # Its coordinate records let transport pair declarations by meaning. Keep

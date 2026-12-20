@@ -39,7 +39,7 @@ function _sb_collection_cell!(body, data, axis, names, params, scope)
     # (`curve = entry.no_curve`) is resolved into a data field of each member,
     # which only that return reads.
     result = _sb_component_return(component)
-    reads = _rk_source_symbols!(Set{Symbol}(), Expr(:block, model.model.args..., result))
+    reads = _sb_component_reads(first(fits), Expr(:block, model.model.args..., result))
     args = _brm_component_arguments(component, rhs)
     arguments = Any[Expr(:kw, formal, _sb_scalar_expr(arg, data))
         for (formal, arg) in zip(component.inputs, args) if formal in reads]
