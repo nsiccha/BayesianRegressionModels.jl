@@ -116,6 +116,8 @@ end
     # `sd(level, site)` names the site block after its scale's prior.
     site = only(binder.conditions)
     @test site.block === :b_level__site_site
+    @test_throws "b_level__site_site" rk_new_population_query(binder, rows)
+    @test_throws "condition_groups" rk_new_population_keys(binder, seed)
     for d in axes(V, 2)
         c = constrain(g.model.layout, V[:, d])
         shift = [c.level_kind[k == "a" ? 1 : 2] for k in rows.kind] .+

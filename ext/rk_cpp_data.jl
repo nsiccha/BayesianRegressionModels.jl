@@ -176,3 +176,107 @@ ReactiveKernels.cpp_r_bindings(rk::BRM.RKBRMI; kwargs...) =
 
 ReactiveKernels.cpp_wasm_bindings(rk::BRM.RKBRMI; kwargs...) =
     ReactiveKernels.cpp_wasm_bindings(ReactiveKernels.cpp_entry(rk; kwargs...))
+
+struct _RKPopulationQuery
+    kernel::ReactiveKernels.KernelSpec
+    data::NamedTuple
+    sites::NamedTuple
+end
+
+ReactiveKernelsPPL.entry_kernel(q::_RKPopulationQuery) = q.kernel
+ReactiveKernelsPPL.entry_data(q::_RKPopulationQuery) = q.data
+function ReactiveKernels.cpp_entry(q::_RKPopulationQuery; name=:new_groups, kwargs...)
+    streams = NamedTuple{keys(q.sites)}(map(_ -> Int64(0), values(q.sites)))
+    types = (; unconstrained=Vector{Float64}, data=typeof(q.data),
+        streams=typeof(streams), position=Int64)
+    ReactiveKernels.cpp_entry(q.kernel; have=keys(types), want=:effects, types, name, kwargs...)
+end
+
+# Give blocks with the same grouping one input count and separate keys.
+# The first output on that grouping names its count, in binder order.
+function _rk_population_signature(binder, population, shapes)
+    counts = Pair{Symbol,Int64}[]
+    group = Dict{Tuple,Symbol}()
+    blocks = keys(binder.level_inputs)
+    fields = map(blocks, population.columns, shapes) do block, columns, shape
+        count = get!(group, columns) do
+            push!(counts, block => first(shape))
+            block
+        end
+        (; columns, count, block)
+    end
+    NamedTuple{population.sites}(fields), (; counts...)
+end
+
+# Splice the same scalar transform that Julia vectorizes into the enclosing
+# kernel. The other inputs (such as basis weights) are already standardized.
+function _rk_population_results!(body, population, sites, noise, fitted)
+    results = Dict{Symbol,Any}(field.block => z for (field, z) in zip(values(sites), noise))
+    if !isempty(population.scaled)
+        args = Any[results[name] for name in population.scaled]
+        append!(args, (Expr(:., :(data.fitted), QuoteNode(name)) for name in keys(fitted)))
+        push!(body, :(scaled = transform(unconstrained, $(args...))))
+        for (i, name) in enumerate(population.scaled)
+            results[name] = length(population.scaled) == 1 ? :scaled : :(scaled[$i])
+        end
+    end
+    fields = [Expr(:kw, field.block, results[field.block]) for field in values(sites)]
+    record = Expr(:tuple, Expr(:parameters, fields...))
+    push!(body, :(effects = $record), :(return effects))
+end
+
+function _rk_population_transform(binder, population)
+    population.cut === nothing && return nothing, (;)
+    bound = merge(BRM.rk_bound_data(binder.rk), binder.levels.values)
+    # C++ takes numerical data at runtime. Select only the inputs the
+    # transform reads, including any needed to size the fit's coordinates.
+    needed = ReactiveKernels.required_input_names(population.cut)
+    names = filter(name -> haskey(bound, name), needed)
+    fitted = NamedTuple{names}(bound)
+    have = (:unconstrained, population.innovations..., names...)
+    ReactiveKernels.extract(population.cut; have, want=population.scaled), fitted
+end
+
+# Standard normals need only the dimensions, key and position. Omit
+# the empty parameter vector of the generated program.
+function _rk_population_normal(draw)
+    signature = ReactiveKernelsPPL.entry_signature(draw.query)
+    kernel = ReactiveKernelsPPL.entry_kernel(draw.query)
+    dims = isempty(draw.extent) ? (:rows,) : (:rows, :width)
+    have = (map(n -> signature.data[n], dims)..., signature.keys[draw.site], signature.position)
+    ReactiveKernels.extract(kernel; have, want=signature.outputs[draw.site])
+end
+
+function BRM.rk_new_population_query(binder::BRM.RKDesignBinder, design)
+    population = _rk_export_population(binder)
+    data = BRM._brm_collection_replay_data(BRM.brm_source(binder.rk), design)
+    shapes, sets = _rk_population_shapes(binder, population, data)
+    sites, counts = _rk_population_signature(binder, population, shapes)
+    queries = _rk_population_queries(binder, population, shapes, sets)
+    transform, fitted = _rk_population_transform(binder, population)
+    body = Any[]
+    bindings = Pair{Symbol,Any}[:transform => transform]
+    widths = Pair{Symbol,Int64}[]
+    noise = map(enumerate(queries.normals)) do (i, draw)
+        site = draw.site
+        generator = Symbol(:normal_, i)
+        push!(bindings, generator => _rk_population_normal(draw))
+        count = Expr(:., :(data.counts), QuoteNode(sites[site].count))
+        dimensions = Any[count]
+        if !isempty(draw.extent)
+            block = sites[site].block
+            push!(widths, block => only(draw.extent))
+            push!(dimensions, Expr(:., :(data.widths), QuoteNode(block)))
+        end
+        key = Expr(:., :streams, QuoteNode(site))
+        z = Symbol(:z_, i)
+        push!(body, :($z = $generator($(dimensions...), $key, position)))
+        z
+    end
+    _rk_population_results!(body, population, sites, noise, fitted)
+    signature = :(new_groups(unconstrained, data, streams, position))
+    spec = ReactiveKernels.KernelSpec(Expr(:(=), signature, Expr(:block, body...));
+        mod=_RKDataScope, bindings=(; bindings...))
+    inputs = (; counts, widths=(; widths...))
+    _RKPopulationQuery(spec, isempty(fitted) ? inputs : (; inputs..., fitted), sites)
+end

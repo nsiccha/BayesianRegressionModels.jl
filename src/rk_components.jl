@@ -620,6 +620,10 @@ function _rk_ast_group_scales(priors, index; per_margin=false)
     statements
 end
 
+# Both the fitted program and a new population use this declaration.
+_rk_ast_standard_normal(site, axes...) =
+    Expr(:call, :.~, Expr(:ref, site, axes...), _rk_ast_dotted(:Normal, 0, 1))
+
 # Group-level effects allocate their scales, correlation factor and
 # standardized draws, and return the non-centered levels-by-margins matrix.
 # `priors` holds one positive prior per margin; with `scale_value` the scales
@@ -666,7 +670,7 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
     # `L_value`: a known correlation's constant Cholesky factor (`cor(:, ID) = R`).
     K > 1 && L_value === nothing &&
         push!(body.args, Expr(:call, :~, :L, Expr(:call, :LKJCholesky, :K, :eta)))
-    standardized = Any[Expr(:call, :.~, Expr(:ref, :z, rows, index), _rk_ast_dotted(:Normal, 0, 1))]
+    standardized = Any[_rk_ast_standard_normal(:z, rows, index)]
     value = K > 1 ?
         Expr(:call, :*, :z, Expr(:call, :transpose, Expr(:call, :.*, :tau, :L))) :
         Expr(:call, :.*, :z, Expr(:ref, :tau, 1))

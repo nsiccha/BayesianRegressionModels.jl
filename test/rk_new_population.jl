@@ -80,6 +80,10 @@ end
         rk = RKBRMI(builder(training))
         binder = rk_design_binder(rk; resample_groups=(:subject,))
         U = randn(Xoshiro(31), rk.model.layout.total, 5) ./ 2
+        if heavy
+            @test_throws "b_p_subject" rk_new_population_query(binder, (; subject=[9]))
+            @test_throws "Student-t" rk_new_population_keys(binder, seed)
+        end
         positions = UInt64[1, 8, typemax(UInt64), 3, 5]
         for n in (2, 7)
             design = (; subject=collect(11:10+n), x=collect(range(0., 1.; length=n)), y=zeros(n))
@@ -134,6 +138,15 @@ end
     effects = rk_new_population_effects(binder, design, U; seed)
     @test keys(effects) == keys(binder.level_inputs)
     @test length(effects) == 2
+    q = rk_new_population_query(binder, design)
+    streams = rk_new_population_keys(binder, seed)
+    @test keys(q.sites) == keys(streams) == map(n -> Symbol(n, ".z"), keys(effects))
+    @test length(unique(values(streams))) == 2
+    @test only(values(entry_data(q).counts)) == 2
+    draw = RK.prepare(entry_kernel(q))
+    result = draw(U[:, 2], entry_data(q), streams, 2)
+    @test keys(result) == keys(effects)
+    @test all(result[k] ≈ effects[k][:, :, 2] for k in keys(result))
     for (name, effect) in pairs(effects)
         @test size(effect) == (2, 1, 2)
         for j in axes(U, 2)
@@ -158,6 +171,18 @@ end
     @test size(weights) == (2,4,4)
     @test size(scales) == (2,4)
     @test size(lengths) == (2,4)
+    # One kernel draws both ordinary effects and the curve's vector and
+    # matrix inputs. Only the two counts change when the groups change.
+    q = rk_new_population_query(binder, (; subject=[1], series=[1]))
+    data = entry_data(q)
+    @test length(data.counts) == 2
+    @test data.widths[Symbol("hsgp_x.z")] == 4
+    @test isempty(intersect(keys(data.fitted), (:x, :x_fit, :y)))
+    counts = (; b_subject=4, Symbol("hsgp_x.z") => 2)
+    draw = RK.prepare(entry_kernel(q))
+    result = draw(U[:, 1], merge(data, (; counts)), rk_new_population_keys(binder, seed), 1)
+    @test keys(result) == keys(e)
+    @test all(result[k] ≈ selectdim(e[k], ndims(e[k]), 1) for k in keys(e))
     for j in axes(U, 2)
         c = constrain(rk.model.layout, U[:, j])
         @test e.b_subject[:, :, j] ≈ c.b_subject.tau[1] .*

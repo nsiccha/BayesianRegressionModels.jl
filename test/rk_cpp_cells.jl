@@ -259,6 +259,7 @@ function words!(w, keep, x::AbstractVector{<:AbstractString})
     push!(w, address(labels), UInt64(length(x)))
 end
 words!(w, keep, x::CA.CategoricalVector) = words!(w, keep, map(CA.unwrap, x))
+words!(w, keep, x::NamedTuple) = foreach(v -> words!(w, keep, v), values(x))
 function record(values)
     w, keep = UInt64[], Any[]
     foreach(v -> words!(w, keep, v), values)
@@ -416,43 +417,65 @@ end
 
 @stestset "C++ keyed new-group draws" begin
     model = @brm begin
-        mu ~ 0 + (1 | q | g)
-        sd(mu, q) = 1.0
+        mu ~ 1 + x + (1 + x | q | g)
         y .~ Normal.(mu, 1)
     end
-    fit = RKBRMI(model((; g=[1, 2, 1], y=[0.1, 0.2, 0.3])))
+    rows = (; g=[1, 2, 1, 3], x=[0.1, 0.3, 0.5, 0.7], y=[0.1, 0.2, 0.3, 0.4])
+    fit = RKBRMI(model(rows))
     binder = rk_design_binder(fit; resample_groups=:g)
+    q = rk_new_population_query(binder, (; g=[4, 4]))
+    data = entry_data(q)
+    site = Symbol("b_q_g.z")
+    @test keys(q.sites) == (site,)
+    @test q.sites[site] == (; columns=(:g,), count=:b_q_g, block=:b_q_g)
+    @test data.counts == (; b_q_g=1)
+    @test data.widths == (; b_q_g=2)
+    # This cut needs only the original level table to size fitted coordinates.
+    @test issubset(keys(get(data, :fitted, (;))), (:g_fit_levels,))
+    @test rk_new_population_keys(binder, 19)[site] === reinterpret(Int64, 0x8b2e64f90b1374e8)
     positions = UInt64[9, 1, typemax(UInt64)]
-    U = zeros(dimension(fit), length(positions))
-    effects = rk_new_population_effects(binder, (; g=[3, 4, 5, 6]), U;
-        seed=19, draw_positions=positions)
-    # Compile the exact generated query the binder used. The unit scale
-    # makes its standard normals directly comparable to the final effects.
-    draw = only(binder.population.value.cache[].queries.normals)
-    entry = ReactiveKernels.cpp_entry(draw.query; name=:new_groups)
+    U = hcat((fill(a, dimension(fit)) for a in (0.35, -0.5, 0.12))...)
+    params = constrain(fit.model.layout, U[:, 1]).b_q_g
+    @test params.L[2, 1] != 0 && !isone(first(params.tau))
+
+    # Prepare the same kernel on a data-free fit reopened with fewer levels.
+    saved = RKBRMI(model(map(x -> x[1:2], rows)), brm_fitted_state(fit))
+    other = rk_design_binder(saved; resample_groups=:g)
+    replay = rk_new_population_query(other, (; g=[7]))
+    draw = prepare(entry_kernel(replay))
+    entry = cpp_entry(q; name=:new_groups)
     wasm = cpp_wasm_bindings(entry)
     @test occursin("new_groups", wasm.c)
     @test occursin("new_groups", wasm.js)
-    # First eight bytes of SHA-256 over 19, g, b_q_g.z separated by NUL.
-    # The high bit is set in both this key and the last position.
-    @test draw.site === Symbol("b_q_g.z")
-    key = reinterpret(Int64, 0x8b2e64f90b1374e8)
-    data = entry_data(draw.query)
     COMPILER === nothing && @test_skip "a C++17 compiler is needed to call the entry"
-    COMPILER === nothing || mktempdir() do dir
-        handle = compile(dir, "new_groups", entry.source; flags=["-ffp-contract=off"])
+    mktempdir() do dir
+        handle = COMPILER === nothing ? nothing :
+            compile(dir, "new_groups", entry.source; flags=["-ffp-contract=off"])
         try
-            f = Libdl.dlsym(handle, :new_groups)
-            for (j, position) in enumerate(positions)
-                inputs, keep = record((Float64[], values(data)..., key, reinterpret(Int64, position)))
-                result = fill(NaN, 4, 1)
-                outs = UInt64[address(result), length(result), UNSET, UNSET]
-                @test GC.@preserve(keep, result, call(f, inputs, outs)) == 0
-                @test outs[3:4] == [4, 1]
-                @test maximum(abs, result - only(values(effects))[:, :, j]) <= 1e-12
+            f = handle === nothing ? nothing : Libdl.dlsym(handle, :new_groups)
+            for n in (1, 5), seed in (19, 20)
+                effects = rk_new_population_effects(binder, (; g=collect(11:10+n)), U;
+                    seed, draw_positions=positions)
+                streams = rk_new_population_keys(binder, seed)
+                counts = (; b_q_g=n)
+                for (j, position) in enumerate(positions)
+                    u = U[:, j]
+                    word = reinterpret(Int64, position)
+                    expected = effects.b_q_g[:, :, j]
+                    value = draw(u, merge(entry_data(replay), (; counts)), streams, word)
+                    @test keys(value) == keys(effects)
+                    @test value.b_q_g ≈ expected atol=1e-12 rtol=0
+                    f === nothing && continue
+                    inputs, keep = record((u, merge(data, (; counts)), streams, word))
+                    result = fill(NaN, n, 2)
+                    outs = UInt64[address(result), length(result), UNSET, UNSET]
+                    @test GC.@preserve(keep, result, call(f, inputs, outs)) == 0
+                    @test outs[3:4] == [n, 2]
+                    @test result ≈ expected atol=1e-12 rtol=0
+                end
             end
         finally
-            Libdl.dlclose(handle)
+            handle === nothing || Libdl.dlclose(handle)
         end
     end
 end

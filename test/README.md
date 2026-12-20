@@ -44,9 +44,11 @@ fixed HSGP `domain` + `anchor` + `rows` mask, Matérn spectrum), `replay=true`,
 runtime validation, and loud refusals on unsupported host-only constructs.
 
 `julia --project=test test/rk_cpp_cells.jl "C++ keyed new-group draws"`
-compiles the same keyed query that the design binder used for a Gaussian
-random intercept. It compares its C++ output with the native effects at
-nonconsecutive draw positions and checks the generated WebAssembly bindings.
+compiles the public new-population query for a correlated intercept and slope.
+It compares one C++ entry across counts, seeds and nonconsecutive draw
+positions with Julia's batch draws and a saved fit's scalar kernel. It also
+generates the WebAssembly bindings. A C++17 compiler and Eigen are needed for
+the numerical comparison.
 
 `rk_cpp_cells.jl` also checks the C++ entries of RKBRMI models, on several data
 sets per model:

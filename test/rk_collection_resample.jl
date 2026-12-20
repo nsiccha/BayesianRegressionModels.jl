@@ -273,6 +273,8 @@ end
         collection_design.records[2]]))
     empty_effects = rk_new_population_effects(binder, empty_member, U; seed=17)
     member_port = only(name for (name, input) in pairs(binder.level_inputs) if haskey(input, :member))
+    @test_throws string(member_port) rk_new_population_query(binder, collection_design)
+    @test_throws "per record member" rk_new_population_keys(binder, 17)
     @test all(x -> size(x) == (0, 1), empty_effects[member_port][1, :])
     @test empty_effects[member_port][2, :] == effects[member_port][2, :]
     empty_locations = read_locations(fit, binder, empty_member, U, empty_effects)
