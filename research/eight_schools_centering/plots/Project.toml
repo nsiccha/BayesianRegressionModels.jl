@@ -41,7 +41,7 @@ rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.DynamicObjects]
 url = "https://github.com/nsiccha/DynamicObjects.jl.git"
-rev = "13f0ebc0a3a7dc9632560b85d05af767f8895cc1"
+rev = "b40fbb507691843445e5b8000b9e036f0739576b"
 
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
@@ -53,7 +53,7 @@ rev = "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"
 
 [sources.HTMXObjects]
 url = "https://github.com/nsiccha/HTMXObjects.jl.git"
-rev = "da78a1cc84b0efb676d48c5c41d8beddd72eab1e"
+rev = "5dd6bf59efd241883d90f6d01bcc2c04842de01e"
 
 [sources.MutatingFunctions]
 url = "https://github.com/nsiccha/MutatingFunctions.jl.git"
