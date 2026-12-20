@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.77
+
+- A component (`@brm function f(entry) ... end`) can write `nothing` for an
+  omitted bound, as a model can: `double_interval_censored.(law, primary,
+  nothing, entry.obs_time, entry.swindow)`, or
+  `truncated.(Normal(a, 1), nothing, entry.hi)`. Both backends refused it with
+  "component `f` reads undeclared input `nothing`".
+- `SBBRMI` reads `nothing` as an open bound in a group SD's prior,
+  `sd(mu, g) ~ truncated(Normal(0, 1), 0, nothing)`, as `RKBRMI` does. It
+  refused it with "model-level prior references `nothing`".
+
 ## 0.3.76
 
 - A record component can observe its record's fields outside a guard:

@@ -409,7 +409,7 @@ function _brm_component_instance(component::BRMComponent, call::ExprColumn; prep
     plate_reads = nothing
     for (key, column) in _brm_operation_entries(model)
         column isa NamedColumn && parent(column) isa MissingColumn || continue
-        (key in component.inputs || key === :Inf) && continue
+        (key in component.inputs || _brm_is_literal_name(key)) && continue
         key === _BRM_LENGTH_SCALE_FLOOR && _brm_floor_names_term_floors(model) && continue
         # Only the final indexed output owns the plate operation. An earlier
         # output has a MissingColumn reference resolved by its producing plate.
