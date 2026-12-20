@@ -111,8 +111,10 @@ each density with a plain-Julia oracle and each native Enzyme reverse gradient
 with finite differences. It also compares the fill with the same model through
 a caller-defined function, checks that iteration names hide a data column and
 a model value of the same name, and checks that SBBRMI refuses the comprehension
-by name. The nested case requires Enzyme's `reverse_phi_anything_bytes` repair
-for `collect` of a flattened generator.
+by name. The caller-defined `sum_of` case exercises Enzyme's
+`union_return_null_box` repair for the unboxed union returned by Julia's
+generator reduction. The nested case requires Enzyme's `reverse_phi_anything_bytes`
+repair for `collect` of a flattened generator.
 
 `field_access.jl` checks that a bare index in `state[:, 1]` leaves the range
 in `x[1:3]` intact. It checks the builder's columns, the bound range, the
