@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.92
+
+- **Breaking:** In a `@plate` that defines `w[j]`, both backends now reject
+  a bare read of `w` in the same cell. Write `w[j]` for that cell's value.
+  To use all cells, compute `sum(w)` or `length(w)` after the plate.
+  **Check earlier fits** that used such a reduction inside the defining
+  cell. BRM silently used `w[j]` in place of `w`, which could change the
+  log density. Refit if you intended a reduction across cells.
+
 ## 0.3.91
 
 - **Breaking:** Each seed's new-level Gaussian draws change once on
