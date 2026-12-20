@@ -1,3 +1,44 @@
+# In `x = log.(yp) .+ x` the last x is a raw column, as is a read above
+# the assignment. Give those reads a distinct graph input before substitution
+# makes the result a DataColumn too. The builder still takes the original names.
+struct _RKRawAssignmentInputs <: _BRMRebindPass
+    names::Dict{Symbol,Symbol}
+    rebuilt::_BRMRebuiltDeclarations
+end
+function _brm_rebind_value(x::NamedColumn, pass::_RKRawAssignmentInputs)
+    payload = parent(x)
+    if payload isa DataColumn
+        key = get(pass.names, name(x), name(x))
+        return key === name(x) ? x : NamedColumn(key, payload)
+    end
+    payload isa MissingColumn && return x
+    _brm_rebuild_declaration(x, pass, pass.rebuilt)
+end
+# Keep the constant's fitted outcome while renaming its inputs.
+function _brm_rebind_value(x::ExprColumn{typeof(constant)}, pass::_RKRawAssignmentInputs)
+    inputs = map(input -> _brm_rebind_value(input, pass), Base.tail(getargs(x)))
+    ExprColumn(constant, first(getargs(x)), inputs...)
+end
+Base.@nospecializeinfer function _rk_separate_assignment_inputs(@nospecialize(brmi::BRMI))
+    assigned = Symbol[]
+    for (key, op) in _brm_operation_entries(brmi)
+        assignment = _brm_assignment_column(op)
+        assignment === nothing && continue
+        _brm_is_constant_declaration(parent(assignment)) || push!(assigned, key)
+    end
+    isempty(assigned) && return brmi
+    raw = Dict{Symbol,Any}()
+    seen = _BRMVisitedDeclarations()
+    for op in _brm_operation_values(brmi)
+        _rk_raw_data_columns!(raw, op, seen)
+    end
+    filter!(key -> haskey(raw, key), assigned)
+    isempty(assigned) && return brmi
+    taken = union!(Set{Symbol}(_brm_operation_names(brmi)), keys(raw))
+    names = Dict(key => _rk_ast_fresh_name(string(key, "_raw"), taken) for key in assigned)
+    _brm_rebind_brmi(brmi, _RKRawAssignmentInputs(names, _BRMRebuiltDeclarations()))
+end
+
 # A data-only assignment (`_brm_resolve_data_assignments`, user decision
 # `1tb1jrg`) is planned as a data column, so every site that reads a raw column
 # reads it. The graph then computes it from its own inputs: each one the

@@ -103,6 +103,61 @@ end
     rk_binds_raw(rk, rows(1:18), rows(7:24))
 end
 
+@stestset "a data-only assignment reads its own raw column" begin
+    rows = (; y=[0.3, -0.2, 0.5, 0.1], yp=[1.2, 0.7, 2.1, 1.4], x=[0.1, 0.4, -0.2, 0.7])
+    design = (; y=[-0.1, 0.4, 0.2], yp=[2.5, 0.5, 1.7], x=[0.6, -0.1, 0.2])
+    function check_replay(model, supplied, new_rows, expected)
+        rk, host = rk_same_density(model, supplied)
+        u = fill(0.2, length(coordinate_names(rk.model.layout)))
+        density(backend) = LogDensityProblems.logdensity(
+            rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
+        @test density(reprocess(rk, new_rows)) ≈ density(reprocess(host, expected)) atol=1e-10
+        rk
+    end
+    reference(data) = @brm data begin
+        mu ~ 1 + x
+        y .~ Normal.(mu, 1.0)
+    end
+    predictor = @brm rows begin
+        x = log.(yp) .+ x
+        mu ~ 1 + x
+        y .~ Normal.(mu, 1.0)
+    end
+    transformed(d) = (; x=log.(d.yp) .+ d.x, y=d.y)
+    rk = check_replay(predictor, reference(transformed(rows)), design, transformed(design))
+    rk_in_graph(rk, :x, (:yp, :x_raw))
+    rk_binds_raw(rk, rows, merge(rows, (; x=reverse(rows.x), yp=reverse(rows.yp))))
+
+    response = @brm rows begin
+        mu ~ 1 + x
+        yp = log.(yp)
+        yp .~ Normal.(mu, 1.0)
+    end
+    logged(d) = (; d.x, yp=log.(d.yp))
+    host = @brm logged(rows) begin
+        mu ~ 1 + x
+        yp .~ Normal.(mu, 1.0)
+    end
+    rk = check_replay(response, host, design, logged(design))
+    rk_in_graph(rk, :yp, (:yp_raw,))
+
+    # A preceding assignment also reads the original x. Its other input
+    # already owns the preferred raw name. Keep both separate in the fit too.
+    with_raw(d) = (; d.x, d.y, x_raw=d.yp)
+    fitted = @brm with_raw(rows) begin
+        before = x .+ x_raw
+        x = before .+ x
+        mu ~ 1 + standardize(x)
+        y .~ Normal.(mu, 1.0)
+    end
+    combined(d) = (; x=(d.x .+ d.yp) .+ d.x, d.y)
+    supplied = @brm combined(rows) begin
+        mu ~ 1 + standardize(x)
+        y .~ Normal.(mu, 1.0)
+    end
+    check_replay(fitted, supplied, with_raw(design), combined(design))
+end
+
 # Smooth Base math applies per element in a data-only assignment, as `log(x)`
 # does: a cyclic covariate from a period held as data (`sinpi`, `cospi`) and
 # the other trigonometric and power functions.

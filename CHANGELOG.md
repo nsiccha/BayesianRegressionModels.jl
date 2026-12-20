@@ -12,6 +12,12 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.79
+
+`RKBRMI` now accepts assignments such as `x = log.(yp) .+ x` and
+`yp = log.(yp)` followed by an observation of `yp`. The right-hand side
+reads the original column and `reprocess` recomputes the result on new rows.
+
 ## 0.3.78
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.80 or later. Move its pin
