@@ -531,6 +531,35 @@ end
     end
 end
 
+@stestset "resample_groups: generated effects feed a design without responses" begin
+    rk = RKBRMI(RM.pk(PK))
+    u = point(rk)
+    U = reshape(u, :, 1)
+    binder = rk_design_binder(rk; resample_groups=:subject)
+    rows = [4, 2]
+    labels = (; subject=["n2", "n1"])
+    draws = rk_new_population_effects(binder, labels, U; seed=19)
+    effects = draws.b_p_subject[:, :, 1]
+    @test size(effects) == (2, 1)
+    # Keep the fitted covariate contribution and replace the old subjects'
+    # intercepts. Rows visit the new levels in reverse order.
+    fitted = graph_value(rk, :b_p_subject, u)
+    log_CL = graph_value(rk, :log_CL, u)[rows] .- fitted[rows, 1] .+ effects[[2, 1], 1]
+    design = merge(without(rows_of(PK, rows), :y), labels)
+    changed = merge(design, (; dose=[50.0, 75.0], t=[[0.1, 0.2, 3.0], [0.5]]))
+    for schedule in (design, changed)
+        @test rk_new_population_effects(binder, schedule, U; seed=19) == draws
+        bound = binder(schedule)
+        query = ReactiveKernels.prepare(rk.model.spec;
+            have=(:unconstrained, :b_p_subject, keys(bound)...), want=(:conc,), bound)
+        value = Base.invokelatest(query, u, effects)
+        actual = value isa Tuple ? only(value) : value
+        expected = reduce(vcat, [dose .* exp.(-exp(level) .* t)
+            for (dose, level, t) in zip(schedule.dose, log_CL, schedule.t)])
+        @test actual ≈ expected atol=1e-12 rtol=1e-12
+    end
+end
+
 @stestset "a grouping whose levels are not frozen is refused" begin
     rk = RKBRMI(RM.membership(TRAIN))
     @test_throws "do not freeze their group levels" reprocess(rk, rows_of(TRAIN, 2:5))

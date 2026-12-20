@@ -237,7 +237,7 @@ _brm_parent_value(ex, reads, field) = ex
 function _brm_parent_value(ex::Symbol, reads, field)
     haskey(reads.assignments, ex) && return _brm_parent_value(reads.assignments[ex], reads, field)
     haskey(reads.inputs, ex) && return reads.inputs[ex]
-    ex === :Inf && return ex
+    _brm_is_literal_name(ex) && return ex
     throw(ArgumentError(ex === reads.record ?
         "@brm: use a field of component record `$ex` in a prior" :
         "component `$(reads.name)` reads undeclared input `$ex`"))

@@ -4,7 +4,7 @@
 # `RKBRMI` runs another program, BRM's emitted RK source lowered by RKPPL, and a
 # model whose law has no Stan form (an `_rk_observation_source!` family without
 # an `@lpxf` twin) has no Stan program at all. This descriptor reads the RK
-# program from the backend itself, so its `held_out`, `completions` and
+# program from the backend itself, so its `completions` and
 # `car_units` are those of the program that runs, and builds no Stan program.
 #
 # Nothing here is a second source. The identity hashes the program text and
@@ -21,12 +21,12 @@ runs. Construct with [`brm_descriptor`](@ref)`(rk::RKBRMI; name)`.
 
 | field | what it is |
 | --- | --- |
-| `id` | `"rk:<sha256>"`: the hash of the backend's emitted RK program, its definitions, main statements and binding names (without macro-call places or documentation) and its callables (a generated function enters by what it computes). Independent of `name` and of the data's values: the same program and callables give the same id. It changes with the formula, `held_out`, `completions`, `car_units` or a callable, and when a BRM release emits the model differently |
+| `id` | `"rk:<sha256>"`: the hash of the backend's emitted RK program, its definitions, main statements and binding names (without macro-call places or documentation) and its callables (a generated function enters by what it computes). Independent of `name` and of the data's values: the same program and callables give the same id. It changes with the formula, `completions`, `car_units` or a callable, and when a BRM release emits the model differently |
 | `name` | informational label: `name=` at construction, else `:model` |
 | `formula` | the canonical rendering of the declaration (`show` of [`brm_source`](@ref)`(rk)`), as on a [`BRMDescriptor`](@ref) |
 | `inputs` | `Tuple` of [`BRMInput`](@ref), one per input the RK graph binds ([`rk_bound_data`](@ref)), in that order |
 | `columns` | the dataframe columns the declaration reads ([`brm_columns`](@ref)) |
-| `held_out` | the responses the backend holds out. The program conditions on them without their values, so they are not among `inputs` |
+| `held_out` | always `()`, retained for readers of earlier RK descriptors |
 | `program` | `(; defs, main, bindings)`: a copy of the emitted program `id` hashes |
 
 The fields of each input mean what they mean on a Stan descriptor, read for an
@@ -80,7 +80,7 @@ end
 The descriptor of the RK program `rk` runs: its content identity `id`, its
 `inputs` with their dataframe provenance, and the `columns` and `formula` of
 its declaration (see [`BRMRKDescriptor`](@ref)). It reads the backend's own
-program, so `held_out`, `completions` and `car_units` are the backend's, and it
+program, so `completions` and `car_units` are the backend's, and it
 builds no Stan program: it also describes a model whose law exists only on RK,
 such as a whole-vector `_rk_observation_source!` family without an `@lpxf` twin.
 Requires the ReactiveKernels extension, as every `RKBRMI` does.
@@ -89,32 +89,25 @@ function brm_descriptor(rk::RKBRMI; name::Union{Nothing,Symbol}=nothing)
     emitted = _rk_retained_program(rk)
     brmi = brm_source(rk)
     inputs = _brm_rk_descriptor_inputs(rk, emitted)
-    held_out = _brm_rk_held_out(rk.plan)
     columns = Set{Symbol}(data_columns(brmi))
     raw = _brm_rk_raw_columns(brmi)
-    for response in (_rk_observed_names(rk.plan)..., held_out...)
+    for response in _rk_observed_names(rk.plan)
         response in raw && push!(columns, response)
     end
     foreach(i -> isnothing(i.column) || push!(columns, i.column), inputs)
     program = (; defs=deepcopy(emitted.defs), main=deepcopy(emitted.main),
         bindings=copy(emitted.bindings))
-    BRMRKDescriptor(_brm_rk_program_id(emitted, held_out), something(name, :model),
-        _brm_descriptor_formula(brmi), inputs, Tuple(sort!(collect(columns))), held_out,
-        program)
+    BRMRKDescriptor(_brm_rk_program_id(emitted), something(name, :model),
+        _brm_descriptor_formula(brmi), inputs, Tuple(sort!(collect(columns))), (), program)
 end
 
-# A held-out program is its full fit's program, bound without the held-out
-# values, so the selection is part of its identity.
-function _brm_rk_program_id(emitted::_RKEmittedProgram, held_out=())
+function _brm_rk_program_id(emitted::_RKEmittedProgram)
     io = IOBuffer()
     identity = (format=1, program=_rk_program_statements(emitted),
         callables=_brm_stable_bindings(emitted.bindings))
-    serialize(io, isempty(held_out) ? identity : merge(identity, (; held_out)))
+    serialize(io, identity)
     "rk:" * bytes2hex(sha256(take!(io)))
 end
-
-_brm_rk_held_out(_plan) = ()
-_brm_rk_held_out(plan::_RKHeldOutPlan) = Tuple(sort!(collect(plan.held_out)))
 
 # The dataframe columns a declaration's operations hold, responses included.
 function _brm_rk_raw_columns(brmi::BRMI)
@@ -143,12 +136,10 @@ function _brm_rk_descriptor_inputs(rk, emitted)
         copied = _brm_rk_fit_column(fits, name)
         copied in data ? copied : get(ports, copied, nothing)
     end
-    # A held-out response is conditioned on without its values: no input.
-    held_out = _rk_held_out_names(plan)
     Tuple(_brm_rk_input(name, value; observed=name in observed,
             generated=get(generated, name, nothing), derived=name in extents,
             column=column(name), fit=haskey(fits, name), computed=!(name in source))
-        for (name, value) in pairs(bound) if !(name in held_out))
+        for (name, value) in pairs(bound))
 end
 
 # The value a fit-role input copies, followed through a copy of a copy (a
@@ -165,7 +156,6 @@ end
 # A plate cell reads a response's nested values through a port of its own
 # (`<cell>_input_<column>`); the cell's input records name the column.
 _brm_rk_port_columns(_plan) = Dict{Symbol,Symbol}()
-_brm_rk_port_columns(plan::_RKHeldOutPlan) = _brm_rk_port_columns(plan.parent)
 _brm_rk_port_columns(plan::_RKValuePlan) = Dict{Symbol,Symbol}(
     input.source => input.column
     for assignment in plan.assignments if assignment isa _RKPreparedKernelAssignment
@@ -201,5 +191,4 @@ Base.show(io::IO, d::BRMRKDescriptor) = begin
     print(io, "  formula:  ", replace(strip(d.formula), "\n" => "\n            "), "\n")
     print(io, "  columns:  ", join(d.columns, ", "), "\n")
     print(io, "  inputs:   ", join(required_brm_inputs(d), ", "), "\n")
-    isempty(d.held_out) || print(io, "  held out: ", join(d.held_out, ", "), "\n")
 end

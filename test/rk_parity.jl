@@ -532,7 +532,7 @@ end
     old_program = replace(state.program, current_observation => old_observation)
     old_state = BRM.BRMFittedState(map(field -> field === :program ? old_program :
         getfield(state, field), fieldnames(BRM.BRMFittedState))...)
-    @test BRM._rk_identity_program(BRM._rk_retained_program(backend)) ==
+    @test BRM._rk_identity_program(BRM._rk_retained_program(backend), backend.plan) ==
         replace(BRM._rk_program_statements(BRM._rk_retained_program(backend)),
             current_observation => old_observation)
     for data in (cols, map(column -> column[1:3], cols))

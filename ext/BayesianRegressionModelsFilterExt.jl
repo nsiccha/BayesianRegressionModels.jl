@@ -15,7 +15,11 @@ constrained(rk, point) = point
 
 function frozen_values(rk)
     if BRM._rk_design_checked(rk.plan)
-        names, _ = BRM._rk_fitted_value_names(rk; prefix="BRM filter")
+        # A scalar a `constant(...)` reads is bound with the data, whose frozen
+        # replay keeps the fit's, so the filter's identity holds it as it did
+        # when the program held the number.
+        names, _ = BRM._rk_fitted_value_names(rk; prefix="BRM filter",
+            spelled=emitted -> BRM._rk_constant_literals(emitted, rk.plan))
         return BRM._rk_frozen_values(rk, names)
     end
     isempty(BRM._rk_plan_fit_inputs(rk.plan)) || throw(ArgumentError(

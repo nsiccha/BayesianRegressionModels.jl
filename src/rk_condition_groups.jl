@@ -68,7 +68,7 @@ function _rk_condition_intercept(record, body, fail)
 end
 
 """
-    _rk_condition_sites(rk, conditions, redrawn, held_out; prefix) -> Tuple
+    _rk_condition_sites(rk, conditions, redrawn) -> Tuple
 
 Each `group => response` of `condition_groups` in the program of `rk`: the
 reading's family code and location port, its SD or shape expression (as the
@@ -79,7 +79,7 @@ an intercept with unit loading that nests the conditioned grouping: its new
 levels are then drawn jointly with the conditioned ones (`outer`).
 """
 Base.@nospecializeinfer function _rk_condition_sites(@nospecialize(rk::RKBRMI), conditions,
-        redrawn::AbstractDict, held_out)
+        redrawn::AbstractDict)
     isempty(conditions) && return ()
     (; original, body, producers) = _rk_condition_program(rk)
     records = [r for r in _rk_coordinate_records(rk; adaptive=true)
@@ -89,7 +89,7 @@ Base.@nospecializeinfer function _rk_condition_sites(@nospecialize(rk::RKBRMI), 
         fail(msg) = _condition_error(group, response, msg)
         observed = [i for (i, s) in pairs(body) if Meta.isexpr(s, :call, 3) &&
             s.args[1] === :~ && s.args[2] === response]
-        length(observed) == 1 && !(response in held_out) ||
+        length(observed) == 1 ||
             fail("the replay must supply one observed model-scope response named `$response`")
         i = only(observed)
         law = body[i].args[3]

@@ -242,6 +242,9 @@ function _sb_replay_component!(new_data, new_preproc, handled, key, entry, sb, d
     nothing
 end
 
+# State keys for repeated component calls use the fitted member order.
+_brm_member_fit_prefix(target, position) = string(target, ".", position, ".")
+
 function _brm_component_replay_scope(build, target, component, call; cell=nothing)
     frozen = _brm_frozen_replay()
     frozen === nothing && return build()
@@ -272,7 +275,7 @@ function _brm_component_replay_scope(build, target, component, call; cell=nothin
     end
     # Fits use the same local names as the component body, but a fitted-state
     # export owns each call's fits under its full enclosing component path.
-    prefix = cell === nothing ? string(target, ".") : string(target, ".", cell.position, ".")
+    prefix = cell === nothing ? string(target, ".") : _brm_member_fit_prefix(target, cell.position)
     fits = frozen.fits === nothing ? nothing : Dict{Tuple{Symbol,Symbol},Any}(
         (tag, Symbol(chop(string(name); head=length(prefix), tail=0))) => value
         for ((tag, name), value) in frozen.fits if startswith(string(name), prefix))
@@ -321,7 +324,16 @@ function _brm_component_rk_plan(component, call; member::Bool=false, collection_
         external_inputs=component.inputs)
     plan = member ? _rk_with_member_smooth_names(planned) : planned()
     isempty(kernels) || (plan = _rk_with_kernel_observations(plan, kernels, program))
-    _rk_attach_data_assignments!(plan, assignments, constants)
+    # Such an input would be a port of the component's own kernel, so a scalar its
+    # constants read stays part of the program, except in a collection whose
+    # members' numbers differ (`_rk_component_constants_as_data`). There a
+    # constant reads it as data where the call passes a named value (`entry`). A
+    # literal or computed argument (`f(x, 2.0)`) has no column of the caller to
+    # stand for, so its number stays.
+    literal = Set{Symbol}(input for (input, argument) in
+        zip(component.inputs, _brm_component_arguments(component, call)) if !(argument isa NamedColumn))
+    _rk_attach_data_assignments!(plan, assignments, constants;
+        scalar_constants=_rk_component_constants_as_data() ? literal : false)
     plan, instance
 end
 
@@ -478,7 +490,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # each member's plan for the levels of its own random-effect blocks.
     cell === nothing || return (; fits=outer_fits, coordinates, transforms, observed, plan,
         source=instance, fitted_names=Dict(key => renames[key] for key in keys(fitted)),
-        levels=_rk_member_level_records(plan, emitted, renames, column_names), law)
+        levels=_rk_member_level_records(plan, emitted, renames, column_names, coordinates), law)
     row_cells = Dict{Symbol,Any}()
     for (output, raw) in cells
         returned = output === cell_output ? component.result : output

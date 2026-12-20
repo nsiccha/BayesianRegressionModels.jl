@@ -740,7 +740,11 @@ const PINS = [
     # RK 0.2.135 (97bb17f9, main) translates to C++ a factor column's coding,
     # `findfirst(isequal(label), levels)` over text, categorical labels and
     # integers, and binds a Vararg helper's source (test/rk_cpp_cells.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "97bb17f9d3250a83513f376a8187439b75cab6a9"),
+    # RK 0.2.141 translates `similar` and `logbeta`, which a cell `Dirichlet`
+    # with a sampled concentration reads, and RK 0.2.145 (c5acef58, main)
+    # `length` of a number, which a shares cell with one bound per cell takes
+    # (test/rk_cpp_cells.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "c5acef58e1b0e181d7e6075da6f971f1ad83fd89"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
@@ -789,6 +793,8 @@ const PINS = [
     # RKPPL 0.2.78 (cd46ffc5) translates a plate's joint cell latents to C++:
     # a cell latent whose geometry gives `@kernel` endpoints, such as BRM's
     # cell `Dirichlet` (test/rk_cpp_cells.jl).
+    # RKPPL 0.2.80 (461b60a0) translates a plate cell that observes a vector of
+    # its own length to C++ (test/rk_cpp_cells.jl, `ragged_shares`).
     # RKPPL 0.2.83 (d189f42a) finds a sum computed in an earlier `@plate` over
     # another input again, so a cell's factors keep the rows that sum reads
     # (test/rk_producer_plate_locality.jl). The pin is 0.2.86 (e12646b4).

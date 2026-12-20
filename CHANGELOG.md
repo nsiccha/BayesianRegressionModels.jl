@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.72
+## 0.3.79
 
 - The local factors of an RKBRMI `@plate` response again list the sum over an
   array computed in an earlier `@plate`, for example `signal[p] = exp(a[p]) .*
@@ -24,6 +24,158 @@ instead of failing at run time.
   with the BRM pin. That release also changes how hand-written `@rkppl` models
   read plates over a range and scans to the length of a drawn vector; its
   changelog lists the models to check.
+
+## 0.3.78
+
+- **Breaking:** RKBRMI needs ReactiveKernels 0.2.80 or later. Move its pin
+  with the BRM pin. Before that version, the C++ `:data` entry of a model
+  with an anchored `hsgp` term stops with a `CppEmissionError` about a
+  transposed vector.
+- **Breaking:** On RK, the same seed can give different new-group effects
+  after upgrading. `rk_new_population_effects` now uses RKPPL's
+  `prepare_generated` for `resample_groups`. To reproduce earlier values
+  exactly, keep the generated arrays or rerun with the original package
+  versions, seed and draw positions. Give cached predictions a new
+  version or rebuild each paired set together. Mixing old and new
+  predictions can break the pairing even at the same seed.
+- Group effects retain their fitted population laws. At known labels, a
+  partially redrawn correlated block keeps the fitted effects in the other
+  columns and the Student-t row's mixing weight. At new labels it draws
+  the row jointly. Matching seeds and absolute draw positions still pair
+  draws across schedules and chunks, including reordered draws. Each record
+  member keeps its own stream when another member's level count changes.
+- For multiple membership terms such as `mm(g1, g2; weights=(w1, w2))`,
+  new-group draws now accept missing member labels even when the training
+  labels were complete. Only present labels contribute effects. Two
+  fitted blocks that use the same membership columns each get their
+  own effect array. Live and reopened fits accept renamed labels when
+  the opening rows preserve the fitted coordinate layout. Select all
+  member columns in `resample_groups`. Later designs can then draw
+  effects for a different number of membership levels.
+- For a joined block with a shared random-effect R2D2M2 budget, asking
+  `rk_new_population_effects` to redraw one margin now keeps the other
+  fitted effects at known labels. Full replay of such budgets remains
+  unsupported.
+- When a response was omitted during fitting, a generated completion
+  can share a grouping column with a fitted effect. The binder now
+  uses RKPPL's fitted layout to request only the effects that have
+  fitted coordinates. Selecting only generated effects returns an
+  empty named tuple.
+- Saved fits with grouped HSGP curves in repeated components now keep
+  the fitted level count for each member when reading posterior draws.
+  Each member can have a different number of levels in the new design.
+- For repeated components with a shared R2D2 budget per record,
+  `rk_new_population_effects` uses each record's fitted scale when drawing
+  intercepts for new levels, including after reopening the fit.
+- Missing from the 0.3.59 notes: since that release, which requires
+  ReactiveKernelsPPL 0.2.70, the C++ `:data` entry of a model with an `hsgp`
+  term also returns the term's basis matrix (`rk_<term>_PHI`, with `data`,
+  `rows` and `cols`), and the `:sampler` entry takes it as an input instead of
+  computing it on every call. A hand-written host must allocate that buffer
+  and pass it on. Regenerate the header, source and bindings of both entries
+  together.
+
+## 0.3.77
+
+- A component (`@brm function f(entry) ... end`) can write `nothing` for an
+  omitted bound, as a model can: `double_interval_censored.(law, primary,
+  nothing, entry.obs_time, entry.swindow)`, or
+  `truncated.(Normal(a, 1), nothing, entry.hi)`. Both backends refused it with
+  "component `f` reads undeclared input `nothing`".
+- `SBBRMI` reads `nothing` as an open bound in a group SD's prior,
+  `sd(mu, g) ~ truncated(Normal(0, 1), 0, nothing)`, as `RKBRMI` does. It
+  refused it with "model-level prior references `nothing`".
+
+## 0.3.76
+
+- A record component can observe its record's fields outside a guard:
+  `entry.y .~ Normal.(mu, entry.sd)` as a statement of the component's body, as
+  it already could inside `if entry.on … end`. The definition stopped with "a
+  vector parameter is declared `name[1:n] .~ Family.(args...)`". The same holds
+  for a scalar field (`entry.y ~ Normal(mu, 1)`).
+- Passing such a component one record directly, `path ~ component(entry)`
+  instead of a loop over records, now says that the observation needs a record
+  collection. It gave the same message about a vector parameter.
+
+## 0.3.75
+
+- Per-group fields shared, and correlated, across predictors of different
+  families (a linear model of coregionalisation) are written as latent fields
+  with loadings: `f ~ 0 + hsgp(day; by=person)` with no likelihood of its own,
+  gathered onto each predictor's rows (`f_on = f[pos_on]`) and read there as a
+  term whose population coefficient is that predictor's loading
+  (`test/shared_latent_fields.jl`). Both backends give one density, and these
+  fixes make the route complete:
+  - Adaptive centring keeps a predictor's data columns' projection beside a
+    model-valued column (a gathered field, or a covariate computed from
+    parameters), in `adaptive_centering_cells` on both backends and in
+    `rk_centering_cells`. Before, such a column left the native rows without
+    any projection, and `rk_centering_cells` threw (it froze the design, which
+    reads a parameter).
+  - A bound on some of a predictor's coefficients (a positive loading) leaves
+    the others in the cells' locations: SBBRMI's rows read each coefficient's
+    own bound, and `rk_centering_cells` reads the split scalar coefficients
+    (`pop_<lp>.beta_pop_<j>`). Before, SBBRMI's random-effect cells of that
+    predictor had no location, and the chart skipped them.
+  - A whole-predictor `r2d2` budget over a model-valued column divides its
+    scale by that column's variance per draw on RKBRMI too, as SBBRMI does.
+    Before, RKBRMI refused to build it (`Cannot convert Missing to Float64`).
+- A tuple `by=(a, b)` on `hsgp` or another structured term is refused with its
+  reason (`by=` takes one grouping column) and, for `hsgp`, the shared-field
+  route. Before, it failed with "expects a data-column argument" or a
+  `MethodError`.
+
+## 0.3.74
+
+- A numeric scalar field that a `constant(...)` reads is now data of the
+  ReactiveKernels program instead of a number written into it. Fits whose
+  scalars differ share one program, so reopening a saved fit
+  (`RKBRMI(builder(design), state)`) reuses the prepared build, also the one a
+  package image stores. Before, each new value built the model again. Fits saved
+  by earlier versions open as before, and checkpoints stay valid.
+  `rk_bound_data(rk)` holds such a field `scale` as `scale_fit`. A `constant(...)`
+  inside a component still writes its scalars into the program, unless
+  members of one collection read different numbers.
+- A collection whose members' `constant(...)` read different numbers, such as
+  `c = constant(entry.scale)` in `blocks[entry.id] ~ f(entry)` with a `scale`
+  per record, now fits on RK. It stopped with "has different programs within a
+  collection variant". Those numbers are then data of one program, and fitted
+  values of the fit, as a centering mean is: fits with other numbers share the
+  program, but not their checkpoints. A number a member's prior also reads is
+  a prior input of its record as well, which the fitted state keeps and a
+  replay checks (see 0.3.66).
+- `brm_fitted_state(rk)` exports a fit whose transform reads such a constant,
+  such as `z = x .* c; mu ~ 1 + center(z)`. It stopped with "reads the training
+  data beside other values".
+
+## 0.3.73
+
+- Reopening a saved RK fit (`RKBRMI(builder(design), state)`) no longer
+  confuses a data field with a value of the same name in the model's module. A
+  `constant(...)` input is a field of the data or else a value in scope. When
+  the design left out a field the fit had read, such as `scale` beside
+  `using Distributions` or `time`, which Base defines, the model took the value
+  in scope instead of the fitted one. It now uses the fitted value, as it does
+  for every other omitted field. The same holds for `reprocess` and
+  `rk_design_binder` on a reopened fit.
+
+## 0.3.72
+
+- **Breaking:** RK no longer accepts `held_out`, even `held_out=()`. Remove
+  the keyword from `RKBRMI` (including when opening a saved fit),
+  `emit_rk_artifact`, `reprocess` and `rk_design_binder`. To fit without
+  a response, omit its column from the fitting data. To redraw it at draws
+  of a full fit, call `reprocess(rk, design)` with that column omitted from
+  the design. This keeps the fit's coordinates. The StanBlocks backend
+  (`SBBRMI`) still accepts `held_out` for cross-validation.
+- RK still reads format-2 `BRMFittedState` records and checks the saved
+  program and coordinates as before. If a saved fit marked a response with
+  `held_out`, omit that column on every replay. Supplying it raises an
+  error so the response cannot be scored by mistake. Re-export preserves
+  the mark. New fits store `()` in the legacy field.
+- An omitted scalar response now stays unbound, even when an older state
+  included its training value in `scalars`. New exports exclude scalar
+  outcomes from the defaults used on replay.
 
 ## 0.3.71
 

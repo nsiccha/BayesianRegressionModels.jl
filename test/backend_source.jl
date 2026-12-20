@@ -80,7 +80,7 @@ end
 
 @testset "a retained RK build keeps the passed BRMI" begin
     brmi = first(MODELS[4].second)
-    artifact = BRM.emit_rk_artifact(brmi; case_id="backend-source", held_out=())
+    artifact = BRM.emit_rk_artifact(brmi; case_id="backend-source")
     built = build_kernel(rk_translate_artifact(artifact))
     backend = RKBRMI(brmi, artifact.plan, built)
     @test brm_source(backend) === brmi
