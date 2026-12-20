@@ -1,18 +1,9 @@
-# The first `rkppl_model(name)` call of a session returns every catalogue body.
+# Read every catalogue body in a single call, starting from an empty cache.
 # RUN: julia --project=test test/rk_statistical_first_call.jl
 #
-# That call builds the module BRM's statistical bodies are defined in. Since
-# Julia 1.12 a global is visible only to code running in a world at least as
-# new as its definition, and one call runs in one world. So a call that defines
-# the bodies and then reads one by name in its own world gets `UndefVarError`
-# ("The binding may be too new") on Julia 1.12 and later, while the second call
-# of the session succeeds. A constant read that way still works there, with a
-# warning that it will become an error, so the warning fails this test too.
-# Julia 1.10 has no binding worlds and passes either way.
-#
-# The check needs a session in which nothing has called `rkppl_model` yet, so
-# it runs in a fresh process. Its one call to `catalogue` reads every body in
-# the world that call started in, including the first, which builds the module.
+# In a fresh process, constructing the first body must leave the other
+# bodies lazy and must install no methods or globals. A latest-world read
+# could hide a new binding on Julia 1.12, so check the world counter too.
 using Test, BayesianRegressionModels
 const BRM = BayesianRegressionModels
 
@@ -25,14 +16,31 @@ function fresh_session(script)
     (; exitcode=process.exitcode, out=String(take!(out)), err=String(take!(err)))
 end
 
-@testset "the first rkppl_model call of a session returns every body" begin
+@testset "lazy rkppl_model lookups in the caller's world" begin
     session = fresh_session("""
         using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
         const BRM = BayesianRegressionModels
-        catalogue(names) = [name => BRM.rkppl_model(name) for name in names]
+        const Ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
+        function catalogue(names)
+            slots = Ext._RK_STATISTICAL_MODELS
+            @assert all(slot -> slot.value === nothing, slots)
+            world = Base.get_world_counter()
+            first_body = BRM.rkppl_model(first(names))
+            @assert count(slot -> slot.value !== nothing, slots) == 1
+            bodies = [name => BRM.rkppl_model(name) for name in names]
+            @assert last(first(bodies)) === first_body
+            @assert Base.get_world_counter() == world
+            bodies
+        end
         bodies = catalogue(keys(BRM._BRM_STATISTICAL_MODELS))
         for (name, body) in bodies
             println("BODY ", name, " ", BRM.rkppl_model(name) === body)
+        end
+        try
+            BRM.rkppl_model(:unknown)
+            error("unknown catalogue name accepted")
+        catch err
+            err isa ArgumentError || rethrow()
         end
         """)
     session.exitcode == 0 || print(stderr, session.err)

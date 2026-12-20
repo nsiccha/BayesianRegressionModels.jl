@@ -25,7 +25,7 @@ laplace_problem(rk, structured) =
     brm_laplace_problem(rk; ad_backend=NLME_AD, structured)
 
 function laplace_population_logprior(rk, p, u)
-    plan = RKEXT._rk_translated_plan(rk.plan)
+    plan = BRM.rk_bound_plan(rk)
     prior = prepare_query(rk.model, plan, :prior)
     jacobian = prepare_query(rk.model, plan, :log_jacobian)
     draws = findall(==(:subject_effect), laplace_view(p).role)

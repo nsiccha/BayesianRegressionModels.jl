@@ -702,11 +702,10 @@ Run `julia --project=test test/smc_rescore.jl` with RKPPL 0.1.156 or later.
 
 `smc_generated_law_recovery.jl` stops an adaptive pilot of a small `gmrf(...)`
 field model at initialization in one Julia process and resumes it in another,
-through `smc_generated_law_process.jl`. The field's law is bound in the
-generated RK program module, so the consumer first confirms that the raw law
-expression cannot be deserialized, then requires exact window and schedule
-replay from a serialized partial and from disk. It needs ReactiveKernelsPPL
-0.1.98 or later. The `setup_env.jl` pin also carries the selective-window
+through `smc_generated_law_process.jl`. The consumer reads the raw law before
+building any model. It compares BRM’s program identity statements across
+processes and requires exact window and schedule replay from a serialized
+partial and from disk. The `setup_env.jl` pin also carries the selective-window
 capture-footprint repair, covered by `smc_window_selective_api.jl`.
 
 Run `julia --project=test test/fitted_constants.jl "a component"` to check
@@ -3736,14 +3735,18 @@ densities and analytic gradient differences against a Normal control. Complete
 printed-source replay and caller data ownership are checked as well. Testset
 filters select `HSGP` or `group`.
 
-`rk_statistical_first_call.jl` checks, in a fresh process, that the first
-`rkppl_model(name)` call of a session returns every catalogue body: one call
-reads them all, including the first read, which builds their module. On
-Julia 1.12 and later a body read in the world that call started in is not
-visible yet, so the test fails there if the read does not use the latest
-world; a warning about a binding read before its definition world fails it
-too. Julia 1.10 passes either way. It needs only BRM, ReactiveKernels and
-ReactiveKernelsPPL.
+`rk_statistical_first_call.jl` reads all catalogue bodies inside one call
+in a fresh process. It checks lazy construction, repeated lookup by identity,
+an unchanged Julia world counter and refusal of unknown names.
+
+`rk_same_world.jl` constructs an RK backend, prepares its kernels and calls
+them directly inside the same function. A helper with a fitted constant
+and a nested scan have analytic density and gradient checks. Two providers
+emit the same helper with different captures. After a child graph changes,
+only a newly built helper sees the new output. A grouped regression checks
+the distinction between the authored model and its sampling overlay, and
+compares the direct gradient with central differences.
+
 `rk_prepared_data_source.jl` checks emitted categorical/ordinal preparation and
 completed-covariate geometry, including declared level order, empty and
 all-missing partitions, retained numerical recipes, printed replay and cached

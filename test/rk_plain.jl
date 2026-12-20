@@ -46,8 +46,7 @@ end
     @test !occursin("fill(", source)
     @test !occursin("X_mu =", source)
     @test coordinate_names(backend.model.layout) == [:mu_Intercept, :sigma]
-    translated = Base.get_extension(BRM,
-        :BayesianRegressionModelsReactiveKernelsExt)._rk_translated_plan(backend.plan)
+    translated = BRM.rk_bound_plan(backend)
     spec = backend.model.spec
     fixed_names = Tuple(n for n in spec.have_names if n !== :unconstrained)
     fixed = NamedTuple{fixed_names}(Tuple(translated.columns[n] for n in fixed_names))
@@ -174,8 +173,7 @@ end
         values.sigma), data.y)) + logpdf(Normal(0.3, 1.2), intercept) +
         logpdf(Laplace(-0.1, 0.7), slope) +
         logpdf(Exponential(1), values.sigma) + logjac(backend.model.layout, u)
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    plan = ext._rk_translated_plan(backend.plan)
+    plan = BRM.rk_bound_plan(backend)
     actual = Base.invokelatest(prepare_query(backend.model, plan, :sampler), u)
     @test actual ≈ expected
 end
@@ -290,9 +288,8 @@ public_prior_reader(a, b, row) = a[row] .+ b[row]
     @test rk_bound_data(backend).bucket_shared_group_lkj_eta == 3.0
     @test coordinate_names(backend.model.layout) == coordinate_names(default_backend.model.layout)
     check_plain_gradient(backend)
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    bound = ext._rk_translated_plan(backend.plan)
-    default_bound = ext._rk_translated_plan(default_backend.plan)
+    bound = BRM.rk_bound_plan(backend)
+    default_bound = BRM.rk_bound_plan(default_backend)
     problem = rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
     for u in (fill(0.1, 9), collect(range(-0.3, 0.4; length=9)))
         saved = copy(u)

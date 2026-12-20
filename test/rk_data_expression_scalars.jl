@@ -17,6 +17,7 @@
 # Run: julia --startup-file=no --project=test test/rk_data_expression_scalars.jl [testset substring ...]
 
 include(joinpath(@__DIR__, "fitting_packages.jl"))
+include(joinpath(@__DIR__, "rk_program_text.jl"))
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using Random
 
@@ -219,7 +220,7 @@ function check_one_program(builder, data, other)
     ea, eb = BRM._rk_emit_ast(a.plan), BRM._rk_emit_ast(b.plan)
     @test ea.main == eb.main
     @test ea.defs == eb.defs
-    @test string(a.model.program) == string(b.model.program)
+    @test rk_program_text(a.model) == rk_program_text(b.model)
     @test coordinate_names(a.model.layout) == coordinate_names(b.model.layout)
     source = sprint(Base.show_unquoted, ea.main)
     for value in (data.slope, data.pos)

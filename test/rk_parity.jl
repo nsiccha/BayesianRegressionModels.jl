@@ -215,8 +215,7 @@ end
 
 # Obtain the production lowering, including prepared data-only definitions.
 function _rk_translated(backend::BRM.RKBRMI)
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    return ext._rk_translated_plan(backend.plan)
+    return BRM.rk_bound_plan(backend)
 end
 
 function _rk_query_translated(backend::BRM.RKBRMI, translated, want::Symbol, u)

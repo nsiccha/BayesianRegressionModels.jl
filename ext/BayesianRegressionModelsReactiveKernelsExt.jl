@@ -495,59 +495,60 @@ end
 # the data, with no ordinal or missing-response plan mutations.
 const _RK_PLAN_TYPES = Union{BRM._RKStructuralPlan,BRM._RKValuePlan}
 
-# A fresh module for one program's definitions. While a package image is
-# generated, a module made by `Module()` is closed to `eval`, so the module is
-# a child of the package being precompiled instead: Julia's actual target, not
-# the model's author module, since a workload may build a model another
-# package defines, through helpers or submodules. The child is saved in that
-# image with the code compiled for it.
-function _rk_new_module()
-    target = BRM._brm_image_target()
-    target === nothing && return Module(gensym(:RKEmittedModels))
-    Core.eval(Base.root_module(target),
-        Expr(:module, true, gensym(:RKEmittedModels), Expr(:block)))
+# Only fixed imports live here. A provider sees exactly the names reserved by
+# the emitter, even when the calling application loads BRM indirectly.
+module _RKSourceScope
+using ReactiveKernelsPPL
+import ReactiveKernels, BayesianRegressionModels
+const CategoricalArrays = BayesianRegressionModels.CA
+# RKPPL reads a law's family by its name in this module; a captured
+# constructor is an external law, which needs its own `sampling_geometry`.
+# A Distributions export keeps its own name in emitted source
+# (`BRM._rk_callable_name_free`), so that name must mean it here.
+const Distributions = BayesianRegressionModels.Distributions
+using .Distributions
+
+macro _imports()
+    imports = pairs(BayesianRegressionModels._RK_SOURCE_IMPORTS)
+    esc(Expr(:toplevel, (Expr(:import, Expr(:(:), Expr(:., :., source),
+        (Expr(:., name) for name in names)...)) for (source, names) in imports)...))
+end
+@_imports
 end
 
-# The packages emitted source names, as the modules this extension loaded.
-# `using`/`import` by package name would resolve against the active project
-# (or the package whose image is generated), which need not declare them: a
-# library that depends on BRM, ReactiveKernels and ReactiveKernelsPPL builds
-# `RKBRMI` for an application that declares only the library.
-const _RK_SOURCE_PACKAGES = (; ReactiveKernelsPPL, ReactiveKernels,
-    BayesianRegressionModels, CategoricalArrays=BayesianRegressionModels.CA)
+# A binding the source scope already makes under that name is read there,
+# not captured: only a module-visible name is a built-in law family.
+_rk_scope_binds((name, value)) =
+    isdefined(_RKSourceScope, name) && getglobal(_RKSourceScope, name) === value
 
-# Evaluate native functions and explicit `@kernel`/`@rkppl` definitions in a fresh module
-# per lowering. Each build owns its definition namespace even when different
-# programs use the same authored names. The macrocall `Expr`
-# is exactly the parser's shape for `@rkppl sm(args...) = begin ... end`.
-function _rk_emit_module(emitted::BRM._RKEmittedProgram)
-    BRM._rk_validate_source_definitions(emitted)
-    mod = _rk_new_module()
-    for (name, package) in pairs(_RK_SOURCE_PACKAGES)
-        Core.eval(mod, Expr(:const, Expr(:(=), name, package)))
+function _rk_definitions(emitted::BRM._RKEmittedProgram, law_reads=BRM._rk_law_reads(emitted))
+    values = filter(!_rk_scope_binds, emitted.bindings)
+    positions = Dict(first(pair) => i for (i, pair) in enumerate(values))
+    for (; name, kind, def, used) in BRM._rk_definition_order(emitted, law_reads)
+        indices = BRM._rk_read_indices(positions, used)
+        bindings = (; (values[i] for i in indices)...)
+        value = if kind === :rkppl
+            # Keep the outer @doc as well as documentation in the body.
+            ReactiveKernelsPPL.RKPPLSubmodel(BRM._rk_canonical_source_definition(def);
+                mod=_RKSourceScope, bindings)
+        else
+            body = BRM._rk_definition_body(def)
+            kind === :kernel ?
+                ReactiveKernels.kernel_from_expr(body; mod=_RKSourceScope, bindings) :
+                ReactiveKernels.compile_helper(body; mod=_RKSourceScope, bindings)
+        end
+        push!(values, name => value)
+        positions[name] = length(values)
     end
-    Core.eval(mod, :(using .ReactiveKernelsPPL))
-    # Callable bindings are named around exactly these imports.
-    for (source, names) in pairs(BRM._RK_SOURCE_IMPORTS)
-        Core.eval(mod, Expr(:import, Expr(:(:), Expr(:., :., source),
-            (Expr(:., name) for name in names)...)))
-    end
-    for (name, value) in emitted.bindings
-        Core.eval(mod, Expr(:const, Expr(:(=), name, QuoteNode(value))))
-    end
-    for d in emitted.defs
-        Core.eval(mod, BRM._rk_definition_expression(d))
-    end
-    mod
+    (; values...)
 end
 
-# A translated program: its emitted source and the module its definitions
-# are evaluated in. One program serves every binding of it. A fitted
-# program's definitions are shared by every open of its declaration, and so
-# are its structural lowerings (`plans`) and kernel constructions (`builds`).
+# A translated program retains its emitted source and local values.
+# Independent opens of a fitted declaration can share definitions,
+# structural lowerings (`plans`) and kernel constructions (`builds`).
 struct _RKProgram
     emitted::BRM._RKEmittedProgram
-    mod::Module
+    definitions::NamedTuple
     # The model as written (`rkppl_model`) and the target the backend samples,
     # that model with BRM's standard overlay applied (`_rk_target_model`).
     captured::BRM._RKOnce
@@ -560,11 +561,10 @@ end
 _rk_child_revisions(emitted) = Tuple(kernel_revision(value) for (_, value) in
     emitted.bindings if value isa KernelSpec)
 _RKProgram(emitted::BRM._RKEmittedProgram) =
-    _RKProgram(emitted, _rk_emit_module(emitted), BRM._RKOnce(), BRM._RKOnce(),
+    _RKProgram(emitted, _rk_definitions(emitted), BRM._RKOnce(), BRM._RKOnce(),
         BRM._RKSourceInputs(emitted), nothing, nothing, _rk_child_revisions(emitted))
 # A program is code, as a compiled function is: a copy of a backend (a
 # per-chain copy) shares it with the original, and its replays share it too.
-# Julia refuses to deepcopy the module it holds.
 Base.deepcopy_internal(program::_RKProgram, ::IdDict) = program
 
 # Named package globals have stable identities in the loaded image. A type
@@ -594,7 +594,7 @@ end
 _rk_constant_code_binding(@nospecialize(x)) = false
 
 # A provider may bind a package constant under a different name in the
-# emitted module. An ad-hoc graph could close over fit data.
+# emitted program. An ad-hoc graph could close over fit data.
 function BRM._rk_record_provider_binding!(code, name, child::KernelSpec, provider_args)
     scope = which(BRM._rk_callable_source!, Base.typesof(provider_args...)).module
     Base.PkgId(scope).uuid === nothing && return
@@ -606,9 +606,8 @@ function BRM._rk_record_provider_binding!(code, name, child::KernelSpec, provide
     nothing
 end
 
-# Reuse declarative submodels and kernels. An ordinary Julia definition can
-# evaluate a signature or keep mutable globals in its definition module. It
-# must keep the fresh namespace it would get outside a workload.
+# Reuse declarative submodels and kernels. An ordinary provider function
+# may refer to mutable state and gets fresh values on each independent open.
 _rk_image_definition(x) = BRM._brm_image_syntax(x)
 function _rk_image_definition(x::Expr)
     x.head in (:function, :global, :module, :toplevel) && return false
@@ -633,30 +632,31 @@ function _rk_image_binding((name, value), reusable_code)
             (value isa KernelSpec || _rk_constant_code_binding(value)))
 end
 
-# Only definitions and their bound globals are evaluated in this module.
-# The main block may call a generated constant with this fit's scalar
-# literal. Lower that block with its own input names on every open.
+# Only definitions and their code bindings can be shared. The main block
+# may call a generated constant with this fit's scalar literal. Capture
+# that block with its own input names on every open.
 function _rk_fitted_program(emitted, declaration, revisions)
     if !all(d -> _rk_image_definition(d, emitted.reusable_code), emitted.defs) ||
             !BRM._brm_image_syntax(emitted.main) ||
             !all(b -> _rk_image_binding(b, emitted.reusable_code), emitted.bindings)
         return _RKProgram(emitted)
     end
-    digest = BRM._brm_value_digest((declaration, emitted.defs))
+    law_reads = BRM._rk_law_reads(emitted)
+    digest = BRM._brm_value_digest((declaration, emitted.defs, sort!(collect(law_reads); by=first)))
     slot = BRM._rk_definition_slot(digest, emitted.bindings)
     code = lock(slot.lock) do
         if isnothing(slot.value) || slot.value.revisions != revisions
-            slot.value = (; mod=_rk_emit_module(emitted), builds=KernelBuildCache(),
+            slot.value = (; definitions=_rk_definitions(emitted, law_reads), builds=KernelBuildCache(),
                 plans=LoweringCache(), revisions)
         end
         slot.value
     end
-    _RKProgram(emitted, code.mod, BRM._RKOnce(), BRM._RKOnce(), BRM._RKSourceInputs(emitted),
+    _RKProgram(emitted, code.definitions, BRM._RKOnce(), BRM._RKOnce(), BRM._RKSourceInputs(emitted),
         code.builds, code.plans, revisions)
 end
 
 # Lowering reads the data values' shapes (rkppl-use §1), so each binding
-# lowers; the definitions are evaluated once per program. A data-free plan
+# lowers. The program constructs its definitions once. A data-free plan
 # (`RKBRMI(brmi, state)`) lowers with its fitted values `frozen` and without the
 # fit-role inputs they were fitted from, which RKPPL binds absent. A fitted
 # program's `plans` reuse an earlier open's structural pass, including one made
@@ -676,11 +676,8 @@ function _rk_lower_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=not
     extra === nothing || return lower_rkppl(Base.merge(_rk_target_model(program), extra),
         columns; conditioned, frozen), columns
     # A merged model takes `frozen` and `cache` from RKPPL 0.1.280.
-    lower() = isempty(program.emitted.laws) ?
-        lower_rkppl(program.emitted.main, columns; mod=program.mod, conditioned,
-            frozen, cache=program.plans) :
-        lower_rkppl(_rk_target_model(program), columns; conditioned, frozen,
-            cache=program.plans)
+    lower() = lower_rkppl(_rk_target_model(program), columns; conditioned, frozen,
+        cache=program.plans)
     unbound = lower()
     # A workload that opens a fit once stores its lowering, which compiles only
     # the storing. Replay it once while the image is generated, so the image
@@ -823,12 +820,12 @@ Base.@nospecializeinfer BRM._rk_retained_program(@nospecialize(backend::BRM.RKBR
     _rk_program(backend).emitted
 # The backend's data bound to `literal`, its program with each scalar a constant
 # reads written as its value (`BRM._rk_identity_data`). The two programs share
-# their definitions, so `literal` is lowered where the backend's own program
-# defined them, without a lowering cache, and as the backend binds its own.
+# their local definitions. Lower the literal source with fresh model caches
+# and bind it with the same data and frozen values as the backend.
 Base.@nospecializeinfer function BRM._rk_literal_bound_data(@nospecialize(backend::BRM.RKBRMI),
         literal::BRM._RKEmittedProgram)
     own = _rk_program(backend)
-    program = _RKProgram(literal, own.mod, BRM._RKOnce(), BRM._RKOnce(),
+    program = _RKProgram(literal, own.definitions, BRM._RKOnce(), BRM._RKOnce(),
         BRM._RKSourceInputs(literal), nothing, nothing, own.child_revisions)
     _rk_bound_inputs(_rk_bind_program(program, backend.plan; frozen=_rk_frozen(backend),
         graph_plan=backend.model_plan))
@@ -839,8 +836,8 @@ Base.@nospecializeinfer BRM._rk_emitted_roles(emitted::BRM._RKEmittedProgram,
 
 # The model as written: every converted block stated as its law.
 _rk_captured_model(program::_RKProgram) = BRM._rk_once!(program.captured) do
-    Core.eval(program.mod, Expr(:macrocall, Symbol("@rkppl"),
-        LineNumberNode(0), program.emitted.main))
+    ReactiveKernelsPPL.RKPPLModel(program.emitted.main;
+        mod=_RKSourceScope, bindings=program.definitions)
 end
 # The model the backend samples: the model as written with BRM's standard
 # overlay of its law blocks (`BRM._rk_law_overlay`) applied by RKPPL `merge`.
@@ -852,39 +849,34 @@ end
 BRM.rkppl_model(backend::BRM.RKBRMI) = _rk_captured_model(_rk_program(backend))
 BRM._rk_target_model(backend::BRM.RKBRMI) = _rk_target_model(_rk_program(backend))
 
-const _RK_STATISTICAL_MODEL_MODULE = Ref{Union{Nothing,Module}}(nothing)
-const _RK_STATISTICAL_MODEL_LOCK = ReentrantLock()
-
-function _rk_statistical_model_module()
-    lock(_RK_STATISTICAL_MODEL_LOCK) do
-        cached = _RK_STATISTICAL_MODEL_MODULE[]
-        cached === nothing || return cached
-        prep = BRM.StatisticalPreparation
-        helpers = (:tps_basis, :cr_basis, :t2_basis, :hsgp_basis, :hsgp_periodic_basis,
-            :hsgp_matern_sqrt_spd, :hsgp_sqrt_spd, :hsgp_grouped_sqrt_spd,
-            :hsgp_periodic_sqrt_spd, :hsgp_periodic_grouped_sqrt_spd,
-            :hsgp_rho_floors, :hsgp_periodic_rho_floor, :car_graph)
-        bindings = Pair{Symbol,Any}[name => getproperty(prep, name) for name in helpers]
-        mod = _rk_emit_module(BRM._RKEmittedProgram(collect(values(BRM._BRM_STATISTICAL_MODELS)),
-            Expr(:block), bindings))
-        _RK_STATISTICAL_MODEL_MODULE[] = mod
-        mod
-    end
+# Catalogue bodies share a fixed lexical scope. Each submodel owns a copy of
+# its syntax so expanding it cannot change the source used by other backends.
+module _RKStatisticalScope
+using ReactiveKernelsPPL
+import BayesianRegressionModels.CA: levels
+import BayesianRegressionModels.StatisticalPreparation: hsgp_rho_floors,
+    hsgp_periodic_rho_floor, hsgp_sqrt_spd, hsgp_periodic_sqrt_spd,
+    hsgp_grouped_sqrt_spd, car_graph
 end
 
-# The first call builds the module, so the bodies are defined in a world newer
-# than the one this call runs in. Julia 1.12 and later hide such a binding from
-# the older world (a plain read raises `UndefVarError`), so read it in the
-# latest world.
-BRM.rkppl_model(name::Symbol) = hasproperty(BRM._BRM_STATISTICAL_MODELS, name) ?
-    Base.invokelatest(getglobal, _rk_statistical_model_module(), name) :
-    throw(ArgumentError("unknown BRM statistical model `$name`"))
+const _RK_STATISTICAL_MODELS = map(_ -> BRM._RKOnce(), BRM._BRM_STATISTICAL_MODELS)
+
+function BRM.rkppl_model(name::Symbol)
+    hasproperty(_RK_STATISTICAL_MODELS, name) ||
+        throw(ArgumentError("unknown BRM statistical model `$name`"))
+    BRM._rk_once!(getproperty(_RK_STATISTICAL_MODELS, name)) do
+        definition = getproperty(BRM._BRM_STATISTICAL_MODELS, name)
+        (; parameters, statements) = BRM._rk_definition_parts(definition)
+        ReactiveKernelsPPL.RKPPLSubmodel(name, Symbol[parameters...],
+            deepcopy(statements), _RKStatisticalScope)
+    end
+end
 
 """
     rk_translate_artifact(artifact) -> bound `StructuralPlan`
 
 Translate a v5 append artifact (`BRM.emit_rk_artifact` shape) through the
-production route, using the same definition module and data bindings as
+production route, using the same definitions and data bindings as
 live `RKBRMI` builds. Fails closed on shape/version skew.
 """
 function BRM.rk_translate_artifact(artifact)
@@ -1035,13 +1027,15 @@ Base.@nospecializeinfer BRM.rk_bound_plan(@nospecialize(backend::BRM.RKBRMI)) =
 include("rk_generated_replay.jl")
 
 Base.@nospecializeinfer BRM.rk_bound_data(@nospecialize(backend::BRM.RKBRMI)) =
+    _rk_graph_inputs(BRM.rk_bound_plan(backend))
+Base.@nospecializeinfer BRM._rk_data_inputs(@nospecialize(backend::BRM.RKBRMI)) =
     _rk_bound_inputs(BRM.rk_bound_plan(backend))
 
 # RKPPL binds a data number under a name of its own, alone or beside the
 # column's name; `bound_value_inputs` maps each such name to the column's. An
 # input bound without a value, such as the response of a prediction, is kept.
 Base.@nospecializeinfer function BRM._rk_named_inputs(@nospecialize(rk::BRM.RKBRMI))
-    bound = BRM.rk_bound_data(rk)
+    bound = BRM._rk_data_inputs(rk)
     own = ReactiveKernelsPPL.bound_value_inputs(BRM.rk_bound_plan(rk))
     listed = filter(name -> !haskey(own, name) || !haskey(bound, own[name]), keys(bound))
     NamedTuple{map(name -> get(own, name, name), listed)}(map(name -> bound[name], listed))
@@ -1091,7 +1085,7 @@ function BRM._rk_centering_values(rk::BRM.RKBRMI, names::Tuple)
     values = isempty(top) ? bound : merge(bound, frozen_values(plan, top).values)
     if !isempty(scoped)
         u0 = zeros(Float64, length(coordinate_names(rk.model.layout)))
-        values = merge(values, Base.invokelatest(prepare_query(rk.model, plan, scoped), u0))
+        values = merge(values, prepare_query(rk.model, plan, scoped)(u0))
     end
     NamedTuple{names}(Tuple(values[name] for name in names))
 end
@@ -1119,7 +1113,7 @@ function BRM._rk_centering_entries(built)
 end
 BRM._rk_centering_coordinate_names(built) = coordinate_names(built.layout)
 
-# A binding's inputs: its columns, and the frozen values RK preparation takes as
+# A binding's data: its columns, and the frozen values RK preparation takes as
 # HAVE values in place of the definitions it folds (not in `columns`).
 function _rk_bound_inputs(bound)
     hasproperty(bound, :frozen) || return _rk_bound_columns(bound.columns)
@@ -1127,6 +1121,16 @@ function _rk_bound_inputs(bound)
     isempty(folded) && return _rk_bound_columns(bound.columns)
     merge(_rk_bound_columns(bound.columns),
         NamedTuple{Tuple(folded)}(Tuple(bound.frozen.values[name] for name in folded)))
+end
+# Everything the binding's graph takes besides `:unconstrained`: the data, then
+# each function the program captures, which RKPPL makes an input of the graph
+# under a name of its own. RKPPL's record leaves out an absent column and a
+# second name of one column; the data here keeps both.
+function _rk_graph_inputs(bound)
+    data = _rk_bound_inputs(bound)
+    inputs = bound_inputs(bound)
+    captured = Tuple(name for name in keys(inputs) if !haskey(data, name))
+    merge(data, NamedTuple{captured}(inputs))
 end
 function _rk_bound_columns(columns)
     names = Tuple(keys(columns))
@@ -1168,7 +1172,7 @@ Base.@nospecializeinfer function BRM._rk_design_frozen(@nospecialize(replay::BRM
 end
 BRM._rk_bind_design_plan(lowering, columns, frozen) = frozen === nothing ?
     bind_data(lowering, columns) : bind_data(lowering, columns; frozen)
-BRM._rk_plan_columns(plan) = _rk_bound_inputs(plan)
+BRM._rk_plan_columns(plan) = _rk_graph_inputs(plan)
 
 # A cell latent is packed using data-only shapes, offsets and a total size.
 # A replay has already bound these at its new level counts; replacing its
@@ -1213,7 +1217,7 @@ Base.@nospecializeinfer function BRM._rk_member_layout_inputs(
     have = Tuple(name for name in keys(fitted) if !(name in names))
     bound = NamedTuple{have}(map(name -> fitted[name], have))
     read = ReactiveKernels.prepare(rk.model.spec; have, want, bound)
-    resolved = Base.invokelatest(read)
+    resolved = read()
     NamedTuple{want}(resolved isa Tuple ? resolved : (resolved,))
 end
 
@@ -1327,7 +1331,7 @@ BRM._rk_unconstrained_point(backend::BRM.RKBRMI, values::NamedTuple) =
 function BRM._rk_pointwise_query(backend::BRM.RKBRMI)
     prepare_query(backend.model, _rk_translated(backend), :pointwise)
 end
-BRM._rk_pointwise_values(query, u::AbstractVector) = Base.invokelatest(query, u)
+BRM._rk_pointwise_values(query, u::AbstractVector) = query(u)
 # Sparse Laplace passes RK's cell-query keywords through (its own locality,
 # shared-prefix `partitioned` and `u0`); NLME units and connected units name
 # their partition and unit point and always run strict.
@@ -1357,7 +1361,7 @@ BRM._rk_spl_cell_footprint(query::CellQuery; shared=true) =
     shared ? partition_footprint_kernel(query.kernel) :
         partition_footprint_kernel(query; shared=false)
 function BRM._rk_spl_cell_reads(footprint, u, row; context=u)
-    reads = Base.invokelatest(footprint, context, row).unconstrained
+    reads = footprint(context, row).unconstrained
     reads === :whole ? collect(eachindex(u)) : reads
 end
 function BRM._rk_spl_factor_queries(backend::BRM.RKBRMI, observation::Symbol;
@@ -1376,7 +1380,7 @@ function BRM._rk_spl_factor_queries(backend::BRM.RKBRMI, observation::Symbol;
 end
 BRM._rk_spl_factor_rows(q, j, i) = reduction_rows(q.factors, j, i)
 function BRM._rk_spl_factor_reads(q, u, args...)
-    reads = Base.invokelatest(q.footprint, u, args...).unconstrained
+    reads = q.footprint(u, args...).unconstrained
     reads === :whole ? collect(eachindex(u)) : reads
 end
 # Supplied key columns extend the input program, so this binding needs its own
@@ -1464,9 +1468,9 @@ BRM._rk_nlme_partition_query_footprint(query, point, label) =
 BRM._rk_nlme_cell_footprint_query(query::CellQuery) =
     partition_footprint_kernel(query.kernel)
 BRM._rk_nlme_cell_footprint(query, point, row) =
-    _rk_nlme_footprint_indices(Base.invokelatest(query, point, row).unconstrained, point)
+    _rk_nlme_footprint_indices(query(point, row).unconstrained, point)
 BRM._rk_nlme_raw_cell_footprint(query, point, row) =
-    Base.invokelatest(query, point, row).unconstrained
+    query(point, row).unconstrained
 
 # The whole-model sampler is prepared on first use. Only the lockstep gradients
 # (`brm_nlme_loglikelihoods_and_gradients`) and the per-unit Laplace read it, so a
@@ -1524,7 +1528,7 @@ end
 
 function BRM._rk_nlme_population_prior_value(state, u::Vector{Float64})
     bundle = _nlme_population_prior_bundle(state)
-    Base.invokelatest(bundle.value, u) + Base.invokelatest(bundle.jacobian, u)
+    bundle.value(u) + bundle.jacobian(u)
 end
 
 function BRM._rk_nlme_population_prior_value_gradient(state, u::Vector{Float64})
@@ -1568,9 +1572,9 @@ function BRM._rk_spl_remaining_prior(state, fields)
         if ad[] === nothing
             ad[] = prepare_query_ad(prepare_ad, model, plan, rest, state.ad_backend, state.unit)
         end
-        Base.invokelatest(ad_value_and_gradient, ad[], point)
+        ad_value_and_gradient(ad[], point)
     end
-    (; value=point -> Base.invokelatest(query, point), gradient)
+    (; value=point -> query(point), gradient)
 end
 
 # SVI's authored prior split (`_BRMSVIAuthoredPrior`, src/nlme_svi.jl): every
@@ -1595,7 +1599,7 @@ BRM._rk_svi_factor_value_gradient(query, base::Vector{Float64},
 # subject's component of that direction.
 BRM._rk_observation_query(backend::BRM.RKBRMI) =
     prepare_query(backend.model, _rk_translated(backend), :observations)
-BRM._rk_observation_values(query, u::AbstractVector) = Base.invokelatest(query, u)
+BRM._rk_observation_values(query, u::AbstractVector) = query(u)
 
 struct _LazyObservationPushforward{F}
     prepare::F
@@ -1650,7 +1654,7 @@ BRM._rk_cut_target(built, plan; ad_backend, u0) = RKLogDensityProblem(
 # A backend's summed observation log density at an unconstrained point.
 function BRM._rk_likelihood_reader(rk::BRM.RKBRMI)
     query = prepare_query(rk.model, _rk_translated(rk), :likelihood)
-    u -> Base.invokelatest(query, Vector{Float64}(u))
+    u -> query(Vector{Float64}(u))
 end
 
 # A mixture response's `n x K` component-membership probabilities at an
@@ -1660,7 +1664,7 @@ end
 function BRM._rk_membership_reader(rk::BRM.RKBRMI, response::Symbol)
     query = prepare_discrete_latents(rk.model, _rk_translated(rk))
     function read(u)
-        latents = Base.invokelatest(query, Vector{Float64}(u))
+        latents = query(Vector{Float64}(u))
         getproperty(latents, response).probabilities
     end
 end
@@ -1675,7 +1679,7 @@ function BRM._rk_svi_conditional_reader(rk::BRM.RKBRMI, record, base, positions,
     name(key) = Symbol(record.declaration, ".", getproperty(record.locals, key))
     layout_query = ReactiveKernels.prepare(rk.model.spec; have=Tuple(keys(bound)),
         want=name(:conditional_layout), bound)
-    layout = Base.invokelatest(layout_query)
+    layout = layout_query()
     factor = name(:conditional_factor)
     if isempty(positions)
         # With every hyperparameter fixed the rows read data alone. RKPPL then
@@ -1742,7 +1746,7 @@ function _rk_value_query(rk, names)
 end
 
 function _rk_query_values(query, names, args...)
-    values = Base.invokelatest(query, args...)
+    values = query(args...)
     length(names) == 1 && return NamedTuple{names}((values,))
     values isa NamedTuple ? NamedTuple{names}(Tuple(values[n] for n in names)) :
         NamedTuple{names}(Tuple(values))
@@ -1755,7 +1759,7 @@ end
 
 function BRM._rk_spl_value_reads(rk::BRM.RKBRMI, names::Tuple, u0)
     query = _rk_value_query(rk, names)
-    reads = Base.invokelatest(partition_footprint_kernel(query), u0).unconstrained
+    reads = partition_footprint_kernel(query)(u0).unconstrained
     reads === :whole ? collect(eachindex(u0)) : reads
 end
 

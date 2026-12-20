@@ -12,7 +12,9 @@
 
 using Test
 using BayesianRegressionModels
+using DifferentiationInterface: AutoEnzyme
 using Distributions: Exponential, Normal, logpdf
+using Enzyme, LogDensityProblems
 using ReactiveKernelsPPL: build_kernel, coordinate_names, prepare_query
 using StanBlocks
 
@@ -82,7 +84,7 @@ end
 # Use the bound plan: it carries the emitted data-only definitions as well
 # as the original columns, exactly as the production sampler does.
 function _spec_posterior(model, translated, u)
-    Base.invokelatest(prepare_query(model, translated, :sampler), Vector{Float64}(u))
+    prepare_query(model, translated, :sampler)(Vector{Float64}(u))
 end
 
 @testset "artifact emit shape" begin
@@ -154,11 +156,19 @@ end
     @test roundtripped.defs == artifact.defs
     translated = BRM.rk_translate_artifact(roundtripped)
     model = build_kernel(translated)
+    # A new emission has a different leaf name. Its density and gradient
+    # must still agree with the law saved in the artifact.
+    live = BRM.RKBRMI(brmi)
+    problem = BRM.rk_logdensity_problem(live;
+        ad_backend=AutoEnzyme(; mode=Enzyme.Reverse), u0=zeros(1))
     for u in ([0.0], [0.3], [-0.4])
         value = _spec_posterior(model, translated, u)
         oracle = logpdf(Normal(), only(u)) +
             sum(logpdf.(Normal.(data.x .+ only(u), 0.5), data.y))
         @test value ≈ oracle atol=1e-12
+        density, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
+        @test density ≈ value atol=1e-12
+        @test only(gradient) ≈ sum(data.y .- data.x .- only(u)) / 0.5^2 - only(u) atol=1e-12
     end
 end
 
@@ -222,14 +232,11 @@ end
         BRM.write_rk_artifact(joinpath(mktempdir(), "rt.jls"), a))
     translated = BRM.rk_translate_artifact(roundtripped)
     @test roundtripped.plan.n_obs == 6
-    # Behavioral equivalence with the live RKBRMI production path
-    # (`_brm_rk_plan` → fresh emit → `_rk_translated_plan` →
-    # `build_kernel`): same posterior, bit-equal, at the origin and a
-    # nonzero probe.
+    # Match the live posterior bit for bit at the origin and a nonzero probe.
     backend = BRM.RKBRMI(brmi)
     rt_model = build_kernel(translated)
     for u in (zeros(3), [0.5, -0.25, 0.1])
-        live = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)._rk_translated_plan(backend.plan)
+        live = BRM.rk_bound_plan(backend)
         v_live = _spec_posterior(backend.model, live, u)
         v_rt = _spec_posterior(rt_model, translated, u)
         @test v_rt == v_live

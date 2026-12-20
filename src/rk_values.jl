@@ -1,6 +1,6 @@
 # Ordinary model values beside regression formulas. Regression geometry and
 # priors use the same planner/emitter as the GLM route; calls cross as values,
-# with their exact callable captured in the build's private module.
+# with their exact callable captured in the program's local bindings.
 const _RK_LEGACY_COLLECTION_REPLAY = gensym(:legacy_collection_replay)
 _rk_legacy_collection_replay() =
     get(task_local_storage(), _RK_LEGACY_COLLECTION_REPLAY, false)::Bool
@@ -1464,7 +1464,7 @@ _rk_value_callee!(bindings, ::Union{_BRMRowScale,typeof(_brm_dotted_product)}, t
 function _rk_value_callee!(bindings, callable, taken)
     # Surface-owned heads use the same canonical names as the GLM emitter.
     # Distribution constructors also need an exact binding: a family outside
-    # RKPPL's built-in vocabulary is resolved in the emitted module.
+    # RKPPL's built-in vocabulary is resolved in the program's scope.
     if callable in _RK_ASSIGNMENT_CALLABLES
         return nameof(callable)
     end

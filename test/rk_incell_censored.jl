@@ -33,8 +33,7 @@ end
     stan = StanBlocks.stan_instantiate(sb; path=joinpath(mktempdir(), "incell_censored.stan"))
     transport = brm_coordinate_transport(backend, sb,
         BridgeStan.param_unc_names(stan.model))
-    translated = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt).
-        _rk_translated_plan(backend.plan)
+    translated = BRM.rk_bound_plan(backend)
     pointwise = prepare_query(backend.model, translated, :pointwise)
     data = CENSORED_CELL_DATA
     for u in (zeros(length(transport.rk_names)),
@@ -95,8 +94,7 @@ end
     backend, problem = consumer_problem(brmi)
     base, base_problem = consumer_problem(CENSORED_CELL(CENSORED_CELL_DATA))
     @test coordinate_names(backend.model.layout) == coordinate_names(base.model.layout)
-    extension = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    query(b) = prepare_query(b.model, extension._rk_translated_plan(b.plan), :pointwise)
+    query(b) = prepare_query(b.model, BRM.rk_bound_plan(b), :pointwise)
     pointwise, base_pointwise = query(backend), query(base)
     weights = [data.w[findall(==(subject), data.row_subject)] for subject in data.subject]
     oracle(u) = LogDensityProblems.logdensity(base_problem, u) +
@@ -184,8 +182,7 @@ end
         sum(logpdf.(Exponential(), exp.(u[[ia, ib]]))) +
         logpdf(Normal(), exp(u[it])) +
         sum(u[[ia, ib, it]]) + sum(row -> sum(row; init=0.0), expected_rows(u))
-    translated = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt).
-        _rk_translated_plan(backend.plan)
+    translated = BRM.rk_bound_plan(backend)
     pointwise = prepare_query(backend.model, translated, :pointwise)
     for u in (zeros(length(names)), [0.15 * sin(i) for i in eachindex(names)])
         value, gradient = check_consumer_point(problem, u, oracle)

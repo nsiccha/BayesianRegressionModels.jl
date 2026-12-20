@@ -12,6 +12,43 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.107
+
+- RKBRMI builds its model, submodels, kernels and helpers as values, with
+  no generated module, global definition or `Core.eval`. A function compiled
+  before the model exists can now build it, prepare a query, call the
+  prepared kernel and differentiate it, all in one call. Before, that call
+  failed in the newer world of the model's definitions, or BRM wrapped it in
+  `Base.invokelatest`. BRM's own query, likelihood, pointwise, centering,
+  Laplace, NLME and SVI readers now call their prepared kernels directly.
+  Two models whose providers emit a helper of the same name with different
+  captured values stay separate. Printed source, replay, fitted reopens and
+  package images use the same emitted program as before.
+- `rkppl_model(rk)` returns a model built from that program with
+  `RKPPLModel(main; mod, bindings)`. Its submodels keep their documentation,
+  as before. A statistical model of `rkppl_model(name)` is built on its first
+  lookup.
+- **Breaking:** an ordinary provider helper is built with
+  `ReactiveKernels.compile_helper`. It is one named function with positional
+  arguments, keywords and simple type annotations. Macros, varargs, `where`
+  clauses and closures that assign captured variables are not supported in
+  such a definition. Bind any other function as a separately named leaf.
+- `rk_bound_data(rk)` now includes captured functions after the data, under
+  internal names. Pass the whole record to `ReactiveKernels.prepare`.
+  `brm_descriptor(rk).inputs` lists only the data. Checkpoints still identify
+  functions by their callable definitions.
+- Provider kernels with named endpoints such as `child(x).locations()` use
+  `ReactiveKernels.kernel_from_expr`.
+- **Breaking:** RKBRMI requires ReactiveKernels 0.2.178 or later for type
+  bindings in plate calls, nested helpers, row selection through captured
+  functions and JAX export of bound functions such as `mean` and `std`.
+  A helper that only calls a bound kernel keeps the version it was built
+  with. Rebuild the model after changing that kernel's graph. RKBRMI requires
+  ReactiveKernelsPPL 0.2.101 or later for captured functions and graph laws,
+  filtering, SMC resume with rebuilt kernels and captured laws, reuse of
+  construction instructions from a package image and JAX preparation of
+  data with bound helpers. Update both packages with BRM.
+
 ## 0.3.106
 
 - **Breaking:** Refit RKBRMI models that combine `effect(lp, :) ~ r2d2(...)`

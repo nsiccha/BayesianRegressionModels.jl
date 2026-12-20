@@ -122,19 +122,19 @@ function BRM._rk_slap_kernels(backend::BRM.RKBRMI, ports::Tuple, effects::Tuple,
     bound = BRM.rk_bound_data(backend)
     spec = backend.model.spec
     have = (:unconstrained, keys(bound)...)
-    prepare_want(want) = Base.invokelatest(ReactiveKernels.prepare, spec;
+    prepare_want(want) = ReactiveKernels.prepare(spec;
         have, want, bound)
     # A model whose observations are all `@plate` cells has no row parameters.
     values = isempty(ports) ? nothing : prepare_want(ports)
     v0 = values === nothing ? () :
-        _rk_slap_tuple(Base.invokelatest(values, u0), length(ports))
+        _rk_slap_tuple(values(u0), length(ports))
     # One reverse pullback of every parameter, prepared on first use: a model
     # whose parameters are affine in the population coordinates never needs
     # it. Its seed holds one cotangent per port (untupled for a single port).
     reverse = AutoEnzyme(; mode=BRM._brm_enzyme_mode(Enzyme.Reverse, ad_backend))
     pullback = Ref{Any}(nothing)
     seeds = map(value -> value isa Number ? 0.0 : zeros(Float64, size(value)), v0)
-    prepare_pullback() = Base.invokelatest(prepare_ad_pullback, values, reverse,
+    prepare_pullback() = prepare_ad_pullback(values, reverse,
         _rk_slap_seed(seeds), u0; active=:unconstrained)
     # One draws kernel per block, differentiated along the `omega` coordinates
     # that block owns (`<block>.…`): each block's own directions only, which
@@ -151,7 +151,7 @@ function BRM._rk_slap_kernels(backend::BRM.RKBRMI, ports::Tuple, effects::Tuple,
             v
         end for j in owned)
         pushforward = isempty(directions) ? nothing :
-            Base.invokelatest(prepare_ad_pushforward, kernel, forward, directions, u0;
+            prepare_ad_pushforward(kernel, forward, directions, u0;
                 active=:unconstrained)
         (; kernel, owned, directions, pushforward)
     end
@@ -163,7 +163,7 @@ function BRM._rk_slap_kernels(backend::BRM.RKBRMI, ports::Tuple, effects::Tuple,
     # need its own coordinates' directions only.
     omega_directions = map(o -> (v = zeros(Float64, length(u0)); v[o] = 1.0; v), omega)
     pushforwards = Dict{Vector{Int},Any}()
-    prepare_pushforward(js) = Base.invokelatest(prepare_ad_pushforward, values, forward,
+    prepare_pushforward(js) = prepare_ad_pushforward(values, forward,
         Tuple(omega_directions[js]), u0; active=:unconstrained)
     (; values, nports=length(ports), pullback, prepare_pullback, blocks,
         nomega=length(omega), prior, pointwise, omega_directions, pushforwards,
@@ -176,13 +176,13 @@ function BRM._rk_slap_values_and_tangents(k, u::Vector{Float64}, js::Vector{Int}
     (isempty(js) || k.values === nothing) &&
         return BRM._rk_slap_values(k, u), ntuple(_ -> (), length(js))
     prepared = get!(() -> k.prepare_pushforward(js), k.pushforwards, js)
-    value, tangents = Base.invokelatest(ad_value_and_pushforward, prepared,
+    value, tangents = ad_value_and_pushforward(prepared,
         Tuple(k.omega_directions[js]), u)
     _rk_slap_tuple(value, k.nports), map(t -> _rk_slap_tuple(t, k.nports), tangents)
 end
 
 BRM._rk_slap_values(k, u::Vector{Float64}) = k.values === nothing ? () :
-    _rk_slap_tuple(Base.invokelatest(k.values, u), k.nports)
+    _rk_slap_tuple(k.values(u), k.nports)
 
 _rk_slap_seed(cotangents) = length(cotangents) == 1 ? only(cotangents) : Tuple(cotangents)
 
@@ -196,17 +196,17 @@ function BRM._rk_value_pullback(backend::BRM.RKBRMI, names::Tuple{Vararg{Symbol}
     bound = BRM.rk_bound_data(backend)
     live = findall(name -> _rk_reads_point(backend, bound, name), collect(names))
     isempty(live) && return (u::Vector{Float64}, cotangents::Tuple) -> zeros(Float64, length(u))
-    values = Base.invokelatest(ReactiveKernels.prepare, backend.model.spec;
+    values = ReactiveKernels.prepare(backend.model.spec;
         have=(:unconstrained, keys(bound)...), want=names[live], bound)
-    v0 = _rk_slap_tuple(Base.invokelatest(values, u0), length(live))
+    v0 = _rk_slap_tuple(values(u0), length(live))
     seeds = map(value -> value isa Number ? 0.0 : zeros(Float64, size(value)), v0)
     reverse = AutoEnzyme(; mode=Enzyme.Reverse)
-    prepared = Base.invokelatest(prepare_ad_pullback, values, reverse,
+    prepared = prepare_ad_pullback(values, reverse,
         _rk_slap_seed(seeds), u0; active=:unconstrained)
     function pullback(u::Vector{Float64}, cotangents::Tuple)
         seed = map(i -> (c = cotangents[i]; c isa Number ? Float64(c) : Array{Float64}(c)),
             Tuple(live))
-        Base.invokelatest(ad_pullback, prepared, _rk_slap_seed(seed), u)
+        ad_pullback(prepared, _rk_slap_seed(seed), u)
     end
 end
 
@@ -215,7 +215,7 @@ end
 # same value plans with the point, so no other cause remains.
 function _rk_reads_point(backend::BRM.RKBRMI, bound, name::Symbol)
     try
-        Base.invokelatest(ReactiveKernels.plan, backend.model.spec;
+        ReactiveKernels.plan(backend.model.spec;
             have=Tuple(keys(bound)), want=(name,))
         false
     catch err
@@ -228,7 +228,7 @@ function BRM._rk_slap_pullback(k, u::Vector{Float64}, cotangents)
     # no row parameters (every observation an `@plate` cell): nothing to pull back
     k.values === nothing && return zeros(length(u))
     k.pullback[] === nothing && (k.pullback[] = k.prepare_pullback())
-    Base.invokelatest(ad_pullback, k.pullback[], _rk_slap_seed(cotangents), u)
+    ad_pullback(k.pullback[], _rk_slap_seed(cotangents), u)
 end
 
 # Each block's draws, and per `omega` coordinate the tangent of every block's
@@ -238,10 +238,9 @@ function BRM._rk_slap_effects(k, u::Vector{Float64})
     tangents = [Vector{Any}(undef, length(k.blocks)) for _ in 1:k.nomega]
     for (b, block) in enumerate(k.blocks)
         if block.pushforward === nothing
-            values[b] = Base.invokelatest(block.kernel, u)
+            values[b] = block.kernel(u)
         else
-            values[b], t = Base.invokelatest(ad_value_and_pushforward,
-                block.pushforward, block.directions, u)
+            values[b], t = ad_value_and_pushforward(block.pushforward, block.directions, u)
             for (j, tj) in zip(block.owned, t)
                 tangents[j][b] = tj
             end
@@ -317,10 +316,10 @@ function _rk_spl_cell_hvp(backend, observations, base0, indices0, second, revers
     rkext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     built, plan = backend.model, rkext._rk_translated(backend)
     m = length(indices0)
-    hvp = Base.invokelatest(prepare_compact_cell_ad, prepare_ad_hvp, built, plan,
+    hvp = prepare_compact_cell_ad(prepare_ad_hvp, built, plan,
         observations, base0, indices0, second, ntuple(_ -> zeros(Float64, m), W);
         partitioned, locality=:error)
-    hvp, Base.invokelatest(prepare_cell_pullback, hvp, reverse, base0)
+    hvp, prepare_cell_pullback(hvp, reverse, base0)
 end
 
 function BRM._rk_spl_cell_ad(backend::BRM.RKBRMI, observations::Tuple,
@@ -338,16 +337,16 @@ function BRM._rk_spl_cell_ad(backend::BRM.RKBRMI, observations::Tuple,
     # reverse over forward over forward for order 2.
     second = SecondOrder(reverse, forward)
     third = SecondOrder(second, forward)
-    owner = Base.invokelatest(prepare_compact_cell_ad, prepare_ad_third, built, plan,
+    owner = prepare_compact_cell_ad(prepare_ad_third, built, plan,
         observations, base0, indices0, third, (zeros(Float64, m),);
         partitioned, locality=:error)
     accumulators = (
-        Base.invokelatest(prepare_cell_accumulator, owner, reverse, base0; order=0),
-        Base.invokelatest(prepare_cell_accumulator, owner, second, base0; order=1),
-        Base.invokelatest(prepare_cell_accumulator, owner, third, base0; order=2),
+        prepare_cell_accumulator(owner, reverse, base0; order=0),
+        prepare_cell_accumulator(owner, second, base0; order=1),
+        prepare_cell_accumulator(owner, third, base0; order=2),
     )
     _SPLCellAD(hvp, newton, accumulators,
-        Base.invokelatest(prepare_cell_pullback, owner, reverse, base0), W, zeros(Float64, m),
+        prepare_cell_pullback(owner, reverse, base0), W, zeros(Float64, m),
         backend, observations, base0, indices0, ad_backend, partitioned, false)
 end
 
@@ -461,20 +460,20 @@ function BRM._rk_spl_factor_ad(q, part, base, indices, ad_backend; cell0=1, term
     # forward-over-reverse HVP over a tuple selector fails inside
     # DifferentiationInterface (reactivekernels-use §7a2 Boundaries).
     second = SecondOrder(reverse, forward)
-    hvp = K == 0 ? nothing : Base.invokelatest(prepare_cell_factor_ad, prepare_ad_hvp, q.factors,
+    hvp = K == 0 ? nothing : prepare_cell_factor_ad(prepare_ad_hvp, q.factors,
         part, base, indices, second, dirs; cell0, term0)
-    third = Base.invokelatest(prepare_cell_factor_ad, prepare_ad_third, q.factors,
+    third = prepare_cell_factor_ad(prepare_ad_third, q.factors,
         part, base, indices, SecondOrder(second, forward), (shape(zeros(r + m)),);
         cell0, term0)
-    gradient = Base.invokelatest(prepare_cell_factor_ad, prepare_ad, q.factors,
+    gradient = prepare_cell_factor_ad(prepare_ad, q.factors,
         part, base, indices, reverse; cell0, term0)
     cached = hasproperty(q, :cached) && q.cached
     accumulators = cached ? (
-        Base.invokelatest(prepare_cell_accumulator, gradient, reverse, base; order=0),
-        Base.invokelatest(prepare_cell_accumulator, third, second, base; order=1),
-        Base.invokelatest(prepare_cell_accumulator, third, SecondOrder(second, forward), base; order=2),
+        prepare_cell_accumulator(gradient, reverse, base; order=0),
+        prepare_cell_accumulator(third, second, base; order=1),
+        prepare_cell_accumulator(third, SecondOrder(second, forward), base; order=2),
     ) : nothing
-    pullback = cached ? Base.invokelatest(prepare_cell_pullback, q.factors, reverse, base) : nothing
+    pullback = cached ? prepare_cell_pullback(q.factors, reverse, base) : nothing
     _SPLFactorAD(hvp, third, dirs, r, part === :outer, gradient, accumulators, pullback)
 end
 

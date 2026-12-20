@@ -317,8 +317,7 @@ const WEIGHTED_CENSORED_DATA = merge(WEIGHTED_DATA, (;
         @test occursin("y[i] .~ weighted.(censored.(Normal.(", sprint(Base.show_unquoted, main))
         @test isdisjoint(nested_weight_reads(main), (:s, :sigma, :tau))
         # Pointwise: one weighted clamp log density per row, grouped by subject.
-        translated = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt).
-            _rk_translated_plan(backend.plan)
+        translated = BRM.rk_bound_plan(backend)
         pointwise = prepare_query(backend.model, translated, :pointwise)
         for u in points
             actual = Base.invokelatest(pointwise, u)

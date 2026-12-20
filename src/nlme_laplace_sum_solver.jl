@@ -90,8 +90,8 @@ function _brm_plan_local_cache(p, state; contexts=Dict{Symbol,Any}())
         group isa _BRMSumCellGroup || continue
         for c in group.cells
             context = get(contexts, group.name, state.u)
-            entries = [(; t, value=Base.invokelatest(group.prepared.q.terms[t.j].value,
-                context, c.i, t.t)) for reduction in c.terms for t in reduction]
+            entries = [(; t, value=group.prepared.q.terms[t.j].value(context, c.i, t.t))
+                for reduction in c.terms for t in reduction]
             by_effect = Dict{Int,Vector{Int}}()
             for (k, entry) in enumerate(entries), i in entry.t.lz
                 push!(get!(by_effect, i, Int[]), k)

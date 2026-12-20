@@ -3938,20 +3938,7 @@ function _brm_cell_value_refs!(acc, x::Expr, bound=Set{Symbol}())
         inner = _brm_bound_symbols!(copy(bound), x.args[1])
         return _brm_cell_value_refs!(acc, x.args[2], inner)
     elseif Meta.isexpr(x, :generator)
-        inner = copy(bound)
-        function specification(spec)
-            if Meta.isexpr(spec, :(=), 2)
-                _brm_cell_value_refs!(acc, spec.args[2], bound)
-                _brm_bound_symbols!(inner, spec.args[1])
-            elseif Meta.isexpr(spec, :filter)
-                foreach(specification, spec.args[2:end])
-                _brm_cell_value_refs!(acc, first(spec.args), inner)
-            else
-                _brm_cell_value_refs!(acc, spec, bound)
-            end
-        end
-        foreach(specification, x.args[2:end])
-        return _brm_cell_value_refs!(acc, first(x.args), inner)
+        return _brm_generator_refs!(_brm_cell_value_refs!, acc, x, bound)
     end
     values = if Meta.isexpr(x, :block) && _brm_cell_has_no_result(x.args)
         # A cell body's terminal `nothing` marks "no collected result"; it
@@ -3968,6 +3955,25 @@ function _brm_cell_value_refs!(acc, x::Expr, bound=Set{Symbol}())
     end
     foreach(value -> _brm_cell_value_refs!(acc, value, bound), values)
     acc
+end
+
+# Cells and ordinary provider functions differ on call heads, but share
+# the scope of a generator's ranges, filter and body.
+function _brm_generator_refs!(visit!, acc, x, bound)
+    inner = copy(bound)
+    function specification(spec)
+        if Meta.isexpr(spec, :(=), 2)
+            visit!(acc, spec.args[2], bound)
+            _brm_bound_symbols!(inner, spec.args[1])
+        elseif Meta.isexpr(spec, :filter)
+            foreach(specification, spec.args[2:end])
+            visit!(acc, first(spec.args), inner)
+        else
+            visit!(acc, spec, bound)
+        end
+    end
+    foreach(specification, x.args[2:end])
+    visit!(acc, first(x.args), inner)
 end
 
 """

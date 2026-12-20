@@ -21,6 +21,7 @@
 
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+include(joinpath(@__DIR__, "rk_program_text.jl"))
 using Random, LinearAlgebra
 
 module RuntimeSettingsModels
@@ -480,7 +481,7 @@ const VALUE_A, VALUE_B = (; mu=0.1, sd=0.5), (; mu=0.7, sd=1.3)
 const STRATA = merge(LDATA, (; stratum=[1, 1, 1, 1, 2, 2]))
 
 emitted_program(rk) = BRM._rk_program_statements(BRM._rk_emit_ast(rk.plan))
-lowered_program(rk) = string(rk.model.program)
+lowered_program(rk) = rk_program_text(rk.model)
 sampler_query(rk) = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), :sampler)
 reverse_problem(rk) = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
 

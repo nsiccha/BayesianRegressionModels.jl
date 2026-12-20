@@ -40,7 +40,7 @@ _rk_ast_component_call(name, callee, arguments...) =
 
 # Caller values in authored priors are explicit component inputs. Otherwise a
 # caller named `tau` or `sigma` would be captured by the component's own draw.
-# Call heads retain their complete emitted module bindings.
+# Call heads retain their bindings in the emitted program.
 function _rk_ast_component_prior_inputs(priors, occupied)
     reads = Set{Symbol}()
     function collect_reads(value)
@@ -870,8 +870,8 @@ _rk_ast_plate_cell(index, range, cell) = Expr(:macrocall, Symbol("@plate"),
 # With a law registry (`laws`, law era 9), the block is stated as its law: the
 # level-by-margin matrix `c[levels(g), 1:K]`, each level's row drawn with its
 # stratum's scales (and factor), `sg = s[something.(indexin(levels(g), g))]`
-# the stratum of each level, in the order of the `levels(g)` axis: the emitted
-# module imports the `levels` RKPPL reads that axis with
+# the stratum of each level, in the order of the `levels(g)` axis. The fixed
+# source scope imports the `levels` RKPPL reads that axis with
 # (`_RK_SOURCE_IMPORTS`). `something.` makes the positions integers (every
 # level occurs in `g`): RKPPL names a data-only index of a stratum the graph
 # computes (`side = f(h)`) as an index column of its own and gathers only by

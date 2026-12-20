@@ -11,6 +11,11 @@
 # Frozen replay keeps `replay=true` (equivalent to calling RKPPL's methods on
 # `(rk.model, rk_bound_plan(rk))` directly).
 
+module _RKDataScope
+using ReactiveKernels
+import BayesianRegressionModels
+end
+
 function _rk_cpp_fresh_symbol(base::String, taken::Set{Symbol})
     sym = Symbol(base)
     n = 2
@@ -39,11 +44,7 @@ function _rk_first_fit_data_kernel(rk::BRM.RKBRMI, plan)
     dk_sym = _rk_cpp_fresh_symbol("_brm_rkppl_data_kernel", taken)
     rkppl_rec_sym = _rk_cpp_fresh_symbol("_brm_rkppl_data", taken)
 
-    mod = _rk_new_module()
-    Core.eval(mod, Expr(:const, Expr(:(=), :ReactiveKernels, ReactiveKernels)))
-    Core.eval(mod, Expr(:const, Expr(:(=), :BayesianRegressionModels, BRM)))
-    Core.eval(mod, :(using .ReactiveKernels))
-
+    bindings = (;)
     stmts = Any[]
     for k in fp.brm_outputs
         push!(stmts, Expr(:(=), k, fp.recipes[k].expr))
@@ -52,7 +53,7 @@ function _rk_first_fit_data_kernel(rk::BRM.RKBRMI, plan)
     if !isempty(fp.rkppl_export_indices)
         rkppl_dk = ReactiveKernelsPPL.entry_kernel(rk.model, plan;
             want=:data, record=rkppl_rec_sym)
-        Core.eval(mod, Expr(:const, Expr(:(=), dk_sym, QuoteNode(rkppl_dk))))
+        bindings = (; dk_sym => rkppl_dk)
         raw_nt = Expr(:tuple, Expr(:parameters,
             [Expr(:kw, k, k) for k in fp.raw_names]...))
         push!(stmts, Expr(:(=), raw_sym, raw_nt))
@@ -72,11 +73,8 @@ function _rk_first_fit_data_kernel(rk::BRM.RKBRMI, plan)
     push!(stmts, Expr(:return, res_sym))
 
     fn_sym = _rk_cpp_fresh_symbol("_brm_first_fit_data", taken)
-    spec_expr = Expr(:macrocall, Symbol("@kernel"), LineNumberNode(0),
-        Expr(:(=),
-            Expr(:call, fn_sym, fp.decl_names...),
-            Expr(:block, stmts...)))
-    spec = Base.invokelatest(Core.eval, mod, spec_expr)
+    definition = Expr(:(=), Expr(:call, fn_sym, fp.decl_names...), Expr(:block, stmts...))
+    spec = KernelSpec(definition; mod=_RKDataScope, bindings)
 
     decl_types = NamedTuple{fp.decl_names}(
         Tuple(typeof(getproperty(fp.decl_data, k)) for k in fp.decl_names))

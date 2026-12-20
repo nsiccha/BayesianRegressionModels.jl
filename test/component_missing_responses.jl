@@ -64,7 +64,7 @@ function check_response(model, label, columns; other=nothing)
     for u in (zeros(n), [0.4, -0.7, 0.2][1:n], [-0.3, 1.1, -0.6][1:n])
         # A local observation mistaken for a prior factor gives the same
         # total density but the wrong likelihood.
-        @test Base.invokelatest(likelihood, u) ≈ observed(u) atol=1e-10
+        @test likelihood(u) ≈ observed(u) atol=1e-10
         value, gradient = check_consumer_point(problem, u, density)
         parts = [LogDensityProblems.logdensity_and_gradient(p, [a])
             for (p, a) in zip(references, u)]

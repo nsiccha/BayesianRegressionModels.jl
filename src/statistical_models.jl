@@ -2,8 +2,8 @@
 # e005f231c1feb93e4eb1c636f238ccb02fc1cb9e; input SHA256:
 # fa87d6cb5ede8b258a413ed61dbb5afd298cf6bf51e105159353ff466c0c8f0c.
 # PK-specific bodies belong to a downstream package.
-# The RK extension installs these compiler-independent syntax trees as
-# ordinary @rkppl submodels. Shared preparation serves BRM's backends.
+# The RK extension constructs submodel values from these syntax trees on
+# first use. Shared preparation serves BRM's backends.
 const _BRM_STATISTICAL_MODELS = (
     ordered_logistic = :(
 ordered_logistic(eta, K) = begin
@@ -203,6 +203,8 @@ end
 
 Return a BRM-owned statistical submodel by name, or the captured RKPPL source
 of an existing RK backend. Load ReactiveKernels and ReactiveKernelsPPL first.
+The first lookup of a catalogue name constructs that submodel. Later lookups
+return the same value. Treat its syntax as read-only.
 
 Available names: `:varying_coefs`, `:varying_coefs_correlated`,
 `:varying_coefs_centered`, `:varying_coefs_centered_correlated`,
@@ -241,8 +243,8 @@ field sizes are read from the graph the model prepares); the same statements
 over `car_graph`'s fields bound as data give the same densities and translate,
 and they also take `car_graph`'s `nodes`.
 
-The backend overload captures its retained emitted declarations in the same
-module as their submodels, callable bindings and kernel definitions. It is
+The backend overload captures its retained emitted declarations with
+their submodels, callable bindings and kernel definitions. It is
 cached once per emitted program and shared by replays that share that program.
 Treat the returned model and its source as read-only.
 

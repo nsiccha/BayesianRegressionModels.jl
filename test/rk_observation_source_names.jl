@@ -37,9 +37,9 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
     end
 end
 
-# A provider's definitions are evaluated in the build's own module, not in the
-# module that defines the provider, so a law body sees neither `logsumexp` nor
-# any other function of the consumer's imports. The two documented routes call
+# A provider's definitions use the program's scope, so a law body sees
+# neither `logsumexp` nor any other function of the consumer's imports.
+# The two documented routes call
 # one anyway: bind it as a leaf named from `entry`, or define the law in the
 # consumer's module, where its names resolve, and bind it as a child graph.
 module ObservationSourceNames
@@ -123,9 +123,9 @@ const NAMES_DATA = (; x=[0.2, 0.5, 0.7, -0.3, 1.1], y=[0.1, 1.4, 0.3, -1.0, 2.2]
         end
         emitted = BRM._rk_emit_ast(backend.plan)
         @test binding in first.(emitted.bindings)
-        @test !isdefined(
-            Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)._rk_emit_module(
-                emitted), :logsumexp)
+        ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
+        @test !haskey(ext._rk_definitions(emitted), :logsumexp)
+        @test !isdefined(ext._RKSourceScope, :logsumexp)
         @test isequal(NAMES_DATA, saved)
     end
 end

@@ -100,8 +100,7 @@ end
 # ---- RKBRMI ----------------------------------------------------------------
 
 function rk_query(backend, name, u)
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    Base.invokelatest(prepare_query(backend.model, ext._rk_translated_plan(backend.plan), name), u)
+    prepare_query(backend.model, BRM.rk_bound_plan(backend), name)(u)
 end
 
 function check_rk_gradient(backend, u)

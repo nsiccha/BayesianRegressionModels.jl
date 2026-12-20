@@ -49,8 +49,7 @@ function check_bounded_case(builder, data, label, oracle; offset=0.0)
     names = coordinate_names(backend.model.layout)
     mapping = [name => string(name) for name in names]
     rebuilt, plan = bounded_public_replay(backend)
-    original = Base.get_extension(BRM,
-        :BayesianRegressionModelsReactiveKernelsExt)._rk_translated_plan(backend.plan)
+    original = BRM.rk_bound_plan(backend)
     for q in (0.0, 0.3, -0.1)
         u = fill(q, length(names))
         check_consumer_point(problem, u, oracle)

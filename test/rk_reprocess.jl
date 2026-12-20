@@ -679,7 +679,7 @@ end
 end
 
 @stestset "a replay binds the fit's translated program" begin
-    # Translation (emission, definition module, lowering) is per program and
+    # Translation (emission, definitions, lowering) is per program and
     # binding per data (snag `rk-bound-data-re-ddd101cb`): a replay shares the
     # fit's program and binds only its own data, once, for every query.
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
@@ -692,7 +692,7 @@ end
                 (without(merge(rows_of(PK, [2]), (; subject=["new"])), :y), [:subject]))
             replay = reprocess(rk, design; resample_groups=groups)
             @test replay.program === rk.program
-            @test ext._rk_program(replay).mod === ext._rk_program(rk).mod
+            @test ext._rk_program(replay) === ext._rk_program(rk)
             bound = rk_bound_data(replay)
             columns = fresh(replay)
             # An omitted response binds as RKPPL's absent stand-in, whose
@@ -731,7 +731,14 @@ end
     u = point(rk)
     replay = reprocess(rk, rows_of(PK, [4, 1]))
     @test replay.program !== rk.program
-    @test isequal(Dict(pairs(rk_bound_data(replay))), fresh(replay))
+    # A fresh translation supplies the data columns. The graph also takes
+    # the helper captured by this replay, which changes on every emission.
+    bound, columns = rk_bound_data(replay), fresh(replay)
+    inputs = ReactiveKernelsPPL.bound_inputs(rk_bound_plan(replay))
+    @test isequal(Dict(pairs(bound)), merge(Dict{Symbol,Any}(pairs(inputs)), columns))
+    helper = ext._rk_program(replay).definitions.fresh_leaf
+    @test helper !== ext._rk_program(rk).definitions.fresh_leaf
+    @test any(name -> bound[name] === helper, setdiff(keys(bound), keys(columns)))
     @test graph_value(replay, :conc, u) ≈
         pk_reads(graph_value(rk, :conc, u), [4, 1]) atol=1e-12 rtol=1e-12
 end

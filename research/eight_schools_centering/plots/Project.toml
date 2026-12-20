@@ -59,7 +59,7 @@ rev = "b40fbb507691843445e5b8000b9e036f0739576b"
 
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "a4c896f47f4a6e01bbc79277f88f6e56e460f891"
+rev = "6bd174144bbc2c119999ca0a3740162cda256e7a"
 
 [sources.HTMX]
 url = "https://github.com/nsiccha/HTMX.jl.git"

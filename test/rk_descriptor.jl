@@ -558,3 +558,52 @@ end
     @test input(r, :x).column === :x
     @test classified(r)
 end
+
+# A function of the caller that the program calls is an input of its graph, so
+# the graph's bound inputs hold it. It is no data: the descriptor leaves it out
+# and the identity hashes it with the callables.
+captured_shift(x, a) = x .- a
+captured_model(data) = @brm data begin
+    a ~ Normal(0, 1)
+    mu = captured_shift(x, a)
+    y .~ Normal.(mu, 1)
+end
+
+@stestset "a function the program captures is a bound input but no data" begin
+    data = (; x=[-0.5, 0.1, 0.7], y=[0.2, -0.3, 0.4])
+    rk = RKBRMI(captured_model(data))
+    bound, inputs = rk_bound_data(rk), BRM._rk_data_inputs(rk)
+    @test only(bound[name] for name in setdiff(keys(bound), keys(inputs))) === captured_shift
+    @test Tuple(i.name for i in brm_descriptor(rk).inputs) == Tuple(keys(inputs))
+    @test keys(BRM._rk_identity_data(rk)) == keys(inputs)
+    @test first.(BRM._brm_rk_binding_parts(rk).data) == collect(keys(inputs))
+    mu = ReactiveKernels.prepare(rk.model.spec; have=(:unconstrained, keys(bound)...),
+        want=:mu, bound)
+    @test mu([0.3]) ≈ data.x .- 0.3
+    @test BRM._brm_rk_binding_identity(rk, "t") ==
+        BRM._brm_rk_binding_identity(RKBRMI(captured_model(data)), "t")
+    design = (; x=[1.0, 2.0], y=[0.0, 0.1])
+    @test isequal(rk_design_binder(rk)(design), rk_bound_data(reprocess(rk, design)))
+end
+
+# Both a scalar alias and a captured function can be graph inputs. The
+# descriptor exposes the original scalar once and leaves the function out.
+captured_with_rate(data) = @brm data begin
+    sigma ~ Exponential(s)
+    a ~ Normal(0, 1)
+    mu = captured_shift(x, a)
+    y .~ Normal.(mu, sigma)
+end
+
+@stestset "a captured function and a scalar prior share the same graph" begin
+    rk = RKBRMI(captured_with_rate((; x=[-0.5, 0.1, 0.7], y=[0.2, -0.3, 0.4], s=1.7)))
+    bound = rk_bound_data(rk)
+    own = internal_names(rk)
+    @test :s in values(own)
+    capture = only(n for n in keys(bound) if bound[n] === captured_shift)
+    d = brm_descriptor(rk)
+    @test input(d, :s).column === :s
+    @test allunique(i.name for i in d.inputs)
+    @test input_names(d) == Set(get(own, n, n) for n in keys(bound) if n != capture)
+    @test capture ∉ required_brm_inputs(d)
+end

@@ -577,12 +577,9 @@ struct _RKUnboundCallee
 end
 Base.show(io::IO, callee::_RKUnboundCallee) = print(io, callee.callable)
 
-# A submodel-bearing emitted program: `defs` are surface-spelling
-# `sm(args...) = begin ... end` definitions (the extension evaluates
-# each through `@rkppl` in a fresh module per lowering); `main` is the
-# `begin ... end` block lowered via `lower_rkppl(main, data_names;
-# mod)`. Kernel plans carry no defs (a single plate, no top-level
-# repeated structure — `plate() do` bodies are not expansion sites).
+# The extension constructs helpers, kernels and submodels from `defs` and
+# the leaf values in `bindings`. It captures `main` with these local values.
+# The same syntax supplies printed source and replay.
 #
 # `laws` maps each definition BRM states as its law (a group-level block
 # `b[…] .~ Normal.(0, tau[1])`, a completion `y_mis[…] .~ Normal.(…)`) to the
@@ -741,7 +738,7 @@ fit's separation on a frozen replay and lowers a rebuild with the same
 to SBBRMI's field through the separation's exact linear map.
 
 The three-argument constructor wraps an existing artifact build without
-planning, translation, emitted-definition evaluation or kernel construction.
+planning, translation or kernel construction.
 Pass the original `brmi`, `artifact.plan` from `emit_rk_artifact(brmi; case_id)`,
 and that artifact's `built = build_kernel(rk_translate_artifact(artifact))`.
 The wrapper retains these exact values; the caller must preserve their common
@@ -752,8 +749,8 @@ on that existing build.
 [`brm_source`](@ref) returns the `brmi` passed to either constructor;
 `parent(backend)` is that model after prior-address resolution.
 
-A backend translates its emitted program (definition module and lowering) and
-binds its data once, on first use; every query reads that one binding.
+A backend constructs its program's definitions, lowers the model and binds its
+data once on first use. Every query reads that binding.
 [`reprocess`](@ref) replays share the fit's translated program and bind only
 their own data.
 """
@@ -762,7 +759,7 @@ struct RKBRMI{P<:BRMI,PL,M,S<:BRMI}
     plan::PL
     model::M
     # Translation is per program, binding per data. `program` (the emitted
-    # source and its definition module) is shared with every `reprocess`
+    # source and its local definitions) is shared with every `reprocess`
     # replay that emits the same program with the same callables; `bound` is
     # this backend's own binding of it. Both are filled by the ReactiveKernels
     # extension on first use.

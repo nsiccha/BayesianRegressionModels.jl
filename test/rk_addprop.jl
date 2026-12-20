@@ -96,8 +96,7 @@ end
         mapping = vcat([names[ia] => "a", names[ib] => "b",
             names[im] => "pop_theta_beta_pop.1", names[it] => "b_p_subject_tau.1"],
             [names[iz[j]] => "b_p_subject_z_flat.$j" for j in eachindex(iz)])
-        translated = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt).
-            _rk_translated_plan(backend.plan)
+        translated = BRM.rk_bound_plan(backend)
         for u in (zeros(7), collect(range(-0.3, 0.4; length=7)), fill(-0.2, 7))
             _, gradient = check_consumer_point(problem, u, oracle)
             check_consumer_stan(problem, stan, mapping, backend, u)
@@ -240,8 +239,7 @@ end
             BridgeStan.param_unc_names(stan.model))
         description = brm_description(sb)
         @test description.complete && isempty(description.diagnostics)
-        translated = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt).
-            _rk_translated_plan(backend.plan)
+        translated = BRM.rk_bound_plan(backend)
         pointwise = prepare_query(backend.model, translated, :pointwise)
         for u in (zeros(N), collect(range(-0.3, 0.4; length=N)), fill(-0.2, N))
             value, gradient = check_consumer_point(problem, u, oracle)

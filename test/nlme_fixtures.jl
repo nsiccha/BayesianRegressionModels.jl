@@ -29,7 +29,7 @@ end
 const RKEXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
 
 pointwise_query(backend) = prepare_query(backend.model,
-    RKEXT._rk_translated_plan(backend.plan), :pointwise)
+    BRM.rk_bound_plan(backend), :pointwise)
 
 
 # The current population-PK spelling: per-subject predictors read inside an
@@ -70,7 +70,7 @@ function nlme_kernel_pk(data)
 end
 
 likelihood_query(backend) = prepare_query(backend.model,
-    RKEXT._rk_translated_plan(backend.plan), :likelihood)
+    BRM.rk_bound_plan(backend), :likelihood)
 
 const NLME_AD = AutoEnzyme(; mode=Enzyme.Reverse)
 

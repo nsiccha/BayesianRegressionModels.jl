@@ -1,3 +1,6 @@
+# Population recipes use Base, explicit GlobalRefs and the fit's leaf bindings.
+module _RKPopulationScope end
+
 function _rk_population_block(binder, site)
     matches = [block for block in keys(binder.levels.level_sets)
         if site === block || startswith(string(site), string(block, "."))]
@@ -278,7 +281,7 @@ end
 
 function _rk_population_point(fit, u)
     fit.read === nothing && return (point=(;), values=(;))
-    values = _rk_population_outputs(fit.want, Base.invokelatest(fit.read, collect(u)))
+    values = _rk_population_outputs(fit.want, fit.read(collect(u)))
     point = (;)
     for (name, path) in zip(fit.names, fit.paths)
         point = BRM._rk_with_path(point, path, values[name])
@@ -406,12 +409,8 @@ function _rk_condition_graph(binder)
         push!(arguments, Expr(:(::), name, ReactiveKernels.valtype(spec.ports[name])))
     end
     definition = Expr(:(=), Expr(:call, :brm_condition_levels, arguments...), body)
-    mod = _rk_new_module()
-    for (name, value) in BRM._rk_retained_program(binder.rk).bindings
-        Core.eval(mod, Expr(:const, Expr(:(=), name, QuoteNode(value))))
-    end
-    kernel = Core.eval(mod, Expr(:macrocall, GlobalRef(ReactiveKernels, Symbol("@kernel")),
-        LineNumberNode(0), definition))
+    kernel = KernelSpec(definition; mod=_RKPopulationScope,
+        bindings=(; BRM._rk_retained_program(binder.rk).bindings...))
     (; spec=ReactiveKernels.compose(spec, kernel), position, keys_port,
         blocks=Tuple(first.(blocks)), block_sites=Tuple(last.(blocks)),
         sites=Tuple(first.(outputs)), outputs=Tuple(last.(outputs)),
@@ -491,7 +490,7 @@ function _rk_condition_noise(binder, population, design, U, positions, seed, siz
     zero_effects = map(z -> zeros(sized[z]...), graph.block_sites)
     streams = map(site -> _rk_population_key(seed, (site.group,), Symbol(:condition_, site.z)),
         binder.conditions)
-    _rk_population_outputs(graph.sites, Base.invokelatest(read, U, UInt64.(positions), streams,
+    _rk_population_outputs(graph.sites, read(U, UInt64.(positions), streams,
         zero_effects..., (inputs[k] for k in names)...))
 end
 
@@ -543,9 +542,7 @@ function _rk_population_level_graph(binder, sets)
     arguments = [Expr(:(::), column, ReactiveKernels.valtype(spec.ports[column]))
         for column in columns]
     definition = Expr(:(=), Expr(:call, :brm_member_levels, arguments...), body)
-    mod = _rk_new_module()
-    kernel = Core.eval(mod, Expr(:macrocall, GlobalRef(ReactiveKernels, Symbol("@kernel")),
-        LineNumberNode(0), definition))
+    kernel = KernelSpec(definition; mod=_RKPopulationScope)
     ReactiveKernels.compose(spec, kernel), map(name -> get(aliases, name, name), sets)
 end
 
@@ -626,7 +623,7 @@ end
 Base.@nospecializeinfer function _rk_population_shapes(binder, population, @nospecialize(design))
     (; read, columns, members, extents, positions) = population.levels
     values = _rk_population_columns(binder, design, columns)
-    sets = read === nothing ? () : Base.invokelatest(read, values...)
+    sets = read === nothing ? () : read(values...)
     sets = sets isa Tuple ? sets : (sets,)
     for labels in members
         sets = (sets..., vcat(_rk_population_columns(binder, design, labels)...))
@@ -674,7 +671,7 @@ function BRM.rk_new_population_effects(binder::BRM.RKDesignBinder, design,
     population.conditions === nothing || (noise = merge(noise, _rk_condition_noise(binder,
         population, design, U, positions, seed, NamedTuple{population.sites}(shapes))))
     effects = population.reader === nothing ? (;) : _rk_population_outputs(population.scaled,
-        Base.invokelatest(population.reader, U, (noise[s] for s in population.innovations)...))
+        population.reader(U, (noise[s] for s in population.innovations)...))
     outputs = merge(noise, effects, retained)
     NamedTuple{names}(map(name -> outputs[name], names))
 end

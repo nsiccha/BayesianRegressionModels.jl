@@ -18,6 +18,7 @@
 #     julia --project=<scratch-env> test/nlme_partly_known_blocks.jl [testset-filter...]
 
 include(joinpath(@__DIR__, "fitting_packages.jl"))
+include(joinpath(@__DIR__, "rk_program_text.jl"))
 include(joinpath(@__DIR__, "nlme_fixtures.jl"))
 using NLMEEstimation, LinearAlgebra, LogDensityProblems, Random, Statistics
 using BridgeStan, WarmupHMC
@@ -189,7 +190,7 @@ end
     @test check_protocol(m, θ, twin_start.sigma, start.omega; η=H)
     # Another value is the same program, and reaches the density.
     other = RKBRMI(component_model(merge(DATA, (; sd_known=0.9))))
-    @test string(other.model.program) == string(m.backend.model.program)
+    @test rk_program_text(other.model) == rk_program_text(m.backend.model)
     @test brm_nlme_loglikelihoods(brm_nlme_model(other; ad_backend=NLME_AD), θ,
         twin_start.sigma, H) != ll
 end
@@ -565,7 +566,7 @@ end
 @stestset "the held value is an input of the conditional density" begin
     a = RKBRMI(held_first(DATA))
     b = RKBRMI(held_first(merge(DATA, (; sd_known=0.9))))
-    @test string(a.model.program) == string(b.model.program)
+    @test rk_program_text(a.model) == rk_program_text(b.model)
     ma, mb = brm_nlme_model(a; ad_backend=NLME_AD), brm_nlme_model(b; ad_backend=NLME_AD)
     start = brm_nlme_start(ma)
     H = 0.5 .* randn(Xoshiro(4), 2, length(ma.view.levels))

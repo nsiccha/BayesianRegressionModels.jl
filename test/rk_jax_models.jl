@@ -29,6 +29,7 @@
 #
 # Run: RK_JAX_PYTHON=<python with jax> [BRM_JAX_REQUIRE=1] julia --project=test test/rk_jax_models.jl
 include(joinpath(@__DIR__, "fitting_packages.jl"))
+include(joinpath(@__DIR__, "rk_program_text.jl"))
 using Test, Random, LinearAlgebra
 using BayesianRegressionModels, Distributions
 using ReactiveKernels, ReactiveKernelsPPL
@@ -307,7 +308,7 @@ end
     A = regression_data(9, 3)
     B = regression_data(23, 5; sigma_rate = 2.5, b0_loc = 0.7, b0_scale = 3.0, sd_rate = 0.4)
     rkA, rkB = RKBRMI(JMS.regression(A)), RKBRMI(JMS.regression(B))
-    @test string(rkA.model.program) == string(rkB.model.program)
+    @test rk_program_text(rkA.model) == rk_program_text(rkB.model)
     @test rk_bound_data(rkA).sigma_rate != rk_bound_data(rkB).sigma_rate
     srcA = jax_source(rkA.model, rk_bound_plan(rkA))
     srcB = jax_source(rkB.model, rk_bound_plan(rkB))
@@ -397,7 +398,7 @@ end
     datasets = (station_daily_data(6), station_daily_data(2; sigma_scale = 0.2, period = 300.0),
         station_daily_data(12; station_scale = 0.5))
     rks = [RKBRMI(JMS.station_daily(d)) for d in datasets]
-    @test allequal(string(rk.model.program) for rk in rks)
+    @test allequal(rk_program_text(rk.model) for rk in rks)
     src = jax_source(rks[1].model, rk_bound_plan(rks[1]))
     @test src isa JAXSource
     @test all(rk -> without_layout_constants(jax_source(rk.model, rk_bound_plan(rk))) ==
@@ -476,7 +477,7 @@ car_data(area, from, to) = (; area, from, to, y = 0.2 .* sin.(1:length(area)),
     for (model, graphs) in ((JaxCarModels.icar, (path5, path3, island)),
             (JaxCarModels.bym2, (path5, path3, two, island)))
         rks = [RKBRMI(model(d)) for d in graphs]
-        @test allequal(string(rk.model.program) for rk in rks)
+        @test allequal(rk_program_text(rk.model) for rk in rks)
         src = jax_source(rks[1].model, rk_bound_plan(rks[1]))
         @test src isa JAXSource
         @test all(rk -> without_layout_constants(jax_source(rk.model, rk_bound_plan(rk))) ==

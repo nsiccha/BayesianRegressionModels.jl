@@ -104,8 +104,7 @@ end
         @test Set(BridgeStan.param_unc_names(stan.model)) == Set(last.(mapping))
         rebuilt, plan = wildcard_public_replay(backend)
         @test coordinate_names(rebuilt.layout) == names
-        original = Base.get_extension(BRM,
-            :BayesianRegressionModelsReactiveKernelsExt)._rk_translated_plan(backend.plan)
+        original = BRM.rk_bound_plan(backend)
         for u in (zeros(3), fill(.13,3), [-.2,.05,.3])
             oracle(q) = wildcard_reference(q, names; censored=evidence)
             check_consumer_point(problem, u, oracle)

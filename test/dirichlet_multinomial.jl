@@ -21,8 +21,7 @@ dm_intensities(data) = @brm data begin
 end
 
 function dm_pointwise(backend)
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    prepare_query(backend.model, ext._rk_translated_plan(backend.plan), :pointwise)
+    prepare_query(backend.model, BRM.rk_bound_plan(backend), :pointwise)
 end
 
 @stestset "Dirichlet-multinomial shared concentration and probabilities" begin

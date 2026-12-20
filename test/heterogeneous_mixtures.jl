@@ -191,8 +191,7 @@ end
         problem = rk_logdensity_problem(backend;
             ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
         names = coordinate_names(backend.model.layout)
-        translated = Base.get_extension(BRM,
-            :BayesianRegressionModelsReactiveKernelsExt)._rk_translated_plan(backend.plan)
+        translated = BRM.rk_bound_plan(backend)
         pointwise = prepare_query(backend.model, translated, :pointwise)
         stan = consumer_stan(brmi, "heterogeneous-custom-$row_alpha")
         mapping = [name => string(name) for name in names]
@@ -207,7 +206,7 @@ end
                 LogExpFunctions.logsumexp(custom_mixture_terms(data.y[i],
                     p(:log_scale), shape, p(:shift), p(:log_rate), w))
             end
-            @test Base.invokelatest(pointwise, u).y ≈ expected atol=2e-11
+            @test pointwise(u).y ≈ expected atol=2e-11
         end
         extreme = zeros(length(names))
         extreme[coordinate(names, :log_scale)] = 800.0
@@ -247,15 +246,14 @@ end
         @test backend.plan isa BRM._RKValuePlan
         names = coordinate_names(backend.model.layout)
         stan = consumer_stan(brmi, "heterogeneous-$kind")
-        translated = Base.get_extension(BRM,
-            :BayesianRegressionModelsReactiveKernelsExt)._rk_translated_plan(backend.plan)
+        translated = BRM.rk_bound_plan(backend)
         pointwise = prepare_query(backend.model, translated, :pointwise)
         for u in ([0.0, 0.0, 0.0], [0.3, -0.4, 0.7])
             check_consumer_point(problem, u,
                 v -> heterogeneous_oracle(kind, data, names, v))
             check_consumer_stan(problem, stan,
                 [:mu => "mu", :sigma => "sigma", :w => "w"], backend, u)
-            @test Base.invokelatest(pointwise, u).y ≈
+            @test pointwise(u).y ≈
                 heterogeneous_pointwise(kind, data, names, u) atol=2e-11
         end
         # Rebinding keeps one executable graph and changes only observation
@@ -293,11 +291,25 @@ end
 
 calls(f, name) = f === name || (Meta.isexpr(f, :., 2) && last(f.args) == QuoteNode(name))
 
-function shape_loop_depths!(depths, ex, depth=0)
+function shape_loop_depths!(depths, ex, depth=0, probe=:brm_test_measured_hypot)
     ex isa Expr || return depths
-    if ex.head === :call
+    if ex.head === :let
+        # A fused recipe binds the captured function to a local name.
+        # Follow the field read without depending on the generated spelling.
+        bindings, body = ex.args
+        for binding in (Meta.isexpr(bindings, :block) ? bindings.args : (bindings,))
+            shape_loop_depths!(depths, binding, depth, probe)
+            Meta.isexpr(binding, :(=), 2) || continue
+            name, rhs = binding.args
+            Meta.isexpr(rhs, :call, 3) && calls(first(rhs.args), :getfield) &&
+                last(rhs.args) == QuoteNode(:brm_test_measured_hypot) && (probe = name)
+        end
+        return shape_loop_depths!(depths, body, depth, probe)
+    elseif ex.head === :call
         f = first(ex.args)
-        calls(f, :brm_test_measured_hypot) && push!(depths, depth)
+        # A printed QuoteNode can contain copies of the original source.
+        calls(f, :QuoteNode) && return depths
+        calls(f, probe) && push!(depths, depth)
         # Since ReactiveKernels 0.2.63 a plate that hoists a shared value above
         # its loop passes `_plate_hoist_guard` a copy of the first cell's work,
         # which runs only if that value throws, to keep the first cell's errors
@@ -306,7 +318,7 @@ function shape_loop_depths!(depths, ex, depth=0)
         calls(f, :_plate_hoist_guard) && return depths
     end
     next = depth + (ex.head in (:for, :while))
-    foreach(arg -> shape_loop_depths!(depths, arg, next), ex.args)
+    foreach(arg -> shape_loop_depths!(depths, arg, next, probe), ex.args)
     depths
 end
 end
@@ -327,7 +339,7 @@ end
             :brm_test_measured_inverse_scale => probe.measured_inverse_scale]
         instrumented = BRM._RKEmittedProgram(definitions, emitted.main, bindings)
         translated = ext._rk_translate_from_emitted(plan, instrumented)
-        model = Base.invokelatest(build_kernel, translated)
+        model = build_kernel(translated)
         probe.reset!()
         query = prepare_query(model, translated, :likelihood)
         @test probe.shape_calls[] == probe.scale_calls[] == 0
@@ -335,7 +347,7 @@ end
         for shift in (0.0, 0.2)
             u = fill(shift, length(names))
             probe.reset!()
-            value = Base.invokelatest(query, u)
+            value = query(u)
             @test probe.shape_calls[] == (row_alpha ? n : min(n, 1))
             @test probe.scale_calls[] == min(n, 1)
             w = LogExpFunctions.logistic(shift)
@@ -349,12 +361,12 @@ end
             invalid = zeros(length(names))
             invalid[coordinate(names, :w)] = NaN
             probe.reset!()
-            @test Base.invokelatest(query, invalid) == -Inf
+            @test query(invalid) == -Inf
             @test probe.shape_calls[] == probe.scale_calls[] == 0
         end
         if n == 6
-            # A generated callable can contain the loop. Walk its printed
-            # body as Julia syntax so only direct calls to the probe count.
+            # A generated callable can contain the loop. Its printed body
+            # exposes both the local binding and the call that uses it.
             generated = string(code_expr(query))
             depths = probe.shape_loop_depths!(Int[], Meta.parse(generated))
             @test !isempty(depths)

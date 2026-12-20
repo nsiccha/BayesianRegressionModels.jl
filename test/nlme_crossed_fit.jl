@@ -63,7 +63,7 @@ end
     u[m.theta] = θ
     u[m.sigma] = σ
     u[only(findall(==(:subject_scale), m.view.role))] = log(τ)
-    plan = RKEXT._rk_translated_plan(rk.plan)
+    plan = BRM.rk_bound_plan(rk)
     prior = prepare_query(rk.model, plan, :prior)
     jacobian = prepare_query(rk.model, plan, :log_jacobian)
     draws = findall(==(:subject_effect), m.view.role)

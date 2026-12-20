@@ -117,15 +117,15 @@ end
         end
         # The emitted basis graph is the fixed-domain orthogonal law at any axis.
         ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-        mod = ext._rk_emit_module(emitted)
-        owner = getfield(mod, :brm_hsgp_latent_detrended_basis_matrix)
-        reader(axis) = first(Base.invokelatest(owner, axis, (modes, center, width)))
+        entries = ext._rk_definitions(emitted)
+        owner = entries.brm_hsgp_latent_detrended_basis_matrix
+        reader(axis) = first(owner(axis, (modes, center, width)))
         for axis in ([0.4, 1.1, 2.6, 0.9, 3.3, 1.7], [0.3, 0.8, 2.2, 1.0])
             @test reader(axis) ≈
                 first(modeled_hsgp_basis(axis, 3, 2.0, 2.0; orthogonal=true)) atol=2e-14 rtol=2e-14
         end
         constant_axis = fill(1.3, 4)
-        @test Base.invokelatest(reader, constant_axis) ≈
+        @test reader(constant_axis) ≈
             first(modeled_hsgp_basis(constant_axis, 3, 2.0, 2.0; orthogonal=true)) atol=2e-14
         index(n) = only(findall(==(Symbol(n)), names))
         beta = index.(["eta_Intercept", "pop_mu.beta_pop.1", "pop_mu.beta_pop.2"])
@@ -186,10 +186,10 @@ end
         append!(mapping,[names[scales[k]]=>"b_effect_subject_tau.$k" for k in 1:2])
         append!(mapping,[names[z[j,k]]=>"b_effect_subject_z_flat.$(k+2*(j-1))" for j in 1:3 for k in 1:2])
         append!(mapping,[names[weights_z[b]]=>"hsgp_x_beta_raw.$b" for b in 1:3])
-        bound = ext._rk_translated_plan(backend.plan)
+        bound = BRM.rk_bound_plan(backend)
         pointwise = prepare_query(backend.model, bound, :pointwise)
         translated = BRM.rk_translate_artifact(artifact)
-        rebuilt = Base.invokelatest(build_kernel, translated)
+        rebuilt = build_kernel(translated)
         replay_pointwise = prepare_query(rebuilt, translated, :pointwise)
         replay = prepare_sampler(rebuilt, translated, zeros(23);
             backend=AutoEnzyme(; mode=Enzyme.Reverse))
@@ -205,7 +205,7 @@ end
             c, parts = components(u), pointwise(u)
             @test parts.assay ≈ assay_parts(c)
             @test parts.y ≈ logpdf.(Normal.(c.mu,c.sigma),data.y)
-            @test isequal(parts, Base.invokelatest(replay_pointwise, u))
+            @test isequal(parts, replay_pointwise(u))
             replay_gradient = similar(u)
             replay_value, _ = sampler_value_and_gradient!(replay, replay_gradient, u)
             @test isequal(value, replay_value)
