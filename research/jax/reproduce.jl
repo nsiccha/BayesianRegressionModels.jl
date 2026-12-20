@@ -94,34 +94,7 @@ function module_inputs(rk, src)
     Dict(string(name) => jsonable(value) for (name, value) in pairs(rk_bound_data(rk, src)))
 end
 
-flat_names(nt::NamedTuple, prefix = "") = reduce(vcat,
-    [v isa NamedTuple ? flat_names(v, prefix * string(k) * ".") : [(prefix * string(k), v)] for (k, v) in pairs(nt)];
-    init = Tuple{String,Any}[])
-
-# Scalar constrained quantities per draw from `draws[:, j, c]`:
-# `names`, `values[name][draw, chain]`. Names are the module's own scope path
-# (`constrain` nests by scope, as the module's `constrain` does).
-function constrained_scalars(layout, draws)
-    d, N, C = size(draws)
-    first_draw = flat_names(ReactiveKernelsPPL.constrain(layout, draws[:, 1, 1]))
-    names = String[]
-    for (name, v) in first_draw
-        for i in eachindex(v)
-            push!(names, length(v) == 1 && !(v isa AbstractArray) ? name : "$name[$i]")
-        end
-    end
-    values = Dict(n => zeros(N, C) for n in names)
-    for c in 1:C, j in 1:N
-        k = 0
-        for (_, v) in flat_names(ReactiveKernelsPPL.constrain(layout, draws[:, j, c]))
-            for x in (v isa AbstractArray ? vec(v) : (v,))
-                k += 1
-                values[names[k]][j, c] = x
-            end
-        end
-    end
-    names, values
-end
+include(joinpath(dirname(dirname(HERE)), "test", "rk_constrained_scalars.jl"))
 
 function summarize(x::AbstractMatrix)   # draws × chains
     tree = TreeData(x, :draw, :chain)
@@ -150,11 +123,11 @@ function write_tsv(path, rows)
 end
 
 # Record provenance before sampling; completed telemetry is appended by the caller.
-function fit_receipt(method, signature, settings, seed; telemetry=nothing)
-    dir = joinpath(RESULTS, method)
+function fit_receipt(method, signature, settings, seed; telemetry=nothing, results_dir=RESULTS)
+    dir = joinpath(results_dir, method)
     mkpath(dir)
     path = joinpath(dir, "receipt.tsv")
-    driver = method == "native" ? @__FILE__ : joinpath(HERE, "sample_numpyro.py")
+    driver = method == "native" ? (@__FILE__) : joinpath(HERE, "sample_numpyro.py")
     version = bytes2hex(sha256(read(driver)))
     key = bytes2hex(sha256(signature * JSON.json(settings) * string(seed) * version))
     if isnothing(telemetry)
