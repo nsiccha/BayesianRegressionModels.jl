@@ -15,17 +15,6 @@ include("rk_hidden_markov.jl")
 include("rk_statistical_gp.jl")
 include("rk_gmrf.jl")
 
-# Record the source of BRM's data preparation and simplex helpers for JAX.
-# Julia calls the typed BRM methods. RK reads the same bodies in this module,
-# so their helper names and module bindings must also resolve here.
-import BayesianRegressionModels: CA, SpecialFunctions
-for name in BRM._brm_traceable_callees()
-    @eval import BayesianRegressionModels: $name
-end
-for def in BRM._BRM_TRACEABLE_DEFINITIONS
-    @eval ReactiveKernels.@traceable $(BRM._brm_untyped_definition(def))
-end
-
 # The `@_brm_source` definitions (src/traceable_definitions.jl), by function:
 # each method's signature and its source. The provider hands a source to RK's
 # `jax_source` and `cpp_source` (0.1.601 and later) when the call's argument

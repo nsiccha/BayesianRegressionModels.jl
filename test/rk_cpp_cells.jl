@@ -1,5 +1,7 @@
 # test/rk_cpp_cells.jl — C++ entries of RKBRMI models: joint cell latents,
 # factor columns and new-group draws.
+# `@plate` cells, the factor columns their data binds, the row partitions of
+# their grouped reads, and a second-order random walk.
 #
 # Models:
 #   * one simplex per cell, `theta ~ Dirichlet(K, a)` or `theta ~ Dirichlet(alpha)`
@@ -16,6 +18,14 @@
 #     levels)`, which ReactiveKernels 0.2.135 translates), and the data-free
 #     replay of such a fit (`brm_fitted_state`) and its data-bound replay
 #     (`reprocess`), which code new rows against the fit's levels alike;
+#   * grouped reads `x[rows[i]]` with `rows = groups(group => cells)`, whose
+#     data entry computes each join's row partition (src/ragged_rows.jl, snag
+#     `translating-web-10c74a8e`): two joins read by two columns each, and a
+#     join with `order=`. Labels are integers: text labels stop in
+#     ReactiveKernels' C++, which returns no vector of strings, at the fitted
+#     levels of the `(1 | subject)` column;
+#   * `rw(t; order = 2, sum_to_zero = true)`, whose sampler calls
+#     `brm_rw2_transform` (src/rw2_walk.jl);
 #   * a shares cell with one bound per cell, whose data entry's cell extent
 #     takes `length` of the bound, a number (translated from ReactiveKernels
 #     0.2.145 on).
@@ -100,6 +110,39 @@ const factor_model = @brm begin
     mu ~ 1 + x + factor(f)
     y .~ Normal.(mu, sigma)
 end
+grouped_reads(data) = @brm data begin
+    sigma ~ Exponential(1.0)
+    log_CL ~ 1 + (1 | subject)
+    log_F ~ 0 + log_dose
+    effect(log_CL, Intercept) ~ Normal(0, 1)
+    effect(log_F, :) ~ Normal(0, 0.5)
+    doses = groups(dose_subject => subject)
+    obs = groups(obs_subject => subject)
+    @plate for i in eachindex(log_CL)
+        dose = sum(dose_amount[doses[i]] .* exp.(log_F[doses[i]]))
+        loc[i] = dose .* exp.(-exp(log_CL[i]) .* obs_time[obs[i]]) .* obs_scale[obs[i]]
+        y[obs[i]] .~ Normal.(loc[i], sigma)
+    end
+end
+ordered_read(data) = @brm data begin
+    sigma ~ Exponential(1.0)
+    log_CL ~ 1 + (1 | subject)
+    log_F ~ 0 + log_dose
+    effect(log_CL, Intercept) ~ Normal(0, 1)
+    effect(log_F, :) ~ Normal(0, 0.5)
+    doses = groups(dose_subject => subject; order = dose_rank)
+    obs = groups(obs_subject => subject)
+    @plate for i in eachindex(log_CL)
+        first_dose = exp(first(log_F[doses[i]]))
+        loc[i] = first_dose .* exp.(-exp(log_CL[i]) .* obs_time[obs[i]])
+        y[obs[i]] .~ Normal.(loc[i], sigma)
+    end
+end
+second_order_walk(data) = @brm data begin
+    sigma ~ Exponential(1.0)
+    mu ~ 1 + rw(t; order = 2, sum_to_zero = true)
+    y .~ Normal.(mu, sigma)
+end
 
 # Data sets of each model: other numbers of cells, rows and levels, other
 # simplex lengths, a simplex of length 1 (no coordinates), a singleton cell.
@@ -114,6 +157,24 @@ const SHARES_TWO = [(; mu = [[10.0, 20.0, 5.0], [7.0, 3.0]], s = [[0.5, 0.4, 0.3
                        y = [11.0, 6.5], total = [36.0, 10.5]),
                     (; mu = [[2.0], [1.0, 4.0, 2.0, 2.0]], s = [[0.3], [0.5, 0.5, 0.4, 0.2]],
                        y = [1.9, 3.4], total = [2.1, 9.5])]
+# Grouped reads: rows out of label order; a subject without doses and a dose
+# whose label is no subject's, which no cell reads (the first set); labels far
+# apart, which the partition hashes instead of indexing a table (the second).
+grouped_data(subject, dose_subject, obs_subject) = (; subject, dose_subject, obs_subject,
+    log_dose = [0.1 + 0.2 * sin(1.1k) for k in eachindex(dose_subject)],
+    dose_amount = [1.0 + 0.3k for k in eachindex(dose_subject)],
+    obs_time = [0.25k for k in eachindex(obs_subject)],
+    obs_scale = [1.0 + 0.1 * cos(k) for k in eachindex(obs_subject)],
+    y = [0.5 + 0.2 * sin(2.3k) for k in eachindex(obs_subject)])
+const GROUPED = [
+    grouped_data([11, 12, 13, 14], [12, 11, 12, 99, 13, 11, 12], [11, 13, 12, 11, 14, 12, 13, 14, 11]),
+    grouped_data([7, 100_000, 3], [100_000, 3, 7, 3], [3, 3, 100_000, 7, 100_000])]
+# Ordered: ranks out of row order, with a tie, which keeps row order.
+ordered_data(d, dose_rank) = (; d..., dose_rank)
+const ORDERED = [
+    ordered_data(grouped_data([11, 12, 13], [12, 11, 12, 13, 11, 12], [11, 13, 12, 11, 12]), [3, 2, 1, 1, 1, 1]),
+    ordered_data(GROUPED[2], [1, 9, 4, 2])]
+walk_data(n) = (; t = collect(1.0:n), y = [sin(k / 2) + 0.1 * cos(3k) for k in 1:n])
 # A factor fit, and the data sets its data-free replay codes against its levels:
 # fewer rows, and only some of the fit's labels.
 const FACTOR_FIT = RKBRMI(factor_model(factor_data(12, ["a", "b", "c", "d"])))
@@ -156,6 +217,11 @@ const CASES = [
         [factor_data(12, [10, 20, 30]), factor_data(9, [3, 1, 2, 5])]),
     case(:factor_replay, d -> RKBRMI(factor_model(d), FACTOR_STATE), REPLAY_DATA),
     case(:factor_reprocess, d -> reprocess(FACTOR_FIT, d), REPLAY_DATA),
+]
+const GROUPED_CASES = [
+    case(:grouped_reads, d -> RKBRMI(grouped_reads(d)), GROUPED),
+    case(:ordered_read, d -> RKBRMI(ordered_read(d)), ORDERED),
+    case(:second_order_walk, d -> RKBRMI(second_order_walk(d)), [walk_data(12), walk_data(7)]),
 ]
 point(total) = [0.4 * sin(1.3k) for k in 1:total]
 
@@ -266,12 +332,28 @@ function tables(plan)
     raw, full = entry_data(plan; derived = false), entry_data(plan)
     raw, Tuple(full[k] for k in keys(full) if !haskey(raw, k))
 end
+# An entry whose inputs are only numbers and vectors of numbers takes them as C
+# arguments, a vector as its data pointer and length, instead of one record
+# (`entry.record === nothing`); the result's pointer comes last.
+arguments(x::AbstractFloat) = (Float64(x),)
+arguments(x::Integer) = (Int64(x),)
+arguments(x::Vector{<:Number}) = (pointer(x), Int64(length(x)))
+function call_arguments(f, inputs, value)
+    args = (Iterators.flatten(map(arguments, inputs))..., pointer(value))
+    types = Expr(:tuple, map(typeof, args)...)
+    GC.@preserve inputs value Core.eval(@__MODULE__, :(ccall($f, Cint, $types, $(args...))))
+end
 # The compiled sampler's status and log density at `u`.
-function sampler_value(f, u, raw, computed)
-    inputs, keep = record((u, values(raw)..., computed...))
-    value = [reinterpret(UInt64, NaN)]
-    status = GC.@preserve(keep, call(f, inputs, value))
-    status, reinterpret(Float64, only(value))
+function sampler_value(entry, f, u, raw, computed)
+    values_in = (u, values(raw)..., computed...)
+    value = [NaN]
+    if entry.record === nothing
+        status = call_arguments(f, values_in, value)
+    else
+        inputs, keep = record(values_in)
+        status = GC.@preserve(keep, value, call(f, inputs, Ptr{UInt64}(pointer(value))))
+    end
+    status, only(value)
 end
 
 function check_case(c)
@@ -320,7 +402,7 @@ function check_case(c)
                 f = Libdl.dlsym(sampler, names.sampler)
                 native = prepare_query(rk.model, plan, :sampler)
                 for u in (point(dimension(rk)), zeros(dimension(rk)))
-                    status, value = sampler_value(f, u, raw, computed)
+                    status, value = sampler_value(first(entries).sampler, f, u, raw, computed)
                     @test status == 0
                     @test value ≈ Base.invokelatest(native, u) rtol = 1e-12
                 end
@@ -392,6 +474,47 @@ end
     end
 end
 
+@stestset "C++ entries of grouped reads and a second-order walk" begin
+    # The partitions the data entry must return, by hand.
+    rows(d) = [findall(==(s), d.dose_subject) for s in d.subject]
+    @test rows(GROUPED[1]) == [[2, 6], [1, 3, 7], [5], Int[]]
+    for (build, d, doses) in ((grouped_reads, GROUPED[1], rows(GROUPED[1])),
+            (grouped_reads, GROUPED[2], rows(GROUPED[2])),
+            (ordered_read, ORDERED[1], [[5, 2], [3, 6, 1], [4]]),
+            (ordered_read, ORDERED[2], [[3], [1], [4, 2]]))
+        _, prepared = tables(rk_bound_plan(RKBRMI(build(d))))
+        @test any(isequal(doses), prepared)
+    end
+    for c in GROUPED_CASES
+        @testset "$(c.label)" begin
+            check_case(c)
+        end
+    end
+    # A column whose length differs from its grouping column's: native refuses
+    # it, and the compiled data entry returns a nonzero status.
+    rk = RKBRMI(grouped_reads(GROUPED[1]))
+    plan = rk_bound_plan(rk)
+    raw, prepared = tables(plan)
+    short = merge(raw, (; obs_time = raw.obs_time[1:(end - 1)]))
+    native = prepare(entry_kernel(rk.model, plan; want = :data))
+    @test_throws "`obs_time` has 8 entries" Base.invokelatest(native, short)
+    COMPILER === nothing && @test_skip "a C++17 compiler is needed to call the entries"
+    COMPILER === nothing || mktempdir() do dir
+        entry = cpp_entry(rk.model, plan; want = :data, name = :short_data)
+        library = compile(dir, "short_data", entry.source)
+        try
+            f = Libdl.dlsym(library, :short_data)
+            for (inputs, accepted) in ((raw, true), (short, false))
+                words, keep = record(values(inputs))
+                outs, buffers = outputs(prepared)
+                @test (GC.@preserve(keep, buffers, outs, call(f, words, outs)) == 0) == accepted
+            end
+        finally
+            Libdl.dlclose(library)
+        end
+    end
+end
+
 @stestset "a shares cell whose law argument's length differs from the latent's" begin
     good, bad = SHARES_TWO[1], (; SHARES_TWO[1]..., s = [[0.5, 0.4, 0.3], [0.2, 0.6, 0.1]])
     rk, rk_bad = RKBRMI(shares_two(good)), RKBRMI(shares_two(bad))
@@ -418,7 +541,7 @@ end
             raw, prepared = tables(plan)
             # The compiled sampler rejects the misaligned cell: status 1, a
             # `DimensionMismatch` in ReactiveKernels' portable runtime.
-            status, _ = sampler_value(Libdl.dlsym(sampler, :mismatch_lp), u, raw, collect(prepared))
+            status, _ = sampler_value(entry, Libdl.dlsym(sampler, :mismatch_lp), u, raw, collect(prepared))
             @test status == 1
         finally
             Libdl.dlclose(sampler)

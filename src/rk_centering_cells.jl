@@ -21,10 +21,10 @@
 
 # ---- In-graph helpers ----------------------------------------------------------
 #
-# `@_brm_traceable` (src/ragged_rows.jl): Julia runs these typed methods, and
-# `jax_source` translates the same bodies, the data-only ones into the module's
-# `prepare_data`. Their names are imported into every program module
-# (`_RK_SOURCE_IMPORTS`).
+# `@_brm_source` (src/traceable_definitions.jl): Julia runs these methods, and
+# `jax_source` and `cpp_source` translate the same bodies, the data-only ones
+# into the module's `prepare_data` and the entry's host code. Their names are
+# imported into every program module (`_RK_SOURCE_IMPORTS`).
 
 # Per grouping level `g`, the least-squares weight of each column of `X` on the
 # level's one-column random-effect design `design` (all ones for an intercept):
@@ -33,8 +33,8 @@
 # projected location (src/adaptive_centering_projection.jl) for a grouping with
 # one design column; a column equal to the design has weight exactly 1. A level
 # whose design is zero on all its rows, or that has no rows, has weight 0.
-@_brm_traceable function brm_level_projection(level::AbstractVector, design::AbstractVector,
-                                              X::AbstractMatrix, n_levels::Integer)
+@_brm_source function brm_level_projection(level::AbstractVector, design::AbstractVector,
+                                           X::AbstractMatrix, n_levels::Integer)
     P = size(X, 2)
     numerator = zeros(n_levels, P)
     denominator = zeros(n_levels)
@@ -58,7 +58,7 @@ end
 
 # Each row's slot among the distinct `codes` of its level, in order of first
 # appearance: the column of the padded per-level tables below.
-@_brm_traceable function _brm_level_code_slots(level::AbstractVector, codes::AbstractVector,
+@_brm_source function _brm_level_code_slots(level::AbstractVector, codes::AbstractVector,
                                               n_levels::Integer)
     width = 0
     for i in 1:length(codes)
@@ -83,7 +83,7 @@ end
 end
 
 # The widest level's number of distinct codes.
-@_brm_traceable function _brm_level_code_width(slots::AbstractVector)
+@_brm_source function _brm_level_code_width(slots::AbstractVector)
     width = 0
     for i in 1:length(slots)
         if slots[i] > width
@@ -97,8 +97,8 @@ end
 # level `g`'s rows, a level with fewer codes padded with code 1 (at weight 0 in
 # `brm_level_share_weights`). Its width is the largest number of distinct codes
 # in one level, so the table holds at most one entry per row.
-@_brm_traceable function brm_level_share_index(level::AbstractVector, codes::AbstractVector,
-                                               n_levels::Integer)
+@_brm_source function brm_level_share_index(level::AbstractVector, codes::AbstractVector,
+                                            n_levels::Integer)
     slots = _brm_level_code_slots(level, codes, n_levels)
     index = ones(Int, n_levels, _brm_level_code_width(slots))
     for i in 1:length(level)
@@ -111,8 +111,8 @@ end
 # one-column design `design`, in `brm_level_share_index`'s layout:
 # `Σ design[i] / Σ design[j]^2` over the level's rows `i` holding the code and
 # all its rows `j` (a level's share of the code under an intercept design).
-@_brm_traceable function brm_level_share_weights(level::AbstractVector, design::AbstractVector,
-                                                 codes::AbstractVector, n_levels::Integer)
+@_brm_source function brm_level_share_weights(level::AbstractVector, design::AbstractVector,
+                                              codes::AbstractVector, n_levels::Integer)
     slots = _brm_level_code_slots(level, codes, n_levels)
     weights = zeros(n_levels, _brm_level_code_width(slots))
     denominator = zeros(n_levels)
@@ -143,9 +143,9 @@ end
 # modified Gram-Schmidt on the level's rows drops a column within `1e-10`
 # (relative) of the span of the kept ones before it; a dropped column `m`, or a
 # level without rows, has weight 0.
-@_brm_traceable function brm_level_joint_projection(level::AbstractVector, Z::AbstractMatrix,
-                                                    m::Integer, X::AbstractMatrix,
-                                                    n_levels::Integer)
+@_brm_source function brm_level_joint_projection(level::AbstractVector, Z::AbstractMatrix,
+                                                 m::Integer, X::AbstractMatrix,
+                                                 n_levels::Integer)
     n = length(level)
     M = size(Z, 2)
     P = size(X, 2)
@@ -240,9 +240,9 @@ end
 # `brm_level_joint_projection`'s weights of each code's indicator column, in
 # `brm_level_share_index`'s layout: `W[g, s]` is the weight on design column `m`
 # of the indicator of level `g`'s `s`-th distinct code.
-@_brm_traceable function brm_level_joint_share_weights(level::AbstractVector, Z::AbstractMatrix,
-                                                       m::Integer, codes::AbstractVector,
-                                                       n_levels::Integer)
+@_brm_source function brm_level_joint_share_weights(level::AbstractVector, Z::AbstractMatrix,
+                                                    m::Integer, codes::AbstractVector,
+                                                    n_levels::Integer)
     slots = _brm_level_code_slots(level, codes, n_levels)
     indicators = zeros(length(level), _brm_level_code_width(slots))
     for i in 1:length(level)
@@ -259,7 +259,7 @@ end
 # underflows a high frequency's scale to 0; it reads as the smallest normal
 # Float64, whose log already lies on the floor, so the value and its gradient
 # stay finite where the exact log would be `-Inf`.
-@_brm_traceable function brm_centering_log_scale(scale::AbstractVector)
+@_brm_source function brm_centering_log_scale(scale::AbstractVector)
     value = log.(max.(scale, 2.2250738585072014e-308))
     shifted = value .+ 150.0
     ifelse.(value .> -110.0, value,

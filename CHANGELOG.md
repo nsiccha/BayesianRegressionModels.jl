@@ -12,6 +12,28 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.95
+
+- `cpp_source` and `cpp_entry` no longer refuse a grouped read's row
+  partition with a `CppEmissionError` saying that "the selected method of
+  `brm_ragged_rows` differs from its recorded source" (or the same for
+  `brm_ragged_rows_ordered` or `brm_ragged_rows_shared`). A grouped read is
+  `x[rows[i]]` with `rows = groups(group => cells)`, with or without
+  `order=`; RKBRMI computes its partition in the RK program. The same holds
+  for the other BRM helpers an RK program calls that met this refusal: a cell
+  vector argument, the centering cells, the `constant(...)` finiteness check
+  and the `rw(…; order = 2, sum_to_zero = true)` walk (0.3.69 did the same for
+  the `shares(total)` and cell `Dirichlet` helpers). Each of these now records
+  the source of the one method Julia calls, and BRM's ReactiveKernels
+  extension hands it to `jax_source` and `cpp_source` for that method. Before,
+  the recorded source was that of a second, untyped copy of each, defined in
+  the extension, which `cpp_source` does not read. Native results, refusals
+  and messages are unchanged.
+- Compiled, the `want = :data` entry of a model with grouped reads over integer
+  labels returns the partitions native binding computes
+  (`test/rk_cpp_cells.jl`). With text labels it still stops, in
+  ReactiveKernels, whose C++ returns no vector of strings.
+
 ## 0.3.94
 
 - `brm_descriptor(rk::RKBRMI)` lists a number the model reads from the data

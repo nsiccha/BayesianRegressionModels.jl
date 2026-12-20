@@ -57,7 +57,10 @@ sets per model:
   observation counts. RKPPL 0.2.80 derives the outer indices `eachindex(y)`
   in the data entry, not cumulative observation counts;
 - `factor(f)` columns of text, categorical and integer labels, and a
-  factor fit's data-free and data-bound replays.
+  factor fit's data-free and data-bound replays;
+- grouped reads `x[rows[i]]` with `rows = groups(group => cells)`, with and
+  without `order=`, over integer labels, and
+  `rw(t; order = 2, sum_to_zero = true)`.
 
 The checks:
 - One `want = :data` and one `want = :sampler` source serve every data set,
@@ -65,7 +68,8 @@ The checks:
 - Compiled with a C++17 compiler, the data entry gives the tables native
   binding gives, and the sampler gives the native log density on them.
 - A shares cell whose law argument has the wrong length is the compiled
-  sampler's status 1.
+  sampler's status 1, and a grouped column whose length differs from its
+  grouping column's a nonzero status of the compiled data entry.
 
 Without a compiler the compiled checks skip. Without Boost.Math headers, which
 the laws' special functions need (set `RK_CPP_BOOST_INCLUDE` when they are
