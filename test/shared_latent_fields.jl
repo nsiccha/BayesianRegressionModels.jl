@@ -215,7 +215,7 @@ function chart_location_difference(rk; seed=4)
     for s in 1:3
         x = 0.4 .* randn(Xoshiro(seed + s), length(layout_names(rk)))
         q = ReactiveKernelsPPL.prepare_query(c.model, c.plan, names; exemplars=(x,))
-        vals = Base.invokelatest(q, x)
+        vals = q(x)
         for (i, key) in enumerate(keys_with_location)
             got = vec(Float64.(length(names) == 1 ? vals : vals[i]))
             want = map(c.design[key].rows) do r
@@ -307,8 +307,7 @@ end
         rk = RKBRMI(SL.r2d2_field(DATA; override))
         names = layout_names(rk)
         layout = rk.model.layout
-        plan = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)._rk_translated_plan(rk.plan)
-        prior(u) = Base.invokelatest(ReactiveKernelsPPL.prepare_query(rk.model, plan, :prior), u)
+        prior = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), :prior)
         # the prior terms that read R2, the shares, the coefficients and `f_on`
         function budget(u)
             nt = ReactiveKernelsPPL.constrain(layout, u)
