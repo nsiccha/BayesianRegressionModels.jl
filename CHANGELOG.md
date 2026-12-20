@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.82
+
+- The local factors of an RKBRMI `@plate` response again list the sum over an
+  array computed in an earlier `@plate`, for example `signal[p] = exp(a[p]) .*
+  paths[p] .+ b[p]` read as `signal[reader[i]][positions[i]]`. With
+  ReactiveKernelsPPL before 0.2.83 they could list no sum, so sparse Laplace
+  coupled every entry the sum reads. Densities and gradients were right
+  (`test/rk_producer_plate_locality.jl`).
+- **Breaking:** RKBRMI needs ReactiveKernelsPPL 0.2.83 or later. Move its pin
+  with the BRM pin. That release also changes how hand-written `@rkppl` models
+  read plates over a range and scans to the length of a drawn vector; its
+  changelog lists the models to check.
+
 ## 0.3.81
 
 - `rk_centering_cells(rk)` charts an `|ID|` block shared by predictors on

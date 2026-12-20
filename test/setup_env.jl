@@ -795,7 +795,10 @@ const PINS = [
     # cell `Dirichlet` (test/rk_cpp_cells.jl).
     # RKPPL 0.2.80 (461b60a0) translates a plate cell that observes a vector of
     # its own length to C++ (test/rk_cpp_cells.jl, `ragged_shares`).
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "461b60a04d597b9d76bbf9a15c5560b58ca83b9a"),  # master
+    # RKPPL 0.2.83 (d189f42a) finds a sum computed in an earlier `@plate` over
+    # another input again, so a cell's factors keep the rows that sum reads
+    # (test/rk_producer_plate_locality.jl). The pin is 0.2.86 (e12646b4).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "e12646b469e6534d9cfedc7607b667e0e4015e3e"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
