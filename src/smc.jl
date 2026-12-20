@@ -122,11 +122,15 @@ fit/carry and coordinate selection for updates. BRM supplies endpoint identities
 RKPPL validates those, configuration and versions, skips completed pilots and
 restores the active sampler and RNG. The required `rng` is ignored on resume.
 Supply callback/progress afresh. Inputs and supplied partials remain unchanged.
-A fresh process rebuilds the model as usual, including models with program-local
-laws such as `gmrf(...)` fields. Fresh-process recovery with these laws needs
-ReactiveKernelsPPL 0.1.98 or later. Checkpoints written with an earlier
-ReactiveKernelsPPL are not migrated: resume them with their original versions
-or write a new initialization checkpoint.
+A fresh process rebuilds the model as usual, including program-local laws
+such as a `gmrf(...)` field's prior. ReactiveKernelsPPL 0.2.100 added recovery
+for laws with captured constructors and helpers. BRM's RK backend requires
+ReactiveKernelsPPL 0.2.101 or later.
+
+Resume older checkpoints with the original versions. Before 0.1.98,
+ReactiveKernelsPPL could store the name of a generated BRM module. Those
+checkpoints require the original process. If it is gone, write a new
+initialization checkpoint.
 
 Fresh calls refuse an existing tuning checkpoint unless `overwrite=true`;
 overwrite cannot accompany resume. Only the latest outer checkpoint is kept and
