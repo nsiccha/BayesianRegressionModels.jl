@@ -102,6 +102,13 @@ end
         @test var(fresh[3, 1, :]) ≈ multiplier rtol=0.12
         @test var(fresh[3, 2, :]) ≈ 4 * multiplier rtol=0.12
         @test cov(fresh[3, 1, :], fresh[3, 2, :]) ≈ 1.2 * multiplier rtol=0.15
+        if builder === gaussian_join
+            ext = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsReactiveKernelsExt)
+            key = ext._rk_population_key(27, binder.level_inputs[block].columns, Symbol(block, ".b"))
+            stream(i) = RK.random_fold(reinterpret(Int64, ext._rk_population_key(key, (i,), :row)), 1)
+            @test fresh[2, 2, 1] ≈ 1.2 * old[2, 1] + 1.6 * RK.random_normal(stream(2), 0)
+            @test fresh[3, :, 1] ≈ [1.0 0.0; 1.2 1.6] * RK.random_normals(stream(3), 0, 2)
+        end
         a, b = joined_values(fit, binder, join_design, U, effects)
         @test a == fresh[[2, 1], 1, :]
         @test b == fresh[[2, 3, 3], 2, :]

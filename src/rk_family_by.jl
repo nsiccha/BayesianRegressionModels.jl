@@ -304,8 +304,8 @@ _rk_family_by_response_source!(defs, bindings, entry, ports, laws, kind, weight)
 #     end
 #     y .~ LogDensity.(y_family_by_logdensity, model_type, w, mu, mu, phi)
 #
-# The extension replaces the constructor scores by public distribution graph
-# endpoints when all laws provide them. Each row scores only its own law,
+# The extension replaces the constructor scores, bounds included, by public
+# distribution graph endpoints when all laws provide them. Each row scores only its own law,
 # so an argument a law may not
 # take at a row it does not own (a Gamma shape on a Normal row) is never
 # read there, and the gradient is the selected law's. The response keeps its

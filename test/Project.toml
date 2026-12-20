@@ -680,11 +680,11 @@ path = ".."
 
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "6dc0c7a9c1cbfd99c397c9b4af5e32228821ff4e"
+rev = "a4c896f47f4a6e01bbc79277f88f6e56e460f891"
 
 [sources.EnzymeCore]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "6dc0c7a9c1cbfd99c397c9b4af5e32228821ff4e"
+rev = "a4c896f47f4a6e01bbc79277f88f6e56e460f891"
 subdir = "lib/EnzymeCore"
 
 # Current CompilerCaching and CEnum together, retaining Julia 1.10.
@@ -744,8 +744,13 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # `Dirichlet` (test/rk_cpp_cells.jl).
 # RKPPL 0.2.80 (461b60a0) translates a plate cell that observes a vector of
 # its own length to C++ (test/rk_cpp_cells.jl, `ragged_shares`).
+# RKPPL 0.2.83 (d189f42a) finds a sum computed in an earlier `@plate` over
+# another input again, so a cell's factors keep the rows that sum reads
+# (test/rk_producer_plate_locality.jl). Previously pinned at 0.2.86 (e12646b4).
+# RKPPL 0.2.94 (69764cef) draws Normal arrays with each plate member's
+# own key (test/rk_collection_resample.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "461b60a04d597b9d76bbf9a15c5560b58ca83b9a"
+rev = "69764cef058c10bfe1dc1ac720e952dd2cb71c6a"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"

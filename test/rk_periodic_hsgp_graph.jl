@@ -5,6 +5,7 @@ using BayesianRegressionModels, Distributions, ReactiveKernels, ReactiveKernelsP
 using Enzyme, ADTypes, LogDensityProblems
 include("testset_filter.jl")
 include("jax_module_driver.jl")
+include("rk_source_roundtrip.jl")
 
 const BRM = BayesianRegressionModels
 pkgversion(ReactiveKernels) >= v"0.1.198" ||
@@ -153,5 +154,100 @@ end
             @test vec(p["grad_args"]["value"]) ≈ n.grad rtol=1e-10 atol=1e-10
             @test vec(p["constrain_jit"]["mu"]["return"]) ≈ n.mu rtol=1e-12 atol=1e-12
         end
+    end
+end
+
+@stestset "periodic HSGP floor graph matches native for ordinary, cyclic and space-periodic uses" begin
+    cyclic_model = @brm begin
+        mu ~ 0 + hsgp(x; k=K, period=6.0, cov=cov_by(kernel, :exp_quad, :periodic, :matern32))
+        y .~ Normal.(mu, 1.0)
+    end
+    space_periodic_model = @brm begin
+        mu ~ 0 + hsgp(east, north, month; periodic=:month, period=12.0,
+                      k=(2, 3, K), domain=((-2.0, 2.0), (-2.0, 2.0)),
+                      orthogonal_to=:intercept, at=cell_pos)
+        y .~ Normal.(mu, 1.0)
+    end
+
+    # Ordinary periodic: one-mode and multi-mode floor values, graph scan,
+    # source round-trip and data-free fitted replay.
+    for K in (1, 4, 8)
+        data = periodic_data(K, 2.0, 6)
+        rk = check_rk_source_roundtrip(RKBRMI(periodic_model(data)); want=(:mu,))
+        stmts = BRM._rk_program_statements(BRM._rk_emit_ast(rk.plan))
+        @test any(s -> occursin("ReactiveKernels.@kernel(brm_hsgp_periodic_rho_floor(basis)", s) &&
+                       occursin("ReactiveKernels.scan(1:200", s), stmts)
+        u = zeros(rk.model.layout.total)
+        floor_q = prepare_query(rk.model, rk_bound_plan(rk), (Symbol("mu.rho_floor"),))
+        expected = BRM._brm_hsgp_periodic_rho_lower(K)
+        actual = floor_q(u)
+        if K == 1
+            @test actual == 0.0 == expected
+        else
+            @test actual ≈ expected rtol=4eps(Float64)
+        end
+        state = brm_fitted_state(rk)
+        design = merge(data, (; x=data.x[2:5], y=data.y[2:5], carried=data.carried[2:5]))
+        free = RKBRMI(periodic_model(design), state)
+        replay = reprocess(rk, design)
+        @test prepare_query(free.model, rk_bound_plan(free), (:mu,))(u) ==
+              prepare_query(replay.model, rk_bound_plan(replay), (:mu,))(u)
+        @test prepare_query(free.model, rk_bound_plan(free), :sampler)(u) ==
+              prepare_query(replay.model, rk_bound_plan(replay), :sampler)(u)
+    end
+
+    # Cyclic cov_by(..., :periodic, ...): one-mode and multi-mode floor values,
+    # graph scan, source round-trip and frozen reprocess replay.
+    for K in (1, 7)
+        x = collect(range(0.0, 6.0; length=10))
+        data = (; x, y=sin.(x), kernel=2, K)
+        rk = check_rk_source_roundtrip(RKBRMI(cyclic_model(data)); want=(:mu,))
+        stmts = BRM._rk_program_statements(BRM._rk_emit_ast(rk.plan))
+        @test any(s -> occursin("ReactiveKernels.@kernel(brm_hsgp_periodic_rho_floor(basis)", s) &&
+                       occursin("ReactiveKernels.scan(1:200", s), stmts)
+        @test any(s -> occursin("ReactiveKernels.@kernel(brm_hsgp_with_periodic_rho_floor(basis, spectrum)", s), stmts)
+        u = zeros(rk.model.layout.total)
+        floor_q = prepare_query(rk.model, rk_bound_plan(rk), (Symbol("mu.rho_floor"),))
+        expected = BRM._brm_hsgp_periodic_rho_lower(K)
+        actual = floor_q(u)
+        if K == 1
+            @test actual == 0.0 == expected
+        else
+            @test actual ≈ expected rtol=4eps(Float64)
+        end
+        design = (; x=x[2:6], y=sin.(x[2:6]), kernel=2, K)
+        replay = reprocess(rk, design)
+        full_mu = prepare_query(rk.model, rk_bound_plan(rk), (:mu,))(u)
+        @test prepare_query(replay.model, rk_bound_plan(replay), (:mu,))(u) ≈ full_mu[2:6] rtol=1e-12 atol=1e-12
+    end
+
+    # Space-periodic: one-mode and multi-mode periodic floor values,
+    # brm_hsgp_periodic_floor_graph scan, source round-trip and fitted replay.
+    for K in (1, 2, 4)
+        cell_pos = [1, 2, 3, 1, 2, 3, 2]
+        data = (; east=[-0.8, 0.1, 0.9], north=[0.2, -0.6, 0.7],
+            month=[1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0], cell_pos,
+            y=zeros(length(cell_pos)), K)
+        rk = check_rk_source_roundtrip(RKBRMI(space_periodic_model(data)); want=(:mu,))
+        stmts = BRM._rk_program_statements(BRM._rk_emit_ast(rk.plan))
+        @test any(s -> occursin("ReactiveKernels.@kernel(brm_hsgp_periodic_floor_graph(modes)", s) &&
+                       occursin("ReactiveKernels.scan(1:200", s), stmts)
+        u = zeros(rk.model.layout.total)
+        floor_q = prepare_query(rk.model, rk_bound_plan(rk), (:hsgp_east_north_month_rho_floor_,))
+        expected = BRM._brm_hsgp_periodic_rho_lower(K)
+        actual = floor_q(u)
+        if K == 1
+            @test actual == 0.0 == expected
+        else
+            @test actual ≈ expected rtol=4eps(Float64)
+        end
+        state = brm_fitted_state(rk)
+        design = merge(data, (; month=data.month[2:5], cell_pos=data.cell_pos[2:5], y=data.y[2:5]))
+        free = RKBRMI(space_periodic_model(design), state)
+        replay = reprocess(rk, design)
+        @test prepare_query(free.model, rk_bound_plan(free), (:mu,))(u) ==
+              prepare_query(replay.model, rk_bound_plan(replay), (:mu,))(u)
+        @test prepare_query(free.model, rk_bound_plan(free), :sampler)(u) ==
+              prepare_query(replay.model, rk_bound_plan(replay), :sampler)(u)
     end
 end

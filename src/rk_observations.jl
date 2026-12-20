@@ -205,6 +205,9 @@ Base.@nospecializeinfer function _brm_rk_role_plan(@nospecialize(brmi::BRMI),
         fitted_constants)
     # A frozen `reprocess` replay reads every `constant(...)` at its fitted value.
     brmi = _brm_evaluate_constants(brmi; fitted=fitted_constants)
+    # In `yp = log.(yp); yp .~ ...`, marking the response by name must
+    # leave the raw input of the assignment intact.
+    brmi = _rk_separate_assignment_inputs(brmi)
     brmi = _rk_declare_omitted_responses(brmi)
     # Model code follows Julia, also in a model no builder finalized.
     brmi = _brm_resolve_prior_addresses(

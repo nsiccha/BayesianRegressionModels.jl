@@ -409,7 +409,9 @@ The correspondence is semantic. Population coefficients pair by predictor and
 coefficient label; categorical coefficients by their fitted level; scalar
 parameters by their authored name; random-effect blocks by grouping column and
 `|ID|`, with scales by margin, standardized draws by (grouping level, margin)
-and correlation-factor coordinates in Stan's packing. A grouped
+and correlation-factor coordinates in Stan's packing. A categorical slope's
+margin is identified by its predictor, factor column and fitted level value.
+Its grouping level is a separate axis. A grouped
 `levels × margins` RK draw matrix therefore reaches Stan's flat
 `margin + K(level - 1)` vector through the level and margin labels, never
 through matching dimensions.
@@ -848,9 +850,10 @@ function _brm_sb_ranef_block(d, record; caller="brm_coordinate_transport")
         (block = only(b for b in all_blocks if b.binding === completion.active))
     margins = if isnothing(record.id)
         binding = plan.bindings[block.binding]
-        [(binding.predictor, c) for c in binding.columns]
+        [_sb_ranef_design_margin(binding.predictor, c, plan.preproc) for c in binding.columns]
     else
-        shared = [(m.predictor, m.coefficient) for m in ranefcoefnames(brmi, record.id)]
+        shared = _sb_ranefcoefnames(_sb_collect_id_buckets(brmi), record.id;
+            frozen_preproc=plan.preproc, margin=_sb_ranef_design_margin)
         isnothing(active) ? shared : shared[active]
     end
     length(margins) == block.n_terms || error(
@@ -874,13 +877,18 @@ function _brm_transport_sb_margins(record, block, margins)
     K == block.n_terms || error(
         "brm_coordinate_transport: random-effect block `$(block.binding)` has " *
         "$K RK and $(block.n_terms) SB margins")
-    map(collect(record.margins)) do margin
-        j = findall(==(margin), margins)
-        length(j) == 1 || error(
-            "brm_coordinate_transport: RK margin $margin of block " *
-            "`$(block.binding)` matches $(length(j)) SB margins $(Tuple(margins))")
-        only(j)
+    positions = _brm_ranef_positions(record.margin_keys, _brm_ranef_margin_key.(margins),
+        "brm_coordinate_transport: random-effect block `$(block.binding)`")
+    # A Cholesky factor acts on the entire ordered vector, including when
+    # the factor is fixed or there is a separate one for every stratum.
+    has_factor = !isnothing(record.L) || !isnothing(get(record, :known_cor, nothing))
+    if has_factor && positions != 1:K
+        _brm_transport_error(:parameterization_mismatch,
+            "brm_coordinate_transport: block `$(block.binding)` orders its margins " *
+            "$(Tuple(margins)) on SB and $(record.margins) on RK; a reordered " *
+            "correlation factor is not a coordinate permutation")
     end
+    positions
 end
 
 # Calls `f(g, h, level)` for each level of a random-effect record's grouping,
@@ -1038,10 +1046,6 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         "brm_coordinate_transport: block `$(block.binding)` has a known " *
         "correlation on $(sb_cor_known ? "SB" : "RK") only")
     isnothing(record.L) && return
-    sb_margin == collect(1:K) || _brm_transport_error(:parameterization_mismatch,
-        "brm_coordinate_transport: block `$(block.binding)` orders its margins " *
-        "$(Tuple(margins)) on SB and $(record.margins) on RK; a reordered " *
-        "correlation factor is not a coordinate permutation")
     carrier = _sb_ranef_correlation_carrier(block)
     for m in 1:(K * (K - 1)) ÷ 2
         address = (; kind=:ranef_correlation, base..., margins=record.margins, index=m)
@@ -2243,10 +2247,6 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         end
     end
     isnothing(record.L) && return
-    sb_margin == collect(1:K) || _brm_transport_error(:parameterization_mismatch,
-        "brm_coordinate_transport: block `$(block.binding)` orders its margins " *
-        "$(Tuple(margins)) on SB and $(record.margins) on RK; a reordered " *
-        "correlation factor is not a coordinate permutation")
     carrier = _adaptive_stratum_carrier(spec, :correlation_cholesky)
     stan_factor = _adaptive_stratum_cholesky(stan_pos, block.binding, carrier,
         length(strata), K)

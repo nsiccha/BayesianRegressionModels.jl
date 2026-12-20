@@ -247,8 +247,8 @@ end
     @test c.cells[Symbol("hsgp_t.beta_raw")].coupled === true
     @test !haskey(c.cells[Symbol("b_g.z")], :coupled)
     d = c.design[Symbol("b_g.z")]
-    @test (d.family, d.grouping, d.level_index, d.levels, d.column) ==
-          (:ranef, :g, :g_level, :g_fit_levels, nothing)
+    @test (d.family, d.grouping, d.level_index, d.levels, d.column, d.level_indices) ==
+          (:ranef, :g, :g_level, :g_fit_levels, nothing, (:g_level,))
     h = c.design[Symbol("hsgp_t.beta_raw")]
     @test (h.family, h.term, h.axes, h.basis, h.spectral_scale) ==
           (:hsgp, :hsgp_t, (:t,), :hsgp_t_basis, Symbol("hsgp_t.spectral_scale"))
@@ -950,6 +950,95 @@ end
 
 @stestset "correlated, Student-t and derived-scale blocks" begin
     check_block_centering_models(block_centering_models(centering_data(; seed=11)))
+end
+
+# One `|p|` block over predictors on different row sets, each reading its
+# levels through its own grouping column with the same labels: one block over
+# the columns' joint labels (snag rk-centering-cel-c3d0e188). Before, the chart
+# skipped every cell ("its terms read different level indices"). `b_g` names
+# fewer labels than `a_g` and `c_g`, and `b` has no intercept. The native rows
+# project nothing on a joined block's levels, so every term is centred on its
+# matched coefficient at every level: the intercept, the slope of `(1 + x | …)`,
+# or 0 for `b`.
+function joined_centering_data(; seed=7)
+    rng = Xoshiro(seed)
+    labels = string.("p", 1:6)
+    na, nb, nc = 30, 18, 24
+    (; a_g=rand(rng, labels, na), b_g=rand(rng, labels[1:4], nb), c_g=rand(rng, labels, nc),
+       xa=randn(rng, na), xb=randn(rng, nb), xc=randn(rng, nc),
+       ya=Int.(rand(rng, na) .< 0.5), yb=randn(rng, nb), yc=randn(rng, nc))
+end
+
+function joined_centering_models(data)
+    (
+        joined=RKBRMI(@brm data begin
+            sb ~ Exponential(1.0)
+            sc ~ Exponential(1.0)
+            a ~ 1 + xa + (1 | p | a_g)
+            b ~ 0 + xb + (1 | p | b_g)
+            c ~ 1 + xc + (1 | p | c_g)
+            cor(:, p) ~ LKJCholesky(3, 4.0)
+            ya .~ BernoulliLogit.(a)
+            yb .~ Normal.(b, sb)
+            yc .~ Normal.(c, sc)
+        end),
+        joined_slopes=RKBRMI(@brm data begin
+            sb ~ Exponential(1.0)
+            a ~ 1 + xa + (1 + xa | p | a_g)
+            b ~ 1 + xb + (1 | p | b_g)
+            ya .~ BernoulliLogit.(a)
+            yb .~ Normal.(b, sb)
+        end),
+        joined_student=RKBRMI(@brm data begin
+            sb ~ Exponential(1.0)
+            a ~ 1 + xa + (1 | p | a_g)
+            b ~ 1 + xb + (1 | p | b_g)
+            ranef(:, p) ~ TDist(4.0)
+            ya .~ BernoulliLogit.(a)
+            yb .~ Normal.(b, sb)
+        end),
+        joined_r2d2=RKBRMI(@brm data begin
+            sb ~ Exponential(1.0)
+            sc ~ Exponential(1.0)
+            a ~ 1 + xa + (1 | p | a_g)
+            b ~ 1 + xb + (1 | p | b_g)
+            c ~ 1 + xc + (1 | p | c_g)
+            effect(a, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+            effect(c, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+            ya .~ BernoulliLogit.(a)
+            yb .~ Normal.(b, sb)
+            yc .~ Normal.(c, sc)
+        end),
+    )
+end
+
+@stestset "a shared block over predictors on different row sets" begin
+    data = joined_centering_data()
+    models = joined_centering_models(data)
+    for (label, rk) in pairs(models)
+        # The rows the bridge charts: without the population cells the native
+        # wrapper adds for `joined_r2d2`'s R2D2 slopes.
+        rows = adaptive_centering_cells(rk; population=false)
+        c = rk_centering_cells(rk)
+        @test c.cells !== nothing
+        c.cells === nothing && continue
+        d = only(values(c.design))
+        # Each term reads its own predictor's level index into the joint table.
+        group_of = (; a=:a_g, b=:b_g, c=:c_g)
+        @test d.level_indices ==
+              Tuple(Symbol(group_of[m.predictor], "_level") for m in d.margins)
+        @test d.level_index === nothing
+        # The native rows centre every term on its matched coefficient alone, or
+        # on 0: `b` of `joined` has no intercept, and under a whole-predictor
+        # `r2d2` the rows read no unbounded intercept of `a` and `c`. (The
+        # R2D2 slopes themselves are population cells of the native wrapper
+        # since snag adaptive-centrin-fe1c24fa; these rows leave them out.)
+        @test all(r -> isempty(r.location.terms), rows.cells)
+        centred_on_zero = label === :joined ? [:b] : label === :joined_r2d2 ? [:a, :c] : Symbol[]
+        @test sort!(unique([r.margin.predictor for r in rows.cells
+                            if r.location.coefficient == 0])) == centred_on_zero
+    end
+    check_block_centering_models(models)
 end
 
 # Grouped HSGP terms (`hsgp(t; by = h)`) on toy data. A term's levels share its

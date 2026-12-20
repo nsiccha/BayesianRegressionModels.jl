@@ -1037,7 +1037,7 @@ end
 function _column_data_assignment(op)
     assignment = _brm_assignment_column(op)
     isnothing(assignment) && return nothing
-    state = _BRMDataAssignments("BRM")
+    state = _BRMDataAssignments("BRM"; observed=_brm_observes_assignment(op))
     key = name(assignment)
     value = _brm_data_assignment!(state, key, last(getargs(parent(assignment), 2)))
     value isa AbstractArray && !isempty(state.inputs[key]) ? value : nothing

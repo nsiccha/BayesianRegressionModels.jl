@@ -43,7 +43,12 @@ and zero-output models, broader BRM constructs (computed vector/matrix extents,
 fixed HSGP `domain` + `anchor` + `rows` mask, Matérn spectrum), `replay=true`,
 runtime validation, and loud refusals on unsupported host-only constructs.
 
-`rk_cpp_cells.jl` checks the C++ entries of RKBRMI models, on several data
+`julia --project=test test/rk_cpp_cells.jl "C++ keyed new-group draws"`
+compiles the same keyed query that the design binder used for a Gaussian
+random intercept. It compares its C++ output with the native effects at
+nonconsecutive draw positions and checks the generated WebAssembly bindings.
+
+`rk_cpp_cells.jl` also checks the C++ entries of RKBRMI models, on several data
 sets per model:
 - plate cells holding a simplex (`theta ~ Dirichlet(K, a)`,
   `theta ~ Dirichlet(alpha)`, or `Dirichlet(K, a)` with a sampled `a`), or
@@ -106,8 +111,10 @@ each density with a plain-Julia oracle and each native Enzyme reverse gradient
 with finite differences. It also compares the fill with the same model through
 a caller-defined function, checks that iteration names hide a data column and
 a model value of the same name, and checks that SBBRMI refuses the comprehension
-by name. The nested case requires Enzyme's `reverse_phi_anything_bytes` repair
-for `collect` of a flattened generator.
+by name. The caller-defined `sum_of` case exercises Enzyme's
+`union_return_null_box` repair for the unboxed union returned by Julia's
+generator reduction. The nested case requires Enzyme's `reverse_phi_anything_bytes`
+repair for `collect` of a flattened generator.
 
 `field_access.jl` checks that a bare index in `state[:, 1]` leaves the range
 in `x[1:3]` intact. It checks the builder's columns, the bound range, the
@@ -732,6 +739,13 @@ with a statement of the component's body (`entry.y .~ Normal.(a, entry.s)`, and 
 weighted, double interval-censored delay), without a declaration guard: native RK
 densities and gradients against a plain-Julia oracle, the guarded spelling and
 compiled Stan. It also checks which left-hand sides are still refused.
+`component_missing_responses.jl` checks `mi(v) .~ Normal.(a, 1)` inside a
+single call and `mi(entry.v)` inside guarded and unguarded record members.
+Members have zero, one or two missing entries. The test checks the likelihood
+separately, then compares RK log densities and reverse gradients with separate
+model-scope declarations, compiled Stan and a sum of Normal log densities
+over the observed entries. A separate read of the raw vector in the caller
+still rejects missing data.
 `component_length_scale_floor.jl` checks `length_scale_floor` in a record
 member's own `length_scale(trend, hsgp(config.time))` prior, with and without
 a declaration guard: each member against the same smooth fitted alone
@@ -941,8 +955,9 @@ values and closed forms at a draw whose coordinates all differ, and the refusal
 of a `gr(g, by = s)` design with other level counts. Run it with
 `julia --project=test test/rk_resample_binder.jl`; it needs no Enzyme.
 `rk_new_population.jl` compares RKPPL's generated Gaussian and Student-t
-effects with explicit draws at known posterior positions, then supplies them
-to a batched reader. It checks weighted membership with missing labels,
+effects with explicit draws at known posterior positions, including the
+largest UInt64 position, then supplies them to a batched reader. It checks
+the Gaussian means, variances and correlation, weighted membership with missing labels,
 grouped HSGP weights and hyperparameters, concurrent chunks and saved fits.
 It compares live and reopened draws after renaming membership levels and
 checks which blocks to redraw when a joint response shares the membership
@@ -1400,6 +1415,16 @@ RK density and gradient as in source order; `merge` composes fragments that
 read each other in either order, builders and built `BRMI`s alike; and a
 fragment that only reads a data column no longer replaces another fragment's
 likelihood of it. Snag `formula-covariat-5673c470`.
+
+`repeated_names.jl` checks that a name has one declaration: two statements of a
+block, of `merge`d builders or of a component's body that declare one name are
+refused when the block is parsed, with both statements and their lines, for
+every pair of assignments, `~` statements, `@plate` outputs, `@scan` arrays and
+groupings. Observing a value computed from data (`ly = log.(yp)`, then
+`ly .~ …`) stays one declaration: a column, a number, a literal and a value
+computed from another response give the coordinates, RK density and Stan model
+of the same value given as data. One computed from parameters is refused when
+the model is built. Snag `repeated-name-in-2755931b`.
 
 `rk_inline_response_location.jl` checks a response whose location is computed
 inline from model values (`y ~ NegativeBinomial2(exp(dev) * (…), phi)`) against
@@ -3142,6 +3167,13 @@ versions and results as a run directory (`manifest.json`, `parity.json`,
 RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk_jax_inference.jl
 ```
 
+`rk_jax_reproduce_driver.jl` checks that `research/jax/reproduce.jl` parses whole
+on Julia 1.10, selects and hashes both driver scripts (`reproduce.jl` and
+`sample_numpyro.py`) in an isolated temporary directory without touching committed
+results, and exercises the shared `flat_names`/`constrained_scalars` reader
+(`test/rk_constrained_scalars.jl`) used by `reproduce.jl`, `rk_jax_inference.jl`
+and `rk_jax_models.jl`. No sampling or Python is required.
+
 `docs_ou_backends.jl` and `docs_wastewater_backends.jl` run two published
 documentation models through their retained artifacts, with their data and
 priors unchanged and no fit: the irregularly observed Ornstein–Uhlenbeck
@@ -3363,6 +3395,8 @@ their separate active sampled reference scales.
 `rk_coordinate_transport.jl` checks the public complete semantic RK/Stan
 coordinate map: scalar and population coefficients, categorical reference and
 cell-mean coding, grouping levels, random-effect scales and standardized draws,
+categorical random slopes with fitted labels distinct from column positions
+(including shared-block starts, omitted responses and stratification),
 simplexes by name (RK samples Stan's simplex transform since
 ReactiveKernelsPPL 0.1.377, which the file re-derives independently),
 and whole correlation factors, including independent predictor blocks on the

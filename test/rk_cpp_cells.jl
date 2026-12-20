@@ -1,5 +1,5 @@
-# test/rk_cpp_cells.jl — C++ entries of RKBRMI models: the joint latents of
-# `@plate` cells and the factor columns their data binds.
+# test/rk_cpp_cells.jl — C++ entries of RKBRMI models: joint cell latents,
+# factor columns and new-group draws.
 #
 # Models:
 #   * one simplex per cell, `theta ~ Dirichlet(K, a)` or `theta ~ Dirichlet(alpha)`
@@ -328,6 +328,49 @@ function check_case(c)
         finally
             data_handle === nothing || Libdl.dlclose(data_handle)
             sampler === nothing || Libdl.dlclose(sampler)
+        end
+    end
+end
+
+@stestset "C++ keyed new-group draws" begin
+    model = @brm begin
+        mu ~ 0 + (1 | q | g)
+        sd(mu, q) = 1.0
+        y .~ Normal.(mu, 1)
+    end
+    fit = RKBRMI(model((; g=[1, 2, 1], y=[0.1, 0.2, 0.3])))
+    binder = rk_design_binder(fit; resample_groups=:g)
+    positions = UInt64[9, 1, typemax(UInt64)]
+    U = zeros(dimension(fit), length(positions))
+    effects = rk_new_population_effects(binder, (; g=[3, 4, 5, 6]), U;
+        seed=19, draw_positions=positions)
+    # Compile the exact generated query the binder used. The unit scale
+    # makes its standard normals directly comparable to the final effects.
+    draw = only(binder.population.value.cache[].queries.normals)
+    entry = ReactiveKernels.cpp_entry(draw.query; name=:new_groups)
+    wasm = cpp_wasm_bindings(entry)
+    @test occursin("new_groups", wasm.c)
+    @test occursin("new_groups", wasm.js)
+    # First eight bytes of SHA-256 over 19, g, b_q_g.z separated by NUL.
+    # The high bit is set in both this key and the last position.
+    @test draw.site === Symbol("b_q_g.z")
+    key = reinterpret(Int64, 0x8b2e64f90b1374e8)
+    data = entry_data(draw.query)
+    COMPILER === nothing && @test_skip "a C++17 compiler is needed to call the entry"
+    COMPILER === nothing || mktempdir() do dir
+        handle = compile(dir, "new_groups", entry.source; flags=["-ffp-contract=off"])
+        try
+            f = Libdl.dlsym(handle, :new_groups)
+            for (j, position) in enumerate(positions)
+                inputs, keep = record((Float64[], values(data)..., key, reinterpret(Int64, position)))
+                result = fill(NaN, 4, 1)
+                outs = UInt64[address(result), length(result), UNSET, UNSET]
+                @test GC.@preserve(keep, result, call(f, inputs, outs)) == 0
+                @test outs[3:4] == [4, 1]
+                @test maximum(abs, result - only(values(effects))[:, :, j]) <= 1e-12
+            end
+        finally
+            Libdl.dlclose(handle)
         end
     end
 end

@@ -171,10 +171,8 @@ end
 
 function _brm_lookup(scope::_BRMScope, name::Symbol)
     owner = _brm_binding_scope(scope, name)
-    if isnothing(owner)
-        isdefined(scope.mod, name) || throw(UndefVarError(name))
-        return getglobal(scope.mod, name)
-    end
+    # Let Julia identify the module in the error for a missing global.
+    isnothing(owner) && return getglobal(scope.mod, name)
     value = owner.vars[name]
     value isa _BRMUnassigned && throw(UndefVarError(name))
     value

@@ -316,6 +316,7 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
         _rk_coordinate_record!(coordinates, (; kind=:stratified_ranef,
             group, by=grouping.by, id=bucket.id, bucket_kind=bucket.kind,
             margins=Tuple((m.predictor, m.coefficient) for m in bucket.margins),
+            margin_keys=Tuple(_brm_ranef_margin_key(m) for m in bucket.margins),
             scale=Symbol(draws, ".tau"),
             scales=all(isequal(first(priors)), priors) ? nothing :
                 Tuple(Symbol(draws, ".tau_", k) for k in 1:K),
@@ -371,6 +372,7 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
                 group=grouping.form === :plain ? bucket.group : Tuple(grouping.columns),
                 id=bucket.id, bucket_kind=bucket.kind,
                 margins=Tuple((m.predictor, m.coefficient) for m in bucket.margins),
+                margin_keys=Tuple(_brm_ranef_margin_key(m) for m in bucket.margins),
                 scale=Symbol(draws, ".tau"),
                 scales=known ?
                     Tuple(p isa Real ? nothing : Symbol(draws, ".tau_", k)
@@ -1852,7 +1854,7 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
     _rk_offset_scalar_reductions!(defs, stmts, bindings, taken, plan, cells)
     for completion in plan.completions
         parts = _rk_emit_missing_value!(defs, stmts, bindings, taken, completion;
-            laws=laws === nothing ? nothing : program_laws)
+            collection_cell, laws=laws === nothing ? nothing : program_laws)
         # `declaration` holds the completion's sampled coordinates: the missing
         # values, or their standardized draws when non-centered; with group
         # totals, the free entries and the grouped entries' shares. A part that

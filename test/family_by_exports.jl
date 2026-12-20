@@ -177,6 +177,19 @@ end
     check_family_exports(model,(data,changed),oracle)
 end
 
+@stestset "family_by exports: truncated responses" begin
+    model = @brm begin
+        mu ~ LogNormal(0.0,0.5)
+        y .~ truncated.(family_by.(code,Normal(mu,1.0),Gamma(2.0,mu)),lo,hi)
+    end
+    data = (;code=[1,2,2],lo=0.0,hi=5.0,y=[0.3,1.2,4.1])
+    changed = (;code=[2,1,2,1],lo=0.1,hi=8.0,y=[0.8,0.4,6.0,2.0])
+    oracle(d,x) = logpdf(LogNormal(0.0,0.5),x.mu) +
+        sum(logpdf(truncated(d.code[j] == 1 ? Normal(x.mu,1.0) : Gamma(2.0,x.mu),d.lo,d.hi),d.y[j])
+            for j in eachindex(d.y))
+    check_family_exports(model,(data,changed),oracle)
+end
+
 @stestset "family_by exports: weighted count responses" begin
     model = @brm begin
         mu ~ LogNormal(0.0,0.5)

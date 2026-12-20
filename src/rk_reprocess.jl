@@ -942,6 +942,7 @@ end
 # and each data-only assignment's training value, which a fit
 # (`standardize(tt)`) reads like a column (`_brm_resolve_data_assignments`).
 Base.@nospecializeinfer function _rk_frozen_training(@nospecialize(brmi::BRMI))
+    brmi = _rk_separate_assignment_inputs(brmi)
     training = _rk_training_columns(brmi)
     resolved, _ = _brm_resolve_constants(brmi; prefix="RK replay")
     _, assignments = _brm_resolve_data_assignments(resolved; prefix="RK replay")
@@ -1218,32 +1219,70 @@ function _rk_stored_explicit_program(stored::Vector{String}, emitted::_RKEmitted
             changed = true
         end
     end
+    # Unfitted statements and their definitions can precede a retained line.
+    # Walk both programs in order, leaving every gap in the stored program
+    # for _rk_program_less_unfitted to check. Equal lengths pair by position.
+    extra = max(0, length(current) - trimmed_end)
+    j = 1
     for i in 1:min(trimmed_end, length(current))
-        s_line, c_line = trimmed[i], current[i]
-        s_line == c_line && continue
-        pfx = startswith(s_line, "statement: ") && startswith(c_line, "statement: ") ?
-            "statement: " :
-            startswith(s_line, "definition: ") && startswith(c_line, "definition: ") ?
-            "definition: " : nothing
-        pfx === nothing && continue
-        s_ex = Meta.parse(chopprefix(s_line, pfx); raise=false)
-        c_ex = Meta.parse(chopprefix(c_line, pfx); raise=false)
-        (_rk_ast_has_error(s_ex) || _rk_ast_has_error(c_ex)) && continue
-        # Round-trip check guarantees zero comments or formatting tampering.
-        pfx * _rk_program_text(s_ex) == s_line || continue
-        pfx * _rk_program_text(c_ex) == c_line || continue
-        s_norm = _rk_unlocated(Base.remove_linenums!(s_ex))
-        c_norm = _rk_unlocated(Base.remove_linenums!(c_ex))
-        s_norm == c_norm && continue
-        local_used = Set{Symbol}()
-        if _rk_equivalent_emitted_expr(s_norm, c_norm, stan_ops, local_used)
-            trimmed[i] = c_line
+        line = trimmed[i]
+        pfx = startswith(line, "statement: ") ? "statement: " :
+            startswith(line, "definition: ") ? "definition: " : nothing
+        s = pfx === nothing || line in current_set ? nothing : _rk_parse_explicit_line(line, pfx)
+        while j <= i + extra
+            candidate = current[j]
+            j += 1
+            candidate == line && break
+            s === nothing && continue
+            c = _rk_parse_explicit_line(candidate, pfx)
+            (c === nothing || s == c) && continue
+            local_used = Set{Symbol}()
+            if _rk_equivalent_emitted_expr(s, c, stan_ops, local_used)
+                trimmed[i] = candidate
+            else
+                pfx == "statement: " || continue
+                plate = _rk_explicit_stored_plate(s, c, stan_ops, local_used)
+                plate === nothing && continue
+                trimmed[i] = _rk_statement_text(plate)
+            end
             union!(used_stan_ops, local_used)
             changed = true
+            break
         end
     end
     all(in(used_stan_ops), keys(stan_ops)) || return stored
     (changed || !isempty(stripped)) ? trimmed : stored
+end
+
+# Only BRM's own spelling can be rewritten. Parsing alone loses comments
+# and changes in formatting.
+function _rk_parse_explicit_line(line, pfx)
+    startswith(line, pfx) || return nothing
+    ex = Meta.parse(chopprefix(line, pfx); raise=false)
+    _rk_ast_has_error(ex) && return nothing
+    pfx * _rk_program_text(ex) == line || return nothing
+    _rk_unlocated(Base.remove_linenums!(ex))
+end
+
+# A cell can itself have gaps. Translate only the retained expressions,
+# including their operator and operand checks. Never fill in a missing write:
+# _rk_plate_less_unfitted still has to prove each omission from the roles.
+function _rk_explicit_stored_plate(s, c, stan_ops, used)
+    stored = _rk_plate_body(s)
+    stored === nothing && return nothing
+    current = _rk_plate_body(c)
+    current !== nothing && 0 < length(stored) < length(current) || return nothing
+    loop = last(s.args)
+    s.args[1:end-1] == c.args[1:end-1] || return nothing
+    first(loop.args) == first(last(c.args).args) || return nothing
+    kept = Any[]
+    for cell in current
+        _rk_equivalent_emitted_expr(stored[length(kept) + 1], cell, stan_ops, used) || continue
+        push!(kept, cell)
+        length(kept) == length(stored) && break
+    end
+    length(kept) == length(stored) || return nothing
+    Expr(:macrocall, s.args[1:end-1]..., Expr(:for, first(loop.args), Expr(:block, kept...)))
 end
 
 function _rk_equivalent_emitted_expr(s, c, stan_ops::Dict{Symbol,Symbol},

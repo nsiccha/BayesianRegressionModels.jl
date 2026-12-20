@@ -231,6 +231,51 @@ end
     @test stanc_ok(build(student))
 end
 
+@stestset "fitted LKJ arguments on a grouping-column address" begin
+    data = (; category=["b", "a", "a", "b"], group=["x", "x", "y", "y"],
+            y=[0.2, 0.3, 0.2, 0.6])
+    model = @brm begin
+        mu ~ 0 + category + (0 + category | group)
+        sd(mu, group) ~ Exponential(1)
+        cor(mu, group) ~ LKJCholesky(K, eta)
+        y .~ Normal.(mu, 1)
+    end
+    width = @brm begin
+        K = constant(length(unique(category)))
+    end
+    supplied = model((; data..., K=2, eta=2.0))
+    fitted = merge(width, model)((; data..., eta=2.0))
+    sb, sb_fit = build(supplied), build(fitted)
+    @test code(sb_fit) == code(sb)
+    @test BRM.stan_data(sb_fit) == BRM.stan_data(sb)
+    rk, rk_fit = RKBRMI(supplied), RKBRMI(fitted)
+    @test rkppl_source(rk_fit) == rkppl_source(rk)
+    @test rk_bound_data(rk_fit) == rk_bound_data(rk)
+
+    # The wildcard address reaches the same block. Both LKJ arguments can
+    # be fitted, with the same width and positivity requirements.
+    both = @brm begin
+        K = constant(length(unique(category)))
+        eta = constant(concentration)
+        mu ~ 0 + category + (0 + category | group)
+        sd(mu, group) ~ Exponential(1)
+        cor(:, group) ~ LKJCholesky(K, eta)
+        y .~ Normal.(mu, 1)
+    end
+    valid = both((; data..., concentration=2.0))
+    @test BRM.stan_data(build(valid)) == BRM.stan_data(sb)
+    @test rk_bound_data(RKBRMI(valid)) == rk_bound_data(rk)
+    wrong_width = @brm begin
+        K = constant(length(unique(category)) + 1)
+    end
+    for backend in (build, RKBRMI)
+        @test_throws "does not match the addressed random-effect block width 2" backend(
+            merge(wrong_width, model)((; data..., eta=2.0)))
+        @test_throws "LKJ eta must be finite and strictly positive" backend(
+            both((; data..., concentration=0.0)))
+    end
+end
+
 @stestset "address boundaries" begin
     # refused: a name that is both an `|ID|` and an ID-less grouping column
     # has two meanings (`06ntfvg`).

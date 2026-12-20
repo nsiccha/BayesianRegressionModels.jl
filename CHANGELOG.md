@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.79
+## 0.3.94
 
 - `adaptive_centering_problem` adapts population coefficients whose prior
   scale is a parameter, on SBBRMI and RKBRMI (snag adaptive-centrin-fe1c24fa,
@@ -45,6 +45,181 @@ instead of failing at run time.
   `rk_centering_cells` (RKPPL's charted cells) keeps population coefficients
   in their emitted frame and charts the rows of
   `adaptive_centering_cells(rk; population = false)`.
+
+## 0.3.93
+
+- The R2D2 check now catches a population column whose entries all equal
+  the same floating-point value even when rounding gives it a tiny positive
+  sample variance. For example, a column of repeated `0.1` values could pass
+  the check introduced in 0.3.88. The check uses exact equality, so it
+  preserves small differences between values.
+
+## 0.3.92
+
+- **Breaking:** In a `@plate` that defines `w[j]`, both backends now reject
+  a bare read of `w` in the same cell. Write `w[j]` for that cell's value.
+  To use all cells, compute `sum(w)` or `length(w)` after the plate.
+  **Check earlier fits** that used such a reduction inside the defining
+  cell. BRM silently used `w[j]` in place of `w`, which could change the
+  log density. Refit if you intended a reduction across cells.
+
+## 0.3.91
+
+- **Breaking:** Each seed's new-level Gaussian draws change once on
+  upgrading. The probability law stays the same. Rebuild cached predictions
+  together to keep them paired, or save the effect arrays for exact replay.
+  `rk_new_population_effects` now draws Gaussian effects and grouped HSGP
+  innovations with ReactiveKernels' counter-based random numbers. RKPPL's
+  keyed `prepare_generated` query can also draw them in a C++ entry.
+  Student-t blocks and draws conditional on readings (`condition_groups`)
+  keep their previous streams. RKBRMI needs ReactiveKernelsPPL 0.2.94 or later
+  for keyed Normal vectors and matrices per plate member.
+
+## 0.3.90
+
+- `brm_coordinate_transport` now matches categorical random slopes by
+  predictor, column and fitted level. String labels, nonconsecutive integers
+  and custom categorical orders work even when their values differ from
+  Stan's indicator indices. Shared-block starts follow `ranefcoefnames`
+  order on both backends, including stratified and partially observed blocks.
+
+## 0.3.89
+
+- **Breaking:** `@brm`, `brm(source)`, `merge` of builders and a component's
+  body refuse a name that two statements declare, when the block is parsed. The
+  message shows both statements with their files and lines. Before, the first
+  statement left the model without a message: with `m = 2 * a` and later
+  `m = 3 * b`, the parameter `a` was gone, and a statement that read the first
+  `m` read the second. Give each value a name of its own. A second law for the
+  same response observes a copy of it (`y_copy = copy(y)`).
+- Observing a value computed from data stays one declaration: `ly = log.(yp)`
+  followed by `ly .~ Normal.(mu, sigma)`. The value may now also be a number
+  (`ybar = mean(y)`, or a literal) or computed from a response with a law of
+  its own. Both used to sample the name as if it had no data. A value computed
+  from parameters (`total = 2 * a`, then `total ~ Normal(0, 0.1)`) is refused
+  when the model is built; it used to become a new parameter.
+- `merge` of built `BRMI`s still replaces a statement by name.
+
+## 0.3.88
+
+- An R2D2 budget refuses a population column that takes one value on every row
+  of the data the model is built on. The budget divides each allocated
+  column's prior variance by its sample variance, so such a column (an
+  indicator that is 0 throughout, a single dose level) had an infinite prior
+  scale, and the log density was -Inf at every point. Before, `SBBRMI` and
+  `RKBRMI` built that model silently, and every sampler initialization failed
+  without naming a column. Now `SBBRMI`, `RKBRMI` and
+  `generative_plan(builder, data)` fail at construction and name the predictor
+  and the columns. This holds for `effect(lp, :) ~ r2d2(...)` and for the joint
+  `sd(:, ID) ~ r2d2(...; include=(:population, ...))` budget. Replays of a fit
+  are not checked against their rows: a frozen `reprocess` (plain or
+  `resample_groups`) and `generative_plan(plan, new_data)`.
+  `reprocess(...; freeze_constants=false)` rebuilds on the new rows, so it is
+  checked against them (`test/r2d2_constant_columns.jl`). Only a column of
+  present numbers is judged: a model-valued column (a covariate computed from
+  parameters, a gathered latent field) or a partly observed `mi(...)`
+  covariate keeps its per-draw variance and is not checked.
+  **Breaking:** a model built fresh on data where an R2D2-scoped column is
+  constant no longer constructs. In the whole-predictor form, give the column
+  its own prior, `effect(lp, col) ~ Normal(0, s)`, or drop it. In the joint
+  form, drop it or leave `:population` out of `include=`. To evaluate fitted
+  draws on a prediction schedule, replay the fit with `reprocess(fit, schedule)`
+  or `generative_plan(plan, schedule)`, instead of building a new model of the
+  schedule.
+
+## 0.3.87
+
+- `RKBRMI(source, state)` can reopen a BRM 0.2 fit whose `@plate` used
+  `stan_add` or `stan_sub` and left out statements for an unobserved
+  response. Replay checks the arithmetic of the retained statements and
+  still requires every omitted statement to be irrelevant to the fit.
+
+## 0.3.86
+
+- `RKBRMI` fits a response declared with `mi(v) .~ Normal.(a, 1)` inside a
+  component. A single call used to reject missing entries. A record member
+  with `mi(entry.v)` raised a `KeyError` even for a complete vector. Members
+  can have different numbers of readings and missing entries.
+
+## 0.3.85
+
+- On RKBRMI and SBBRMI, `cor(mu, group)` and `cor(:, group)` now accept
+  fitted constants for either argument of `LKJCholesky(K, eta)`. For example,
+  `K = constant(length(unique(category)))` can set the width of a
+  `(0 + category | group)` block with one coefficient per category.
+
+## 0.3.84
+
+- On RKBRMI, a `truncated`, `censored` or `interval_censored` `family_by`
+  response is scored by the same density graph as one without bounds, when
+  every law is continuous and has log tail functions. It used Distributions'
+  constructors before, and the reverse gradient of a truncated or
+  interval-censored one was `NaN` where a bound met the end of the law's
+  support: `truncated.(family_by.(code, Normal(mu, 1), Gamma(2, mu)), 0.0,
+  5.0)`, no upper bound, or an interval that starts at 0 or ends at `Inf`.
+  Discrete laws keep the constructors. One case is still `NaN`: a truncated
+  response whose single upper bound, shared by all rows, is `Inf` in the data.
+  Write `nothing` for it instead.
+
+## 0.3.83
+
+`RKBRMI` now accepts assignments such as `x = log.(yp) .+ x` and
+`yp = log.(yp)` followed by an observation of `yp`. The right-hand side
+reads the original column and `reprocess` recomputes the result on new rows.
+
+## 0.3.82
+
+- The local factors of an RKBRMI `@plate` response again list the sum over an
+  array computed in an earlier `@plate`, for example `signal[p] = exp(a[p]) .*
+  paths[p] .+ b[p]` read as `signal[reader[i]][positions[i]]`. With
+  ReactiveKernelsPPL before 0.2.83 they could list no sum, so sparse Laplace
+  coupled every entry the sum reads. Densities and gradients were right
+  (`test/rk_producer_plate_locality.jl`).
+- **Breaking:** RKBRMI needs ReactiveKernelsPPL 0.2.83 or later. Move its pin
+  with the BRM pin. That release also changes how hand-written `@rkppl` models
+  read plates over a range and scans to the length of a drawn vector; its
+  changelog lists the models to check.
+
+## 0.3.81
+
+- `rk_centering_cells(rk)` charts an `|ID|` block shared by predictors on
+  different row sets, each reading its levels through its own grouping column
+  with the same labels: `a ~ 1 + x + (1 | p | a_g)` beside
+  `b ~ 0 + x + (1 | p | b_g)`, one block over the columns' joint labels, at
+  top level and in record members. Before, every cell of such a block was in
+  `c.skipped` ("its terms read different level indices"), so a chart route
+  charted none of its effects. The native rows (`adaptive_centering_cells`)
+  project nothing on a joined block's levels, so each term is centred on its
+  matched population coefficient alone, at every level, or on 0 without one,
+  and the chart reads that same location; the endpoints equal the rows' map,
+  natively and in the emitted Python/JAX module
+  (`test/rk_centering_cells.jl`, `test/rk_member_centering.jl`).
+- A random-effect block's `c.design[key]` gains `level_indices`, the per-row
+  level index of each term. A joined block's terms read one per predictor,
+  each into the joint level table; its `level_index` is then `nothing`.
+  Otherwise `level_index` is the one index every term reads, as before.
+
+## 0.3.80
+
+- `RKBRMI(builder(design), state)` again opens fits saved before 0.2.441
+  that combine smooth terms with a `constant(...)` reading a numeric scalar
+  field. Since 0.3.74, converting the smooth terms required fitted values
+  and inputs that those versions stored as numbers in the program. Replay
+  uses the saved scalars even when the design omits them.
+
+## 0.3.79
+
+- `RKBRMI(brmi, state)` and the data-free replay read a fitted state stored
+  before BRM 0.3.46 from a fit with an omitted response, when a predictor only
+  that response reads shares a factor with a fitted one. RKBRMI numbers the
+  inputs it generates for a factor by predictor (`g_levels`, `g_levels_2`,
+  `g_n`, `g_n_2`). That BRM left the unfitted predictor out, so a fitted
+  statement read its levels or coefficient count under another number, and the
+  state was refused. A stored statement is now this BRM's statement when they
+  differ only in the number of such an input and both inputs hold the same
+  value. The fit's coordinates and density are unchanged, and the replay stores
+  this BRM's program. A state whose statement read another value is still
+  refused.
 
 ## 0.3.78
 
@@ -215,9 +390,12 @@ instead of failing at run time.
   of an `RKBRMI` translate more models' entries. Compiled, each entry gives
   the native tables and log density (`test/rk_cpp_cells.jl`):
   - A `factor(f)` column of text, categorical or integer labels: both
-    entries, also for a fit's data-free replay (`brm_fitted_state`) and its
-    data-bound replay (`reprocess`), which code new rows against the fit's
-    levels. The data entry codes rows with `findfirst(isequal(label),
+    entries through the bound plan, `(rk.model, rk_bound_plan(rk))` or
+    `replay = true` for the data entry. The first-fit
+    `cpp_entry(rk; want = :data)` still refuses a text or categorical column.
+    A fit's data-free replay (`brm_fitted_state`) and its data-bound replay
+    (`reprocess`) code new rows against the fit's levels.
+    The data entry codes rows with `findfirst(isequal(label),
     levels)`, which ReactiveKernels 0.2.135 and later translates. The compiled
     sampler needs Eigen's headers for the design matrix's product.
   - A `T::shares(total[i]) .~ Law.(…)` cell latent read by one response per

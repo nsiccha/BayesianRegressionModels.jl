@@ -747,6 +747,50 @@ end
     @test rk_q ≈ rk_i rtol = 1e-14
 end
 
+# Count the work in the actual provider entries, independently of wall-clock speed.
+module PatchLags
+using ReactiveKernels
+using ..EpiRenewal
+
+struct Weights <: AbstractVector{Float64}
+    values::Vector{Float64}
+    reads::Base.RefValue{Int}
+end
+Base.size(w::Weights) = size(w.values)
+Base.getindex(w::Weights, i::Int) = (w.reads[] += 1; w.values[i])
+
+let definitions = Expr[], bindings = Pair{Symbol,Any}[]
+    EpiRenewal._rk_callable_source!(definitions, bindings, :coupled, renewal, Val(4))
+    EpiRenewal._rk_callable_source!(definitions, bindings, :redistributed, redistributed_renewal,
+        Val(5), Val((:pop,)))
+    foreach(d -> Core.eval(@__MODULE__, d), definitions)
+end
+end
+
+@testset "one lag sum per origin and day, including short histories" begin
+    coupled = ReactiveKernels.prepare(PatchLags.coupled)
+    redistributed = ReactiveKernels.prepare(PatchLags.redistributed)
+    K = [0.8 0.2; 0.3 0.7]
+    flows = [0.0 0.7; 0.4 0.0]
+    pool = [40.0, 60.0]
+    for (T, H, G) in ((0, 2, 3), (1, 2, 3), (5, 1, 3), (4, 0, 2), (3, 2, 0))
+        R = [0.7 + 0.1t + 0.2g for t in 1:T, g in 1:2]
+        share = R ./ 10
+        past = [0.5h + g for h in 1:H, g in 1:2]
+        gen = [0.5, 0.3, 0.2][1:G]
+        weights = PatchLags.Weights(gen, Ref(0))
+        expected = 2 * sum(min(G, H + t - 1) for t in 1:T; init=0)
+        a = coupled(weights, R, past, K)
+        @test weights.reads[] == expected
+        weights.reads[] = 0
+        b = redistributed(weights, R, past, flows, share, pool)
+        @test weights.reads[] == expected
+        @test size(a) == size(b) == size(R)
+        @test vec(a) ≈ (G == 0 ? zeros(2T) : pooled_reference(gen, R, past, K, Inf))
+        @test vec(b) ≈ (G == 0 ? zeros(2T) : redistributed_reference(gen, R, past, flows, share, pool))
+    end
+end
+
 # Flows and shares computed from sampled parameters: the same posterior on Stan and RK (Enzyme
 # reverse mode, so the gradient reaches R, the seeds, the flows' gamma and the shares' effects), and
 # the RK program's JAX module equals it. A gravity matrix serves as the flows (its diagonal cancels);

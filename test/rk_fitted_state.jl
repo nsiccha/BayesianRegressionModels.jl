@@ -53,67 +53,7 @@ grouped(d) = @brm d begin
     effect(mu, Intercept) ~ Normal(xbar, 1)
     y .~ Normal.(mu, sigma)
 end
-smooth(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x; k=5)
-    y .~ Normal.(mu, sigma)
-end
-smooth_rows(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x; k=5, rows=keep)
-    y .~ Normal.(mu, sigma)
-end
-smooth_2d(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x, z; k=(3, 3))
-    y .~ Normal.(mu, sigma)
-end
-smooth_orthogonal(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + hsgp(x; k=5, orthogonal_to=:linear)
-    y .~ Normal.(mu, sigma)
-end
-smooth_orthogonal_domain(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + hsgp(x; k=5, domain=(0.0, 7.0), orthogonal_to=:linear)
-    y .~ Normal.(mu, sigma)
-end
-smooth_2d_centered(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x, z; k=(3, 3), orthogonal_to=:intercept)
-    y .~ Normal.(mu, sigma)
-end
-smooth_rows_centered(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x; k=5, rows=keep, orthogonal_to=:intercept)
-    y .~ Normal.(mu, sigma)
-end
-# `by=`: each level's projection is fitted on that level's rows.
-smooth_grouped_centered(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x, z; k=(3, 3), by=gs, orthogonal_to=:intercept)
-    y .~ Normal.(mu, sigma)
-end
-smooth_grouped_linear(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + hsgp(x; k=5, by=gs, orthogonal_to=:linear)
-    y .~ Normal.(mu, sigma)
-end
-smooth_clamped(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x; k=5, extrapolate=:clamp)
-    y .~ Normal.(mu, sigma)
-end
-thin_plate(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + s(x)
-    y .~ Normal.(mu, sigma)
-end
-tensor(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + t2(x, z)
-    y .~ Normal.(mu, sigma)
-end
+include(joinpath(@__DIR__, "rk_smooth_replay_models.jl"))
 shrunk(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + gs + (1 | subject)
@@ -365,17 +305,7 @@ end
         FM.centered(TRAIN), TRAIN, other)
 end
 
-# An authored value of `rk`'s graph on its own bound data.
-function graph_value(rk, want, u)
-    bound = rk_bound_data(rk)
-    query = ReactiveKernels.prepare(rk.model.spec;
-        have=(:unconstrained, keys(bound)...), want=(want,), bound)
-    value = Base.invokelatest(query, u)
-    value isa Tuple ? only(value) : value
-end
-point(rk) = collect(range(-0.6, 0.8; length=rk.model.layout.total))
-density(rk, u) = LogDensityProblems.logdensity(
-    rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
+include(joinpath(@__DIR__, "rk_replay_support.jl"))
 absent(v) = occursin("Absent", string(nameof(typeof(v))))
 
 # The names a data-free binding of `rk`'s program holds absent: the fit-role
@@ -1156,6 +1086,55 @@ end
     end; mod=ScopedFieldModels)(design), older)
 end
 
+@stestset "older smooth terms and literal scalar constants replay together" begin
+    build = @brm begin
+        shift = constant(scale)
+        level = constant(mean(reference) + scale)
+        shifted = z .- shift .* level
+        mu ~ 1 + shifted + hsgp(x; k=4)
+        y .~ Normal.(mu, 1)
+    end
+    train = merge(TRAIN, (; scale=2.0, reference=[0.5, 1.5]))
+    design = rows(TRAIN, 3:12)
+    fit = RKBRMI(build(train))
+    current = brm_fitted_state(fit)
+    # Before 0.2.441 the smooth used three fitted values. Both constants
+    # read a literal, so only the one also reading a column was frozen.
+    smooth = BRM._rk_with_legacy_smooth(() -> brm_fitted_state(RKBRMI(build(train))))
+    lines = [line => replace(line, "scale_fit[1]" => "2.0") for line in smooth.program
+        if occursin("scale_fit[1]", line)]
+    @test length(lines) == 2
+    old = literal_constants(smooth, lines, [:scale_fit])
+    @test BRM._rk_older_smooth_program(old.program)
+    @test !haskey(old.fitted.values, :shift) && old.fitted.values.level == 3.0
+    @test !haskey(old.fitted.inputs, :scale_fit)
+
+    free = RKBRMI(build(design), old)
+    @test free.fitted.state.program == current.program
+    @test free.fitted.state.fitted_reads[:level] == [:reference_fit]
+    @test !haskey(free.fitted.state.fit_twins, :scale_fit)
+    u = point(fit)
+    @test graph_value(free, :shifted, u) == design.z .- 6.0
+    @test density(free, u) == density(reprocess(fit, design), u)
+    again = brm_fitted_state(free)
+    @test isequal(again.fitted.values, current.fitted.values)
+    @test again.fitted.inputs == current.fitted.inputs
+    @test again.fitted_reads == current.fitted_reads
+    later = merge(rows(TRAIN, 8:16), (; scale=9.0))
+    @test density(RKBRMI(build(later), again), u) == density(reprocess(fit, later), u)
+    bound, replay = rk_design_binder(free)(later), rk_bound_data(reprocess(free, later))
+    @test all(name -> isequal(bound[name], replay[name]), keys(bound))
+
+    # With a scalar read in the stored program, its frozen value is required.
+    @test_throws "fitted values do not convert" RKBRMI(build(design),
+        BRM._rk_with_fitted_program(old, smooth.program))
+    # The mixed constant still requires the training column's input record.
+    incomplete = typeof(old.fitted)(old.fitted.values, without(old.fitted.inputs, :reference_fit))
+    damaged = BRM.BRMFittedState((name === :fitted ? incomplete : getfield(old, name)
+        for name in fieldnames(BRM.BRMFittedState))...)
+    @test_throws "fit-role inputs do not convert" RKBRMI(build(design), damaged)
+end
+
 @stestset "a fitted transform may read a constant of a scalar" begin
     # `z_fit = x_fit .* scale` mixed the training column with a number the
     # program held, so an earlier BRM could not export such a fit.
@@ -1746,5 +1725,19 @@ end
         completions === :centered || @test older.program != state.program
         @test RKBRMI(two_completions(design), older).fitted.state.program == state.program
     end
+end
+
+@stestset "shared smooth fixtures keep module scope and direct first-use evaluation" begin
+    @test parentmodule(FM.smooth) === FittedStateModels
+    function first_use_fitted_replay(build, train, design)
+        rk = RKBRMI(build(train))
+        state = brm_fitted_state(rk)
+        free = RKBRMI(build(design), state)
+        replay = reprocess(rk, design)
+        u = point(replay)
+        graph_value(free, :mu, u), graph_value(replay, :mu, u)
+    end
+    free_mu, replay_mu = first_use_fitted_replay(FM.smooth, TRAIN, rows(TRAIN, 3:7))
+    @test isequal(free_mu, replay_mu)
 end
 
