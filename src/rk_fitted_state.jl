@@ -34,11 +34,11 @@ what [`brm_fitted_state`](@ref) returns. It holds
   spline fits), and which assignments produced data columns with what element
   types, keyed by what they fit;
 - `constants`: the `name = constant(expr)` values;
-- `scalars` holds numeric scalar data inputs, including prior arguments and
-  inputs of `constant(...)`, and raw data arrays read only by a prior in the
-  main program. Omitted fields take their fitted values. A supplied prior
-  argument must equal its fitted value, whether literal or read by name in
-  the program.
+- `scalars` holds numeric scalar data inputs other than responses, including
+  prior arguments and inputs of `constant(...)`, and raw data arrays read only
+  by a prior in the main program. Omitted fields take their fitted values. A
+  supplied prior argument must equal its fitted value, whether literal or read
+  by name in the program.
 - `declaration`: the authored model (`show(brm_source(rk))`), which a replay's
   model must repeat. A 0.2 declaration can gain the explicit Julia spellings
   (broadcast dots, `Ref(...)`, positional per-entry bounds, `vcat.(...)`,
@@ -59,7 +59,7 @@ what [`brm_fitted_state`](@ref) returns. It holds
 - `responses`: response names in the model. A response omitted at fit time
   stays unobserved on replay, even when the design supplies its values.
   Its element type is stored under `(:omitted_response, name)` in `fits`;
-- `held_out`: the fit's response hold-outs.
+- `held_out`: legacy response marks, retained to read format-2 states. New fits store `()`.
 
 Level sets include the group labels of the fitted subjects; means, SDs, level
 sets and basis fits summarize the training data. A prior that reads an entire
@@ -105,11 +105,17 @@ Base.@nospecializeinfer function brm_fitted_state(@nospecialize(rk::RKBRMI))
         _brm_declaration_text(brm_source(rk)),
         _rk_replay_statements(emitted, rk.plan), _rk_layout_coordinate_names(rk),
         _rk_fitted_column_types(rk),
-        sort!(collect(_rk_response_names(rk.plan))), Tuple(_rk_held_out_names(rk.plan)))
+        sort!(collect(_rk_observed_names(rk.plan))),
+        rk.fitted === nothing ? () : rk.fitted.state.held_out)
 end
 
-Base.@nospecializeinfer _rk_fitted_scalars(@nospecialize(rk::RKBRMI)) = rk.fitted === nothing ?
-    _rk_replay_scalars(rk) : deepcopy(rk.fitted.state.scalars)
+Base.@nospecializeinfer function _rk_fitted_scalars(@nospecialize(rk::RKBRMI))
+    scalars = rk.fitted === nothing ? _rk_replay_scalars(rk) : deepcopy(rk.fitted.state.scalars)
+    for name in _rk_data_response_names(rk.plan)
+        delete!(scalars, name)
+    end
+    scalars
+end
 
 # The export below compiles once for every model too: a state exported in the
 # process that opens it must not have compiled the open's per-model methods.
@@ -126,7 +132,11 @@ end
 
 # Select graph summaries without rerunning the planner's fit collection.
 # A data-free backend already binds those summaries from its fitted record.
-Base.@nospecializeinfer function _rk_fitted_value_names(@nospecialize(rk::RKBRMI); prefix)
+# `spelled` gives the spelling of the program whose fitted values are meant: what
+# an identity or a carry of an earlier BRM holds is read in the spelling it was
+# written in (`_rk_constant_literals`).
+Base.@nospecializeinfer function _rk_fitted_value_names(@nospecialize(rk::RKBRMI); prefix,
+        spelled=identity)
     _rk_design_checked(rk.plan) || error(
         "$prefix: a $(nameof(typeof(rk.plan))) program has no fitted-state export")
     for predictor in _rk_replay_predictors(rk.plan), term in predictor.terms
@@ -134,7 +144,7 @@ Base.@nospecializeinfer function _rk_fitted_value_names(@nospecialize(rk::RKBRMI
         reason === nothing || error("$prefix: $reason; replay this model with " *
             "`reprocess(rk, new_data)` on the training fit")
     end
-    emitted = _rk_retained_program(rk)
+    emitted = spelled(_rk_retained_program(rk))
     fit_inputs = Set{Symbol}(keys(_rk_plan_fit_inputs(rk.plan)))
     _rk_fitted_value_names(emitted, rk.plan, fit_inputs; prefix)
 end
@@ -227,13 +237,13 @@ Base.@nospecializeinfer function _rk_recorded_fits(@nospecialize(rk::RKBRMI))
     if rk.fitted !== nothing
         template = brm_source(rk)
         _rk_fitted_replay_plan(template, _rk_brmi_data(template), rk.fitted.state;
-            resample_groups=rk.fitted.resample, held_out=_rk_held_out_names(rk.plan),
+            resample_groups=rk.fitted.resample,
             record, prefix="brm_fitted_state", inactive=_rk_plan_inactive(rk.plan))
         return record
     end
     training = _rk_frozen_training(parent(rk))
     constants = _rk_fitted_constants(rk)
-    _brm_with_frozen_replay(_RKFrozenPlanning(parent(rk), _rk_held_out_names(rk.plan),
+    _brm_with_frozen_replay(_RKFrozenPlanning(parent(rk),
         constants, nothing, _rk_plan_inactive(rk.plan)),
         _BRMFrozenReplay(training, Set{Symbol}(), nothing, record))
     record
@@ -1229,6 +1239,17 @@ Base.@nospecializeinfer function _rk_component_prior_inputs(@nospecialize(retain
     inputs
 end
 
+# No replay of a legacy state should silently score a marked observation,
+# even if the caller asks to refit preprocessing on the new data.
+Base.@nospecializeinfer function _rk_check_saved_responses(state::BRMFittedState,
+        @nospecialize(data), prefix)
+    for name in state.held_out
+        _brm_df_has_column(data, name) && throw(ArgumentError(
+            "$prefix: the saved fit marked `$name` with `held_out`. Omit that column " *
+            "from the replay design to redraw it, or export the original full fit again."))
+    end
+end
+
 # The plan of `new_data` under the exported fits alone, as `reprocess` plans it
 # under the training data: every Julia-side fit and `constant(...)` value comes
 # from `state`, the fit-role inputs bind the replay data's own values (a
@@ -1236,7 +1257,7 @@ end
 # must be the fit's. `template` is the model on any data (`builder(new_data)`).
 Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::BRMI),
         @nospecialize(new_data), state::BRMFittedState; @nospecialize(resample_groups=()),
-        @nospecialize(held_out=state.held_out), prefix="RK data-free replay",
+        prefix="RK data-free replay",
         @nospecialize(record=nothing), @nospecialize(inactive=nothing))
     state.format == _BRM_FITTED_STATE_FORMAT || error(
         "$prefix: a format-$(state.format) fitted state; this BRM reads format " *
@@ -1252,18 +1273,14 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     isempty(unknown) || error(
         "$prefix: `resample_groups` names $(sort!(collect(unknown))), which " *
         "is not a data column of the fitted model")
-    absent = Dict{Symbol,Any}()
+    _rk_check_saved_responses(state, new_data, prefix)
+    # Earlier format-2 records could include scalar outcomes in `scalars`.
+    # Mark omitted responses after applying those defaults, as on a live fit.
+    absent = _rk_omitted_scalars(state.scalars, new_data)
     for name in state.responses
         haskey(state.columns, name) && !_brm_df_has_column(new_data, name) &&
             (absent[name] = _BRMAbsentResponse{state.columns[name]}(name))
     end
-    # A response the replay holds out is conditioned on without its values,
-    # like one its design omits.
-    for name in _rk_held_out_selection(template, held_out)
-        haskey(state.columns, name) &&
-            (absent[name] = _BRMAbsentResponse{state.columns[name]}(name))
-    end
-    merge!(absent, _rk_omitted_scalars(state.scalars, new_data))
     for ((tag, name), T) in state.fits
         tag === :omitted_response && (absent[name] = _BRMAbsentResponse{T}(name, true))
     end
@@ -1286,14 +1303,14 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     fits = _rk_replay_prior_arguments(state, retained.values, _brm_collection_axes(rebound))
     frozen = _BRMFrozenReplay(training, groups, fits, record)
     # Planned through a value, not a closure over the model (`_RKFrozenPlanning`).
-    planning = _RKFrozenPlanning(rebound, held_out, state.constants, nothing,
+    planning = _RKFrozenPlanning(rebound, state.constants, nothing,
         something(inactive, ()))
     # A fit with non-centred completions (`RKBRMI(brmi; completions)`) wrote them
     # so; the state does not record the choice, its program does.
     completions = _rk_stored_completion_mode(state.program,
         () -> _rk_value_completions(_brm_with_frozen_replay(planning, frozen)))
     extend = completions === :centered ? nothing : (completions, nothing)
-    planning = _RKFrozenPlanning(rebound, held_out, state.constants, extend,
+    planning = _RKFrozenPlanning(rebound, state.constants, extend,
         something(inactive, ()))
     replan() = _brm_with_frozen_replay(planning, frozen)
     # A state of the smooth-term spelling through 0.2.440 is planned in that
@@ -1331,7 +1348,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     if found !== nothing
         decision = _rk_split_predictors(plan, found, emitted)
         if !isempty(decision)
-            planning = _RKFrozenPlanning(rebound, held_out, state.constants, extend, decision)
+            planning = _RKFrozenPlanning(rebound, state.constants, extend, decision)
             plan = older_plan === nothing ? replan() :
                 first(_rk_with_older_smooth_ids(replan, ids))
             empty!(records)
@@ -1497,7 +1514,6 @@ end
 # Whether a plan calls `@brm` components: as submodels, or in a plate's cells.
 _rk_calls_components(plan::_RKValuePlan) = !isempty(_rk_plan_kernels(plan)) ||
     any(a -> a isa _RKPreparedSubmodelAssignment, plan.assignments)
-_rk_calls_components(plan::_RKHeldOutPlan) = _rk_calls_components(plan.parent)
 _rk_calls_components(_plan) = false
 
 # Before 0.2.363 a grouped HSGP's index embedded its ordered labels and its
@@ -1506,19 +1522,27 @@ _rk_calls_components(_plan) = false
 # binders, resampling and exports all use the in-graph level set. Returns the
 # state to replay, or `nothing` when no spelling of `plan` is the stored
 # program, and beside it the spelling the stored program came closest to.
+#
+# An earlier BRM wrote a scalar field a constant reads into the program as
+# its value. The saved program is compared in that spelling (`spelled`) when it
+# does not hold such a constant as this BRM writes it. The replay binds the
+# scalar the state holds (`scalars`), so nothing else of the state changes.
 function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix, roles=nothing)
+    program = _rk_replay_statements(emitted, plan)
+    spelled(candidate) = _rk_constants_as_stored(state.program, candidate, plan)
     # The saved program read as `candidate` writes it, beside `candidate`'s own.
     compared(candidate) = (_rk_stored_program(state.program, candidate),
         _rk_replay_statements(candidate, plan))
-    stored, current = compared(emitted)
-    stored == current && return (state.program == current ? state :
-        _rk_with_fitted_program(state, current)), (stored, current)
+    candidate = spelled(emitted)
+    stored, current = compared(candidate)
+    stored == current && return (state.program == program ? state :
+        _rk_with_fitted_program(state, program)), (stored, current)
     # Through 0.3.14 BRM left out of a program what no observation reaches. The
     # stored program is then this one without some of its unfitted statements,
     # which add no coordinate and no density: the same fit.
-    if roles !== nothing && _rk_program_less_unfitted(stored, current, emitted, plan,
+    if roles !== nothing && _rk_program_less_unfitted(stored, current, candidate, plan,
             () -> roles(emitted, plan))
-        return _rk_with_fitted_program(state, current), (stored, current)
+        return _rk_with_fitted_program(state, program), (stored, current)
     end
     closest = (stored, current)
     # An earlier law era wrote fewer blocks as their law and the others in their
@@ -1534,13 +1558,14 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
         earlier = _rk_with_law_era(era) do
             _rk_emit_ast(plan; documentation)
         end
-        legacy = compared(earlier)
-        ==(legacy...) && return _rk_with_fitted_program(state, current), legacy
+        candidate = spelled(earlier)
+        legacy = compared(candidate)
+        ==(legacy...) && return _rk_with_fitted_program(state, program), legacy
         # That era's program without its unfitted statements is the same fit
         # too, by the roles RKPPL finds in that era's program.
-        if roles !== nothing && _rk_program_less_unfitted(legacy..., earlier, plan,
+        if roles !== nothing && _rk_program_less_unfitted(legacy..., candidate, plan,
                 () -> _rk_with_law_era(() -> roles(earlier, plan), era))
-            return _rk_with_fitted_program(state, current), legacy
+            return _rk_with_fitted_program(state, program), legacy
         end
         closest = _rk_closer_program(closest, legacy)
     end
@@ -1563,17 +1588,17 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     if any(s -> startswith(s, "binding: _rk_kernel_stan_add") ||
             startswith(s, "binding: _rk_kernel_stan_sub"), stored)
         for spelling in (:plain, :broadcast)
-            legacy = compared(task_local_storage(_RK_LEGACY_CELL_ARITHMETIC, spelling) do
+            legacy = compared(spelled(task_local_storage(_RK_LEGACY_CELL_ARITHMETIC, spelling) do
                 _rk_emit_ast(plan; documentation, laws=nothing, options...)
-            end)
-            ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, current, by_input;
+            end))
+            ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, program, by_input;
                 prefix), legacy
             closest = _rk_closer_program(closest, legacy)
         end
     end
     if !isempty(literals)
-        legacy = compared(_rk_emit_ast(plan; documentation, laws=nothing, options...))
-        ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, current, by_input;
+        legacy = compared(spelled(_rk_emit_ast(plan; documentation, laws=nothing, options...)))
+        ==(legacy...) && return _rk_restore_hsgp_levels(state, emitted, program, by_input;
             prefix), legacy
         closest = _rk_closer_program(closest, legacy)
     end
@@ -1821,7 +1846,7 @@ Base.@nospecializeinfer function _rk_declare_scalars(@nospecialize(brmi::BRMI), 
 end
 
 """
-    RKBRMI(brmi::BRMI, state::BRMFittedState; resample_groups=(), held_out=<the fit's>)
+    RKBRMI(brmi::BRMI, state::BRMFittedState; resample_groups=())
 
 Rebuild the fitted RK backend on the data in `brmi` (`builder(design)`).
 The frozen preprocessing in `state` ([`brm_fitted_state`](@ref)) can include
@@ -1829,19 +1854,23 @@ a whole training vector or matrix used as a prior argument. The caller
 need not supply the original training table.
 
 The backend keeps the fit's program and coordinates. Its bound
-inputs and graph values equal those of `reprocess(rk, design; resample_groups,
-held_out)` on the training fit `rk`. Replay binds the frozen values computed
+inputs and graph values equal those of `reprocess(rk, design; resample_groups)`
+on the training fit `rk`. Replay binds the frozen values computed
 from the fit-role inputs (`x_fit`).
 [`reprocess`](@ref) and [`rk_design_binder`](@ref) on the result replay further
 designs from `state` as well. `brmi` must be the fit's model (the same
 declaration); a design `reprocess` refuses is refused with the same error.
+If an older state marked a response with `held_out`, omit that column on
+every replay. Re-exporting the state preserves the mark.
 """
 # A data-free open, its replays and their helpers run once per design. None
 # specializes on the model, whose type spells its columns, so a process
 # compiles them once for every model (snag `brm-methods-spec-39436695`).
-Base.@nospecializeinfer RKBRMI(@nospecialize(brmi::BRMI), state::BRMFittedState;
-        @nospecialize(resample_groups=()), @nospecialize(held_out=state.held_out)) =
-    _rk_fitted_replay(brmi, _rk_brmi_data(brmi), state; resample_groups, held_out)
+Base.@nospecializeinfer function RKBRMI(@nospecialize(brmi::BRMI), state::BRMFittedState;
+        @nospecialize(resample_groups=()), kwargs...)
+    _rk_check_keywords(kwargs)
+    _rk_fitted_replay(brmi, _rk_brmi_data(brmi), state; resample_groups)
+end
 
 # The data columns of a model, as the replay data they rebind to.
 Base.@nospecializeinfer function _rk_brmi_data(@nospecialize(brmi::BRMI))
@@ -1895,29 +1924,65 @@ Base.@nospecializeinfer function _rk_kept_joint_groups(@nospecialize(template), 
     values
 end
 
+# A `constant(...)` input is a field of the data, or else a value of the
+# builder's scope (`_brm_constant_input`). A design may omit a field the fit
+# read, and the scope may bind that name too: Base's `time`, Distributions'
+# `scale`, a number in the model's module. The builder then took the scope's
+# value. The state names the fit's data fields, so such an input is that field,
+# omitted from the design, and replay restores it as it does any other.
+struct _RKFittedConstantFields <: _BRMRebindPass
+    fields::Set{Symbol}
+    rebuilt::_BRMRebuiltDeclarations
+end
+_rk_scope_over_field(node::ExprColumn{typeof(constant)}, fields) =
+    any(((key, input),) -> input isa _BRMConstantScopeValue && key in fields,
+        zip(first(getargs(node)).inputs, Base.tail(getargs(node))))
+function _brm_rebind_value(x::NamedColumn, pass::_RKFittedConstantFields)
+    parent(x) isa Union{DataColumn,MissingColumn} && return x
+    _brm_rebuild_declaration(x, pass, pass.rebuilt)
+end
+function _brm_rebind_value(x::ExprColumn{typeof(constant)}, pass::_RKFittedConstantFields)
+    _rk_scope_over_field(x, pass.fields) || return x
+    spec = first(getargs(x))
+    inputs = map(spec.inputs, Base.tail(getargs(x))) do key, input
+        input isa _BRMConstantScopeValue && key in pass.fields ?
+            NamedColumn(key, MissingColumn()) : input
+    end
+    _brm_constant_with(ExprColumn(constant, spec, inputs...), nothing)
+end
+Base.@nospecializeinfer function _rk_fitted_constant_fields(@nospecialize(template::BRMI), state)
+    fields = union!(Set{Symbol}(keys(state.columns)), keys(state.scalars))
+    any(_brm_operation_values(template)) do op
+        op isa NamedColumn && _brm_is_constant_declaration(parent(op)) &&
+            _rk_scope_over_field(last(getargs(parent(op), 2)), fields)
+    end || return template
+    _brm_rebind_brmi(template, _RKFittedConstantFields(fields, _BRMRebuiltDeclarations()))
+end
+
 # A data-free replay of `new_data`: planned from `state` alone
 # (`_rk_fitted_replay_plan`), bound with the fitted values frozen in place of the
 # fit-role inputs, on the graph of `previous` (a data-free backend this replays)
 # when its program's callables are the same.
 Base.@nospecializeinfer _rk_fitted_replay(@nospecialize(template::BRMI),
         @nospecialize(new_data), state::BRMFittedState; @nospecialize(resample_groups=()),
-        @nospecialize(held_out=state.held_out), @nospecialize(previous=nothing),
+        @nospecialize(previous=nothing),
         prefix="RK data-free replay", coordinates=:fixed) =
-    _rk_fitted_replay_of(template, new_data, state, resample_groups, held_out, previous,
+    _rk_fitted_replay_of(template, new_data, state, resample_groups, previous,
         prefix, coordinates)
 # Positional, so a replay of a data-free backend passes it without a keyword
 # tuple whose type spells the backend's model (snag `brm-methods-spec-39436695`).
 Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BRMI),
         @nospecialize(new_data), state::BRMFittedState, @nospecialize(resample_groups),
-        @nospecialize(held_out), @nospecialize(previous::Union{Nothing,RKBRMI}), prefix, coordinates)
+        @nospecialize(previous::Union{Nothing,RKBRMI}), prefix, coordinates)
     coordinates in (:fixed, :growing) || throw(ArgumentError(
         "$prefix: unsupported coordinate replay mode $coordinates"))
     coordinates === :growing && !isempty(resample_groups) && throw(ArgumentError(
         "$prefix: growing windows retain the fitted group levels"))
+    template = _rk_fitted_constant_fields(template, state)
     groups = _rk_resample_group_set(template, resample_groups; prefix)
     # A replay of a data-free backend keeps the roles that backend was stated in.
     plan, emitted, state = _rk_fitted_replay_plan(template, new_data, state;
-        resample_groups=groups, held_out, prefix,
+        resample_groups=groups, prefix,
         inactive=previous === nothing ? nothing : _rk_plan_inactive(previous.plan))
     groups = Tuple(sort!(collect(groups)))
     frozen = _rk_frozen_subset(state, _rk_resampled_fit_inputs(state, groups))

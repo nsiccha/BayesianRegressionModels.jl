@@ -194,7 +194,8 @@ function _brm_component(source::Expr, scope::Module)
     end
     statements = _brm_strip_observers(Expr(:block, located..., assignments...))
     builder = if any(st -> _brm_declaration_guard(st) || _brm_has_record_rhs(st) ||
-            _brm_plate_slices_input_field(st, inputs), body)
+            _brm_plate_slices_input_field(st, inputs) ||
+            _brm_observes_input_field(st, inputs), body)
         BRMBuilder(_BRMGuardedComponentBody(statements, inputs, scope),
             statements, inputs, scope)
     else
@@ -408,7 +409,7 @@ function _brm_component_instance(component::BRMComponent, call::ExprColumn; prep
     plate_reads = nothing
     for (key, column) in _brm_operation_entries(model)
         column isa NamedColumn && parent(column) isa MissingColumn || continue
-        (key in component.inputs || key === :Inf) && continue
+        (key in component.inputs || _brm_is_literal_name(key)) && continue
         key === _BRM_LENGTH_SCALE_FLOOR && _brm_floor_names_term_floors(model) && continue
         # Only the final indexed output owns the plate operation. An earlier
         # output has a MissingColumn reference resolved by its producing plate.

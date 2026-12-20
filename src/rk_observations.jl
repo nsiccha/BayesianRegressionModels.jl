@@ -1,13 +1,3 @@
-# The full statistical program with a selection of its responses held out: the
-# plan of the fit that observes them, and the names whose values stay unbound.
-struct _RKHeldOutPlan{P}
-    parent::P
-    held_out::Set{Symbol}
-end
-_rk_extent_bindings(plan::_RKHeldOutPlan) = _rk_extent_bindings(plan.parent)
-_rk_input_bindings(plan::_RKHeldOutPlan) = _rk_input_bindings(plan.parent)
-_rk_generated_input_entries(plan::_RKHeldOutPlan) = _rk_generated_input_entries(plan.parent)
-
 # The omitted top-level responses of `brmi`: each unbound sampled declaration
 # that is an observation rather than a prior. This is the classification the
 # Stan backend's declaration plan applies to its emitted body
@@ -116,12 +106,18 @@ Base.@nospecializeinfer function _rk_cell_module(@nospecialize(brmi::BRMI))
     (; mod=_brm_inline_scope(first(getargs(last(first(operations))))))
 end
 
-function Base.getproperty(plan::_RKHeldOutPlan, field::Symbol)
-    field in (:parent, :held_out) ? getfield(plan, field) :
-        getproperty(getfield(plan, :parent), field)
-end
-
 function _rk_backend_from_plan end
+
+# Keep the migration diagnostic at the public boundary. In particular, never
+# ignore a request to withhold data while fitting a model that observes them.
+function _rk_check_keywords(kwargs)
+    isempty(kwargs) && return
+    haskey(kwargs, :held_out) && throw(ArgumentError(
+        "RKBRMI no longer accepts `held_out`. To fit without a response, omit its " *
+        "column from the fitting data. To redraw it from a full fit, call " *
+        "`reprocess(rk, design)` with that column omitted from the design."))
+    throw(ArgumentError("Unknown RK keyword(s): $(join(keys(kwargs), ", "))"))
+end
 
 # Marking a response changes only its value. Rebinding every column from the
 # numerical inputs would replace collection axes with integer positions and
@@ -167,7 +163,6 @@ function _rk_bound_roles end
 # A plan's activity decision.
 _rk_plan_inactive(plan::_RKStructuralPlan) = plan.inactive
 _rk_plan_inactive(plan::_RKValuePlan) = plan.regression.inactive
-_rk_plan_inactive(plan::_RKHeldOutPlan) = _rk_plan_inactive(plan.parent)
 
 # What to plan `plan`'s model with next, given RKPPL's `roles` of its lowered
 # program (`authored_roles`): the predictors that are no part of the fit while
@@ -192,29 +187,25 @@ end
 
 _rk_omitted_column(column) = column isa _BRMAbsentResponse && column.omitted
 
-_rk_plan_summary(plan::_RKHeldOutPlan) =
-    _rk_plan_summary(plan.parent) * " (withheld: " *
-    join(string.(sort!(collect(plan.held_out))), ", ") * ")"
-
 # Compilation of preparation must not scale with the entire BRMI source type.
 # This barrier applies only to planning; emitted numerical kernels retain their
 # ordinary specialization and contain exactly the same source and data.
 # `inactive`: the predictors RKPPL's activity analysis found unfitted on a first
 # lowering of this model while it fits others (`_rk_split_predictors`).
-Base.@nospecializeinfer function _brm_rk_plan(@nospecialize(brmi::BRMI); held_out=(),
+Base.@nospecializeinfer function _brm_rk_plan(@nospecialize(brmi::BRMI);
         fitted_constants=(_name, _source) -> nothing, inactive=())
     previous = _brm_enter_task_local!(_RK_INACTIVE_PREDICTORS, Set{Symbol}(inactive))
     try
-        _brm_rk_role_plan(brmi, held_out, fitted_constants)
+        _brm_rk_role_plan(brmi, fitted_constants)
     finally
         _brm_leave_task_local!(_RK_INACTIVE_PREDICTORS, previous)
     end
 end
-Base.@nospecializeinfer function _brm_rk_role_plan(@nospecialize(brmi::BRMI), held_out,
+Base.@nospecializeinfer function _brm_rk_role_plan(@nospecialize(brmi::BRMI),
         fitted_constants)
     # A frozen `reprocess` replay reads every `constant(...)` at its fitted value.
     brmi = _brm_evaluate_constants(brmi; fitted=fitted_constants)
-    brmi = _rk_hold_out_values(_rk_declare_omitted_responses(brmi), held_out)
+    brmi = _rk_declare_omitted_responses(brmi)
     # Model code follows Julia, also in a model no builder finalized.
     brmi = _brm_resolve_prior_addresses(
         _rk_julia_calls_differentiate(_brm_julia_values(brmi; final=true)))
@@ -224,12 +215,11 @@ Base.@nospecializeinfer function _brm_rk_role_plan(@nospecialize(brmi::BRMI), he
     # A data-only assignment is planned as a data column and computed in the
     # graph from its own inputs (user decision `1tb1jrg`).
     brmi, assignments = _brm_resolve_data_assignments(brmi; prefix="RK backend")
-    selected = _rk_held_out_selection(brmi, held_out)
     known_scalars = Ref{Any}(nothing)
-    original = _brm_rk_unselected_plan(brmi, known_scalars, assignments)
-    _rk_attach_data_assignments!(original, assignments, constants)
-    _rk_define_read_scalars!(original, known_scalars[])
-    isempty(selected) ? original : _RKHeldOutPlan(original, selected)
+    plan = _brm_rk_prepared_plan(brmi, known_scalars, assignments)
+    _rk_attach_data_assignments!(plan, assignments, constants)
+    _rk_define_read_scalars!(plan, known_scalars[])
+    plan
 end
 
 # The completion parametrization a lowering asks for: `:centered` (the default)
@@ -278,8 +268,6 @@ function _rk_noncentered_completions(plan::_RKValuePlan, sources, written)
         map(c -> sources === nothing || c.source in sources ?
             _rk_noncentered_completion(c, c.source in written) : c, plan.completions))
 end
-_rk_noncentered_completions(plan::_RKHeldOutPlan, sources, written) =
-    _RKHeldOutPlan(_rk_noncentered_completions(plan.parent, sources, written), plan.held_out)
 # A plan without completions has nothing to non-center.
 function _rk_noncentered_completions(plan::_RKStructuralPlan, sources, written)
     _rk_check_completion_sources(sources, _rk_completion_sources(plan))
@@ -287,7 +275,6 @@ function _rk_noncentered_completions(plan::_RKStructuralPlan, sources, written)
 end
 # The `mi` sources a `completions` collection may name in a plan.
 _rk_completion_sources(plan::_RKValuePlan) = (c.source for c in plan.completions)
-_rk_completion_sources(plan::_RKHeldOutPlan) = _rk_completion_sources(plan.parent)
 _rk_completion_sources(plan) = ()
 function _rk_check_completion_sources(sources, completions)
     sources === nothing && return nothing
@@ -343,7 +330,6 @@ function _rk_completion_request(plan::_RKValuePlan)
     _RKCompletionRequest(Tuple(c.source for c in plan.completions if c.noncentered),
         Tuple(written))
 end
-_rk_completion_request(plan::_RKHeldOutPlan) = _rk_completion_request(plan.parent)
 _rk_completion_request(plan) = :centered
 # The completions of `plan` that sample a standard normal draw per free entry
 # and observe its density remainder. Only they need the roles of the model as
@@ -351,7 +337,6 @@ _rk_completion_request(plan) = :centered
 # same either way.
 _rk_weighted_completions(plan::_RKValuePlan) =
     Symbol[c.source for c in plan.completions if _rk_mi_free_weight_name(c) !== nothing]
-_rk_weighted_completions(plan::_RKHeldOutPlan) = _rk_weighted_completions(plan.parent)
 _rk_weighted_completions(plan) = Symbol[]
 # Of `sources`, the completions whose free entries the fit does not sample,
 # given the coordinate records and ReactiveKernelsPPL's roles
@@ -372,51 +357,7 @@ function _rk_written_completions(sources, records, roles)
         true
     end
 end
-_rk_completion_mode(plan::_RKHeldOutPlan) = _rk_completion_mode(plan.parent)
 _rk_completion_mode(plan) = :centered
-
-Base.@nospecializeinfer function _rk_held_out_selection(@nospecialize(brmi::BRMI), held_out)
-    request = _brm_held_out_request(held_out; prefix="RK backend")
-    isempty(request.names) && return Set{Symbol}()
-    aliases = Dict{Symbol,Set{Symbol}}()
-    sources = Set{Symbol}()
-    unbound = Symbol[]
-    columns = Dict{Symbol,Any}()
-    function record(target, column)
-        source = _brm_observation_name(column)
-        # A declaration for an omitted response has a column for planning,
-        # but supplies no observation that can be held out.
-        _rk_raw_data_columns!(columns, column)
-        if source === nothing || _rk_omitted_column(get(columns, source, nothing))
-            push!(unbound, target)
-            return
-        end
-        push!(sources, source)
-        for alias in (target, source)
-            push!(get!(() -> Set{Symbol}(), aliases, alias), source)
-        end
-    end
-    for (key, node) in _brm_operation_entries(brmi)
-        node isa NamedColumn || continue
-        operation = parent(node)
-        operation isa ExprColumn{typeof(~)} || continue
-        lhs, rhs = getargs(operation, 2)
-        if rhs isa ExprColumn && getf(rhs) === kernel
-            args = getargs(rhs)
-            isempty(args) && continue
-            lam = first(args)
-            parts = _sb_kernel_lambda_parts(lam)
-            parts === nothing && continue
-            params, body = parts
-            for (param, column) in zip(params, args[2:end])
-                _sb_cell_param_observed(body, param) && record(param, column)
-            end
-        elseif _brm_observation_name(lhs) !== nothing
-            record(key, lhs)
-        end
-    end
-    _brm_resolve_held_out(request, aliases, sources, unbound; prefix="RK backend")
-end
 
 _rk_emitted_observation_name(lhs::Symbol) = lhs
 function _rk_emitted_observation_name(lhs::Expr)
@@ -481,26 +422,6 @@ function _rk_source_references(statement, block_reads)
     names
 end
 
-# A held-out response is the model of the fit that observes it, conditioned on
-# that response without its values: the program and the coordinates are the
-# full fit's, so its draws name them, and the response is planned as a design
-# without its column plans it (`_rk_hold_out_values`). RKPPL answers values,
-# priors and redraws on such a binding and refuses its density. A fit that
-# does not condition on a response omits its column instead.
-_rk_emit_ast(plan::_RKHeldOutPlan; kwargs...) = _rk_emit_ast(plan.parent; kwargs...)
-_rk_conditioned_names(plan::_RKHeldOutPlan) = _rk_conditioned_names(plan.parent)
-Base.@nospecializeinfer function _rk_hold_out_values(@nospecialize(brmi::BRMI), held_out)
-    selected = _rk_held_out_selection(brmi, held_out)
-    isempty(selected) && return brmi
-    columns = _rk_training_columns(brmi)
-    absent = Dict{Symbol,Any}(
-        name => _BRMAbsentResponse{eltype(columns[name])}(name, false, columns[name])
-        for name in selected
-        if haskey(columns, name) && !(columns[name] isa _BRMAbsentResponse))
-    isempty(absent) ? brmi :
-        _brm_rebind_brmi(brmi, _RKResponseSubstitution(absent))
-end
-
 _rk_observed_names(plan::_RKStructuralPlan) = (_rk_structural_responses(plan)...,
     _rk_placeholder_names(plan)...)
 # The responses alone.
@@ -527,7 +448,6 @@ _rk_placeholder_names(plan::_RKValuePlan) = (
     (c.totals.weights for c in plan.completions if c.noncentered && c.totals !== nothing)...,
     (_rk_mi_free_weight_name(c) for c in plan.completions if _rk_mi_free_weight_name(c) !== nothing)...,
     _rk_car_term_placeholders(plan)...)
-_rk_placeholder_names(plan::_RKHeldOutPlan) = _rk_placeholder_names(plan.parent)
 
 function _rk_mi_free_weight_name(c::_RKMissingValueSpec)
     _rk_mi_free_noncentered(c) ? c.free_weights : nothing
@@ -537,5 +457,3 @@ _rk_car_term_placeholders(plan) = Tuple(term.options.separation.terms
     for predictor in _rk_replay_predictors(plan) for term in predictor.terms
     if term.kind === :car && get(term.options, :separation, nothing) !== nothing &&
         term.options.separation.terms !== nothing)
-_rk_observed_names(plan::_RKHeldOutPlan) = Tuple(
-    name for name in _rk_observed_names(plan.parent) if !(name in plan.held_out))

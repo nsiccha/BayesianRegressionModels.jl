@@ -12,7 +12,7 @@
 # Checks: an independent likelihood oracle where a model's rows are simple, the
 # compiled Stan program of the same BRMI through the coordinate transport (value and
 # native Reverse gradient), complete printed-source replay, program identity across
-# values, frozen and data-free replay, a design binder and hold-outs.
+# values, frozen and data-free replay, a design binder and prediction.
 #
 # Run: julia --startup-file=no --project=test test/rk_data_expression_scalars.jl [testset substring ...]
 
@@ -504,7 +504,7 @@ end
     end
 end
 
-@stestset "a held-out response keeps the scalar bound" begin
+@stestset "a design without one response keeps the scalar bound" begin
     data = scalar_data()
     builder = @brm begin
         mu ~ 1 + offset(slope * x)
@@ -512,10 +512,11 @@ end
         y .~ Normal.(mu, 0.8)
         y2 .~ Normal.(mu, 0.8)
     end
-    backend = check_rk_source_roundtrip(RKBRMI(builder(data); held_out=(:y2,)))
+    fit = check_rk_source_roundtrip(RKBRMI(builder(data)))
+    backend = reprocess(fit, Base.structdiff(data, NamedTuple{(:y2,)}))
     @test rk_bound_data(backend).slope == data.slope
     @test !haskey(BRM._rk_source_data_columns(backend, BRM._rk_emit_ast(backend.plan)), :y2)
-    # A held-out program reads a fit's draws: the predictor holds the scalar's offset.
+    # The predictor still includes the scalar's offset.
     U = reduce(hcat, scalar_probes(1))
     mu = rk_draw_values(backend, U, (:mu,)).mu
     for (k, u) in enumerate(eachcol(U))

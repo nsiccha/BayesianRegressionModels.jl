@@ -1,28 +1,61 @@
-# test/rk_cpp_cells.jl — C++ entries of RKBRMI models whose `@plate` cells
-# hold a joint latent: one simplex per cell, `theta ~ Dirichlet(K, a)` or
-# `theta ~ Dirichlet(alpha)` (src/cell_total_coordinates.jl).
+# test/rk_cpp_cells.jl — C++ entries of RKBRMI models: the joint latents of
+# `@plate` cells and the factor columns their data binds.
 #
-# RKBRMI declares the latent as `theta[i] ~ _BRMCellDirichlet(K, 1.0, args…)`,
-# whose geometry (BRM's ReactiveKernels extension) gives its map and
-# log-Jacobian as `@kernel` graphs over BRM's `@_brm_source` maps. RKPPL 0.2.78
-# composes such endpoints into the program, so `cpp_entry(rk.model, plan;
-# want = :data)` and `want = :sampler` translate the model. Closures as
-# endpoints refused it (`ContractValidationError` naming the latent).
+# Models:
+#   * one simplex per cell, `theta ~ Dirichlet(K, a)` or `theta ~ Dirichlet(alpha)`
+#     (src/cell_total_coordinates.jl), which RKBRMI declares as
+#     `theta[i] ~ _BRMCellDirichlet(K, 1.0, args…)`, and `theta ~ Dirichlet(K, a)`
+#     with a sampled `a`, whose stick-breaking map (`_BRMCellStickDirichlet`)
+#     takes `similar` and `logbeta`, translated from ReactiveKernels 0.2.141 on;
+#   * a `T::shares(total[i])` latent per cell read by one response per cell,
+#     with a law of one or two arguments, and its lower-bounded form
+#     `truncated.(…, lo[i], nothing)` with a bound per entry or one per cell, in
+#     both completion modes (src/lower_bounded_shares.jl);
+#   * a `factor(f)` column of text, categorical or integer labels, whose data
+#     entry codes the rows against the level table (`findfirst(isequal(label),
+#     levels)`, which ReactiveKernels 0.2.135 translates), and the data-free
+#     replay of such a fit (`brm_fitted_state`) and its data-bound replay
+#     (`reprocess`), which code new rows against the fit's levels alike;
+#   * a shares cell with one bound per cell, whose data entry's cell extent
+#     takes `length` of the bound, a number (translated from ReactiveKernels
+#     0.2.145 on).
+#
+# Not here: RKBRMI's completions, `mi(x) .~ …` and `mi(x)::shares(total, rows)
+# .~ …`. On ReactiveKernels 0.2.145 their data entries stop at `findall`
+# (translated from 0.2.149 on) and the centered lower-bounded grouped sampler
+# at BRM's `_brm_lower_grouped_valid`, whose source is not recorded. Their
+# other samplers translate and compile; their values are not compared yet.
+#
+# The latents' geometries (BRM's ReactiveKernels extension) give their maps and
+# log-Jacobians as `@kernel` graphs over BRM's `@_brm_source` maps, which RKPPL
+# 0.2.78 composes into the program. Closures as endpoints refused the model.
 #
 # Checked, for each model and data set: one C++ source serves every data set;
-# the cut the entries translate is the sampler; compiled with a C++17
-# compiler, the data entry computes the tables native binding computes and the
-# sampler, called on them, gives the native log density. Without a compiler the
-# compiled checks skip; without Boost.Math headers (`RK_CPP_BOOST_INCLUDE`,
-# which a cell Dirichlet's `loggamma` needs) the sampler's do.
+# the cut the entries translate is the sampler; compiled with a C++17 compiler,
+# the data entry computes the tables native binding computes and the sampler,
+# called on them, gives the native log density. A shares cell whose law
+# argument's length differs from the latent's throws native `DimensionMismatch`
+# and is the compiled sampler's status 1. Without a compiler the compiled checks
+# skip; without Boost.Math headers (`RK_CPP_BOOST_INCLUDE`, for `loggamma` and
+# the special functions of the laws' normalizers) the sampler's do. Eigen's
+# headers, which a design matrix's product includes, come from `Eigen_jll`.
 #
 # Run: julia --startup-file=no --project=test test/rk_cpp_cells.jl
 
 using Test, Libdl, BayesianRegressionModels, Distributions
 using ReactiveKernels, ReactiveKernelsPPL
+import CategoricalArrays as CA
+import Eigen_jll
 include(joinpath(@__DIR__, "testset_filter.jl"))
 
 symmetric_cell(data) = @brm data begin
+    @plate for i in eachindex(y)
+        theta ~ Dirichlet(n, a)
+        y[i] ~ Normal(theta[1], 0.2)
+    end
+end
+sampled_concentration_cell(data) = @brm data begin
+    a ~ LogNormal(0, 0.5)
     @plate for i in eachindex(y)
         theta ~ Dirichlet(n, a)
         y[i] ~ Normal(theta[1], 0.2)
@@ -34,66 +67,184 @@ asymmetric_cell(data) = @brm data begin
         y[i] ~ Normal(theta[1], 0.2)
     end
 end
+shares_cell(data) = @brm data begin
+    sigma ~ Exponential(1.0)
+    @plate for i in eachindex(total)
+        T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)
+        y[i] ~ Normal(T[1], sigma)
+    end
+end
+ragged_shares(data) = @brm data begin
+    sigma ~ Exponential(1.0)
+    @plate for i in eachindex(y)
+        T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)
+        y[i] .~ Normal.(T[obs[i]], sigma)
+    end
+end
+shares_two(data) = @brm data begin
+    sigma ~ Exponential(1.0)
+    @plate for i in eachindex(total)
+        T::shares(total[i]) .~ LogNormal.(log.(mu[i]), s[i])
+        y[i] ~ Normal(T[1], sigma)
+    end
+end
+lower_cells(data) = @brm data begin
+    sigma ~ LogNormal(0, 0.3)
+    @plate for i in eachindex(total)
+        T::shares(total[i]) .~ truncated.(LogNormal.(loc[i], sigma), lo[i], nothing)
+        y[i] ~ Normal(T[1], 0.7)
+    end
+end
+const factor_model = @brm begin
+    sigma ~ Exponential(1.0)
+    mu ~ 1 + x + factor(f)
+    y .~ Normal.(mu, sigma)
+end
 
-# Data sets of each model: other numbers of cells and other simplex lengths,
-# a simplex of length 1 (no coordinates).
+# Data sets of each model: other numbers of cells, rows and levels, other
+# simplex lengths, a simplex of length 1 (no coordinates), a singleton cell.
 ys(m) = collect(range(0.1, 0.6; length = m))
-const CASES = (
-    (:symmetric, symmetric_cell, [(; y = ys(2), n = 3, a = 1.5), (; y = ys(5), n = 4, a = 0.7),
-                                  (; y = ys(3), n = 1, a = 2.0)]),
-    (:asymmetric, asymmetric_cell, [(; y = ys(2), alpha = [0.8, 1.5, 2.0]),
-                                    (; y = ys(4), alpha = [2.0, 1.0])]),
-)
+function factor_data(n, labels)
+    codes = [mod1(3k, length(labels)) for k in 1:n]
+    x = [sin(1.7k) for k in 1:n]
+    (; y = [0.3x[k] + 0.1codes[k] + 0.05k / n for k in 1:n], x, f = labels[codes])
+end
+categorical_data(d, levels) = (; d..., f = CA.levels!(CA.categorical(d.f), levels))
+const SHARES_TWO = [(; mu = [[10.0, 20.0, 5.0], [7.0, 3.0]], s = [[0.5, 0.4, 0.3], [0.2, 0.6]],
+                       y = [11.0, 6.5], total = [36.0, 10.5]),
+                    (; mu = [[2.0], [1.0, 4.0, 2.0, 2.0]], s = [[0.3], [0.5, 0.5, 0.4, 0.2]],
+                       y = [1.9, 3.4], total = [2.1, 9.5])]
+# A factor fit, and the data sets its data-free replay codes against its levels:
+# fewer rows, and only some of the fit's labels.
+const FACTOR_FIT = RKBRMI(factor_model(factor_data(12, ["a", "b", "c", "d"])))
+const FACTOR_STATE = brm_fitted_state(FACTOR_FIT)
+const REPLAY_DATA = [factor_data(5, ["d", "b"]), factor_data(8, ["c", "a", "b", "d"])]
+
+# Each case: its label, its model on a data set, its data sets, and whether its
+# data entry is compiled (`false` where it stops outside BRM, as named above).
+case(label, build, datasets; data = true) = (; label, build, datasets, data)
+const CASES = [
+    case(:symmetric, d -> RKBRMI(symmetric_cell(d)), [(; y = ys(2), n = 3, a = 1.5),
+        (; y = ys(5), n = 4, a = 0.7), (; y = ys(3), n = 1, a = 2.0)]),
+    case(:sampled_concentration, d -> RKBRMI(sampled_concentration_cell(d)),
+        [(; y = ys(2), n = 3), (; y = ys(5), n = 4), (; y = ys(3), n = 1)]),
+    case(:asymmetric, d -> RKBRMI(asymmetric_cell(d)), [(; y = ys(2), alpha = [0.8, 1.5, 2.0]),
+        (; y = ys(4), alpha = [2.0, 1.0])]),
+    case(:shares, d -> RKBRMI(shares_cell(d)),
+        [(; mu = [[10.0, 20.0, 5.0], [7.0, 3.0], [4.0]], y = [11.0, 6.5, 4.2], total = [36.0, 10.5, 4.1]),
+         (; mu = [[2.0, 3.0], [1.0, 1.0, 1.0, 2.0]], y = [2.1, 1.4], total = [5.5, 5.2])]),
+    case(:ragged_shares, data -> RKBRMI(ragged_shares(data)),
+        [(; mu = [[10.0, 20.0, 5.0], [7.0, 3.0], [4.0]], total = [36.0, 10.5, 4.1],
+            obs = [[2, 1], [2], [1, 1, 1]], y = [[19.0, 11.0], [3.2], [4.2, 4.0, 4.3]]),
+         (; mu = [[2.0, 3.0], [1.0, 1.0, 1.0, 2.0]], total = [5.5, 5.2],
+            obs = [[1], [4, 2]], y = [[2.1], [1.9, 1.1]])]),
+    case(:shares_two, d -> RKBRMI(shares_two(d)), SHARES_TWO),
+    [case(Symbol(:lower_cells_, mode), d -> RKBRMI(lower_cells(d); completions = mode),
+        [(; loc = [[1.0, 1.5], [1.0]], lo = [[1.0, 2.0], [2.0]], total = [8.0, 2.0], y = [2.5, 2.1]),
+         (; loc = [[0.5, 1.0, 1.2], [1.0, 0.8]], lo = [[0.5, 0.5, 1.0], [1.0, 1.0]],
+            total = [6.0, 4.0], y = [1.5, 2.0])]) for mode in (:centered, :noncentered)]...,
+    # One bound per cell, which the law broadcasts over the cell's entries.
+    case(:lower_cells_scalar_bound, d -> RKBRMI(lower_cells(d)),
+        [(; loc = [[1.0, 1.5], [1.0]], lo = [1.0, 2.0], total = [8.0, 2.5], y = [2.5, 2.1]),
+         (; loc = [[0.5, 1.0, 1.2]], lo = [0.5], total = [6.0], y = [1.5])]),
+    case(:factor_text, d -> RKBRMI(factor_model(d)),
+        [factor_data(12, ["a", "b", "c", "d"]), factor_data(7, ["low", "high"])]),
+    case(:factor_categorical, d -> RKBRMI(factor_model(d)),
+        [categorical_data(factor_data(12, ["a", "b", "c"]), ["c", "a", "b"]),
+         categorical_data(factor_data(9, ["x", "y"]), ["x", "y", "unused"])]),
+    case(:factor_integer, d -> RKBRMI(factor_model(d)),
+        [factor_data(12, [10, 20, 30]), factor_data(9, [3, 1, 2, 5])]),
+    case(:factor_replay, d -> RKBRMI(factor_model(d), FACTOR_STATE), REPLAY_DATA),
+    case(:factor_reprocess, d -> reprocess(FACTOR_FIT, d), REPLAY_DATA),
+]
 point(total) = [0.4 * sin(1.3k) for k in 1:total]
 
 # Every field of these entries' records is 8-byte words (as in RKPPL's
 # test/test_cpp_cell_latents.jl): a number is one, an input array its data
-# pointer and length (a vector of vectors points to its entries' records), an
-# output array its pointer, capacity and length.
+# pointer and length (a matrix its rows and columns; a vector of vectors points
+# to its entries' records), an output array its pointer, capacity and length. A
+# categorical column crosses as its labels; text as one byte span per label
+# (ReactiveKernels docs `cpp-aggregate`).
+address(x) = isempty(x) ? UInt64(0) : UInt64(UInt(pointer(x)))
 words!(w, keep, x::AbstractFloat) = push!(w, reinterpret(UInt64, Float64(x)))
 words!(w, keep, x::Integer) = push!(w, reinterpret(UInt64, Int64(x)))
 function words!(w, keep, x::AbstractVector{<:AbstractVector})
     inner = UInt64[]
     foreach(v -> words!(inner, keep, v), x)
     push!(keep, inner)
-    push!(w, UInt64(UInt(pointer(inner))), UInt64(length(x)))
+    push!(w, address(inner), UInt64(length(x)))
 end
 function words!(w, keep, x::Vector{<:Union{Number,Tuple}})
     push!(keep, x)
-    push!(w, UInt64(UInt(pointer(x))), UInt64(length(x)))
+    push!(w, address(x), UInt64(length(x)))
 end
+function words!(w, keep, x::Matrix{<:Number})
+    push!(keep, x)
+    push!(w, address(x), UInt64(size(x, 1)), UInt64(size(x, 2)))
+end
+function words!(w, keep, x::AbstractVector{<:AbstractString})
+    labels = UInt64[]
+    for label in x
+        bytes = Vector{UInt8}(codeunits(label))
+        push!(keep, bytes)
+        push!(labels, address(bytes), UInt64(length(bytes)))
+    end
+    push!(keep, labels)
+    push!(w, address(labels), UInt64(length(x)))
+end
+words!(w, keep, x::CA.CategoricalVector) = words!(w, keep, map(CA.unwrap, x))
 function record(values)
     w, keep = UInt64[], Any[]
     foreach(v -> words!(w, keep, v), values)
     w, keep
 end
 const CAPACITY = 64
-# Output buffers shaped like the values native binding prepares.
+const UNSET = reinterpret(UInt64, Int64(-1))
+# Output buffers shaped like the values native binding prepares. A vector of
+# vectors is an array of `{data, length}` element records, then one flat
+# buffer of their values, which the elements point into.
+struct Nested{T}
+    elements::Vector{UInt64}
+    values::Vector{T}
+end
+buffer(x) = throw(ArgumentError("no output record for a prepared `$(typeof(x))` in this test"))
 buffer(x::Number) = nothing
 buffer(x::AbstractVector) = similar(collect(x), CAPACITY)
+buffer(x::AbstractVector{<:AbstractVector{T}}) where {T<:Number} =
+    Nested(zeros(UInt64, 2CAPACITY), Vector{T}(undef, 4CAPACITY))
+output_words(b::Nothing) = (UInt64(0),)
+output_words(b::Vector) = (address(b), UInt64(CAPACITY), UNSET)
+output_words(b::Nested) = (address(b.elements), UInt64(CAPACITY), UNSET,
+    address(b.values), UInt64(4CAPACITY), UNSET)
 function outputs(prepared)
     w, buffers = UInt64[], map(buffer, prepared)
-    for b in buffers
-        b === nothing ? push!(w, 0) :
-            push!(w, UInt64(UInt(pointer(b))), UInt64(CAPACITY), reinterpret(UInt64, Int64(-1)))
-    end
+    foreach(b -> append!(w, output_words(b)), buffers)
     w, buffers
+end
+function value(w, k, b::Nothing, x)
+    x isa AbstractFloat ? reinterpret(Float64, w[k]) : reinterpret(Int64, w[k])
+end
+value(w, k, b::Vector, x) = b[1:reinterpret(Int64, w[k + 2])]
+function value(w, k, b::Nested{T}, x) where {T}
+    base = address(b.values)
+    map(1:reinterpret(Int64, w[k + 2])) do j
+        n = Int(b.elements[2j])
+        n == 0 ? T[] : b.values[(Int(b.elements[2j - 1] - base) ÷ sizeof(T)) .+ (1:n)]
+    end
 end
 function readback(w, buffers, prepared)
     k, out = 1, Any[]
     for (b, x) in zip(buffers, prepared)
-        if b === nothing
-            push!(out, x isa AbstractFloat ? reinterpret(Float64, w[k]) : reinterpret(Int64, w[k]))
-            k += 1
-        else
-            push!(out, b[1:reinterpret(Int64, w[k + 2])])
-            k += 3
-        end
+        push!(out, value(w, k, b, x))
+        k += length(output_words(b))
     end
     out
 end
 
 const COMPILER = Sys.which("c++")
+# A design matrix's product includes Eigen (ReactiveKernels docs
+# `cpp-linear-algebra`, "Building with Eigen").
+const EIGEN = joinpath(Eigen_jll.artifact_dir, "include", "eigen3")
 const BOOST = get(ENV, "RK_CPP_BOOST_INCLUDE", "")
 boost_flags() = isempty(BOOST) ? String[] : ["-isystem", BOOST]
 function has_boost(dir)
@@ -105,65 +256,129 @@ end
 function compile(dir, label, source; flags = String[])
     file, library = joinpath(dir, "$label.cpp"), joinpath(dir, "$label." * Libdl.dlext)
     write(file, source)
-    run(`$COMPILER -std=c++17 -O1 -fPIC -shared -fno-exceptions $flags $file -o $library`)
+    run(`$COMPILER -std=c++17 -O1 -fPIC -shared -fno-exceptions -isystem $EIGEN $flags $file -o $library`)
     Libdl.dlopen(library)
 end
 call(f, inputs, outs) = ccall(f, Cint, (Ptr{UInt64}, Ptr{UInt64}), inputs, outs)
+dimension(rk) = length(coordinate_names(rk.model.layout))
+# The values native binding prepares from the raw inputs, in the entries' order.
+function tables(plan)
+    raw, full = entry_data(plan; derived = false), entry_data(plan)
+    raw, Tuple(full[k] for k in keys(full) if !haskey(raw, k))
+end
+# The compiled sampler's status and log density at `u`.
+function sampler_value(f, u, raw, computed)
+    inputs, keep = record((u, values(raw)..., computed...))
+    value = [reinterpret(UInt64, NaN)]
+    status = GC.@preserve(keep, call(f, inputs, value))
+    status, reinterpret(Float64, only(value))
+end
 
-@stestset "C++ entries of RKBRMI cell Dirichlet latents" begin
-    for (label, model, datasets) in CASES
-        rks = [RKBRMI(model(d)) for d in datasets]
-        plans = map(rk_bound_plan, rks)
-        names = (data = Symbol(label, :_data), sampler = Symbol(label, :_lp))
-        entries = map(zip(rks, plans)) do (rk, plan)
-            (data = cpp_entry(rk.model, plan; want = :data, name = names.data),
-             sampler = cpp_entry(rk.model, plan; want = :sampler, name = names.sampler))
+function check_case(c)
+    rks = [c.build(d) for d in c.datasets]
+    plans = map(rk_bound_plan, rks)
+    names = (data = Symbol(c.label, :_data), sampler = Symbol(c.label, :_lp))
+    entries = map(zip(rks, plans)) do (rk, plan)
+        (data = c.data ? cpp_entry(rk.model, plan; want = :data, name = names.data) : nothing,
+         sampler = cpp_entry(rk.model, plan; want = :sampler, name = names.sampler))
+    end
+    # One source serves every data set of the model.
+    c.data && @test allequal(e.data.source for e in entries)
+    @test allequal(e.sampler.source for e in entries)
+    for (rk, plan, dataset) in zip(rks, plans, c.datasets)
+        if c.label == :ragged_shares
+            @test !haskey(entry_data(plan; derived = false), :_rkppl_range_y_resp)
+            @test entry_data(plan)._rkppl_range_y_resp == collect(eachindex(dataset.y))
         end
-        # One source serves every data set of the model.
-        @test allequal(e.data.source for e in entries)
-        @test allequal(e.sampler.source for e in entries)
-        for (rk, plan) in zip(rks, plans)
-            u = point(length(coordinate_names(rk.model.layout)))
-            # The cut the entries translate is the sampler.
-            @test Base.invokelatest(prepare(entry_kernel(rk.model, plan; want = :sampler)),
-                u, entry_data(plan)) ≈
-                Base.invokelatest(prepare_query(rk.model, plan, :sampler), u) rtol = 1e-13
-        end
-        COMPILER === nothing && (@test_skip "a C++17 compiler is needed to call the entries"; continue)
-        mktempdir() do dir
-            data_handle = compile(dir, "$(label)_data", first(entries).data.source)
-            sampler = has_boost(dir) ? compile(dir, "$(label)_lp", first(entries).sampler.source;
-                flags = boost_flags()) : nothing
-            sampler === nothing && @test_skip "Boost.Math headers (RK_CPP_BOOST_INCLUDE) are needed to call a cell Dirichlet's sampler"
-            try
-                data_entry = Libdl.dlsym(data_handle, names.data)
-                for (rk, plan) in zip(rks, plans)
-                    raw = entry_data(plan; derived = false)
-                    full = entry_data(plan)
-                    prepared = Tuple(full[k] for k in keys(full) if !haskey(raw, k))
+        u = point(dimension(rk))
+        # The cut the entries translate is the sampler.
+        @test Base.invokelatest(prepare(entry_kernel(rk.model, plan; want = :sampler)),
+            u, entry_data(plan)) ≈
+            Base.invokelatest(prepare_query(rk.model, plan, :sampler), u) rtol = 1e-13
+    end
+    COMPILER === nothing && return @test_skip "a C++17 compiler is needed to call the entries"
+    mktempdir() do dir
+        data_handle = c.data ? compile(dir, "$(c.label)_data", first(entries).data.source) : nothing
+        sampler = has_boost(dir) ? compile(dir, "$(c.label)_lp", first(entries).sampler.source;
+            flags = boost_flags()) : nothing
+        sampler === nothing && @test_skip "Boost.Math headers (RK_CPP_BOOST_INCLUDE) are needed to call the sampler"
+        try
+            for (rk, plan) in zip(rks, plans)
+                raw, prepared = tables(plan)
+                computed = collect(prepared)
+                if data_handle !== nothing
                     # The data entry computes the tables binding computes.
                     inputs, keep = record(values(raw))
                     outs, buffers = outputs(prepared)
-                    @test GC.@preserve(keep, buffers, call(data_entry, inputs, outs)) == 0
+                    @test GC.@preserve(keep, buffers, outs,
+                        call(Libdl.dlsym(data_handle, names.data), inputs, outs)) == 0
                     computed = readback(outs, buffers, prepared)
                     @test all(computed .== collect(prepared))
-                    sampler === nothing && continue
-                    # The sampler on the tables the data entry computed.
-                    f = Libdl.dlsym(sampler, names.sampler)
-                    native = prepare_query(rk.model, plan, :sampler)
-                    total = length(coordinate_names(rk.model.layout))
-                    for u in (point(total), zeros(total))
-                        inputs, keep = record((u, values(raw)..., computed...))
-                        value = [reinterpret(UInt64, NaN)]
-                        @test GC.@preserve(keep, call(f, inputs, value)) == 0
-                        @test reinterpret(Float64, only(value)) ≈
-                            Base.invokelatest(native, u) rtol = 1e-12
-                    end
                 end
-            finally
-                Libdl.dlclose(data_handle)
-                sampler === nothing || Libdl.dlclose(sampler)
+                sampler === nothing && continue
+                # The sampler on those tables.
+                f = Libdl.dlsym(sampler, names.sampler)
+                native = prepare_query(rk.model, plan, :sampler)
+                for u in (point(dimension(rk)), zeros(dimension(rk)))
+                    status, value = sampler_value(f, u, raw, computed)
+                    @test status == 0
+                    @test value ≈ Base.invokelatest(native, u) rtol = 1e-12
+                end
             end
+        finally
+            data_handle === nothing || Libdl.dlclose(data_handle)
+            sampler === nothing || Libdl.dlclose(sampler)
+        end
+    end
+end
+
+@stestset "C++ entries of RKBRMI cell latents and factor columns" begin
+    for c in CASES
+        @testset "$(c.label)" begin
+            check_case(c)
+        end
+    end
+    # The data-free replay and the data-bound one (`reprocess`) code a design's
+    # rows against the fit's levels alike: one log density.
+    for d in REPLAY_DATA
+        free, bound = RKBRMI(factor_model(d), FACTOR_STATE), reprocess(FACTOR_FIT, d)
+        @test dimension(free) == dimension(bound) == dimension(FACTOR_FIT)
+        u = point(dimension(free))
+        @test Base.invokelatest(prepare_query(free.model, rk_bound_plan(free), :sampler), u) ≈
+            Base.invokelatest(prepare_query(bound.model, rk_bound_plan(bound), :sampler), u) rtol = 1e-13
+    end
+end
+
+@stestset "a shares cell whose law argument's length differs from the latent's" begin
+    good, bad = SHARES_TWO[1], (; SHARES_TWO[1]..., s = [[0.5, 0.4, 0.3], [0.2, 0.6, 0.1]])
+    rk, rk_bad = RKBRMI(shares_two(good)), RKBRMI(shares_two(bad))
+    plan = rk_bound_plan(rk_bad)
+    u = point(dimension(rk_bad))
+    # Native evaluation keeps its error and its message.
+    native = prepare_query(rk_bad.model, plan, :sampler)
+    failure = try
+        Base.invokelatest(native, u)
+        nothing
+    catch e
+        e
+    end
+    @test failure isa DimensionMismatch
+    @test occursin("has 3 entries in this cell; its law has an argument of length 2",
+        sprint(showerror, failure))
+    entry = cpp_entry(rk_bad.model, plan; want = :sampler, name = :mismatch_lp)
+    @test entry.source == cpp_entry(rk.model, rk_bound_plan(rk); want = :sampler, name = :mismatch_lp).source
+    COMPILER === nothing && @test_skip "a C++17 compiler is needed to call the entries"
+    COMPILER === nothing || mktempdir() do dir
+        has_boost(dir) || return @test_skip "Boost.Math headers (RK_CPP_BOOST_INCLUDE) are needed to call the sampler"
+        sampler = compile(dir, "mismatch_lp", entry.source; flags = boost_flags())
+        try
+            raw, prepared = tables(plan)
+            # The compiled sampler rejects the misaligned cell: status 1, a
+            # `DimensionMismatch` in ReactiveKernels' portable runtime.
+            status, _ = sampler_value(Libdl.dlsym(sampler, :mismatch_lp), u, raw, collect(prepared))
+            @test status == 1
+        finally
+            Libdl.dlclose(sampler)
         end
     end
 end

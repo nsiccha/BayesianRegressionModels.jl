@@ -12,6 +12,14 @@ _rk_legacy_collection_replay() =
 const _RK_NUMBER_COMPONENT_INPUTS = gensym(:number_component_inputs)
 _rk_number_component_inputs() =
     get(task_local_storage(), _RK_NUMBER_COMPONENT_INPUTS, false)::Bool
+# A component's `constant(...)` writes the number of a scalar input it reads
+# into the program. A collection whose members' numbers differ reads them as data
+# instead (`_rk_constant_fit_input!`), so its members share one program
+# (`_rk_prepare_cell_component!`). Every program BRM wrote before keeps its text
+# and so its checkpoint identities.
+const _RK_COMPONENT_CONSTANTS_AS_DATA = gensym(:component_constants_as_data)
+_rk_component_constants_as_data() =
+    get(task_local_storage(), _RK_COMPONENT_CONSTANTS_AS_DATA, false)::Bool
 # Thrown in that spelling only: the members' numbers differ, so it cannot write
 # the design, and no fit saved in it is this model's.
 struct _RKMembersDiffer <: Exception end

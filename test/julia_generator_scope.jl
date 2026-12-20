@@ -1,7 +1,29 @@
 # julia --project=test test/run.jl julia_generator_scope
 using Test, BayesianRegressionModels, Distributions, ReactiveKernels, ReactiveKernelsPPL
+using Enzyme, LogDensityProblems
+using DifferentiationInterface: AutoEnzyme
 include(joinpath(@__DIR__, "rk_source_roundtrip.jl"))
 const BRM = BayesianRegressionModels
+
+# Weights for lags 0, 1, …, D - 1, and the sum of the table's diagonal that
+# ends at row `t`, each entry weighted by its lag.
+lag_weights(rate, D) = exp.(-rate .* (0:(D - 1)))
+lagged_sum(present, w, t, D) = sum(present[t - l + 1, l] * w[l] for l in 1:min(t, D))
+
+function lag_density(data, θ)
+    decay, a = θ
+    w = lag_weights(exp(a - 1), data.D)
+    present = data.arrivals .* exp.(-exp(decay) .* data.lagrow)
+    m = [lagged_sum(present, w, t, data.D) for t in eachindex(data.days)]
+    logpdf(Normal(-1, 1), decay) + logpdf(Normal(0, 1), a) +
+        sum(logpdf.(Normal.(m, 1.0), data.sold))
+end
+
+central_gradient(f, x; h=1e-6) = map(eachindex(x)) do k
+    e = zeros(length(x))
+    e[k] = h
+    (f(x + e) - f(x - e)) / 2h
+end
 
 function check_terms(rk, u, means, y)
     plan = rk_bound_plan(rk)
@@ -121,5 +143,35 @@ end
         a = 0.2
         means = [sum(data.v[i] + 2a + t for t in 1:i) for i in eachindex(data.v)]
         check_terms(check_rk_source_roundtrip(RKBRMI(model)), [a], means, data.y)
+    end
+end
+
+@testset "a plate generator over model values has the comprehension's density and reverse gradient" begin
+    # Each cell reads a model matrix and a model vector whole, at positions its
+    # index computes. With more rows than lags, a cell lowered to a broadcast
+    # over those arrays does not evaluate at all (snag plate-cell-gener-15b45d2b).
+    n, D = 9, 4
+    data = (; arrivals=collect(range(20.0, 44.0; length=n)),
+        lagrow=reshape(collect(0.0:(D - 1)), 1, D), days=collect(1:n), D,
+        sold=[5.2, 4.1, 6.3, 5.0, 4.4, 5.9, 6.1, 4.8, 5.5])
+    model = @brm data begin
+        decay ~ Normal(-1, 1)
+        a ~ Normal(0, 1)
+        w = lag_weights(exp(a - 1), D)
+        present = arrivals .* exp.(-exp(decay) .* lagrow)
+        @plate for t in eachindex(days)
+            m[t] = sum(present[t - l + 1, l] * w[l] for l in 1:min(t, D))
+        end
+        sold .~ Normal.(m, 1.0)
+    end
+    rk, problem = ReactiveKernels._with_type_stability(:error, :all) do
+        rk = check_rk_source_roundtrip(RKBRMI(model))
+        rk, rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    end
+    @test coordinate_names(rk.model.layout) == [:decay, :a]
+    for θ in ([0.0, 0.0], [0.3, -0.2], [-0.5, 0.7])
+        value, gradient = LogDensityProblems.logdensity_and_gradient(problem, θ)
+        @test value ≈ lag_density(data, θ) rtol=1e-12
+        @test gradient ≈ central_gradient(x -> lag_density(data, x), θ) rtol=1e-6
     end
 end

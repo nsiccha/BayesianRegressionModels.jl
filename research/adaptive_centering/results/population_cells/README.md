@@ -5,7 +5,7 @@ the data, model, priors, sampler settings, timing and chain RNGs. Run as
 
     julia -t 2 --project=test research/adaptive_centering/population_cells.jl 1 8 1000 <dir>
 
-on BRM `4f445012a` (the 0.3.70 candidate of snag `adaptive-centrin-fe1c24fa`)
+on BRM `4f445012a` (snag `adaptive-centrin-fe1c24fa`'s branch before it merged main's 0.3.78)
 with Julia 1.10.12, WarmupHMC 0.3.47, StanBlocks 0.2.112, BridgeStan 2.9.0 and
 Enzyme 0.13.224, as a fleet job holding two CPUs of a shared eight-CPU host
 (load about 6). Each arm ran 8 chains of 1000 draws on two threads, every

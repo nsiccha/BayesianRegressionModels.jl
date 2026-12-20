@@ -1,4 +1,4 @@
-# Response withholding is one semantic contract shared by backend adapters.
+# Response selection for StanBlocks cross-validation marks.
 _brm_held_out_all_redirect() =
     " Holding out every observation leaves nothing to fit, and held-out " *
     "likelihoods are not the prior mechanism. For prior draws keep the model " *

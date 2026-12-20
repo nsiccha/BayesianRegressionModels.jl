@@ -432,8 +432,6 @@ end
 _rk_plate_output_cell_names(rk::RKBRMI) =
     _rk_plate_output_cell_names(rk.plan, _rk_retained_program(rk).main.args)
 _rk_plate_output_cell_names(_plan, statements) = Dict{Symbol,Symbol}()
-_rk_plate_output_cell_names(plan::_RKHeldOutPlan, statements) =
-    _rk_plate_output_cell_names(plan.parent, statements)
 function _rk_plate_output_cell_names(plan::_RKValuePlan, statements)
     outputs = _rk_kernel_output_names(plan)
     cells = Dict{Symbol,Symbol}()

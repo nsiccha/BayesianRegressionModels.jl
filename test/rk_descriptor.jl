@@ -9,7 +9,7 @@
 # control). The RK descriptor of the same model reads the backend's own
 # program. Its id is the hash of that program and its callables: the same for
 # another build, another name and other data values of the same model, and
-# different for a held-out response, a non-centered completion and another
+# different for a non-centered completion and another
 # formula. Its inputs are the backend's bound inputs, with the dataframe column
 # each one is and the kind of value BRM generates for the rest.
 
@@ -157,15 +157,14 @@ plain_other = (; x=[0.3, -0.5, 1.0, 0.75, -1.2, 0.1],
     @test brm_descriptor(RKBRMI(plain_fewer(plain_data))).id != d.id
 end
 
-@stestset "a held-out response is no input of the program" begin
-    d = brm_descriptor(RKBRMI(plain_model(plain_data)))
-    h = brm_descriptor(RKBRMI(plain_model(plain_data); held_out=(:z,)))
-    @test h.held_out == (:z,)
-    @test !(:z in input_names(h))
-    @test input(h, :y).observed
-    @test :z in h.columns
-    @test h.id != d.id
-    @test occursin("held out: z", sprint(show, h))
+@stestset "a design without a response keeps the fitted program identity" begin
+    fit = RKBRMI(plain_model(plain_data))
+    replay = reprocess(fit, (; plain_data.x, plain_data.g, plain_data.y))
+    d = brm_descriptor(replay)
+    @test d.held_out == ()
+    @test input(d, :y).observed
+    @test :z in d.columns
+    @test d.id == brm_descriptor(fit).id
 end
 
 mi_model(data) = @brm data begin

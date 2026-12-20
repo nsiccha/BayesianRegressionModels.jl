@@ -329,18 +329,20 @@ end
 # (planned alongside, in `parameters`/`vector_parameters`); `tau` is a
 # sampled half-Normal name or the data `tau_bsv` literal; `overrides`
 # maps explicit-Normal addressees to (location, scale) — those columns
-# keep their own scale and leave the simplex (share 0).
+# keep their own scale and leave the simplex (share 0). `allocation` maps
+# each addressee to its columns' share indices. The variances a column's
+# scale divides by are emitted with it (`_rk_ast_r2d2_scale`): a data
+# column's from its fit-role twin, a model-valued column's per draw.
 struct _RKR2D2Prior
     predictor::Symbol
     r2::Symbol
     phi::Symbol
     tau::Union{Symbol,Float64}
     overrides::Dict{Symbol,Tuple{Float64,Float64}}
-    allocation::Dict{Symbol,Tuple{Vector{Int},Vector{Float64}}}
+    allocation::Dict{Symbol,Vector{Int}}
 end
 _RKR2D2Prior(predictor, r2, phi, tau, overrides) =
-    _RKR2D2Prior(predictor, r2, phi, tau, overrides,
-        Dict{Symbol,Tuple{Vector{Int},Vector{Float64}}}())
+    _RKR2D2Prior(predictor, r2, phi, tau, overrides, Dict{Symbol,Vector{Int}}())
 
 # Per-coefficient structured Horseshoe (SB `effect(lp, coef) ~ Horseshoe(...)`
 # mirror, SB-literal per-coefficient tau). One per horseshoe addressee; an
@@ -653,7 +655,7 @@ end
 Base.deepcopy_internal(slot::_BRMPreparedSlot, ::IdDict) = _BRMPreparedSlot(slot.draw_binding)
 
 """
-    RKBRMI(brmi; held_out=(), completions=:centered, car_units=nothing)
+    RKBRMI(brmi; completions=:centered, car_units=nothing)
     RKBRMI(brmi, plan, built)
 
 A [`BRMI`](@ref) lowered to the ReactiveKernels backend. `plan` is the strict,
@@ -661,11 +663,11 @@ RK-independent structural plan; `model` is the executable thin-layer program
 provided by `BayesianRegressionModelsReactiveKernelsExt` when ReactiveKernels
 is loaded. Implemented only by that extension; the generic here lets the core
 validate and materialise plans without loading RK.
-`held_out` selects a strict subset of response names to hold out. The program
-and its coordinates stay those of the fit that observes them, and the selected
-responses are conditioned on without their values: such a backend reads that
-fit's draws (values, priors, redraws of the held-out responses) and has no
-density to sample. To fit without a response, omit its column.
+To fit without a response, omit its column from the fitting data. To redraw
+the response at draws of a full fit, use [`reprocess`](@ref)`(rk, design)`
+with a design that omits that column, then call
+`ReactiveKernelsPPL.prepare_predictive(replay.model, rk_bound_plan(replay))`
+on the replay.
 `completions` parametrizes the `mi(...)` completions of a model:
 `:centered` samples each missing value under its law; `:noncentered`
 samples one standard-normal draw `z` per missing value. A
@@ -719,10 +721,10 @@ to SBBRMI's field through the separation's exact linear map.
 
 The three-argument constructor wraps an existing artifact build without
 planning, translation, emitted-definition evaluation or kernel construction.
-Pass the original `brmi`, `artifact.plan` from `emit_rk_artifact(brmi; held_out,
-case_id)`, and that artifact's `built = build_kernel(rk_translate_artifact(artifact))`.
+Pass the original `brmi`, `artifact.plan` from `emit_rk_artifact(brmi; case_id)`,
+and that artifact's `built = build_kernel(rk_translate_artifact(artifact))`.
 The wrapper retains these exact values; the caller must preserve their common
-provenance and `held_out` selection. Retain the bound program separately for
+provenance. Retain the bound program separately for
 queries. This constructor supports coordinate transport and its physical check
 on that existing build.
 
@@ -6648,8 +6650,10 @@ Base.@nospecializeinfer function _rk_plan_r2d2_prior(@nospecialize(brmi::BRMI), 
             "`effect($target, $(term.addressee)) ~ Normal(0, s)` " *
             "(share-0 override) or use full-rank coding")
     end
-    allocation = Dict(addressee => (r2plan.share_indices[idxs],
-        Float64[var(design.columns[i].values) for i in idxs])
+    # Only the share indices: a model-valued column (a covariate computed from
+    # parameters, a gathered latent field) has no values here, so its variance
+    # is the program's, per draw, as SBBRMI's `brm_col_variances`.
+    allocation = Dict(addressee => r2plan.share_indices[idxs]
         for (addressee, idxs) in groups)
     (; prior=_RKR2D2Prior(target, r2_name, phi_name, tau, overrides, allocation),
         scalars, phi)
@@ -8463,7 +8467,7 @@ Base.@nospecializeinfer function _rk_peel_observation(@nospecialize(brmi::BRMI),
         # An absent response and its replay target both need the predictive
         # law. Observed formula-level analytic weights remain unsupported.
         precision = weight_plan.kind === :analytic &&
-            raw_response isa _BRMAbsentResponse && raw_response.withheld === nothing &&
+            raw_response isa _BRMAbsentResponse &&
             getf(weight_plan.distribution) === Normal
         precision || weight_plan.kind in (:frequency, :power) || error(
             "$prefix: response `$(observation.key)` weights are " *
@@ -9575,7 +9579,7 @@ Base.@nospecializeinfer function _rk_with_ranef_prior_dependencies(@nospecialize
 end
 
 """
-    _brm_rk_plan(brmi::BRMI)
+    _brm_rk_prepared_plan(brmi::BRMI, known_scalars)
 
 Lower a data-bound [`BRMI`](@ref) to an RK-independent regression, value,
 or panel plan. Ordinary callable assignments read formula predictors as
@@ -9583,7 +9587,7 @@ arrays on their own row axes. Regression geometry and priors use the same
 preparation on both regression routes. The extension emits and binds the
 current RKPPL surface; unsupported formula terms fail with RK attribution.
 """
-Base.@nospecializeinfer function _brm_rk_unselected_plan(@nospecialize(brmi::BRMI),
+Base.@nospecializeinfer function _brm_rk_prepared_plan(@nospecialize(brmi::BRMI),
         @nospecialize(known_scalars::Ref{Any}=Ref{Any}(nothing)), @nospecialize(data_assignments=()))
     prefix = "RK backend"
     # A kernel(...) model routes to the panel kernel planner; it has no

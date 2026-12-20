@@ -279,16 +279,21 @@ ReactiveKernelsPPL.sampling_distribution_graph(::Type{<:BRM._BRMCellStickDirichl
 # each group of K entries packs its shares' K - 1 coordinates, group after
 # group (SBBRMI's `y_shares`), and BRM's maps put the entries on their
 # residuals. The log-Jacobian is each group's `sum(log.(x)) - log(residual)`,
-# as on SBBRMI. The packed extent is the entries less one per group.
-ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMGroupedShares}, args, shape) =
+# as on SBBRMI. The packed extent is the entries less one per group. The map
+# and its log-Jacobian are `@kernel` graphs naming every argument, over BRM's
+# `@_brm_source` map, so RKPPL composes them into the program and `cpp_source`
+# translates them.
+function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMGroupedShares}, args, shape)
+    inputs = (:u, :shape, :ends, :residuals, ntuple(j -> Symbol(:argument_, j), length(args) - 2)...)
+    values = GlobalRef(BRM, :_brm_grouped_shares_values)
     ReactiveKernelsPPL.ParameterGeometry(shape,
         :(last($(args[1])) - length($(args[1]))); support=:positive,
-        constrain=(u, shape, ends, residuals, rest...) ->
-            BRM._brm_grouped_shares_values(u, ends, residuals),
+        constrain=_rk_density_spec(inputs, :($values(u, ends, residuals))),
         unconstrain=(x, shape, ends, residuals, rest...) ->
             _brm_grouped_shares_unconstrain(x, ends, residuals),
-        logjac=(u, shape, ends, residuals, rest...) ->
-            sum(log, BRM._brm_grouped_shares_values(u, ends, residuals)) - sum(log, residuals))
+        logjac=_rk_density_spec(inputs,
+            :(sum(log.($values(u, ends, residuals))) - sum(log.(residuals)))))
+end
 
 # Values whose groups do not sum to their residuals are no point of the
 # latent: refused, never rescaled.
@@ -340,8 +345,11 @@ ReactiveKernelsPPL.sampling_draw(::Random.AbstractRNG, ::BRM._BRMCarShared) =
         "shared coordinates have a density and no generator"))
 
 # A non-centered completion's group term (`BRM._BRMGroupShareWeight`): the
-# observed placeholder carries no information, the weight is the density.
+# observed placeholder carries no information, the weight is the density. The
+# same density as a graph, so that the C++ entries read it.
 ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMLogWeight, _placeholder) = d.weight
+ReactiveKernelsPPL.sampling_distribution_graph(::Type{<:BRM._BRMLogWeight}, args::Tuple) =
+    length(args) == 1 ? _rk_density_spec((:value, :weight), :weight) : nothing
 
 ReactiveKernelsPPL.sampling_logdensity(d::BRM._BRMLowerLaw, x) = BRM.Distributions.logpdf(d, x)
 # The normalized lower-bounded law is the truncated distribution, one draw per
@@ -378,15 +386,19 @@ end
 ReactiveKernels.@kernel function _lower_constrain_2(u, shape, lo, argument_1, argument_2)
     return _lower_constrain_0(u, shape, lo)
 end
+# A scalar or matrix latent takes its map from the same graph builder, and every
+# shape its log-Jacobian `sum(u)`: no endpoint is a Julia callback.
 function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMLowerLaw}, args, shape)
+    inputs = (:u, :shape, :lo, ntuple(j -> Symbol(:argument_, j), length(args) - 1)...)
     constrain = length(shape) == 1 ?
         (_lower_constrain_0, _lower_constrain_1, _lower_constrain_2)[length(args)] :
-        ((u, shape, lo, rest...) -> isempty(shape) ? lo + exp(only(u)) : reshape(lo .+ exp.(u), shape))
+        _rk_density_spec(inputs, isempty(shape) ? :(lo + exp(only(u))) :
+            :(reshape(lo .+ exp.(u), shape)))
     ReactiveKernelsPPL.ParameterGeometry(shape,
         isempty(shape) ? 1 : Expr(:call, :*, (:(length($axis)) for axis in shape)...); support=:real,
         constrain,
         unconstrain=(x, shape, lo, rest...) -> isempty(shape) ? [log(x - lo)] : vec(log.(x .- lo)),
-        logjac=(u, shape, rest...) -> sum(u))
+        logjac=_rk_density_spec(inputs, :(sum(u))))
 end
 
 # A `family_by` prior (src/rk_family_by.jl): each entry on its selected law's
@@ -429,11 +441,17 @@ function ReactiveKernelsPPL.sampling_geometry(
         logjac=transform(:_brm_family_by_logjac; jacobian=true))
 end
 
-ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMLowerShares}, args, shape) =
+# Lower-bounded shares, alone and grouped: `@kernel` endpoints over BRM's
+# `@_brm_source` maps (src/lower_bounded_shares.jl), as for the shares above.
+function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMLowerShares}, args, shape)
+    inputs = (:u, :shape, :n, :total, :lo, ntuple(j -> Symbol(:argument_, j), length(args) - 3)...)
+    values = GlobalRef(BRM, :_brm_shares_values)
+    logjac = GlobalRef(BRM, :_brm_lower_shares_logjac)
     ReactiveKernelsPPL.ParameterGeometry((args[1],), :($(args[1]) - 1); support=:real,
-        constrain=(u, shape, n, total, lo, rest...) -> BRM._brm_shares_values(u, total, lo),
+        constrain=_rk_density_spec(inputs, :($values(u, total, lo))),
         unconstrain=(x, shape, n, total, lo, rest...) -> _brm_lower_shares_unconstrain(x, total, lo),
-        logjac=(u, shape, n, total, lo, rest...) -> BRM._brm_lower_shares_logjac(u, total, lo))
+        logjac=_rk_density_spec(inputs, :($logjac(u, total, lo))))
+end
 function _brm_lower_shares_unconstrain(x, total, lo)
     isapprox(sum(x), total; rtol=1e-8) || throw(ArgumentError("shares values must sum to their total"))
     all(j -> x[j] >= BRM._brm_lower_at(lo, j), eachindex(x)) ||
@@ -450,11 +468,16 @@ end
     end
     result
 end
-ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMLowerGroupedShares}, args, shape) =
+function ReactiveKernelsPPL.sampling_geometry(::Type{<:BRM._BRMLowerGroupedShares}, args, shape)
+    inputs = (:u, :shape, :ends, :residuals, :lo,
+        ntuple(j -> Symbol(:argument_, j), length(args) - 3)...)
+    values = GlobalRef(BRM, :_brm_grouped_shares_values)
+    logjac = GlobalRef(BRM, :_brm_lower_grouped_logjac)
     ReactiveKernelsPPL.ParameterGeometry(shape, :(last($(args[1])) - length($(args[1]))); support=:real,
-        constrain=(u, shape, ends, residuals, lo, rest...) -> BRM._brm_grouped_shares_values(u, ends, residuals, lo),
+        constrain=_rk_density_spec(inputs, :($values(u, ends, residuals, lo))),
         unconstrain=(x, shape, ends, residuals, lo, rest...) -> _brm_lower_grouped_unconstrain(x, ends, residuals, lo),
-        logjac=(u, shape, ends, residuals, lo, rest...) -> BRM._brm_lower_grouped_logjac(u, ends, residuals, lo))
+        logjac=_rk_density_spec(inputs, :($logjac(u, ends, residuals, lo))))
+end
 function _brm_lower_grouped_unconstrain(x, ends, residuals, lo)
     start = 1
     for (k, stop) in enumerate(ends)
@@ -481,7 +504,7 @@ end
 # The emitted source is the executable contract. Every statistical prior and
 # observation role lowers through the public RKPPL surface; binding supplies
 # the data, with no ordinal or missing-response plan mutations.
-const _RK_PLAN_TYPES = Union{BRM._RKStructuralPlan,BRM._RKValuePlan,BRM._RKHeldOutPlan}
+const _RK_PLAN_TYPES = Union{BRM._RKStructuralPlan,BRM._RKValuePlan}
 
 # A fresh module for one program's definitions. While a package image is
 # generated, a module made by `Module()` is closed to `eval`, so the module is
@@ -809,6 +832,18 @@ _rk_same_input_type(x::AbstractArray, y::AbstractArray) =
 _rk_same_input_type(x, y) = typeof(x) == typeof(y)
 Base.@nospecializeinfer BRM._rk_retained_program(@nospecialize(backend::BRM.RKBRMI)) =
     _rk_program(backend).emitted
+# The backend's data bound to `literal`, its program with each scalar a constant
+# reads written as its value (`BRM._rk_identity_data`). The two programs share
+# their definitions, so `literal` is lowered where the backend's own program
+# defined them, without a lowering cache, and as the backend binds its own.
+Base.@nospecializeinfer function BRM._rk_literal_bound_data(@nospecialize(backend::BRM.RKBRMI),
+        literal::BRM._RKEmittedProgram)
+    own = _rk_program(backend)
+    program = _RKProgram(literal, own.mod, BRM._RKOnce(), BRM._RKOnce(),
+        BRM._RKSourceInputs(literal), nothing, nothing, own.child_revisions)
+    _rk_bound_inputs(_rk_bind_program(program, backend.plan; frozen=_rk_frozen(backend),
+        graph_plan=backend.model_plan))
+end
 Base.@nospecializeinfer BRM._rk_emitted_roles(emitted::BRM._RKEmittedProgram,
         @nospecialize(plan), @nospecialize(frozen)) =
     ReactiveKernelsPPL.authored_roles(_rk_bind_program(_RKProgram(emitted), plan; frozen))
@@ -884,9 +919,11 @@ end
 
 # Planning and building read the model as syntax; only wrapping the retained
 # original `brmi` constructs a model-specific `RKBRMI` type.
-Base.@nospecializeinfer BRM.RKBRMI(@nospecialize(source::BRM.BRMI); held_out=(),
-        completions=:centered, car_units=nothing) =
-    BRM._rk_build_backend(source; held_out, completions, car_units)
+Base.@nospecializeinfer function BRM.RKBRMI(@nospecialize(source::BRM.BRMI);
+        completions=:centered, car_units=nothing, kwargs...)
+    BRM._rk_check_keywords(kwargs)
+    BRM._rk_build_backend(source; completions, car_units)
+end
 
 # Keep the model out of a closure type so each pass reuses compilation
 # across models with different operation names.
@@ -921,21 +958,21 @@ end
 # alike (`BRM._rk_split_predictors`); only then is the model planned and lowered
 # again, with that decision.
 Base.@nospecializeinfer function BRM._rk_build_backend(@nospecialize(source::BRM.BRMI);
-        held_out=(), completions=:centered, car_units=nothing, inactive=nothing)
+        completions=:centered, car_units=nothing, inactive=nothing)
     # The retained parent holds its constants' values, so every replay of this
     # fit reads the ones it was planned with.
     brmi = BRM._brm_evaluate_constants(BRM._brm_resolve_optional_priors(source))
     documentation = BRM.brm_documentation(source)
     split(build) = BRM._rk_split_predictors(build.plan, build.roles, build.program.emitted)
     decision = something(inactive, ())
-    base = BRM._rk_plan_car_units(BRM._brm_rk_plan(brmi; held_out, inactive=decision), car_units)
+    base = BRM._rk_plan_car_units(BRM._brm_rk_plan(brmi; inactive=decision), car_units)
     build = _rk_lower_completions(base, documentation, completions)
     if isnothing(inactive)
         decision = split(build)
         if !isempty(decision)
             # Keep the first plan's completion decisions when splitting blocks.
             request = BRM._rk_completion_request(build.plan)
-            base = BRM._rk_plan_car_units(BRM._brm_rk_plan(brmi; held_out, inactive=decision), car_units)
+            base = BRM._rk_plan_car_units(BRM._brm_rk_plan(brmi; inactive=decision), car_units)
             build = _rk_lower_backend(BRM._rk_plan_completions(base, request), documentation)
             split(build) == decision || error("RK backend: internal: stating the blocks of " *
                 "`$(join(sort!(collect(decision)), ", "))` apart changed which predictors " *
@@ -970,21 +1007,9 @@ struct RKLogDensityProblem{Q<:SamplerQuery}
     query::Q
 end
 
-# A held-out response is conditioned on without a value, so its program has no
-# density: it reads the draws of a fit of the full model.
-function _rk_require_density(backend::BRM.RKBRMI, what)
-    held = BRM._rk_held_out_names(backend.plan)
-    isempty(held) || throw(ArgumentError("$what: this model holds out " *
-        join(held, ", ") * ", so it has no density to evaluate or sample. A held-out " *
-        "model reads the draws of a fit of the full model: values, priors and redraws " *
-        "of the held-out response. To fit without a response, omit its column."))
-    nothing
-end
-
 function BRM.rk_logdensity_problem(backend::BRM.RKBRMI;
         ad_backend,
         u0=nothing)
-    _rk_require_density(backend, "rk_logdensity_problem")
     u0 = @something u0 BRM._rk_preparation_point(backend)
     translated = _rk_translated(backend)
     query = prepare_sampler(backend.model, translated, u0; backend=ad_backend)
@@ -1291,7 +1316,6 @@ BRM._rk_unconstrained_point(backend::BRM.RKBRMI, values::NamedTuple) =
 # reverse sweep also retains those pointwise densities (reverse-mode Enzyme
 # only; RK refuses other backends when preparing it).
 function BRM._rk_pointwise_query(backend::BRM.RKBRMI)
-    _rk_require_density(backend, "pointwise log likelihood")
     prepare_query(backend.model, _rk_translated(backend), :pointwise)
 end
 BRM._rk_pointwise_values(query, u::AbstractVector) = Base.invokelatest(query, u)
@@ -1442,7 +1466,6 @@ BRM._rk_nlme_raw_cell_footprint(query, point, row) =
 # cold preparation, 70 s of it compilation. Without `u0` it is prepared at
 # `BRM._rk_preparation_point`, computed then too.
 function BRM._rk_retained_pointwise_sampler(backend::BRM.RKBRMI; ad_backend, u0=nothing)
-    _rk_require_density(backend, "pointwise log likelihood")
     (; backend, ad_backend, u0, cached=Ref{Any}(nothing), lock=ReentrantLock())
 end
 
@@ -1617,7 +1640,6 @@ BRM._rk_cut_target(built, plan; ad_backend, u0) = RKLogDensityProblem(
 
 # A backend's summed observation log density at an unconstrained point.
 function BRM._rk_likelihood_reader(rk::BRM.RKBRMI)
-    _rk_require_density(rk, "log likelihood")
     query = prepare_query(rk.model, _rk_translated(rk), :likelihood)
     u -> Base.invokelatest(query, Vector{Float64}(u))
 end

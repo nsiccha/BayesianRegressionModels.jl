@@ -43,15 +43,29 @@ and zero-output models, broader BRM constructs (computed vector/matrix extents,
 fixed HSGP `domain` + `anchor` + `rows` mask, Matérn spectrum), `replay=true`,
 runtime validation, and loud refusals on unsupported host-only constructs.
 
-`rk_cpp_cells.jl` checks the C++ entries of plate cells holding a simplex,
-`theta ~ Dirichlet(K, a)` and `theta ~ Dirichlet(alpha)`, on several data
-sets per model. One `want = :data` and one `want = :sampler` source serve
-every data set, and the entry kernel equals the sampler query. Compiled with
-a C++17 compiler, the data entry gives the tables native binding gives, and
-the sampler gives the native log density on them. Without a compiler the
-compiled checks skip. Without Boost.Math headers, which the Dirichlet's
-`loggamma` needs (set `RK_CPP_BOOST_INCLUDE` when they are outside the
-compiler's include path), the compiled sampler checks skip.
+`rk_cpp_cells.jl` checks the C++ entries of RKBRMI models, on several data
+sets per model:
+- plate cells holding a simplex (`theta ~ Dirichlet(K, a)`,
+  `theta ~ Dirichlet(alpha)`, or `Dirichlet(K, a)` with a sampled `a`), or
+  shares, with or without a lower bound;
+- shares observed through `y[i] .~ Normal.(T[obs[i]], sigma)` with unequal
+  observation counts. RKPPL 0.2.80 derives the outer indices `eachindex(y)`
+  in the data entry, not cumulative observation counts;
+- `factor(f)` columns of text, categorical and integer labels, and a
+  factor fit's data-free and data-bound replays.
+
+The checks:
+- One `want = :data` and one `want = :sampler` source serve every data set,
+  and the entry kernel equals the sampler query.
+- Compiled with a C++17 compiler, the data entry gives the tables native
+  binding gives, and the sampler gives the native log density on them.
+- A shares cell whose law argument has the wrong length is the compiled
+  sampler's status 1.
+
+Without a compiler the compiled checks skip. Without Boost.Math headers, which
+the laws' special functions need (set `RK_CPP_BOOST_INCLUDE` when they are
+outside the compiler's include path), the compiled sampler checks skip. Eigen's
+headers, which a design matrix's product includes, come from `Eigen_jll`.
 
 Run `julia --project=test test/setup_env.jl` once, then run a set of files in
 one process:
@@ -145,6 +159,9 @@ julia --project=test test/prior_entrywise.jl
 enclosing scope while a second `for` reads the first loop's variables.
 It compares the input names and likelihoods before and after renaming an
 iterator, including a plate that reads both a vector and its current entry.
+A plate cell that sums a model matrix and vector over lags, at positions its
+index computes, must prepare under strict type stability and match a plain
+Julia density and its finite-difference gradient under Enzyme Reverse.
 
 `prediction_trace_reuse.jl` counts Stan traces in draw transport and population
 projection: one lazy trace per model or plan, none for stored descriptors.
@@ -262,10 +279,10 @@ Stan descriptor fail at transpile, while the RK descriptor of the same model
 reads the backend's program: an id equal across builds, names and data values
 of the same shape, and inputs equal to `rk_bound_data(rk)` with their columns.
 On a model with a Stan form it agrees with the Stan descriptor on `columns` and
-`formula` and reports the factor's generated level table and count. A held-out
-response, a non-centered `mi` completion and another formula each change the
-id, a held-out response is no input, and a frozen `reprocess` replay keeps the
-fit's id. On a grouped model with String labels and a `center(x)` term, every
+`formula` and reports the factor's generated level table and count. A non-centered
+`mi` completion and another formula each change the id. Frozen replays keep
+the fit's id, including when a response column is absent. On a grouped model
+with String labels and a `center(x)` term, every
 input has a column or a transform: the fit-role inputs copy `site` and `x`
 (`transform = :fit`, the training columns on a frozen replay), and the
 grouping's level table and row levels are `:computed`. A function component
@@ -454,7 +471,7 @@ an interaction operand, a random slope, a data-only assignment, a component's
 argument and model-value offsets. It compares an independent likelihood oracle and
 compiled Stan (value and native Reverse gradient), replays the printed source, checks
 that another value emits the same program, and covers frozen and data-free replay, a
-design binder, a held-out response and the forms that stay refused. It accepts testset
+design binder, replay without a response and the forms that stay refused. It accepts testset
 substring filters.
 `runtime_numeric_settings.jl` checks that sizes and numeric settings are inputs of
 the emitted programs (user principle `0ikeidi`): one Stan and one RK program across
@@ -602,6 +619,15 @@ with an independent density. It also replays fitted states whose program holds
 the number instead of the input. It accepts testset substring filters; run it as
 a standalone script in the test environment.
 
+`component_open_bounds.jl` checks `nothing` as an omitted bound inside a record
+component: a weighted `double_interval_censored` delay, a censored and a
+truncated response, each on `RKBRMI` (density and gradient) and in compiled Stan
+against an independent density. It also checks a member's SD prior that the
+parent samples and a model's group SD prior, where `nothing` must give the same
+Stan program and RK density as `Inf`.
+It accepts testset substring filters; run it as a standalone script in the test
+environment.
+
 `component_start_values.jl` checks native component-local starts, recursive
 scalar prior medians, repeated and nested call paths, constrained values,
 explicit precedence, numeric-base preservation and input immutability.
@@ -701,6 +727,11 @@ members that observe their own record field, selected by member key: ragged
 readings, subjects and members without readings, two declarations of one
 collection, replays and a new population, against densities computed from each
 member's fitted locations.
+`component_record_observations.jl` checks members that observe their own field
+with a statement of the component's body (`entry.y .~ Normal.(a, entry.s)`, and a
+weighted, double interval-censored delay), without a declaration guard: native RK
+densities and gradients against a plain-Julia oracle, the guarded spelling and
+compiled Stan. It also checks which left-hand sides are still refused.
 `component_length_scale_floor.jl` checks `length_scale_floor` in a record
 member's own `length_scale(trend, hsgp(config.time))` prior, with and without
 a declaration guard: each member against the same smooth fitted alone
@@ -909,21 +940,31 @@ predictors, a multi-membership block and a data-free fit, against the fit's own
 values and closed forms at a draw whose coordinates all differ, and the refusal
 of a `gr(g, by = s)` design with other level counts. Run it with
 `julia --project=test test/rk_resample_binder.jl`; it needs no Enzyme.
-`rk_new_population.jl` draws new subjects at known posterior positions. It
-compares Gaussian and Student-t effects with the fitted scales, correlations
-and per-subject mixing law, and supplies the results to a batched reader.
-It also checks grouped HSGP weights and hyperparameter effects, pairing across
-designs, concurrent chunks and replay from a data-free fit. Run it with
+`rk_new_population.jl` compares RKPPL's generated Gaussian and Student-t
+effects with explicit draws at known posterior positions, then supplies them
+to a batched reader. It checks weighted membership with missing labels,
+grouped HSGP weights and hyperparameters, concurrent chunks and saved fits.
+It compares live and reopened draws after renaming membership levels and
+checks which blocks to redraw when a joint response shares the membership
+columns with a response omitted at fit time or only at prediction time.
+It also mutates a previous design's label buffers to check that a cached
+query still draws the requested number of levels. Run it with
 `julia --threads=2 --project=test test/rk_new_population.jl`.
-`rk_joined_resample.jl` checks partial joined-block redraws against Gaussian
-and Student-t conditional moments, including sampled correlations, retained
-labels, saved states and absolute draw positions. `rk_collection_resample.jl`
-checks authored record-field selectors, parentblock and member-own RE=0 and
-population inputs, grouped HSGPs, distinct member Student-t laws, unequal and
-empty member arrays, fitted coordinate metadata and public named returns.
-It also checks complete printed-source replay and a fitted-state fixture
-exported by BRM 0.2.486. Run both in one process with
-`julia --project=test test/run.jl rk_joined_resample rk_collection_resample`.
+`rk_joined_resample.jl` checks conditional Gaussian and Student-t moments,
+both orders of retained effects, changing labels at the same row count,
+shared R2D2M2 scales and independent draws for another grouping.
+`rk_collection_resample.jl` checks record-field selectors, zero and sampled
+effects for parent and member groups, grouped HSGPs, fitted coordinate
+metadata and public named returns. Each Student-t member keeps its fitted
+degrees of freedom and its own random streams when a sibling becomes empty.
+For members with R2D2 budgets, doubling one record's reference scale at a
+fixed draw position doubles only that record's new effects.
+A cached draw stays paired when the caller edits an earlier categorical
+label. A saved fit opened on a different number of curves still accepts
+the original posterior draws. The tests also check printed-source replay
+and a fitted-state fixture exported by BRM 0.2.486. Run each file with
+`julia --project=test test/run.jl rk_joined_resample` or
+`julia --project=test test/run.jl rk_collection_resample`.
 `rk_grouped_anisotropic_hsgp.jl` checks per-axis length scales of grouped
 HSGPs: independent, sampled, known and multigroup correlations, default and
 explicit floor bounds, fixed scales, term starts, shared readers and frozen
@@ -1377,6 +1418,20 @@ completion, `z2 = z[pos2]` where `z` reads part-1 data columns), read by a
 backends equal the twin with the part-1 columns gathered by hand (RK centered
 and non-centered completions), RK equals Stan, and a part-1 column read directly
 is still refused. Snag `rk-backend-predi-9a0c2121`.
+
+`shared_latent_fields.jl` checks per-group HSGP fields shared across predictors
+of different families (a linear model of coregionalisation): a field with no
+likelihood of its own, gathered onto each predictor's rows and read there as a
+term whose coefficient is the loading. Both backends give one density (one
+field; two fields with lower-triangular, positive-diagonal loadings beside a
+correlated random-intercept block), and RKBRMI's equals the loadings written
+as model-scope arithmetic. Adaptive centring keeps the data columns' projection
+beside a model-valued column (the field, or a covariate computed from a
+parameter) in the native rows of both backends and in `rk_centering_cells`, and
+keeps the unbounded coefficients beside a bounded loading; chart locations equal
+the native rows. A whole-predictor R2D2 budget over the field divides by its
+variance per draw (an override keeps the loading out), and a tuple `by=` is
+refused with its reason. Snag `latent-gp-shared-fd07b491`.
 
 `plate_grouping.jl` checks model-scope `rows = groups(group => labels)`
 bindings that `@plate for` cells read as `x[rows[i]]`: `groups` itself,
@@ -3162,7 +3217,8 @@ putting a `const` or helper between a docstring and its function before
 `rk_retained_transport.jl` attaches `RKBRMI(brmi, artifact.plan, built)` to
 the artifact route's existing build. It checks normalized compiled Stan
 densities, every ordinary Reverse coordinate and the physical-check return
-schema, with all responses and a held-out response. A centered SBBRMI maps
+schema. A replay without one response also checks coordinate transport against
+the Stan cross-validation program. A centered SBBRMI maps
 exactly onto the same build (densities and gradients included) while the
 permutation-only helpers refuse it; invalid input and a corrupted permutation
 remain errors. Public block metadata identifies known parameterization mismatches
@@ -3393,14 +3449,13 @@ specificity errors. Its unchanged linked multi-axis model compares normalized
 Normal/censored densities, standard native Enzyme gradients, mapped compiled
 Stan and complete public printed-source replay.
 
-`rk_held_out.jl` checks response-level likelihood withholding with shared and
-separate parameter branches. It preserves every fitted prior and coordinate,
-compares normalized native densities and reverse gradients against independent
-oracles and compiled Stan, and replays the complete emitted source and artifact.
+`rk_held_out.jl` checks the migration error for the removed RK keyword,
+fit-time omission, replay at full-fit draws, prior and predictive queries,
+ordinal levels and the format-2 saved-state contract.
 
-`held_out_rows.jl` checks that a per-row `held_out` mask is refused on both
-backends and on every replay (a fit receives only the rows it conditions on,
-user decision `1bwqnxs`), that a replay's `held_out=` replaces the fit's
+`held_out_rows.jl` checks that both backends refuse a per-row `held_out` mask
+(a fit receives only the rows it conditions on, user decision `1bwqnxs`),
+that a Stan replay's `held_out=` replaces the fit's
 whole-response hold-outs through `reprocess`, `restan_data`, `generative_plan`
 and the descriptor, and that a per-subject window fitted on its kept rows
 replays onto the full data, a denser grid and a re-drawn subject with its
@@ -3451,8 +3506,8 @@ its testset names as filters.
 `rk_callable_terms.jl` checks positional/keyword formula broadcasting, including
 singleton input axes, against independent and compiled Stan targets.
 `rk_kernel_values.jl` checks unequal and empty grouped cells, explicit ragged
-joins, lexical native callables, distinct catalogue/response axes and in-cell
-held-out aliases without rewriting the original BRMI.
+joins, lexical native callables, distinct catalogue/response axes and replay
+by response column without rewriting the original BRMI.
 `rk_cell_latents.jl` checks latents declared in a `@plate` cell on RKBRMI:
 scalar, varying-length vector and bounded latents, and laws reading sampled
 scalars or a per-cell formula predictor (`m[i]`, which needs the RK pin
