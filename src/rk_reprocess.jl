@@ -942,6 +942,7 @@ end
 # and each data-only assignment's training value, which a fit
 # (`standardize(tt)`) reads like a column (`_brm_resolve_data_assignments`).
 Base.@nospecializeinfer function _rk_frozen_training(@nospecialize(brmi::BRMI))
+    brmi = _rk_separate_assignment_inputs(brmi)
     training = _rk_training_columns(brmi)
     resolved, _ = _brm_resolve_constants(brmi; prefix="RK replay")
     _, assignments = _brm_resolve_data_assignments(resolved; prefix="RK replay")
