@@ -212,10 +212,16 @@ end
 end
 
 @testset "RKBRMI: literal-k programs keep their graphs" begin
-    # The graphs that admit an empty basis are emitted for a basis that may be
-    # empty alone.
-    @test !occursin("possibly_empty", rk_program(RKBRMI(LITERAL.exp_quad(kernel_df()))))
-    @test occursin("possibly_empty", rk_program(RKBRMI(DATA_K(kernel_df()))))
+    # The builder splices kernel values into the graph. Their names belong to
+    # the definitions retained with the model.
+    kernel_names(rk) = [def.name for def in
+        BRM._rk_source_definition.(BRM._rk_retained_program(rk).defs) if def.kind === :kernel]
+    literal = kernel_names(RKBRMI(LITERAL.exp_quad(kernel_df())))
+    from_data = kernel_names(RKBRMI(DATA_K(kernel_df())))
+    @test :brm_hsgp_frequencies in literal
+    @test !any(name -> occursin("possibly_empty", String(name)), literal)
+    @test :brm_hsgp_possibly_empty_frequencies in from_data
+    @test :brm_hsgp_frequencies ∉ from_data
 end
 
 # ------------------------------------------------- SBBRMI
