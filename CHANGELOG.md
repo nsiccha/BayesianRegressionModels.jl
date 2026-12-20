@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.79
+
+- On RKBRMI and SBBRMI, `cor(mu, group)` and `cor(:, group)` now accept
+  fitted constants for either argument of `LKJCholesky(K, eta)`. For example,
+  `K = constant(length(unique(category)))` can set the width of a
+  `(0 + category | group)` block with one coefficient per category.
+
 ## 0.3.78
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.80 or later. Move its pin
