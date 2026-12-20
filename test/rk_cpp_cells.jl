@@ -4,7 +4,9 @@
 # Models:
 #   * one simplex per cell, `theta ~ Dirichlet(K, a)` or `theta ~ Dirichlet(alpha)`
 #     (src/cell_total_coordinates.jl), which RKBRMI declares as
-#     `theta[i] ~ _BRMCellDirichlet(K, 1.0, args…)`;
+#     `theta[i] ~ _BRMCellDirichlet(K, 1.0, args…)`, and `theta ~ Dirichlet(K, a)`
+#     with a sampled `a`, whose stick-breaking map (`_BRMCellStickDirichlet`)
+#     takes `similar` and `logbeta`, translated from ReactiveKernels 0.2.141 on;
 #   * a `T::shares(total[i])` latent per cell read by one response per cell,
 #     with a law of one or two arguments, and its lower-bounded form
 #     `truncated.(…, lo[i], nothing)` with a bound per entry or one per cell, in
@@ -14,19 +16,15 @@
 #     levels)`, which ReactiveKernels 0.2.135 translates), and the data-free
 #     replay of such a fit (`brm_fitted_state`) and its data-bound replay
 #     (`reprocess`), which code new rows against the fit's levels alike;
-#   * a shares cell with one bound per cell: its sampler only, on the tables
-#     native binding prepares. Its data entry's cell extent takes `length` of
-#     the bound, a number, which ReactiveKernels' C++ emits as code that does
-#     not compile (snag `cpp-number-lengt-21bd5dba`).
+#   * a shares cell with one bound per cell, whose data entry's cell extent
+#     takes `length` of the bound, a number (translated from ReactiveKernels
+#     0.2.145 on).
 #
-# Not here, since their entries stop outside BRM: a partly missing column's
-# data entry, at ReactiveKernels' C++ `findall` (snag
-# `cpp-source-finda-f6233727`); the samplers of `mi(x) .~ truncated.(…)` and
-# `mi(x)::shares(total, rows) .~ truncated.(…)`, which score an entry at a time
-# and take `length` of a number (snag `cpp-number-lengt-21bd5dba`);
-# `mi(x)::shares(total, rows)`, at its `Base.OneTo` row index input (snag
-# `cpp-source-base-ff66877a`); the centered lower-bounded grouped completion,
-# at `similar` (snag `cpp-source-simil-969733fe`).
+# Not here: RKBRMI's completions, `mi(x) .~ …` and `mi(x)::shares(total, rows)
+# .~ …`. On ReactiveKernels 0.2.145 their data entries stop at `findall`
+# (translated from 0.2.149 on) and the centered lower-bounded grouped sampler
+# at BRM's `_brm_lower_grouped_valid`, whose source is not recorded. Their
+# other samplers translate and compile; their values are not compared yet.
 #
 # The latents' geometries (BRM's ReactiveKernels extension) give their maps and
 # log-Jacobians as `@kernel` graphs over BRM's `@_brm_source` maps, which RKPPL
@@ -56,6 +54,13 @@ symmetric_cell(data) = @brm data begin
         y[i] ~ Normal(theta[1], 0.2)
     end
 end
+sampled_concentration_cell(data) = @brm data begin
+    a ~ LogNormal(0, 0.5)
+    @plate for i in eachindex(y)
+        theta ~ Dirichlet(n, a)
+        y[i] ~ Normal(theta[1], 0.2)
+    end
+end
 asymmetric_cell(data) = @brm data begin
     @plate for i in eachindex(y)
         theta ~ Dirichlet(alpha)
@@ -67,6 +72,13 @@ shares_cell(data) = @brm data begin
     @plate for i in eachindex(total)
         T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)
         y[i] ~ Normal(T[1], sigma)
+    end
+end
+ragged_shares(data) = @brm data begin
+    sigma ~ Exponential(1.0)
+    @plate for i in eachindex(y)
+        T::shares(total[i]) .~ LogNormal.(log.(mu[i]), 0.5)
+        y[i] .~ Normal.(T[obs[i]], sigma)
     end
 end
 shares_two(data) = @brm data begin
@@ -114,11 +126,18 @@ case(label, build, datasets; data = true) = (; label, build, datasets, data)
 const CASES = [
     case(:symmetric, d -> RKBRMI(symmetric_cell(d)), [(; y = ys(2), n = 3, a = 1.5),
         (; y = ys(5), n = 4, a = 0.7), (; y = ys(3), n = 1, a = 2.0)]),
+    case(:sampled_concentration, d -> RKBRMI(sampled_concentration_cell(d)),
+        [(; y = ys(2), n = 3), (; y = ys(5), n = 4), (; y = ys(3), n = 1)]),
     case(:asymmetric, d -> RKBRMI(asymmetric_cell(d)), [(; y = ys(2), alpha = [0.8, 1.5, 2.0]),
         (; y = ys(4), alpha = [2.0, 1.0])]),
     case(:shares, d -> RKBRMI(shares_cell(d)),
         [(; mu = [[10.0, 20.0, 5.0], [7.0, 3.0], [4.0]], y = [11.0, 6.5, 4.2], total = [36.0, 10.5, 4.1]),
          (; mu = [[2.0, 3.0], [1.0, 1.0, 1.0, 2.0]], y = [2.1, 1.4], total = [5.5, 5.2])]),
+    case(:ragged_shares, data -> RKBRMI(ragged_shares(data)),
+        [(; mu = [[10.0, 20.0, 5.0], [7.0, 3.0], [4.0]], total = [36.0, 10.5, 4.1],
+            obs = [[2, 1], [2], [1, 1, 1]], y = [[19.0, 11.0], [3.2], [4.2, 4.0, 4.3]]),
+         (; mu = [[2.0, 3.0], [1.0, 1.0, 1.0, 2.0]], total = [5.5, 5.2],
+            obs = [[1], [4, 2]], y = [[2.1], [1.9, 1.1]])]),
     case(:shares_two, d -> RKBRMI(shares_two(d)), SHARES_TWO),
     [case(Symbol(:lower_cells_, mode), d -> RKBRMI(lower_cells(d); completions = mode),
         [(; loc = [[1.0, 1.5], [1.0]], lo = [[1.0, 2.0], [2.0]], total = [8.0, 2.0], y = [2.5, 2.1]),
@@ -127,7 +146,7 @@ const CASES = [
     # One bound per cell, which the law broadcasts over the cell's entries.
     case(:lower_cells_scalar_bound, d -> RKBRMI(lower_cells(d)),
         [(; loc = [[1.0, 1.5], [1.0]], lo = [1.0, 2.0], total = [8.0, 2.5], y = [2.5, 2.1]),
-         (; loc = [[0.5, 1.0, 1.2]], lo = [0.5], total = [6.0], y = [1.5])]; data = false),
+         (; loc = [[0.5, 1.0, 1.2]], lo = [0.5], total = [6.0], y = [1.5])]),
     case(:factor_text, d -> RKBRMI(factor_model(d)),
         [factor_data(12, ["a", "b", "c", "d"]), factor_data(7, ["low", "high"])]),
     case(:factor_categorical, d -> RKBRMI(factor_model(d)),
@@ -266,7 +285,11 @@ function check_case(c)
     # One source serves every data set of the model.
     c.data && @test allequal(e.data.source for e in entries)
     @test allequal(e.sampler.source for e in entries)
-    for (rk, plan) in zip(rks, plans)
+    for (rk, plan, dataset) in zip(rks, plans, c.datasets)
+        if c.label == :ragged_shares
+            @test !haskey(entry_data(plan; derived = false), :_rkppl_range_y_resp)
+            @test entry_data(plan)._rkppl_range_y_resp == collect(eachindex(dataset.y))
+        end
         u = point(dimension(rk))
         # The cut the entries translate is the sampler.
         @test Base.invokelatest(prepare(entry_kernel(rk.model, plan; want = :sampler)),
