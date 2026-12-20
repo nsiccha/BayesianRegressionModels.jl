@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.98
+
+- On Julia 1.11, rebuilding an anonymous function after looking up an
+  imported name such as `exp` now preserves the function's identity.
+  Previously, comparing the first function could change how Julia lowered
+  the next one and prevent the same model from resuming.
+  **Breaking** for some saved identities on Julia 1.11. When the digest
+  changes, a checkpoint, streaming carry or filter export can fail the
+  identity check. To continue that run, use the BRM version and driver
+  environment that wrote it. Check any explicit references to generated
+  `function_…` column names, which use the same digest. Other Julia
+  versions keep their existing identities (`test/nlme_svi_optimizer.jl`).
+
 ## 0.3.97
 
 - On Julia 1.12 and later, model identity checks for streaming, sequential

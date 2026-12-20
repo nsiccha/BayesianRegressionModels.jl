@@ -277,6 +277,23 @@ end
         stable(Core.eval(driver_a, :(x -> Base.exp.(x) .+ 1)))
     @test stable(eval(:(x -> Base.Math.exp.(x) .+ 1))) ==
         stable(Core.eval(driver_a, :(x -> Base.Math.exp.(x) .+ 1)))
+    # On Julia 1.11, resolving an import while comparing the first function
+    # can change how Julia lowers the next one. Include jumps to a read,
+    # a backward jump and an exception handler so the targets must move too.
+    for expr in (:(x -> exp.(x) .+ 1), :(x -> Base.Math.exp.(x) .+ 1),
+            :(x -> x < 0 ? sin(x) : exp(x)),
+            :(x -> begin while x > 0; x -= 1; end; x; end),
+            :(x -> try exp(x) catch; sin(x) end))
+        driver = Module(:SviLookupOrder)
+        first_def, second_def = Core.eval(driver, expr), Core.eval(driver, expr)
+        identity_before = stable(first_def)
+        @test identity_before == stable(second_def)
+        @test identity_before == stable(Core.eval(driver, expr))
+    end
+    resolved = Module(:SviResolved)
+    getglobal(resolved, :exp)
+    @test stable(a) == stable(Core.eval(resolved, :(x -> exp.(x) .+ 1)))
+    @test stable(a) != stable(Core.eval(resolved, :(x -> exp.(x) .+ 2)))
     shared_holder = Module(:SviSharedHolder)
     Core.eval(shared_holder, :(module Shared; export helper; helper(x) = x + 1; end))
     Core.eval(shared_holder, :(module UserA; using ..Shared; f = x -> helper(x); end))

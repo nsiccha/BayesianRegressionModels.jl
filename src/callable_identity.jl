@@ -40,7 +40,53 @@ end
 
 # Without line information and local names, which lowered code keeps beside `code`.
 _brm_method_form(m::Method) = (m.sig, m.nargs, m.isva,
-    m.source === nothing ? nothing : Base.uncompressed_ast(m).code)
+    m.source === nothing ? nothing : _brm_method_code(m))
+
+# Julia 1.11 can lower exp(x) to a separate read of exp followed by a
+# call through that temporary. After the first lookup of exp it can put
+# the same constant directly in the call. Use the latter form for both.
+function _brm_method_code(m::Method)
+    code = Base.uncompressed_ast(m).code
+    VERSION.major == 1 && VERSION.minor == 11 || return code
+
+    # Work on the uncompressed copy. Only fold constant reads into the
+    # next operation. Keep generated bindings, mutable reads and unused
+    # statements. A module lookup can itself expose another constant.
+    removed = falses(length(code))
+    start = 1
+    for i in eachindex(code)
+        stmt = Core.Compiler.ssamap(code[i]) do ref
+            g = code[ref.id]
+            removed[ref.id] && return g
+            ref.id >= start && g isa GlobalRef && !startswith(String(g.name), '#') &&
+                isdefined(g.mod, g.name) && isconst(g.mod, g.name) || return ref
+            removed[ref.id] = true
+            g
+        end
+        stmt isa Expr && (stmt = _brm_module_property(stmt))
+        code[i] = stmt
+        stmt isa Union{GlobalRef, Core.SlotNumber} || (start = i + 1)
+    end
+    any(removed) || return code
+
+    # SSA values and branch destinations both use statement numbers. A
+    # branch to a removed read now targets the next surviving statement.
+    offsets = cumsum(removed)
+    label(i) = i <= 1 ? i : i - offsets[i - 1]
+    deleteat!(code, removed)
+    for i in eachindex(code)
+        stmt = Core.Compiler.ssamap(ref -> Core.SSAValue(label(ref.id)), code[i])
+        if stmt isa Core.GotoNode
+            stmt = Core.GotoNode(label(stmt.label))
+        elseif stmt isa Core.GotoIfNot
+            stmt = Core.GotoIfNot(stmt.cond, label(stmt.dest))
+        elseif stmt isa Core.EnterNode
+            stmt = Core.EnterNode(stmt, label(stmt.catch_dest))
+        end
+        code[i] = stmt
+    end
+    code
+end
 
 # Follow Serialization.serialize_typename: keep the original method order on
 # Julia 1.10–1.11. With Julia 1.12's shared method table, look up all calls
@@ -111,7 +157,7 @@ end
 # another module it emits `Base.getproperty(GlobalRef(mod, :Base), :exp)`.
 # Fold a `getproperty` on a constant module binding to that `GlobalRef` so a
 # qualified call hashes identically from `Main` and from any module.
-function Serialization.serialize(s::_BRMCallableSerializer, ex::Expr)
+function _brm_module_property(ex::Expr)
     if ex.head === :call && length(ex.args) == 3 &&
             ex.args[1] isa GlobalRef && ex.args[2] isa GlobalRef &&
             ex.args[3] isa QuoteNode && ex.args[3].value isa Symbol
@@ -120,9 +166,15 @@ function Serialization.serialize(s::_BRMCallableSerializer, ex::Expr)
                 getglobal(callee.mod, callee.name) === Base.getproperty &&
                 isdefined(target.mod, target.name) && isconst(target.mod, target.name)
             mod = getglobal(target.mod, target.name)
-            mod isa Module && return serialize(s, GlobalRef(mod, ex.args[3].value))
+            mod isa Module && return GlobalRef(mod, ex.args[3].value)
         end
     end
+    ex
+end
+
+function Serialization.serialize(s::_BRMCallableSerializer, ex::Expr)
+    ref = _brm_module_property(ex)
+    ref isa GlobalRef && return serialize(s, ref)
     invoke(serialize, Tuple{Serialization.AbstractSerializer,Expr}, s, ex)
 end
 
