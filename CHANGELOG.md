@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.80
+
+- `RKBRMI(builder(design), state)` again opens fits saved before 0.2.441
+  that combine smooth terms with a `constant(...)` reading a numeric scalar
+  field. Since 0.3.74, converting the smooth terms required fitted values
+  and inputs that those versions stored as numbers in the program. Replay
+  uses the saved scalars even when the design omits them.
+
 ## 0.3.79
 
 - `RKBRMI(brmi, state)` and the data-free replay read a fitted state stored

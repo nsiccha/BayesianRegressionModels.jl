@@ -152,8 +152,8 @@ function _rk_definitions_calling(program, callees)
 end
 
 # The fitted state `state` of the older program (`older`, planned as
-# `older_plan`) as a state of the current one (`emitted`, `plan`, its statements
-# `program`).
+# `older_plan`) as a state of the current one (`plan`, its statements `program`).
+# `emitted` writes the current smooth terms but the constants as stored.
 function _rk_current_smooth_state(state, older_plan, older, plan, emitted, program; prefix)
     values = Dict{Symbol,Any}(pairs(state.fitted.values))
     recorded = Dict{Symbol,Any}(pairs(state.fitted.inputs))
@@ -225,7 +225,13 @@ function _rk_current_smooth_state(state, older_plan, older, plan, emitted, progr
     merge!(values, converted)
     recorded = Dict{Symbol,Any}(get(input_names, input, input) => record
         for (input, record) in recorded)
-    fit_inputs = Set{Symbol}(keys(_rk_plan_fit_inputs(plan)))
+    # A scalar written as a literal in a constant was not a frozen input.
+    # As in ordinary replay, the binding reads it from state.scalars instead.
+    twins = _rk_plan_fit_inputs(plan)
+    for input in _rk_literal_unused_inputs(emitted, plan)
+        delete!(twins, input)
+    end
+    fit_inputs = Set{Symbol}(keys(twins))
     names, reads = _rk_fitted_value_names(emitted, plan, fit_inputs; prefix)
     different(what, held, wanted) = error("$prefix: the fitted state was exported by a " *
         "BayesianRegressionModels version that wrote smooth terms differently, and its " *
@@ -243,7 +249,7 @@ function _rk_current_smooth_state(state, older_plan, older, plan, emitted, progr
     fits = Dict{Tuple{Symbol,Symbol},Any}((tag, get(ids, name, name)) => fit
         for ((tag, name), fit) in state.fits)
     BRMFittedState(state.format, frozen, sort!(collect(fit_inputs)), reads,
-        Dict{Symbol,Symbol}(_rk_plan_fit_inputs(plan)), fits, state.constants,
+        twins, fits, state.constants,
         state.scalars, state.declaration, program,
         Symbol[_rk_smooth_coordinate(name, ids) for name in state.coordinates],
         state.columns, state.responses, state.held_out)
