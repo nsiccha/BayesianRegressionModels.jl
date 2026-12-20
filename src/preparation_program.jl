@@ -11,12 +11,12 @@ struct _BRMPreparedOperation
     dependencies::Tuple
 end
 
-# Operations are an ordered collection of one node type. A vector lets every
-# model width reuse the same compiled traversals (including generators).
+# Keep both lists as vectors so every model width shares the same traversals.
+# Reversing a tuple of all declaration names recurses once per name on Julia 1.10.
 struct _BRMPreparedProgram{C}
     context::C
     operations::Vector{_BRMPreparedOperation}
-    order::Tuple{Vararg{Symbol}}
+    order::Vector{Symbol}
 end
 
 """
@@ -167,7 +167,7 @@ function _brm_operation_order(operations; cyclic::Symbol=:error)
             iszero(pending[index]) && push!(ready, index)
         end
     end
-    length(order) == length(operations) && return Tuple(order)
+    length(order) == length(operations) && return order
     cyclic === :nothing && return nothing
     error("BRM preparation: cyclic model declarations: " *
         join((string(op.name) for (index, op) in enumerate(operations)
@@ -222,7 +222,7 @@ Base.@nospecializeinfer function _brm_prepare_program(@nospecialize(brmi::BRMI);
     # An assignment preserves its consumers' observation axis. Propagate this
     # through assignments only: structured predictor terms may intentionally
     # change axes (for example subject-local kernels over ragged events).
-    for key in reverse(order)
+    for key in Iterators.reverse(order)
         operation = byname[key]
         operation.role === :assignment || continue
         observation = get(context.target_obs, key, nothing)
@@ -251,7 +251,7 @@ operation that owns their sample sites. Callers supply the expressions selected
 by common prior-address resolution; this pass never repeats wildcard matching.
 """
 function _brm_with_prior_dependencies(program::_BRMPreparedProgram, claims)
-    names = Tuple(operation.name for operation in program.operations)
+    names = [operation.name for operation in program.operations]
     additions = Dict{Symbol,Set{Symbol}}()
     for (owner, priors) in claims
         owner in names || error("BRM preparation: prior owner `$owner` has no model operation")
