@@ -585,3 +585,25 @@ end
     design = (; x=[1.0, 2.0], y=[0.0, 0.1])
     @test isequal(rk_design_binder(rk)(design), rk_bound_data(reprocess(rk, design)))
 end
+
+# Both a scalar alias and a captured function can be graph inputs. The
+# descriptor exposes the original scalar once and leaves the function out.
+captured_with_rate(data) = @brm data begin
+    sigma ~ Exponential(s)
+    a ~ Normal(0, 1)
+    mu = captured_shift(x, a)
+    y .~ Normal.(mu, sigma)
+end
+
+@stestset "a captured function and a scalar prior share the same graph" begin
+    rk = RKBRMI(captured_with_rate((; x=[-0.5, 0.1, 0.7], y=[0.2, -0.3, 0.4], s=1.7)))
+    bound = rk_bound_data(rk)
+    own = internal_names(rk)
+    @test :s in values(own)
+    capture = only(n for n in keys(bound) if bound[n] === captured_shift)
+    d = brm_descriptor(rk)
+    @test input(d, :s).column === :s
+    @test allunique(i.name for i in d.inputs)
+    @test input_names(d) == Set(get(own, n, n) for n in keys(bound) if n != capture)
+    @test capture ∉ required_brm_inputs(d)
+end
