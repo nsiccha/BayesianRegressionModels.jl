@@ -2578,7 +2578,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 b.group === bucket.group, plan.ranef_buckets)]
         append!(stmts, _rk_ast_value_bucket(defs, bucket, ranef_draws[bi],
             ranef_effects, taken, bindings; level_indices, level_sources, coordinates, collection_cell,
-            columns=plan.columns, laws, completed))
+            columns=plan.columns, laws, completed, r2d2s))
     end
     vector_priors = Dict(v.name => v for v in plan.vector_parameters)
     owned_vectors = Set{Symbol}()
@@ -2654,14 +2654,15 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 (; simplex=:simplex_incr))
             name
         end
-        # An ordinary scalar coefficient under its resolved prior.
+        # A whole-predictor budget keeps the coefficient in the same
+        # coordinates on both backends. Joint R2D2M2 budgets are separate.
+        paired(term) = !haskey(joint_priors, (predictor.name, term.addressee))
         function scalar_coefficient!(index, term, override)
             coef = _rk_ast_coef_name(
                 string(predictor.name, "_", term.addressee), taken)
             coefs[index] = coef
             prior = _rk_ast_population_law(override[1], override[2]...)
-            r2d2 === nothing &&
-                !haskey(joint_priors, (predictor.name, term.addressee)) &&
+            paired(term) &&
                 _rk_coordinate_record!(coordinates, (; kind=:population,
                     declaration=coef, predictor=predictor.name,
                     coefficient=term.addressee, prior))
@@ -2812,9 +2813,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 override === nothing || push!(stmts,
                     _rk_ast_factor_prior(coef, col, term.options, K,
                         override[1], override[2]))
-                ordinary = override !== nothing && r2d2 === nothing &&
-                    !haskey(joint_priors, (predictor.name, term.addressee))
-                ordinary && haskey(term.options, :level_values) &&
+                override !== nothing && paired(term) && haskey(term.options, :level_values) &&
                     _rk_coordinate_record!(coordinates, (; kind=:population_block,
                         declaration=coef, predictor=predictor.name,
                         coefficient=term.addressee, column=col,
@@ -2824,11 +2823,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                         prior=_rk_ast_population_law(override[1], override[2]...)))
             elseif kind === :monotonic && hs_spec === nothing && override !== nothing
                 # The monotonic component owns its simplex and coefficient.
-                # Its coefficient pairs like a population coefficient only
-                # under an ordinary prior; a shared budget leaves it unpaired.
-                replacements[index] = monotonic!(index, term, override, :mo,
-                    r2d2 === nothing &&
-                        !haskey(joint_priors, (predictor.name, term.addressee)))
+                replacements[index] = monotonic!(index, term, override, :mo, paired(term))
             elseif hs_spec === nothing && _rk_ast_population_family(override) &&
                     (kind === :intercept ? predictor.row_source !== nothing :
                         kind === :continuous)
@@ -2959,9 +2954,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             # the actual sampled declaration once the shared designs are joined.
             coefficients = map(population) do entry
                 term = predictor.terms[first(entry)]
-                (; predictor=predictor.name, coefficient=term.addressee,
-                    paired=r2d2 === nothing &&
-                        !haskey(joint_priors, (predictor.name, term.addressee)))
+                (; predictor=predictor.name, coefficient=term.addressee, paired=paired(term))
             end
             # Keep the planner's element types when splitting the entries:
             # a literal or a named prior argument uses the same emitter.
@@ -3021,15 +3014,18 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             sampled = _rk_ast_sampled(parameter)
             push!(stmts, sampled)
             push!(scalar_statements, length(stmts))
-            _rk_coordinate_record!(coordinates,
-                (; kind=:scalar, declaration=parameter.name, prior=sampled.args[3]))
+            record = (; kind=:scalar, declaration=parameter.name, prior=sampled.args[3])
+            # RK's HalfNormal includes log(2). Stan's lower-bounded
+            # std_normal uses the unrestricted normal density on its support.
+            if any(p -> p.tau === parameter.name, plan.r2d2_priors)
+                record = (; record..., logdensity_offset=log(2))
+            end
+            _rk_coordinate_record!(coordinates, record)
         end
     end
     # Monotonic increment simplexes belong to their monotonic blocks.
     monotonic = Set(term.options.increments for predictor in plan.predictors
         for term in predictor.terms if term.kind in (:monotonic, :monotonic_summand))
-    # R2D2 allocation simplexes belong to their (unpaired) shrinkage prior.
-    r2d2_phis = Set(rp.phi for rp in plan.r2d2_priors)
     for vector_parameter in plan.vector_parameters
         vector_parameter.name in monotonic && continue
         response_index = findfirst(r -> r.threshold_coefs === vector_parameter.name, plan.responses)
@@ -3075,11 +3071,10 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             gaussian = (; mean=mu, scale=sigma)
         end
         push!(stmts, stmt)
-        # Response cutpoints/thresholds and authored `Dirichlet` simplexes
-        # keep their declaration name on both backends, like scalars.
-        vector_parameter.name in r2d2_phis ||
-            _rk_coordinate_record!(coordinates, (; kind=:vector,
-                declaration=vector_parameter.name, family=vector_parameter.family, gaussian))
+        # This includes the whole-predictor allocation simplexes, which
+        # keep their declaration name and transform on both backends.
+        _rk_coordinate_record!(coordinates, (; kind=:vector,
+            declaration=vector_parameter.name, family=vector_parameter.family, gaussian))
     end
     for assignment in plan.assignments
         push!(stmts, Expr(:(=), assignment.name,

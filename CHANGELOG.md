@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.106
+
+- **Breaking:** Refit RKBRMI models that combine `effect(lp, :) ~ r2d2(...)`
+  with group effects. RK previously sampled a separate group scale. Each
+  predictor now supplies `tau_bsv * sqrt(1 - R2)` to its group margin,
+  matching SBBRMI. The population intercept stays outside the allocation.
+  Give every predictor sharing a block its own budget or leave the block
+  unbudgeted. A flat budget allows one residual margin per predictor in the
+  block and cannot also have a direct `sd(...)` prior.
+- `brm_coordinate_transport` pairs the whole-predictor budget, coefficients,
+  standardized group draws and correlation factor. Each sampled total scale
+  contributes `log(2)` to the density conversion. Adaptive and chart
+  centring read the derived group scales.
+
 ## 0.3.105
 
 - `ReactiveKernelsPPL.sampler_value_and_gradient!(problem, g, u)` writes

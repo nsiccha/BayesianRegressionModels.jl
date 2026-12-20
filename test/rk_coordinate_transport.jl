@@ -5,6 +5,26 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 module PublicCoordinateTransport
 using BayesianRegressionModels, Distributions
 
+function residual_budgets(data)
+    @brm data begin
+        a ~ 1 + x + z + (1 | shared | g)
+        b ~ 1 + w + (1 | shared | h)
+        effect(a, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+        effect(b, :) ~ r2d2(R2=Beta(2, 3), tau_bsv=0.7, alpha=1.0)
+        cor(:, shared) ~ LKJCholesky(2, 4.0)
+        sigma ~ Exponential(1.0)
+        y .~ Normal.(a, sigma)
+        y2 .~ Normal.(b, sigma)
+    end
+end
+
+function residual_data()
+    (; g=[3, 1, 2, 3, 2, 1], h=[2, 2, 1, 1],
+        x=[0.1, 0.4, -0.5, 0.2, 0.7, 0.3], z=[1.0, -0.2, -0.8, 0.5, 1.1, 1.4],
+        w=[0.1, 0.3, -0.5, 0.2], y=[0.5, 1.3, 0.6, 0.3, -0.2, 0.1],
+        y2=[1.2, 0.4, -0.2, 0.6])
+end
+
 function correlated(data)
     @brm data begin
         eta ~ 1 + g + (1 | subject)
@@ -504,7 +524,7 @@ function coordinate_transport_fixture(brmi, name; mod=PublicCoordinateTransport,
     (; rk, problem, sb, stan, transport)
 end
 
-function check_coordinate_transport(fixture)
+function check_coordinate_transport(fixture; offset=0.0)
     (; rk, problem, stan, transport) = fixture
     # Distinct nonzero values expose matrix flattening and factor packing bugs
     # that a zero point or a repeated scalar cannot detect.
@@ -517,7 +537,7 @@ function check_coordinate_transport(fixture)
         # Simplex blocks move by the permutation too: both backends sample
         # Stan's simplex transform (ReactiveKernelsPPL 0.1.377 and later).
         if isempty(transport.centered)
-            @test transport.logdensity_offset == 0
+            @test transport.logdensity_offset == offset
             @test isequal(brm_rk_to_stan(transport, u), stan_u)
             @test isequal(brm_stan_to_rk(transport, stan_u), u)
             @test isequal(back, u)
@@ -550,6 +570,66 @@ function check_coordinate_transport(fixture)
         @test gradient ≈ brm_stan_gradient_to_rk(transport, u, stan_gradient) atol=2e-10 rtol=2e-10
         @test isequal(u, saved)
     end
+end
+
+@stestset "whole-predictor R2D2 residual groups" begin
+    data = PublicCoordinateTransport.residual_data()
+    fixture = coordinate_transport_fixture(PublicCoordinateTransport.residual_budgets(data),
+        "r2d2_residual")
+    (; rk, transport) = fixture
+    # Two distinct row sets and one correlation factor. Only a's budget
+    # samples its total scale, and only its simplex has a free coordinate.
+    @test count(p -> p.address.kind === :ranef_z, transport.pairs) == 6
+    @test count(p -> p.address.kind === :ranef_scale, transport.pairs) == 0
+    @test count(p -> p.relation === :simplex, transport.pairs) == 1
+    @test length(transport.correlations) == 1
+    check_coordinate_transport(fixture; offset=log(2))
+
+    block = only(adaptive_centering_blocks(rk))
+    u = collect(range(-0.4, 0.6; length=length(transport)))
+    constrained = constrain(rk.model.layout, u)
+    @test exp(BRM._adaptive_log_scale(u, block.table, 1)) ≈
+        constrained.r2d2_a_tau_bsv * sqrt(1 - constrained.r2d2_a_R2)
+    @test exp(BRM._adaptive_log_scale(u, block.table, 2)) ≈
+        0.7 * sqrt(1 - constrained.r2d2_b_R2)
+    @test length(adaptive_centering_cells(rk; population=false).cells) == 6
+    @test rk_centering_cells(rk).cells !== nothing
+
+    plain = @brm data begin
+        mu ~ 1 + x + (1 | g)
+        effect(mu, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=1.2, alpha=0.5)
+        y .~ Normal.(mu, 1.0)
+    end
+    check_coordinate_transport(coordinate_transport_fixture(plain, "r2d2_plain";
+        mod=@__MODULE__))
+end
+
+@stestset "whole-predictor R2D2 residual allocation boundaries" begin
+    data = PublicCoordinateTransport.residual_data()
+    slopes = @brm data begin
+        mu ~ 1 + x + z + (1 + x | g)
+        effect(mu, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+        y .~ Normal.(mu, 1.0)
+    end
+    @test_throws "single" RKBRMI(slopes)
+    @test_throws "single" SBBRMI(slopes; mod=@__MODULE__)
+    partial = @brm data begin
+        a ~ 1 + x + (1 | shared | g)
+        b ~ 1 + w + (1 | shared | h)
+        effect(a, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+        y .~ Normal.(a, 1.0)
+        y2 .~ Normal.(b, 1.0)
+    end
+    @test_throws "all-or-nothing" RKBRMI(partial)
+    @test_throws "all-or-nothing" SBBRMI(partial; mod=@__MODULE__)
+    conflict = @brm data begin
+        mu ~ 1 + x + (1 | p | g)
+        effect(mu, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+        sd(:, p) ~ Exponential(1.0)
+        y .~ Normal.(mu, 1.0)
+    end
+    @test_throws "sd(...)" RKBRMI(conflict)
+    @test_throws "sd(...)" SBBRMI(conflict; mod=@__MODULE__)
 end
 
 @stestset "coordinate records retain fresh block-local declarations" begin
