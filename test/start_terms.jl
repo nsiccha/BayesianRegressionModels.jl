@@ -144,6 +144,50 @@ end
     start_pair(f, (; raw_sigma=-2.); base=:prior_median)
 end
 
+@stestset "prior bases: whole-predictor R2D2" begin
+    data = (; x=[-1., 0., 1., 2.], z=[1., -1., 0., 2.], g=["a", "b", "a", "b"],
+        y=zeros(4), y2=ones(4))
+    builder = @brm begin
+        a ~ 1 + x + z + (1 | shared | g)
+        b ~ 1 + x + (1 | shared | g)
+        effect(a, :) ~ r2d2(tau_bsv=0.5, alpha=0.5)
+        effect(b, :) ~ r2d2(tau_bsv=0.7)
+        cor(:, shared) ~ LKJCholesky(2, 4.0)
+        sigma ~ Exponential(1.0)
+        y .~ Normal.(a, sigma)
+        y2 .~ Normal.(b, sigma)
+    end
+    f = start_fixture(builder, data, "r2d2")
+    # With uniform R² priors and fixed total scales, only sigma moves.
+    r, s = start_pair(f; base=:prior_median)
+    @test r ≈ brm_start(f.rk, (; sigma=log(2)))
+    @test isfinite(BridgeStan.log_density(f.model, s))
+    explicit = (; a=(; x=0.3))
+    re, _ = start_pair(f, explicit; base=:prior_median)
+    @test re ≈ brm_start(f.rk, explicit; base=r)
+    @test re != r
+
+    # A per-column Normal prior leaves the allocation, as does the intercept.
+    rk = RKBRMI(@brm data begin
+        mu ~ 1 + x + z + (1 | g)
+        effect(mu, :) ~ r2d2(R2=Beta(2, 3))
+        effect(mu, Intercept) ~ Normal(1.5, 0.2)
+        effect(mu, z) ~ Normal(-0.4, 0.3)
+        y .~ Normal.(mu, 1.0)
+    end)
+    u = brm_start(rk, (;); base=:prior_median)
+    @test u ≈ brm_start(rk, (; mu=(; Intercept=1.5, x=0., z=-0.4)); base=:prior_median)
+    @test u ≈ BRM._rk_preparation_point(rk)
+
+    # A full-rank factor owns several shares in one population record.
+    factor_rk = RKBRMI(@brm data begin
+        mu ~ 0 + g
+        effect(mu, :) ~ r2d2(tau_bsv=0.5)
+        y .~ Normal.(mu, 1.0)
+    end)
+    @test brm_start(factor_rk, (;); base=:prior_median) ≈ brm_start(factor_rk, (;)) atol=1e-12
+end
+
 @stestset "term starts: HSGP floors and known values" begin
     builder = @brm begin
         mu ~ 1 + hsgp(x; k=3)

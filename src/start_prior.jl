@@ -261,7 +261,7 @@ function _brm_rk_start_prior_writes(rk, records, values, explicit, inits, term_t
         x = _brm_start_median(law, spelling; lower, upper, lenient)
         x === nothing || push!(writes, (d, i, x))
     end
-    _brm_rk_start_prior_records!(add, records, values; scalars=true)
+    _brm_rk_start_prior_records!(add, rk.plan, records, values; scalars=true)
     # A generated HSGP term has no start. Read hyperparameter priors from
     # the fitted terms, just as for the other declarations.
     for record in records
@@ -294,8 +294,16 @@ end
 # named scalar parameters among RK coordinate records; `add(declaration,
 # index, law, spelling; lower)` writes one unless an explicit start covers it.
 # Top-level records and a component call's scoped records share it.
-function _brm_rk_start_prior_records!(add, records, values; scalars)
+function _brm_rk_start_prior_records!(add, plan, records, values; scalars)
+    # A coefficient with an R2D2 share has a conditional Normal scale that
+    # depends on the joint draw. Keep it neutral. The intercept and columns
+    # with individual priors have no share and retain their scalar medians.
+    allocated = Set((p.predictor, coefficient)
+        for p in _brm_nlme_regression(plan).r2d2_priors
+        for (coefficient, shares) in p.allocation if any(!iszero, shares))
     for r in records
+        r.kind in (:population, :population_block) &&
+            (r.predictor, r.coefficient) in allocated && continue
         if r.kind === :population
             add(r.declaration, get(r, :index, ()), r.prior, "effect($(r.predictor), $(r.coefficient))")
         elseif r.kind === :class_population

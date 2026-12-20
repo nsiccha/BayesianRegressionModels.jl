@@ -228,7 +228,7 @@ function _brm_rk_start_components!(writes, effects, rk, records, values, inits,
             x = _brm_start_median(law, local_spelling; lower, upper, lenient)
             x === nothing || push!(writes, (d, i, x))
         end
-        _brm_rk_start_prior_records!(add, scoped[path], values; scalars=false)
+        _brm_rk_start_prior_records!(add, scope.plan, scoped[path], values; scalars=false)
     end
     _brm_start_prior_requested(base) ? environment(()) : nothing
 end
