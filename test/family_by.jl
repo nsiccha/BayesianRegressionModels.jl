@@ -234,7 +234,7 @@ end
     # Interval-censored ones: from the support's minimum, and open above.
     binned = @brm begin
         mu ~ LogNormal(0, 0.5)
-        y .~ interval_censored.(family_by.(ycode, Normal(mu, 1.0), Gamma(2.0, mu)); upper=hi)
+        y .~ interval_censored.(family_by.(ycode, Normal(mu, 1.0), Gamma(2.0, mu)), hi)
     end
     binned_oracle(d) = nt -> logpdf(LogNormal(0, 0.5), nt.mu) +
         sum(Distributions.logdiffcdf((c == 1 ? Normal(nt.mu, 1.0) : Gamma(2.0, nt.mu)), hi, y)
