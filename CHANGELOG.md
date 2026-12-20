@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.87
+
+- `RKBRMI(source, state)` can reopen a BRM 0.2 fit whose `@plate` used
+  `stan_add` or `stan_sub` and left out statements for an unobserved
+  response. Replay checks the arithmetic of the retained statements and
+  still requires every omitted statement to be irrelevant to the fit.
+
 ## 0.3.86
 
 - `RKBRMI` fits a response declared with `mi(v) .~ Normal.(a, 1)` inside a
