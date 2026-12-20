@@ -16,7 +16,11 @@
 #   coefficient that is itself a cell reads its model value; its log density,
 #   Enzyme gradient (against finite differences) and inverse;
 # - the learned order, the controls report, `:midpoint`, the pair order, and a
-#   short checkpointed and resumed WarmupHMC run on each backend.
+#   short checkpointed and resumed WarmupHMC run on each backend;
+# - beside a model-valued column (a gathered latent field under the same R2D2
+#   budget) the data column's slope stays a cell and the field's loading keeps
+#   its emitted frame with its reason; a predictor whose coefficients' prior
+#   families differ is named in the warning.
 #
 #     julia --project=test test/adaptive_population_centering.jl [testset filter...]
 include(joinpath(@__DIR__, "fitting_packages.jl"))
@@ -128,10 +132,50 @@ constant(d) = @brm d begin
     yb .~ Normal.(mu, sigma)
 end
 
+# A whole-predictor R2D2 budget over a data column and a gathered latent field
+# (a grouped HSGP with no likelihood, read as a term; brm-use: shared latent
+# fields). The field's scale divides by its variance over the rows, computed per
+# draw, so its loading keeps its emitted frame; the data column's slope is a
+# cell, and the random intercepts read it.
+function field_data(; seed=20261220)
+    rng = Xoshiro(seed)
+    G, D = 4, 8
+    grid_g = repeat(string.("g", 1:G); inner=D)
+    grid_day = repeat(collect(range(-1.0, 1.0; length=D)), G)
+    pos = sort(randperm(rng, G * D)[1:24])
+    (; grid_g, grid_day, pos, g=grid_g[pos], x=randn(rng, 24), y=randn(rng, 24))
+end
+const FIELD_DATA = field_data()
+field_r2d2(d) = @brm d begin
+    f ~ 0 + hsgp(grid_day; k=4, c=1.5, by=grid_g)
+    sd(f, hsgp(grid_day)) = 1.0
+    f_g = f[pos]
+    mu ~ 1 + x + f_g + (1 | g)
+    effect(mu, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
+    sigma ~ Exponential(1)
+    y .~ Normal.(mu, sigma)
+end
+
+# One bounded coefficient beside sampled-scale ones (SBBRMI only; RKBRMI takes
+# a literal or data scale in `Normal(m, s)`): the families differ, so SBBRMI
+# emits one prior model over the coefficients, which gives no cells and is named
+# in the warning.
+partly_bounded(d) = @brm d begin
+    s ~ Exponential(1)
+    mu ~ 1 + x1 + x2 + x3 + (1 | g)
+    effect(mu, x1) ~ Normal(0, s)
+    effect(mu, x2) ~ Normal(0, s)
+    effect(mu, x3) ~ restricted(Normal(0, 1); lower=0)
+    sigma ~ Exponential(1)
+    yb .~ Normal.(mu, sigma)
+end
+fixture_data(name) = name === :field_r2d2 ? FIELD_DATA : DATA
+
 const SB_CACHE = Dict{Symbol,Any}()
 function sb_fixture(name)
     get!(SB_CACHE, name) do
-        sb = SBBRMI(getfield(@__MODULE__, name)(DATA); total_groups=(), mod=@__MODULE__)
+        sb = SBBRMI(getfield(@__MODULE__, name)(fixture_data(name)); total_groups=(),
+                    mod=@__MODULE__)
         problem = StanBlocks.stan_instantiate(sb)
         names = BRM._brm_stan_param_unc_names(problem.model)
         (; sb, problem, names, cells=BRM._adaptive_population_cells(sb, names))
@@ -140,7 +184,7 @@ end
 const RK_CACHE = Dict{Symbol,Any}()
 function rk_fixture(name)
     get!(RK_CACHE, name) do
-        rk = RKBRMI(getfield(@__MODULE__, name)(DATA))
+        rk = RKBRMI(getfield(@__MODULE__, name)(fixture_data(name)))
         problem = rk_logdensity_problem(rk; ad_backend=AD)
         layout = BRM._rk_adaptive_layout(rk, BRM._rk_layout_coordinate_names(rk))
         (; rk, problem, names=layout.names,
@@ -462,4 +506,50 @@ end
             adaptive_centering_problem(model, f.problem, AD); n_draws=5, resume=true,
             settings(other)...)
     end
+end
+
+@stestset "beside a gathered latent field and a bounded coefficient" begin
+    sb, rk = sb_fixture(:field_r2d2), rk_fixture(:field_r2d2)
+    @test cell_summary(sb.cells, sb.names) == [(:mu, :x, "pop_mu_beta_pop.2", 1.0, 0.0)]
+    @test [(u.predictor, u.coefficient) for u in sb.cells.unsupported] == [(:mu, :f_g)]
+    @test occursin("computed from parameters", only(sb.cells.unsupported).reason)
+    @test [(b.ranef.binding, only(b.ranef.levels), rk.names[only(b.effects)], b.target_c)
+           for b in rk.cells.blocks] == [(:mu, :x, "pop_mu.beta_pop.2", 1.0)]
+    @test [(u.predictor, u.coefficient) for u in rk.cells.unsupported] == [(:mu, :f_g)]
+    @test occursin("brm_covariate_var", only(rk.cells.unsupported).reason)
+    # One scale on both backends: the share, R2 and the column's variance.
+    a, b = only(sb.cells.blocks), only(rk.cells.blocks)
+    read(names, b) = names[BRM._adaptive_scale_coordinates(only(b.scales))]
+    @test read(sb.names, a) == read(rk.names, b)
+    rng = Xoshiro(11)
+    for _ in 1:3
+        value = Dict(n => randn(rng) for n in read(sb.names, a))
+        xs = [get(value, n, 0.0) for n in sb.names]
+        xr = [get(value, n, 0.0) for n in rk.names]
+        @test cell_scale(xr, b) ≈ cell_scale(xs, a) rtol=1e-12
+    end
+    # Stan's scale of the slope's column.
+    names = BridgeStan.param_names(sb.problem.model; include_tp=true)
+    k = only(findall(==(:x), BRM.popcoefnames(sb.sb.parent, :mu)))
+    for _ in 1:3
+        x = 0.8 .* randn(rng, length(sb.names))
+        constrained = BridgeStan.param_constrain(sb.problem.model, x; include_tp=true)
+        @test cell_scale(x, a) ≈
+            constrained[only(findall(==("r2d2_mu_beta_scale.$k"), names))] rtol=1e-12
+    end
+    check_against_reference(sb.sb, sb.problem, sb.cells.blocks, length(sb.names))
+    check_against_reference(rk.rk, rk.problem, rk.cells.blocks, length(rk.names))
+    # The random intercepts are centred on the intercept plus the slope times
+    # each group's mean of `x`, so they read the slope cell.
+    rows = adaptive_centering_controls(adaptive_centering_problem(sb.sb, sb.problem, AD), sb.sb)
+    slope = only(r.name for r in rows if r.family === :pop)
+    intercepts = filter(r -> r.family === :ranef, rows)
+    @test !isempty(intercepts) &&
+        all(r -> r.location !== nothing && occursin(slope, r.location), intercepts)
+
+    f = sb_fixture(:partly_bounded)
+    @test isempty(f.cells.blocks)
+    @test [(u.predictor, u.coefficient) for u in f.cells.unsupported] == [(:mu, :*)]
+    @test occursin("sampled `s`", only(f.cells.unsupported).reason)
+    @test_logs (:warn, r"mu\.\*: its coefficients' prior reads the sampled `s`") match_mode=:any adaptive_centering_problem(f.sb, f.problem, AD)
 end

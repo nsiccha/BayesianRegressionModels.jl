@@ -24,8 +24,12 @@ instead of failing at run time.
   Horseshoe coefficient (its standardized draw, target 0). Numeric slopes,
   factor levels and categorical contrasts are covered. A coefficient with a
   constant or data scale has no cell; one whose prior does not compile keeps
-  its frame and is named in one warning. Before, these coefficients stayed in
-  their emitted frame whatever the posterior geometry.
+  its frame and is named in one warning, as does the R2D2 coefficient of a
+  model-valued column (a gathered latent field), whose scale divides by that
+  column's variance per draw, and a predictor whose coefficients' prior
+  families differ (a bounded prior beside `Normal` ones), which SBBRMI emits
+  as one prior model. Before, these coefficients stayed in their emitted frame
+  whatever the posterior geometry.
 - Population cells come first in the wrapper's pair order, so
   `centeredness` vectors, `adaptive_centering_controls` rows
   (`family = :pop`, with `margin`, `term` and the prior `location`) and
@@ -38,6 +42,9 @@ instead of failing at run time.
 - `adaptive_centering_cells` lists the population cells first
   (`family = :pop`, their log scale as atoms and `location = (; constant)`),
   and takes `population` too; its docstring states their map.
+  `rk_centering_cells` (RKPPL's charted cells) keeps population coefficients
+  in their emitted frame and charts the rows of
+  `adaptive_centering_cells(rk; population = false)`.
 
 ## 0.3.78
 

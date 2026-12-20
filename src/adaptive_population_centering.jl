@@ -101,8 +101,11 @@ function _adaptive_population_cells(model, unc_names;
                     () -> column(label))
             end
         elseif !isnothing(decl)
+            n_blocks = length(blocks)
             _adaptive_horseshoe_cells!(blocks, unsupported, ctx, logical,
                                        popcoefnames(brmi, logical), entry.block)
+            length(blocks) == n_blocks &&
+                _adaptive_population_prior_parameters!(unsupported, ctx, decl, logical)
         end
         cats = _sb_cat_entries(brmi, logical)
         isnothing(cats) && continue
@@ -127,6 +130,21 @@ function _adaptive_population_cells(model, unc_names;
     (; blocks, unsupported)
 end
 
+# A predictor prior that is neither a Normal BRM reads nor a Horseshoe, such as
+# the one model SBBRMI emits when the coefficients' families differ (a bounded
+# prior beside Normal ones), but that reads a sampled parameter (its keyword
+# inputs): named in the warning, as the predictor (`coefficient = :*`).
+function _adaptive_population_prior_parameters!(unsupported, ctx, decl, logical)
+    read = [v for v in values(decl.keywords) if v isa Symbol && haskey(ctx.parameters, v)]
+    isempty(read) && return nothing
+    push!(unsupported, (; predictor=logical, coefficient=:*, reason=
+        "its coefficients' prior reads the sampled " *
+        join(("`$v`" for v in read), ", ") * " in a form that does not compile to " *
+        "cells: a family other than Normal, or coefficients whose prior families " *
+        "differ (a bounded prior beside Normal ones), which BRM emits as one model"))
+    nothing
+end
+
 # One Normal-prior coefficient: its location must be a constant, its scale must
 # compile and read at least one coordinate.
 function _adaptive_population_cell!(blocks, unsupported, ctx, decl, j, n, logical,
@@ -135,10 +153,15 @@ function _adaptive_population_cell!(blocks, unsupported, ctx, decl, j, n, logica
                                           reason)); nothing)
     scale = _adaptive_population_entry(ctx, get(decl.keywords, :beta_scale, 1.0), j, n;
                                        column)
-    scale isa _AdaptivePopulationSkip && return scale.reason === :zero_variance ?
-        refuse("its design column has zero variance, so its R2D2 scale is infinite") :
-        refuse("its prior scale `$(get(decl.keywords, :beta_scale, 1.0))` is not " *
-               "one expression per coefficient")
+    scale isa _AdaptivePopulationSkip && return refuse(
+        scale.reason === :zero_variance ?
+            "its design column has zero variance, so its R2D2 scale is infinite" :
+        scale.reason === :model_column ?
+            "its design column is computed from parameters (a gathered latent field, " *
+            "a covariate computed from parameters), so its R2D2 scale divides by that " *
+            "column's variance per draw" :
+            "its prior scale `$(get(decl.keywords, :beta_scale, 1.0))` is not one " *
+            "expression per coefficient")
     program = try
         _adaptive_log_scale_program(scale, ctx, Symbol(logical, :., label))
     catch err
@@ -208,6 +231,7 @@ function _adaptive_r2d2_scale_entry(ctx, call, j, n, column)
     k isa Integer || return _AdaptivePopulationSkip(:shape)
     k == 0 && return _adaptive_population_entry(ctx, fallback, j, n; column)
     v = _adaptive_r2d2_variance(ctx, varx, j, n, column)
+    v isa _AdaptivePopulationSkip && return v
     isnothing(v) && return _AdaptivePopulationSkip(:shape)
     v > 0 && isfinite(v) || return _AdaptivePopulationSkip(:zero_variance)
     :(sqrt($phi[$k] * $R2 * $tau ^ 2 / $v))
@@ -218,7 +242,10 @@ end
 # returns from the shared population design: the emitted `X` is a
 # transformed-data expression, not plan data) or `brm_cat_variances(idx,
 # n_levels, N)` (dummy column `j + 1` of the level codes `idx`) assigns. Stan's
-# `variance` is the sample variance, as `Statistics.var` is.
+# `variance` is the sample variance, as `Statistics.var` is. A column with no
+# data values (a gathered latent field, a covariate computed from parameters)
+# has its variance computed per draw by `brm_col_variances`, which no constant
+# replaces: `_AdaptivePopulationSkip(:model_column)`.
 function _adaptive_r2d2_variance(ctx, varx, j, n, column)
     varx isa Symbol || return nothing
     if haskey(ctx.data, varx)
@@ -232,6 +259,7 @@ function _adaptive_r2d2_variance(ctx, varx, j, n, column)
     f = f isa Expr && f.head === :. ? f.args[end].value : f
     if f === :brm_col_variances
         values = column()
+        isnothing(values) && return _AdaptivePopulationSkip(:model_column)
         values isa AbstractVector{<:Real} && length(values) > 1 || return nothing
         return Float64(Statistics.var(values))
     elseif f === :brm_cat_variances
@@ -255,7 +283,9 @@ function _adaptive_population_carrier(d, block)
 end
 
 # Predictor `logical`'s shared population design columns by label (the
-# columns `_adaptive_numeric_columns` reads), built once per call.
+# columns `_adaptive_numeric_columns` reads), built once per call. A term with
+# no data columns (a gathered latent field, a covariate computed from
+# parameters) contributes none, as there, and leaves the others' columns.
 function _adaptive_design_columns(brmi, context, logical)
     out = Dict{Symbol,Vector{Float64}}()
     op = linear_predictor_op(brmi, logical)
@@ -264,8 +294,10 @@ function _adaptive_design_columns(brmi, context, logical)
     terms = Tuple(t for t in _brm_additive_terms(rhs) if
                   !_brm_prepares_term(t) && !(t isa ExprColumn{typeof(offset)}))
     isnothing(context[]) && (context[] = _brm_backend_context(brmi))
+    data_columns(term; cellmeans) = something(_brm_design_columns(term; cellmeans), ())
     design = _brm_population_design(logical, terms, context[].data,
-                                    get(context[].target_obs, logical, nothing))
+                                    get(context[].target_obs, logical, nothing);
+                                    population_columns=data_columns)
     isnothing(design) && return out
     for c in design.columns
         c.values isa AbstractVector{<:Real} && (out[c.label] = Float64.(c.values))

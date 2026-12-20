@@ -802,7 +802,11 @@ end
 function check_block_centering_models(models)
     python = brm_jax_require_python()
     @testset "$label" for (label, rk) in pairs(models)
-        rows = adaptive_centering_cells(rk)
+        # The bridge charts the rows without population cells, which the
+        # native wrapper adds for the R2D2 coefficients below.
+        rows = adaptive_centering_cells(rk; population=false)
+        label in (:r2d2joint, :r2d2population, :r2d2matrix) &&
+            @test any(r -> r.family === :pop, adaptive_centering_cells(rk).cells)
         before = rkppl_source(rk)
         identity_before = BRM._brm_rk_binding_identity(rk, "block-test")
         c = rk_centering_cells(rk)

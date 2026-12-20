@@ -134,7 +134,11 @@ location at its prior scale: an R2D2 coefficient (whole-predictor, or under a
 joint `include` budget), a `Normal(m, s)` coefficient whose `s` is sampled (or
 a product, quotient or power of sampled positives), and a Horseshoe
 coefficient. Numeric slopes, factor levels and categorical contrasts are all
-covered. A coefficient with a constant or data scale has no cell.
+covered. A coefficient with a constant or data scale has no cell, and nor
+does the R2D2 coefficient of a model-valued column such as a gathered latent
+field, whose scale divides by that column's variance per draw, or a predictor
+whose coefficients' prior families differ (a bounded prior beside `Normal`
+ones); a warning names those.
 `population = false` keeps every population coefficient in its emitted frame. Grouped HSGP weights can use correlated
 levels and group-specific scales; their conditional ordering is fixed by
 the fitted levels. `ranef_order=:learned` applies to supported ordinary
