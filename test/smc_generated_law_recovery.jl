@@ -4,7 +4,7 @@ using Test
 # An adaptive pilot of an RKBRMI model with a program-local law
 # (here a gmrf field) stops at initialization in one Julia
 # process and resumes in another, from a serialized partial and from disk.
-# Requires ReactiveKernelsPPL 0.1.98 (generated-module-safe SMC identities).
+# The model captures both a distribution constructor and a helper.
 @testset "fresh-process pilot recovery with a program-local law" begin
     mktempdir() do directory
         worker = joinpath(@__DIR__, "smc_generated_law_process.jl")

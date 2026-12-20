@@ -703,9 +703,9 @@ Run `julia --project=test test/smc_rescore.jl` with RKPPL 0.1.156 or later.
 `smc_generated_law_recovery.jl` stops an adaptive pilot of a small `gmrf(...)`
 field model at initialization in one Julia process and resumes it in another,
 through `smc_generated_law_process.jl`. The consumer reads the raw law before
-building the model, checks it against the rebuilt law, and requires exact window and schedule
-replay from a serialized partial and from disk. It needs ReactiveKernelsPPL
-0.1.98 or later. The `setup_env.jl` pin also carries the selective-window
+building any model. It compares BRM’s program identity statements across
+processes and requires exact window and schedule replay from a serialized
+partial and from disk. The `setup_env.jl` pin also carries the selective-window
 capture-footprint repair, covered by `smc_window_selective_api.jl`.
 
 Run `julia --project=test test/fitted_constants.jl "a component"` to check

@@ -32,8 +32,11 @@ if mode == "write"
         rk = model()
         laws = [e.sampling for e in rk.model.layout.entries if e.sampling !== nothing]
         @test !isempty(laws)
-        # Check the raw law independently of checkpoint normalization.
-        serialize(joinpath(directory, "raw-law.jls"), first(laws).rhs)
+        # Save the raw law independently of checkpoint normalization. Each
+        # build owns its captures, so compare the programs through BRM's
+        # identity statements, which include the prior and its bindings.
+        program = BayesianRegressionModels._rk_identity_statements(rk)
+        serialize(joinpath(directory, "raw-law.jls"), (; law=first(laws).rhs, program))
         schedule = F.tune((rk,), settings(rk))
         @test schedule isa SMCTuningSchedule
         partial = F.tune((rk,), settings(rk); checkpoint_dir, callback=stop_at(:init))
@@ -54,9 +57,9 @@ elseif mode == "read"
         # Read both files before this process has built any model.
         saved = deserialize(joinpath(directory, "saved.jls"))
         raw = deserialize(joinpath(directory, "raw-law.jls"))
+        @test raw.law isa Expr
         rk = model()
-        law = first(e.sampling for e in rk.model.layout.entries if e.sampling !== nothing)
-        @test isequal(raw, law.rhs)
+        @test raw.program == BayesianRegressionModels._rk_identity_statements(rk)
         before = F.roundtrip(saved.partial)
         next = F.tune((rk,), settings(rk); rng=Xoshiro(999), resume=saved.partial,
             callback=stop_at(:window))
