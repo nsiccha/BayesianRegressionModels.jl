@@ -126,50 +126,74 @@ _rk_renewal_one(name, ports, kernel, law) = let (day, after) =
     end)
 end
 
-# several patches, the pressure on patch g on day t being `pressure`. The scan
-# runs day by day, patch by patch (cell (t, g) at (t - 1) P + g), so its
-# history is the past read the same way; the result is patch by patch. With a
-# pool or a rule the carry holds one value per patch.
-# No plates outside the carry's: this kernel is the other arm of the function
-# form's branch.
-_rk_patch_lag(h) = :(earlier[(H + t - s - 1) * P + $h])
+# A day starts with all P origin contributions (none for independent
+# patches). Then each patch writes its incidence and, for a pool or a rule,
+# its new state. A single numeric history works in both native and JAX scans.
+# The H seeded days contain only incidence, in day order.
+_rk_incidence(offset, g, stride) = :($offset + origins + ($g - 1) * $stride + 1)
+_rk_origin(q) = :(earlier[offset + $q])
+_rk_own_pressure(force) = :(R[(g - 1) * T + t] * $force)
 # patch g's pool: its own, or the one size of all
 _rk_pool_of(g) = :(pop[length(pop) == 1 ? 1 : $g])
-_rk_renewal_patches(name, ports, pressure, law) = let (day, after) =
-        _rk_law_day(law, :pressure, :left, :pool, :(infect(pressure, left, t, g)))
+
+function _rk_renewal_patches(name, ports, mix, law)
+    stride = law === :plain ? 1 : 2
+    lag = :(earlier[s >= t ? (H + t - s - 1) * P + g :
+        $(_rk_incidence(:(offset - s * width), :g, stride))])
+    force = :(sum(gen_pmf[s] * $lag for s in 1:min(G, H + t - 1); init = 0.0))
+    pressure = mix === :independent ? _rk_own_pressure(force) :
+        mix === :coupled ? _rk_own_pressure(RK_COUPLED_FORCE) : RK_REDISTRIBUTED_PRESSURE
+
+    day, after = _rk_law_day(law, :pressure, :left, :pool, :(infect(pressure, left, t, g)))
     pool = law === :pool ? (:(pool = $(_rk_pool_of(:g))),) : ()
+    start = law === :plain ? () : (:(S0 = plate(1:P) do g
+        $(pool...)
+        $(_rk_law_start(law, :pool, :(sum(past[h, g] for h in 1:H; init = 0.0))))
+    end),)
+    # Carry the updated state just one step to write it beside its incidence.
+    left = law === :plain ? () : (:(left = t == 1 ? S0[g] : earlier[H * P + cell - width + 1]),)
+    step = :(( $(law === :plain ? 0.0 : after), infections ))
+    for binding in reverse((:(pressure = $pressure), left..., pool..., day...))
+        step = :(let $binding
+            $step
+        end)
+    end
+    if law !== :plain
+        step = :(isodd(slot - origins) ? $step : (0.0, carry))
+    end
+    if mix !== :independent
+        contribution = mix === :coupled ? force : _rk_own_pressure(force)
+        step = :(slot <= P ? (0.0, $contribution) : $step)
+    end
+
     :(ReactiveKernels.@kernel $name($(ports...)) = begin
         H = size(past, 1)
         P = size(past, 2)
         T = div(length(R), P)
         G = length(gen_pmf)
-        # the past day by day (cell (h, g) at (h - 1) P + g), and back
+        origins = $(mix === :independent ? 0 : :P)
+        width = origins + $stride * P
         seeds = vec(permutedims(past))
-        S0 = $(law === :plain ? 0 : :(plate(1:P) do g
-            $(pool...)
-            $(_rk_law_start(law, :pool, :(sum(past[h, g] for h in 1:H; init = 0.0))))
-        end))
-        path = ReactiveKernels.scan(1:(T * P); init = S0, history = seeds) do S, cell, earlier
-            t = div(cell - 1, P) + 1
-            g = cell - (t - 1) * P
-            pressure = $pressure
-            $((law === :plain ? (day..., :((S, infections))) :
-                (:(left = S[g]), pool..., day...,
-                :(S_next = plate(1:P) do j
-                    j == g ? $after : S[j]
-                end),
-                :((S_next, infections))))...)
+        $(start...)
+        path = ReactiveKernels.scan(1:(T * width); init = 0.0, history = seeds) do carry, cell, earlier
+            t = div(cell - 1, width) + 1
+            offset = H * P + (t - 1) * width
+            slot = cell - (t - 1) * width
+            g = slot <= origins ? slot : div(slot - origins - 1, $stride) + 1
+            result = $step
+            (result[1], result[2])
         end
-        I = vec(permutedims(reshape(path[(H * P + 1):end], P, T)))
+        I = plate(1:(T * P)) do i
+            g = div(i - 1, T) + 1
+            t = i - (g - 1) * T
+            path[$(_rk_incidence(:(H * P + (t - 1) * width), :g, stride))]
+        end
         return I
     end)
 end
 
-_rk_lagged_force(h) = :(sum(gen_pmf[s] * $(_rk_patch_lag(h)) for s in 1:min(G, H + t - 1); init = 0.0))
-# patch g's own R times its force: the pressure of independent patches
-_rk_own_pressure(force) = :(R[(g - 1) * T + t] * $force)
 # coupled patches: I[t, g] = R[t, g] * sum_h K[g, h] * sum_s gen[s] * I[t - s, h]
-const RK_COUPLED_FORCE = :(sum(K[g, h] * $(_rk_lagged_force(:h)) for h in 1:P; init = 0.0))
+const RK_COUPLED_FORCE = :(sum(K[g, h] * $(_rk_origin(:h)) for h in 1:P; init = 0.0))
 
 # The four shapes under one law; a pool or a rule is each graph's last port.
 _rk_renewals(prefix, law, port...) = (
@@ -178,9 +202,9 @@ _rk_renewals(prefix, law, port...) = (
     _rk_renewal_one(Symbol(prefix, :_function), (:gen, :R, :past, :G, port...), :(gen(s)), law),
     # independent patches: I[t, g] = R[t, g] * sum_s gen[s] * I[t - s, g]
     _rk_renewal_patches(Symbol(prefix, :_independent), (:gen_pmf, :R, :past, port...),
-        _rk_own_pressure(_rk_lagged_force(:g)), law),
+        :independent, law),
     _rk_renewal_patches(Symbol(prefix, :_patches), (:gen_pmf, :R, :past, :K, port...),
-        _rk_own_pressure(RK_COUPLED_FORCE), law),
+        :coupled, law),
 )
 const RK_RENEWAL = _rk_renewals(:epirenewal_renewal, :plain)
 # with a finite susceptible pool (`renewal(...; pop)`)
@@ -196,13 +220,12 @@ const RK_RULED_RENEWAL = _rk_renewals(:epirenewal_ruled, :rule, :infect)
 # as Stan's `redistributed_renewal` adds them. The share arrives patch by patch
 # (T × P read column by column, like R), as `export_share`: `share` is the pool's
 # daily share in `_rk_pooled_day`.
-_rk_generated(q) = :(R[($q - 1) * T + t] * $(_rk_lagged_force(q)))
 _rk_export_share(q) = :(export_share[($q - 1) * T + t])
 const RK_REDISTRIBUTED_PRESSURE = :(
-    (1.0 - $(_rk_export_share(:g)) * sum(flows[p, g] for p in 1:P; init = 0.0)) * $(_rk_generated(:g)) +
-        sum(flows[g, q] * $(_rk_export_share(:q)) * $(_rk_generated(:q)) for q in 1:P; init = 0.0))
+    (1.0 - $(_rk_export_share(:g)) * sum(flows[p, g] for p in 1:P; init = 0.0)) * $(_rk_origin(:g)) +
+        sum(flows[g, q] * $(_rk_export_share(:q)) * $(_rk_origin(:q)) for q in 1:P; init = 0.0))
 const RK_REDISTRIBUTED = Dict(name => _rk_renewal_patches(name,
-        (:gen_pmf, :R, :past, :flows, :export_share, port...), RK_REDISTRIBUTED_PRESSURE, law)
+        (:gen_pmf, :R, :past, :flows, :export_share, port...), :redistributed, law)
     for (name, law, port) in ((:epirenewal_redistributed, :plain, ()),
         (:epirenewal_pooled_redistributed, :pool, (:pop,)),
         (:epirenewal_ruled_redistributed, :rule, (:infect,))))
@@ -281,7 +304,7 @@ _rk_share_series() = _rk_checked_series(:share,
     :(typeof(R) <: AbstractMatrix ? size(R, 2) : size(past, 2)), :(size(share, 2)),
     "EpiRenewal.redistributed_renewal: share must have ")
 _rk_shaped_series(flat, like) = :(typeof($like) <: AbstractMatrix ?
-    reshape($flat, size($like, 1), div(length($flat), size($like, 1))) : $flat)
+    reshape($flat, size($like, 1), size($like, 2)) : $flat)
 # A T × P series is several patches. Beside one population's past (a vector)
 # or one seed (a number) it has no reading: Stan has no such overload, and the
 # RK arm refuses it rather than read the matrix as one long series.
