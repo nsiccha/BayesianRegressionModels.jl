@@ -224,6 +224,33 @@ end
         program = BRM._RKEmittedProgram(keywords, Expr(:block), [:offset => 0.25])
         @test EXT._rk_definitions(program).shifted(3.0) == 9.25
     end
+    @testset "local names and labels do not make a helper depend on its caller" begin
+        caller = :(function twice(x); 2 * shifted(x); end)
+        leaf = :(function add(x; twice=1); x + twice; end)
+        # A spurious edge from shifted to twice used to leave shifted
+        # undefined in twice when the source listed shifted first.
+        helpers = [
+            :(function shifted(x); twice = x + 1; twice; end),
+            :(function shifted(x); twice, z = (x, 1); twice + z; end),
+            :(function shifted(x); add(x; twice=1); end),
+            :(function shifted(x; z=(twice=1,).twice); x + z; end),
+            :(function shifted(x); (twice=x+1,).twice; end),
+            :(function shifted(x); (; twice=x+1).twice; end),
+            :(function shifted(x); let twice = x + 1; twice; end; end),
+            :(function shifted(x); z = 1; for twice in [x]; z += twice; end; z; end),
+            :(function shifted(x); sum(map(twice -> twice + 1, [x])); end),
+            :(function shifted(x); sum(map([x]) do y; twice = y + 1; twice; end); end),
+            :(function shifted(x); sum(twice + 1 for twice in [x] if twice > 0); end),
+            # A local binding must not hide a genuine read outside its scope.
+            :(function shifted(x); let add = add(x); add; end; end),
+            :(function shifted(x); sum(map(add, [x])) + sum(add -> add, [0]); end),
+            :(function shifted(x); sum(add.([x])); end)]
+        for helper in helpers, source in ([helper, caller, leaf], [caller, helper, leaf])
+            program = BRM._RKEmittedProgram(deepcopy(source), Expr(:block))
+            @test EXT._rk_definitions(program).twice(3.0) == 8.0
+            @test program.defs == source
+        end
+    end
     @testset "a law edit introduces a helper" begin
         definitions = [:(law(x) = begin y ~ Normal(x, 1) end),
             :(function adjust(x); x / 2; end), :(function other(x); 2 * x; end)]

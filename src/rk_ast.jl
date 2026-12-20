@@ -150,21 +150,75 @@ function _rk_validate_source_definitions(emitted)
     nothing
 end
 
+# Assignments bind names throughout the helper's block, including across
+# branches. A loop, let or lambda introduces a separate scope.
+function _rk_helper_locals!(bound, x)
+    if Meta.isexpr(x, (:block, :if, :elseif))
+        foreach(arg -> _rk_helper_locals!(bound, arg), x.args)
+    elseif Meta.isexpr(x, :(=), 2)
+        _brm_bound_symbols!(bound, first(x.args))
+    elseif Meta.isexpr(x, :local)
+        for arg in x.args
+            _brm_bound_symbols!(bound, Meta.isexpr(arg, :(=)) ? first(arg.args) : arg)
+        end
+    end
+    bound
+end
+
+# Only free names can require another helper to be built first. Include
+# callees and functions used as values, but never keyword or field labels.
+function _rk_helper_reads!(used, x, bound=Set{Symbol}())
+    if x isa Symbol
+        x in bound || push!(used, x)
+    elseif x isa Expr
+        if Meta.isexpr(x, :generator)
+            return _brm_generator_refs!(_rk_helper_reads!, used, x, bound)
+        elseif Meta.isexpr(x, :->)
+            inner = _brm_bound_symbols!(copy(bound), first(x.args))
+            _rk_helper_reads!(used, first(x.args), inner) # type annotations
+            return _rk_helper_reads!(used, last(x.args), inner)
+        elseif Meta.isexpr(x, (:let, :for))
+            bindings, body = x.args
+            inner = copy(bound)
+            for binding in (Meta.isexpr(bindings, :block) ? bindings.args : (bindings,))
+                # Each initializer can read the previous bindings, and an
+                # outer value of the name it is about to bind.
+                if Meta.isexpr(binding, :(=), 2)
+                    _rk_helper_reads!(used, last(binding.args), inner)
+                    _brm_bound_symbols!(inner, first(binding.args))
+                else
+                    _brm_bound_symbols!(inner, binding)
+                end
+            end
+            return _rk_helper_reads!(used, body, inner)
+        elseif Meta.isexpr(x, :block)
+            bound = _rk_helper_locals!(copy(bound), x)
+        elseif Meta.isexpr(x, :kw)
+            return _rk_helper_reads!(used, last(x.args), bound)
+        end
+        for arg in x.args
+            value = x.head === :tuple && Meta.isexpr(arg, :(=)) ? last(arg.args) : arg
+            _rk_helper_reads!(used, value, bound)
+        end
+    end
+    used
+end
+
 # A parameter can shadow another definition. Its type and default still
 # read the enclosing scope. In a keyword list, later defaults can also read
 # earlier keywords, so work back from the body in reverse declaration order.
-function _rk_parameter_reads!(used, arg)
+function _rk_parameter_reads!(read!, used, arg)
     if arg isa Symbol
         delete!(used, arg)
     elseif Meta.isexpr(arg, :parameters)
         for keyword in Iterators.reverse(arg.args)
-            _rk_parameter_reads!(used, keyword)
+            _rk_parameter_reads!(read!, used, keyword)
         end
     elseif Meta.isexpr(arg, :kw, 2) || Meta.isexpr(arg, :(::), 2)
-        _rk_parameter_reads!(used, first(arg.args))
-        _rk_source_symbols!(used, last(arg.args))
+        _rk_parameter_reads!(read!, used, first(arg.args))
+        read!(used, last(arg.args))
     else
-        _rk_source_symbols!(used, arg)
+        read!(used, arg)
     end
 end
 
@@ -183,20 +237,19 @@ end
 
 # An ordinary helper can call a second function written below it. Construct
 # the latter first, without changing source order in text or fitted records.
-# A symbol can also be a local variable, so seeing a name twice is harmless.
-# Lexical resolution stays with the constructor of each definition.
 function _rk_definition_order(emitted, law_reads=_rk_law_reads(emitted))
     _rk_validate_source_definitions(emitted)
     definitions = map(emitted.defs) do def
         (; name, kind) = _rk_source_definition(def)
         signature, body = _rk_definition_body(def).args
-        used = _rk_source_symbols!(Set{Symbol}(), body)
+        read! = kind === :function ? _rk_helper_reads! : _rk_source_symbols!
+        used = read!(Set{Symbol}(), body)
         if kind === :rkppl && haskey(law_reads, name)
             union!(used, law_reads[name])
         end
         # Julia puts the keyword list before the positional arguments.
         for arg in signature.args[2:end]
-            _rk_parameter_reads!(used, arg)
+            _rk_parameter_reads!(read!, used, arg)
         end
         (; name, kind, def, used)
     end
