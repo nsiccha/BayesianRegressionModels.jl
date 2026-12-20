@@ -12,7 +12,7 @@ function _brm_rk_start_scopes!(scopes, source, records, values, path=())
         local_values = getproperty(values, record.target)
         locals = filter(r -> _rk_record_in_layout(r, keys(local_values)), metadata.coordinates)
         scopes[address] = (; source=metadata.source, call,
-            definition=metadata.definition, constants=(;), records=locals,
+            definition=metadata.definition, metadata.formals, constants=(;), records=locals,
             plan=metadata.plan)
         _brm_rk_start_scopes!(scopes, metadata.source, locals, local_values, address)
     end
@@ -25,7 +25,7 @@ function _brm_sb_start_scopes!(scopes, sb, path=())
         replay = entry.const_
         address = (path..., replay.target)
         scopes[address] = (; source=parent(replay.fitted), call=replay.rhs,
-            definition=replay.component, constants=replay.fitted.data,
+            definition=replay.component, formals=replay.inputs, constants=replay.fitted.data,
             fitted=replay.fitted)
         _brm_sb_start_scopes!(scopes, replay.fitted, address)
     end
@@ -135,7 +135,7 @@ function _brm_component_start_envs(source, inits, scopes, starts; constants=(;),
                 scope = scopes[path]
                 enclosing = environment(Base.front(path))
                 inputs = Dict(input => (() -> _brm_start_law(argument, enclosing.value))
-                    for (input, argument) in zip(scope.definition.inputs,
+                    for (input, argument) in zip(scope.formals,
                         _brm_component_arguments(scope.definition, scope.call)))
                 local_source, local_inits, fitted = scope.source, get(starts, path, (;)), scope.constants
             end
@@ -279,7 +279,7 @@ function _brm_sb_component_input_placeholders(scope, path, model, parent_d)
     enclosing = length(path) > 1 ? _brm_sb_component_prefix(Base.front(path)) : ""
     dims = Dict(o.name => o.dims for o in parent_d.stan.outputs)
     placeholders = Dict{Symbol,Any}()
-    for (input, argument) in zip(scope.definition.inputs,
+    for (input, argument) in zip(scope.formals,
             _brm_component_arguments(scope.definition, scope.call))
         haskey(model.data, input) && continue
         shape = argument isa NamedColumn ?

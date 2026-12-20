@@ -176,6 +176,9 @@ struct _BRMComponentReplay
     rhs::ExprColumn
     fitted::SBBRMI
     columns::Dict{Symbol,Symbol}
+    # The names `fitted` takes the call's arguments by
+    # (`_brm_separate_component_inputs`).
+    inputs::Tuple{Vararg{Symbol}}
 end
 Base.deepcopy_internal(record::_BRMComponentReplay, ::IdDict) = record
 _brm_component_replay_key(target) = Symbol(:__brm_component__, target)
@@ -224,7 +227,7 @@ function _sb_replay_component!(new_data, new_preproc, handled, key, entry, sb, d
             "component `$(record.target)` has different declarations for these settings; build a new model"))
     end
     inputs = Dict{Symbol,Any}()
-    for (input, value) in zip(record.component.inputs, args)
+    for (input, value) in zip(record.inputs, args)
         backing = value isa NamedColumn ? parent(value) : value
         backing isa DataColumn && (inputs[input] = parent(backing))
         value isa AbstractColumn || (inputs[input] = value)
@@ -237,7 +240,8 @@ function _sb_replay_component!(new_data, new_preproc, handled, key, entry, sb, d
         push!(handled, outer)
     end
     new_preproc[key] = PreprocEntry(:brm_component,
-        _BRMComponentReplay(record.component, record.target, rhs, replay, record.columns),
+        _BRMComponentReplay(record.component, record.target, rhs, replay, record.columns,
+            record.inputs),
         entry.raw_ref, entry.dim_coupled)
     nothing
 end
@@ -297,7 +301,9 @@ end
 function _brm_component_rk_plan(component, call; member::Bool=false, collection_cell::Bool=member)
     instance = _brm_component_instance(component, call)
     instance = _brm_resolve_prior_addresses(instance)
+    instance, inputs = _brm_separate_component_inputs(component, instance)
     frozen = _brm_frozen_replay()
+    _rk_rename_replay_inputs!(frozen, component.inputs, inputs)
     function fitted_constant(name, _source)
         frozen === nothing && return nothing
         node = last(getargs(parent(_brm_operation(instance, name))))
@@ -314,6 +320,7 @@ function _brm_component_rk_plan(component, call; member::Bool=false, collection_
     instance, constants = _brm_resolve_constants(instance;
         fitted=fitted_constant, prefix="BRM component")
     instance, assignments = _brm_resolve_data_assignments(instance; prefix="BRM component")
+    _rk_component_assigned_training!(frozen, assignments, constants)
     program = _rk_prepare_program(instance, assignments)
     submodels = _rk_prepare_submodel_values(program; collection_cell)
     kernels = _rk_prepare_kernel_values(program)
@@ -321,7 +328,7 @@ function _brm_component_rk_plan(component, call; member::Bool=false, collection_
         prefix="BRM component", require_observation=false)
     planned() = _brm_rk_value_plan(instance, program, observations;
         kernels, submodels, value_roots=_brm_component_results(component),
-        external_inputs=component.inputs)
+        external_inputs=inputs)
     plan = member ? _rk_with_member_smooth_names(planned) : planned()
     isempty(kernels) || (plan = _rk_with_kernel_observations(plan, kernels, program))
     # Such an input would be a port of the component's own kernel, so a scalar its
@@ -331,10 +338,37 @@ function _brm_component_rk_plan(component, call; member::Bool=false, collection_
     # literal or computed argument (`f(x, 2.0)`) has no column of the caller to
     # stand for, so its number stays.
     literal = Set{Symbol}(input for (input, argument) in
-        zip(component.inputs, _brm_component_arguments(component, call)) if !(argument isa NamedColumn))
+        zip(inputs, _brm_component_arguments(component, call)) if !(argument isa NamedColumn))
     _rk_attach_data_assignments!(plan, assignments, constants;
         scalar_constants=_rk_component_constants_as_data() ? literal : false)
-    plan, instance
+    plan, instance, inputs
+end
+
+# `_brm_component_replay_scope` files a call's training values under the
+# arguments' written names.
+_rk_rename_replay_inputs!(::Nothing, _written, _inputs) = nothing
+function _rk_rename_replay_inputs!(frozen::_BRMFrozenReplay, written, inputs)
+    for (from, to) in zip(written, inputs)
+        from === to && continue
+        haskey(frozen.training, from) && (frozen.training[to] = pop!(frozen.training, from))
+        from in frozen.resample && push!(delete!(frozen.resample, from), to)
+    end
+end
+
+# A fit reads a column the component computes (`zscale(lv)`, `lv = log.(v)`) at
+# its training value, as `_rk_frozen_training` gives it for the model itself.
+# A data-free replay holds the fits instead.
+_rk_component_assigned_training!(::Nothing, _assignments, _constants) = nothing
+function _rk_component_assigned_training!(frozen::_BRMFrozenReplay, assignments, constants)
+    (isempty(assignments) || frozen.fits !== nothing) && return
+    values = Dict{Symbol,Any}(constant.name => constant.value for constant in constants)
+    frame = _BRMReplayData((;), merge!(values, frozen.training))
+    state = _BRMDataAssignments("BRM component replay")
+    for assignment in assignments
+        value = _brm_data_assignment_value(_brm_rebind_value(assignment.node, frame),
+            state, Set{Symbol}())
+        isnothing(value) || (frozen.training[assignment.name] = value)
+    end
 end
 
 # A record member's grouped HSGP sizes its rows by the member's fitted level
@@ -353,9 +387,10 @@ end
 function _rk_submodel_rhs!(definitions, statements, data, bindings,
         target::Symbol, component::BRMComponent, call; reserved=(), cell=nothing,
         collection_cell::Bool=cell !== nothing)
-    plan, instance, transforms = _brm_component_replay_scope(target, component, call; cell) do
-        plan, instance = _brm_component_rk_plan(component, call; member=cell !== nothing, collection_cell)
-        plan, instance, isnothing(cell) ? nothing : _rk_member_transform_plan(plan, instance)
+    plan, instance, formals, transforms = _brm_component_replay_scope(target, component, call; cell) do
+        plan, instance, formals = _brm_component_rk_plan(component, call;
+            member=cell !== nothing, collection_cell)
+        plan, instance, formals, isnothing(cell) ? nothing : _rk_member_transform_plan(plan, instance)
     end
     collection_cell && _rk_collection_smooth_inputs!(plan)
     cells = Dict{Symbol,Symbol}()
@@ -391,7 +426,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
             only(returned).args[2] = cells[cell_output]
         end
     end
-    taken = union(Set{Symbol}(component.inputs), Set(_brm_operation_names(instance)),
+    taken = union(Set{Symbol}(formals), Set(_brm_operation_names(instance)),
         Set{Symbol}(reserved))
     # Helpers are module-level definitions. Give each instantiated subprogram
     # its own helper names; sampled and deterministic locals remain native
@@ -437,14 +472,14 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # mi(v) declares the completed v locally. Only its values and presence
     # mask are inputs of the submodel.
     completed = Set{Symbol}(c.source for c in plan.completions)
-    used = filter(i -> !(component.inputs[i] in completed), used)
-    params = Symbol[component.inputs[i] for i in used]
+    used = filter(i -> !(formals[i] in completed), used)
+    params = Symbol[formals[i] for i in used]
     args = Any[_rk_value_expr!(bindings, _brm_prepare_expr(arguments[i]), taken) for i in used]
     columns = merge(_rk_source_data_columns(plan, emitted), Dict(_rk_extent_bindings(plan)))
     column_names = Dict{Symbol,Any}(input => arg for (input, arg) in zip(params, args))
     local_reads = _rk_source_symbols!(Set{Symbol}(), body)
     for (key, value) in sort!(collect(columns); by=first)
-        key in component.inputs && continue
+        key in formals && continue
         outer = _rk_ast_fresh_name(string(target, "_component_", key), taken)
         data[outer] = value
         column_names[key] = outer
@@ -518,9 +553,9 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # (`kin ~ f(subject)`): the NLME view reads a block the component groups by
     # that input as a block over the caller's column (`_brm_nlme_records`).
     inputs = Dict{Symbol,Symbol}(input => name(value)
-        for (input, value) in zip(component.inputs, arguments) if value isa NamedColumn)
+        for (input, value) in zip(formals, arguments) if value isa NamedColumn)
     metadata = (; definition=component, source=instance, plan, entry, renames, row_cells,
-        coordinates, inputs)
+        coordinates, inputs, formals)
     (; kind=:component, fit_inputs=outer_fits, observed, component=metadata, law)
 end
 

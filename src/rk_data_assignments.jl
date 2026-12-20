@@ -12,6 +12,10 @@ function _brm_rebind_value(x::NamedColumn, pass::_RKRawAssignmentInputs)
         return key === name(x) ? x : NamedColumn(key, payload)
     end
     payload isa MissingColumn && return x
+    # An argument of a component that its caller computes: the name is the
+    # component's, what it holds is the caller's.
+    payload isa _BRMComponentInput &&
+        return NamedColumn(get(pass.names, name(x), name(x)), payload)
     _brm_rebuild_declaration(x, pass, pass.rebuilt)
 end
 # Keep the constant's fitted outcome while renaming its inputs.
@@ -45,6 +49,22 @@ Base.@nospecializeinfer function _rk_separate_assignment_inputs(@nospecialize(br
     names = _rk_raw_assignment_names(brmi)
     isempty(names) && return brmi
     _brm_rebind_brmi(brmi, _RKRawAssignmentInputs(names, _BRMRebuiltDeclarations()))
+end
+# The same for one call of a component, on either backend: the submodel takes
+# each argument its body assigns to as `v_raw`, whether the call passes a column,
+# a number or a model value. One name for both would leave the body reading the
+# argument where it names the result.
+function _brm_separate_component_inputs(component::BRMComponent, @nospecialize(instance::BRMI))
+    names = Dict{Symbol,Symbol}()
+    taken = union!(Set{Symbol}(component.inputs), _brm_operation_names(instance))
+    for input in component.inputs
+        _brm_has_operation(instance, input) &&
+            !isnothing(_brm_assignment_column(_brm_operation(instance, input))) || continue
+        names[input] = _rk_ast_fresh_name(string(input, "_raw"), taken)
+    end
+    isempty(names) && return instance, component.inputs
+    _brm_rebind_brmi(instance, _RKRawAssignmentInputs(names, _BRMRebuiltDeclarations())),
+        map(input -> get(names, input, input), component.inputs)
 end
 
 # A data-only assignment (`_brm_resolve_data_assignments`, user decision
