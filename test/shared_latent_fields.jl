@@ -21,7 +21,9 @@
 #   model-valued column left the native rows without any projection and made
 #   `rk_centering_cells` throw (it froze the design, which reads a parameter);
 #   one bounded coefficient left SBBRMI's rows without any location and the
-#   chart without the predictor's random-effect cells.
+#   chart without the predictor's random-effect cells. Two fields' `|p|` block
+#   over `person_on` and `person_st` is one chart cell (BRM 0.3.76; before,
+#   "its terms read different level indices" skipped it).
 # - A whole-predictor R2D2 budget over a model-valued column divides by its
 #   variance per draw, as SBBRMI's `brm_col_variances`. Before, RKBRMI refused
 #   to build it; an override keeps the loading out of the budget.
@@ -291,7 +293,8 @@ end
             (SL.field_ranef(DATA; bound=false), (Symbol("b_person_on.z"), Symbol("f.z"))),
             (SL.field_ranef(DATA; bound=true), (Symbol("b_person_on.z"), Symbol("f.z"))),
             (SL.param_covariate(DATA), (Symbol("b_person_on.z"),)),
-            (SL.one_field(DATA), (Symbol("f.z"),)))
+            (SL.one_field(DATA), (Symbol("f.z"),)),
+            (SL.two_fields(DATA), (Symbol("b_p_person_on.z"), Symbol("f1.z"), Symbol("f2.z"))))
         c, worst = chart_location_difference(RKBRMI(model))
         @test Set(keys(c.cells)) == Set(cells)
         @test isempty(c.skipped)
