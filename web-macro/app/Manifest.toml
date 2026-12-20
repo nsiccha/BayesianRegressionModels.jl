@@ -2,7 +2,7 @@
 
 julia_version = "1.10.12"
 manifest_format = "2.0"
-project_hash = "be37c1106bf98f5f614f78e0a3a32d24c833211a"
+project_hash = "c58ee3b868e2be5a43fe69dd95d821fc6fc6707e"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -189,7 +189,7 @@ uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 deps = ["Bessels", "CategoricalArrays", "DataStructures", "Distributions", "FixedEffects", "InverseFunctions", "Libdl", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "OrderedCollections", "PowerScaling", "Random", "ReparametrizableDistributions", "SHA", "Serialization", "SparseArrays", "SpecialFunctions", "StaticArrays", "Statistics", "StatsBase", "StatsFuns"]
 path = "../.."
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
-version = "0.3.93"
+version = "0.3.94"
 
     [deps.BayesianRegressionModels.extensions]
     BayesianRegressionModelsAlgebraOfVegaExt = "AlgebraOfVega"
@@ -300,6 +300,12 @@ git-tree-sha1 = "970758a3d591a2a5c2a907c53f2e2f8c1b1d3537"
 uuid = "944b1d66-785c-5afd-91f1-9de20f533193"
 version = "0.7.9"
 
+[[deps.CodecZstd]]
+deps = ["TranscodingStreams", "Zstd_jll"]
+git-tree-sha1 = "da54a6cd93c54950c15adf1d336cfd7d71f51a56"
+uuid = "6b39b394-51ab-5f42-8807-6242bab2b4c2"
+version = "0.8.7"
+
 [[deps.ColorTypes]]
 deps = ["FixedPointNumbers", "Random"]
 git-tree-sha1 = "af523e59de94de05b9b367a2ca4d63233aacd222"
@@ -318,7 +324,9 @@ version = "0.13.4"
 
 [[deps.CommonMark]]
 deps = ["PrecompileTools"]
-git-tree-sha1 = "7c8fe02c7eb6fe22e89d3990123a2a931ca8fcfb"
+git-tree-sha1 = "071e10eb5062e60415fa8e7feb7bb2aafd2e3278"
+repo-rev = "8d2d08a9c65c9b6cebc4ffecf0ac9b1a13be64c7"
+repo-url = "https://github.com/nsiccha/CommonMark.jl.git"
 uuid = "a80b9123-70ca-4bc0-993e-6e3bcb318db6"
 version = "1.0.4"
 
@@ -533,12 +541,12 @@ uuid = "bbc10e6e-7c05-544b-b16e-64fede858acb"
 version = "3.6.2"
 
 [[deps.DynamicObjects]]
-deps = ["Malt", "Mmap", "OrderedCollections", "PrecompileTools", "SHA", "ScopedValues", "Serialization", "Treebars"]
-git-tree-sha1 = "d92fbc8a489c6f2640cf77fb6c7ae50215a7c415"
-repo-rev = "13f0ebc0a3a7dc9632560b85d05af767f8895cc1"
+deps = ["FileWatching", "Malt", "MappedArrays", "Mmap", "OrderedCollections", "PrecompileTools", "SHA", "ScopedValues", "Serialization", "Treebars"]
+git-tree-sha1 = "127ffbdd7749957e3f06e4c01d9b0fcb8b579667"
+repo-rev = "b40fbb507691843445e5b8000b9e036f0739576b"
 repo-url = "https://github.com/nsiccha/DynamicObjects.jl.git"
 uuid = "23d02862-63fe-4c6e-8fdb-1d52cbbd39d5"
-version = "0.5.57"
+version = "0.5.75"
 
     [deps.DynamicObjects.extensions]
     DataFramesArrowExt = ["Arrow", "DataFrames"]
@@ -707,12 +715,12 @@ uuid = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
 version = "1.4.7"
 
 [[deps.HTMXObjects]]
-deps = ["Base64", "CodecZlib", "CommonMark", "Dates", "DynamicObjects", "FileWatching", "HTMX", "HTTP", "IntervalSets", "JSON", "LazyArtifacts", "LibGit2", "MIMEs", "Markdown", "PrecompileTools", "REPL", "Random", "SHA", "ScopedValues", "Sockets", "Tables"]
-git-tree-sha1 = "7213eeaf067f59041b5fd704adf143494438ff9a"
-repo-rev = "da78a1cc84b0efb676d48c5c41d8beddd72eab1e"
+deps = ["Base64", "CodecZlib", "CodecZstd", "CommonMark", "Dates", "DynamicObjects", "FileWatching", "HTMX", "HTTP", "IntervalSets", "JSON", "LazyArtifacts", "LibGit2", "MIMEs", "Markdown", "PrecompileTools", "REPL", "Random", "SHA", "ScopedValues", "Sockets", "Tables"]
+git-tree-sha1 = "90f54c93fe3b0a2019b908973c42d6376f6faaa8"
+repo-rev = "5dd6bf59efd241883d90f6d01bcc2c04842de01e"
 repo-url = "https://github.com/nsiccha/HTMXObjects.jl.git"
 uuid = "b12ef442-5798-4353-80f3-9562b03a0cb6"
-version = "0.1.232"
+version = "0.1.311"
 weakdeps = ["Treebars"]
 
     [deps.HTMXObjects.extensions]
@@ -944,9 +952,16 @@ version = "0.5.17"
 
 [[deps.Malt]]
 deps = ["Distributed", "Logging", "RelocatableFolders", "Serialization", "Sockets"]
-git-tree-sha1 = "3b0e05e491f2b32da90009fc6669ab8281d64533"
+git-tree-sha1 = "7ec84d85a91b2adb63381898bc543b64deb66fa0"
+repo-rev = "ca7ef5b85aba45fd4bae96fefb79195159dff9a3"
+repo-url = "https://github.com/nsiccha/Malt.jl.git"
 uuid = "36869731-bdee-424d-aa32-cab38c994e3b"
 version = "1.5.0"
+
+[[deps.MappedArrays]]
+git-tree-sha1 = "0ee4497a4e80dbd29c058fcee6493f5219556f40"
+uuid = "dbb5928d-eab1-5f90-85c2-b9b0edb7c900"
+version = "0.4.3"
 
 [[deps.Markdown]]
 deps = ["Base64"]
@@ -1872,6 +1887,12 @@ version = "0.3.47"
 deps = ["Libdl"]
 uuid = "83775a58-1f1d-513f-b197-d71354ab007a"
 version = "1.2.13+1"
+
+[[deps.Zstd_jll]]
+deps = ["Artifacts", "JLLWrappers", "Libdl"]
+git-tree-sha1 = "d8ddbe9d8bcde5bde9aa55c26020e6f53683fba6"
+uuid = "3161d3a3-bdf6-5164-811a-617609db77b4"
+version = "1.6.0+1"
 
 [[deps.libblastrampoline_jll]]
 deps = ["Artifacts", "Libdl"]

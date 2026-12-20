@@ -332,7 +332,8 @@ _view_duplicates(ids) = [id for id in unique(ids) if count(==(id), ids) > 1]
 
     # An HTML id is non-empty and has no whitespace (HTML Living Standard, the id
     # attribute); the nested ids extend it, so a malformed one is refused.
-    for bad in ("", "card one", "card\tone", :card_one)
+    # HTMXObjects also excludes NUL from SemanticProse heading scopes.
+    for bad in ("", "card one", "card\tone", "card\0one", :card_one)
         @test_throws ArgumentError brm_model_view(model; id=bad)
         @test_throws ArgumentError brm_model_view(ModelViewFixture.builder; id=bad)
         @test_throws ArgumentError brm_model_view(ModelViewFixture.nested; id=bad)

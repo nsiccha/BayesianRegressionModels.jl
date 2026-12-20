@@ -31,7 +31,7 @@ end
 
 # Usage
 
-Outlined usage text.
+Outlined usage text. [Helper](#usage) [Elsewhere](#elsewhere)
 
 ### Arguments
 
@@ -43,9 +43,27 @@ Outlined implementation text.
 """
 outlined_helper(x) = error("inspection must not execute outlined_helper")
 
+# The two authored docstrings and the callable each have their own Usage.
 outlined = @brm begin
+    """# Usage
+
+    [Scale](#usage)
+    """
     sigma ~ Exponential(1)
+    """# Usage
+
+    [Response](#usage)
+    """
     y .~ Normal.(outlined_helper(x), sigma)
+end
+
+@brm function adjusted(x)
+    """# Usage
+
+    [Shift](#usage)
+    """
+    shift ~ Normal(0, 1)
+    return x + shift
 end
 end
 
@@ -171,4 +189,36 @@ end
     end
     # The callable's own documentation is not rewritten by viewing it.
     @test occursin(r"^# Usage$"m, string(@doc(DocumentationViewFixture.outlined_helper)))
+end
+
+# Snag model-view-doc-h-70d54996: distinct tab sets still shared the IDs
+# generated for every copy of a docstring's headings.
+@testset "documentation headings and links belong to one docstring in one view" begin
+    builder = DocumentationViewFixture.outlined
+    model = builder((; x=[1., 2.], y=[0., 1.]))
+    for (input, nusage) in ((builder, 2), (model, 3), (DocumentationViewFixture.adjusted, 1))
+        one = brm_model_view(input; title="First", id="first-model")
+        two = brm_model_view(input; title="Second", id="second-model")
+        html = repr("text/html", HTMXObjects.h.div(one, two))
+        ids = [m[1] for m in eachmatch(r"\sid=\"([^\"]+)\"", html)]
+        @test allunique(ids)
+        # Removing the headings or their IDs would also eliminate duplicates.
+        for (view, scope) in ((one, "first-model"), (two, "second-model"))
+            body = repr("text/html", view)
+            usage = [m[1] for m in eachmatch(
+                r"<h[1-6]\b[^>]*\sid=\"([^\"]+)\"[^>]*>Usage</h[1-6]>", body)]
+            @test length(usage) == nusage
+            @test all(id -> startswith(id, scope), usage)
+            links = [m[1] for m in eachmatch(
+                r"href=\"#([^\"]+)\"[^>]*>(?:Scale|Response|Helper|Shift)</a>", body)]
+            @test links == usage
+            if input === model
+                @test occursin("href=\"#elsewhere\"", body)
+            end
+        end
+        default = brm_model_view(input; title="First")
+        @test occursin("id=\"usage\"", repr("text/html", default))
+        @test repr("text/markdown", one) == repr("text/markdown", default)
+        @test repr("text/plain", one) == repr("text/plain", default)
+    end
 end

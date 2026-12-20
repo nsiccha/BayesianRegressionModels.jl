@@ -7,14 +7,16 @@ tree, usable as a route result or inside another page, with HTML, Markdown
 and plain-text projections. Authored declaration docstrings and their source
 provenance come from [`brm_documentation`](@ref).
 
-`id` names this view's elements: its tab set takes `id` and the Source tab's
-nested definition tabs take `<id>-source`, so ARIA references and `#id` links
-reach exactly this view. Pass a distinct `id` to each view when one page shows
-several. Without it, each tab set takes HTMXObjects' default id, which is
-derived from what its tabs show and, from HTMXObjects 0.1.118, from its tab
-bar's name, which carries `title`. Two views of one model under one title then
-share their ids; with an older HTMXObjects, views under different titles do too.
-An `id` must be a non-empty string without whitespace.
+Give each view on a page a distinct `id`, a non-empty string without whitespace
+or NUL. The tab set takes `id` and the Source tab's nested definition tabs take
+`<id>-source`. In HTML, each authored or callable docstring gets its own heading
+IDs. A link such as `[Usage](#usage)` reaches the matching heading in that
+docstring. Keep any explicitly authored anchors unique across the page.
+
+Without `id`, HTMXObjects derives tab IDs from the contents and tab bar name
+(including `title`). Identical views can share tab IDs, and repeated headings
+in separate docstrings can share IDs even within one view. The `id` does
+not affect Markdown or plain text.
 
 Pass a `BRMI`, a data-free `BRMBuilder` or `BRMComponent`, a prepared `RKBRMI`,
 or an existing `BRMDescriptor`. Reachable component source comes from

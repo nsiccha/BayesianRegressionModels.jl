@@ -119,11 +119,11 @@ rev = "1724b6454d3c1e4b81a441aa759d88a1f5e12bbf"
 
 [sources.DynamicObjects]
 url = "https://github.com/nsiccha/DynamicObjects.jl"
-rev = "13f0ebc0a3a7dc9632560b85d05af767f8895cc1"
+rev = "b40fbb507691843445e5b8000b9e036f0739576b"
 
 [sources.HTMXObjects]
 url = "https://github.com/nsiccha/HTMXObjects.jl"
-rev = "da78a1cc84b0efb676d48c5c41d8beddd72eab1e"
+rev = "5dd6bf59efd241883d90f6d01bcc2c04842de01e"
 
 [sources.HTMX]
 url = "https://github.com/nsiccha/HTMX.jl"
