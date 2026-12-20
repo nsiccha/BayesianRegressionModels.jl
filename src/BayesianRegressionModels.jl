@@ -395,7 +395,7 @@ export Data, MaybeData, maybedata
 export AbstractColumn, MissingColumn, DataColumn, NamedColumn,
        ExprColumn, LikelihoodColumn
 export BRMI, BRMBuilder, brm, SBBRMI, RKBRMI, GenerativeDeclaration, GenerativePlan,
-       brm_distribution_type, rk_logdensity_problem, rk_restore_draws
+       brm_distribution_type, rk_logdensity_problem, rk_sampler_query, rk_restore_draws
 export BRMDescriptor, BRMRKDescriptor, BRMInput, BRMOutput, BRMOperation, BRMHighlight,
        BRMHighlightSpec, BRMSubmodel, brm_highlight
 export brm_model_view

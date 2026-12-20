@@ -90,6 +90,29 @@ function check_recovery(label, builder; extremes, throwing=())
                 @test count(!isfinite, g3) == 0
                 @test isequal(LogDensityProblems.logdensity_and_gradient(copied, good), (lp1, g1))
                 @test isequal((lp1, g1), (lp_fresh, g_fresh))
+
+                # Reuse the same destination across the failure. Both the
+                # original and a copy made at the bad point must recover.
+                problem = deepcopy(pristine)
+                g = similar(good)
+                @test isequal(sampler_value_and_gradient!(problem, g, good), (lp1, g1))
+                if throws
+                    @test_throws Exception sampler_value_and_gradient!(problem, g, bad)
+                else
+                    result = sampler_value_and_gradient!(problem, g, bad)
+                    @test last(result) === g
+                    @test isequal(first(result), lpb)
+                    # LogDensityProblems leaves the gradient unspecified
+                    # when the density is not finite.
+                    if isfinite(lpb)
+                        @test isequal(g, gb)
+                    end
+                end
+                for target in (problem, deepcopy(problem))
+                    result = sampler_value_and_gradient!(target, g, good)
+                    @test last(result) === g
+                    @test isequal(result, (lp_fresh, g_fresh))
+                end
             end
         end
     end

@@ -863,6 +863,18 @@ A `LogDensityProblems`-compatible density over the backend's packed
 unconstrained coordinates (order 1: value + gradient). `ad_backend` is a
 `DifferentiationInterface` AD type (e.g. reverse-mode `AutoEnzyme`).
 
+`LogDensityProblems.logdensity_and_gradient(problem, u)` returns a fresh
+gradient on each call. To supply the output storage, use
+`ReactiveKernelsPPL.sampler_value_and_gradient!(problem, g, u)`. It returns
+`(value, g)` with the gradient written directly into `g`. Use a writable
+gradient destination supported by the backend, disjoint from `u` and from
+any gradient still in use. For the packed sampler path, use two
+`Vector{Float64}`s of length `LogDensityProblems.dimension(problem)`.
+Other position vectors are converted to `Vector{Float64}`.
+
+Use one problem per concurrent caller. See [`rk_sampler_query`](@ref)
+to inspect the preparation.
+
 `u0` is the packed point at which the gradient is prepared. Preparation runs
 the model once there, so it must be a point where the model evaluates; the
 returned density does not depend on it. The default is the prior medians,
@@ -873,6 +885,18 @@ ODE unstable at unit rates). Implemented only by the
 `BayesianRegressionModelsReactiveKernelsExt` package extension.
 """
 function rk_logdensity_problem end
+
+"""
+    rk_sampler_query(problem) -> ReactiveKernelsPPL.SamplerQuery
+
+Return the sampler already prepared by [`rk_logdensity_problem`](@ref).
+For example, `rk_sampler_query(problem).kernel isa ReactiveKernels.NonAllocatingKernel`
+checks which density kernel was selected. Measure the gradient separately.
+
+The query shares its workspace with `problem`. Use `deepcopy(problem)` for
+an independent caller.
+"""
+function rk_sampler_query end
 
 """
     rk_restore_draws(backend::RKBRMI, U::AbstractMatrix) -> NamedTuple

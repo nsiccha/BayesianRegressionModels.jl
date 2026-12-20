@@ -134,6 +134,7 @@ brm_svi_fit
 brm_svi_optimizer_checkpoint
 brm_svi_resume
 rk_logdensity_problem
+rk_sampler_query
 s2z_effect_blocks
 select_ranef_centeredness
 select_s2z_centeredness

@@ -3660,8 +3660,9 @@ It fails on ReactiveKernels 0.1.289, where every build got a new type (snag
 `rk_nonfinite_gradient_recovery.jl` checks that one evaluation of an
 `rk_logdensity_problem` whose answer is not finite, or that throws, leaves the
 next gradient at a good point bit for bit what it was before, also in a
-`deepcopy` taken after it: a correlated random-effect block with a scale at 800
-or 1e300, and a rate that overflows or that a guard refuses. Each extreme point
+`deepcopy` taken after it. It checks both fresh and reused gradient storage
+on a correlated random-effect block with a scale at 800 or 1e300, and a
+rate that overflows or that a guard refuses. Each extreme point
 must give a non-finite answer or throw, and the pinned Enzyme must carry the
 `blas_overwritten_output` repair. It fails on Enzyme dogfood before `cb2b2b1e`,
 whose reverse BLAS rules kept a `NaN` in a reused buffer's shadow (snag
@@ -3805,8 +3806,12 @@ checks that the density's membership is unchanged (ReactiveKernelsPPL
 `rk_stan_priors.jl` compares explicit shared scale/LKJ priors with emitted Stan
 using a complete named coordinate map. `rk_gaussian.jl` checks the actual
 ordinary Gaussian emission against analytic and mapped Stan densities and
-gradients at three points and three data sizes, then reports warmed native
-density and preallocated reverse allocations without machine-specific limits.
+gradients at three points and three data sizes. It checks caller-owned gradient
+storage, independent copies, alternating inputs and preservation of old results.
+The warmed in-place call must allocate exactly as much as the direct sampler
+returned by `rk_sampler_query`. For a vector of Gaussian means it checks
+that automatic preparation selected nonallocating density and gradient
+kernels and the warmed in-place gradient allocates zero bytes.
 
 Prior support and density comparisons against BridgeStan live
 in `truncated_priors.jl`, `hierarchical_prior_bounds.jl`,

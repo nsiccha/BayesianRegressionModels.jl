@@ -115,6 +115,10 @@ const COORD = brm_cut_family(JOINT, UP, U; ad_backend=AD)
         offsets = map(1:2) do _
             x = 0.4 .* randn(RNG, length(COORD.names))
             v, g = LogDensityProblems.logdensity_and_gradient(COORD.targets[k], x)
+            dest = similar(x)
+            result = sampler_value_and_gradient!(COORD.targets[k], dest, x)
+            @test last(result) === dest
+            @test isequal(result, (v, g))
             vj, gj = LogDensityProblems.logdensity_and_gradient(JOINT_PROBLEM,
                 joint_point(COORD, U[:, k], x))
             free = [findfirst(==(n), JOINT_NAMES) for n in COORD.names]
