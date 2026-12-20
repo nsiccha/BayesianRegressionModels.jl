@@ -2157,9 +2157,18 @@ function _rk_centering_check_scales!(kept, cx, rows, plates, skip!)
     end
 end
 
+function _rk_centering_coverage(total, design)
+    seen = falses(total)
+    for d in values(design), effect in d.effects
+        seen[effect] = true
+    end
+    in_cells = count(seen)
+    (; total, in_cells, outside_cells=total - in_cells)
+end
+
 """
     rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=false)
-        -> (; model, plan, cells, design, skipped)
+        -> (; model, plan, cells, design, skipped, coverage)
 
 What ReactiveKernelsPPL's `jax_source(built, plan; cells)` needs to emit `rk`'s
 program with its adaptive-centring cells as a runtime chart, so that a JAX
@@ -2256,6 +2265,11 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   `(; cell, family, block, name, reason, effect)`. The model coordinate
   `effect` stays in its original frame. Without a native control both `cell`
   and `block` are `nothing`.
+- `coverage`: counts of unconstrained model coordinates. `total` is the full
+  dimension, `in_cells` counts distinct indices in the returned designs'
+  `effects`, and `outside_cells` counts the rest. Even with an empty `skipped`,
+  parameters such as scales and per-observation latents can be outside the
+  cells. With no cells, `outside_cells == total`.
 
 Covered: random-effect blocks, Gaussian or Student-t, of one term or
 correlated terms (a sampled or known correlation, an `|ID|` block shared across
@@ -2382,7 +2396,7 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
     _rk_centering_check_scales!(kept, cx, rows, plate_info, skip!)
     sort!(skipped; by=s -> (something(s.cell, typemax(Int)), s.effect))
     isempty(kept) && return (; model=rk.model, plan=rk_bound_plan(rk), cells=nothing,
-        design=(;), skipped)
+        design=(;), skipped, coverage=_rk_centering_coverage(length(names), (;)))
     definitions = Any[]
     specs = Pair{Symbol,Any}[]
     designs = Pair{Symbol,Any}[]
@@ -2419,9 +2433,10 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
         "layout, which `adaptive_centering_cells(rk)` indexes (a `resample_groups` " *
         "replay binds coordinates of its own); call it on a backend whose binding " *
         "built its model, such as the fit")
+    design = NamedTuple{Tuple(first.(designs))}(Tuple(last.(designs)))
     (; model=built.model, plan=built.plan,
        cells=NamedTuple{Tuple(first.(specs))}(Tuple(last.(specs))),
-       design=NamedTuple{Tuple(first.(designs))}(Tuple(last.(designs))), skipped)
+       design, skipped, coverage=_rk_centering_coverage(length(names), design))
 end
 
 # Implemented by the ReactiveKernels extension: layout entries by name, the
