@@ -6650,13 +6650,48 @@ Base.@nospecializeinfer function _rk_plan_r2d2_prior(@nospecialize(brmi::BRMI), 
             "`effect($target, $(term.addressee)) ~ Normal(0, s)` " *
             "(share-0 override) or use full-rank coding")
     end
-    # Only the share indices: a model-valued column (a covariate computed from
-    # parameters, a gathered latent field) has no values here, so its variance
-    # is the program's, per draw, as SBBRMI's `brm_col_variances`.
+    # A model built on its own data refuses a constant allocated data column; a
+    # frozen replay reads the fit's variances. Only the share indices: a
+    # model-valued column (a covariate computed from parameters, a gathered
+    # latent field) has no values here, so its variance is the program's, per
+    # draw, as SBBRMI's `brm_col_variances`, and the check skips it.
+    _brm_frozen_replay() === nothing && _brm_check_r2d2_column_variances(prefix,
+        target, Symbol[c.label for c in design.columns], r2plan.share_indices,
+        Any[c.values for c in design.columns])
     allocation = Dict(addressee => r2plan.share_indices[idxs]
         for (addressee, idxs) in groups)
     (; prior=_RKR2D2Prior(target, r2_name, phi_name, tau, overrides, allocation),
         scalars, phi)
+end
+
+# The joint `sd(:, ID) ~ r2d2(...; include=(:population, ...))` budget
+# allocates `target`'s population columns by their sample variances too
+# (`_rk_ast_r2d2m2_population!`). A model built on its own data refuses a
+# constant allocated column (`_brm_check_r2d2_column_variances`); a frozen
+# replay evaluates the fit's draws on other rows and is not checked. The
+# allocation names the predictor's coefficient labels; a label without a
+# materialized design column of that name is not checked here.
+function _rk_check_joint_r2d2_variances(design, ranef_buckets, target::Symbol; prefix)
+    _brm_frozen_replay() === nothing || return nothing
+    labels = Symbol[c.label for c in design.columns]
+    seen = Set{UInt}()
+    for ((predictor, _, _), bucket) in ranef_buckets
+        predictor === target && bucket !== nothing || continue
+        decomposition = bucket.decomposition
+        decomposition === nothing && continue
+        joint = hasproperty(decomposition, :joint) ? decomposition.joint : nothing
+        joint === nothing && continue
+        allocation = get(joint.predictors, target, nothing)
+        allocation === nothing && continue
+        objectid(bucket) in seen && continue
+        push!(seen, objectid(bucket))
+        values = Any[let i = findfirst(==(Symbol(label)), labels)
+                i === nothing ? nothing : design.columns[i].values
+            end for label in allocation.labels]
+        _brm_check_r2d2_column_variances(prefix, target, allocation.labels,
+            allocation.share_idx, values; joint=true)
+    end
+    nothing
 end
 
 # RK single-label rule (see the section header): a repeat (head, source)
@@ -7147,6 +7182,7 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
     _rk_gate_dar_admitted!(prefix, target, terms)
     _rk_gate_ar_sibling!(terms, target)
     design = geometry.component.design
+    _rk_check_joint_r2d2_variances(design, ranef_buckets, target; prefix)
     factor_addressees = Set{Symbol}(t.addressee
         for t in terms if t.kind === :factor)
     r2plan = geometry.r2d2
