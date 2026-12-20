@@ -183,6 +183,13 @@ function public_map(x, plan, controls)
     loc = zeros(T, length(plan.cells))
     for c in plan.cells
         b = plan.blocks[c.block]
+        if c.family === :pop   # a population coefficient, at its prior location
+            log_s, t, cc, m = log_scale(c.scale, x), c.target, controls[c.cell],
+                c.location.constant
+            y[c.effect] = t * m + (x[c.effect] - cc * m) * exp(log_s * (t - cc))
+            ljac += (t - cc) * log_s
+            continue
+        end
         if c.family === :scalar
             if b.kind === :total
                 c.cell == first(b.cells) || continue
@@ -231,10 +238,11 @@ function public_map(x, plan, controls)
         for (l, q) in enumerate(c.conditioning)
             m += C[k, l] * (y[plan.cells[q].effect] - t * loc[q]) / s[q]^t
         end
-        L = m + (c.location.coefficient == 0 ? zero(T) : x[c.location.coefficient])
+        # Location coordinates at `y`: a population cell's compiled value.
+        L = m + (c.location.coefficient == 0 ? zero(T) : y[c.location.coefficient])
         for t in c.location.terms
-            L += t.log_scale == 0 ? t.weight * x[t.coordinate] :
-                (t.weight * exp(x[t.log_scale])) * x[t.coordinate]
+            L += t.log_scale == 0 ? t.weight * y[t.coordinate] :
+                (t.weight * exp(x[t.log_scale])) * y[t.coordinate]
         end
         for a in c.location.containers
             ya = y[plan.cells[a].effect]
@@ -287,9 +295,15 @@ function check_rows(plan, rows, names)
           [names[c.effect] for c in plan.cells]
     @test [r.binding for r in rows] == [c.binding for c in plan.cells]
     @test [r.term for r in rows] == [c.term for c in plan.cells]
-    # HSGP and scalar cells carry their own compiled frames.
+    # HSGP, scalar and population cells carry their own compiled frames.
     @test [r.target for r in rows] ==
-          [c.family in (:hsgp, :scalar) ? c.target : plan.blocks[c.block].target for c in plan.cells]
+          [c.family in (:hsgp, :scalar, :pop) ? c.target : plan.blocks[c.block].target
+           for c in plan.cells]
+    pop = [r for r in rows if r.family === :pop]
+    pcells = [c for c in plan.cells if c.family === :pop]
+    @test [(r.margin, r.location) for r in pop] == [(c.margin,
+        iszero(c.location.constant) ? nothing : string(c.location.constant)) for c in pcells]
+    @test all(c -> c.cell <= length(pcells), pcells)
     @test all(plan.blocks[c.block].family === c.family for c in plan.cells)
     ranef = [r for r in rows if r.family === :ranef]
     rcells = [c for c in plan.cells if c.family === :ranef]
@@ -1109,4 +1123,57 @@ end
     plan, _ = sb_parity(model)
     @test [b.kind for b in plan.blocks] == [:total, :s2z]
     @test [c.block for c in plan.cells] == vcat(fill(1, 6), fill(2, 2))
+end
+
+# Population coefficients whose prior scale is a parameter (snag
+# adaptive-centrin-fe1c24fa): `:pop` cells first, each at its prior location and
+# scale, and random-effect cells read a population cell's compiled value.
+function population_panel(; G=8, n=12, seed=5)
+    rng = Xoshiro(seed)
+    g = repeat(1:G; inner=n)
+    x, x2 = randn(rng, G * n), randn(rng, G * n)
+    z = randn(rng, G)[g]
+    f = rand(rng, ["a", "b", "c"], G * n)
+    (; g, x, x2, z, f, y=randn(rng, G * n), y2=randn(rng, G * n))
+end
+
+@stestset "SBBRMI and RKBRMI: population cells come first and centre the random effects" begin
+    data = population_panel()
+    model = SBBRMI(@brm(data, begin
+        s ~ Exponential(1)
+        mu ~ 1 + x + z + factor(f) + (1 + x | g)
+        effect(mu, x) ~ Normal(0.3, s)
+        effect(mu, z) ~ Normal(0, s)
+        effect(mu, f) ~ Normal(0, s)
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+    end); mod=@__MODULE__, total_groups=())
+    plan, names = sb_parity(model)
+    pop = [c for c in plan.cells if c.family === :pop]
+    @test [c.term for c in pop] == [:x, :z, Symbol("f[b]"), Symbol("f[c]")]
+    @test [c.cell for c in pop] == 1:4
+    @test [c.location.constant for c in pop] == [0.3, 0.0, 0.0, 0.0]
+    @test all(c -> c.target == 1.0 && c.scale.linear == [(; weight=1.0,
+        coordinate=only(findall(==("s"), names)))], pop)
+    effects = Set(c.effect for c in pop)
+    @test any(c -> c.family === :ranef && c.location.coefficient in effects, plan.cells)
+    without = adaptive_centering_cells(model, names; population=false)
+    @test !any(c -> c.family === :pop, without.cells)
+    @test [c.name for c in without.cells] == [c.name for c in plan.cells if c.family !== :pop]
+
+    rk, plan, names = rk_parity(@brm data begin
+        mu ~ 1 + x + z + (1 | g)
+        effect(mu, :) ~ r2d2(R2 = Beta(1, 1), alpha = 0.5)
+        nu ~ 1 + x + x2
+        effect(nu, x) ~ Horseshoe()
+        effect(nu, x2) ~ Horseshoe()
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+        y2 .~ Normal.(nu, sigma)
+    end)
+    pop = [c for c in plan.cells if c.family === :pop]
+    @test [(c.binding, c.term, c.target) for c in pop] ==
+        [(:mu, :x, 1.0), (:mu, :z, 1.0), (:nu, :x, 0.0), (:nu, :x2, 0.0)]
+    @test [c.name for c in pop[3:4]] == ["nu_x.raw", "nu_x2.raw"]
+    @test all(c -> !isempty(c.scale.unit) && !isempty(c.scale.simplex), pop[1:2])
 end

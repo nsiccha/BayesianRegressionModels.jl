@@ -802,7 +802,11 @@ end
 function check_block_centering_models(models)
     python = brm_jax_require_python()
     @testset "$label" for (label, rk) in pairs(models)
-        rows = adaptive_centering_cells(rk)
+        # The bridge charts the rows without population cells, which the
+        # native wrapper adds for the R2D2 coefficients below.
+        rows = adaptive_centering_cells(rk; population=false)
+        label in (:r2d2joint, :r2d2population, :r2d2matrix) &&
+            @test any(r -> r.family === :pop, adaptive_centering_cells(rk).cells)
         before = rkppl_source(rk)
         identity_before = BRM._brm_rk_binding_identity(rk, "block-test")
         c = rk_centering_cells(rk)
@@ -1012,7 +1016,9 @@ end
     data = joined_centering_data()
     models = joined_centering_models(data)
     for (label, rk) in pairs(models)
-        rows = adaptive_centering_cells(rk)
+        # The rows the bridge charts: without the population cells the native
+        # wrapper adds for `joined_r2d2`'s R2D2 slopes.
+        rows = adaptive_centering_cells(rk; population=false)
         c = rk_centering_cells(rk)
         @test c.cells !== nothing
         c.cells === nothing && continue
@@ -1024,8 +1030,9 @@ end
         @test d.level_index === nothing
         # The native rows centre every term on its matched coefficient alone, or
         # on 0: `b` of `joined` has no intercept, and under a whole-predictor
-        # `r2d2` the rows read no unbounded intercept of `a` and `c` (the
-        # population gap of snag adaptive-centrin-fe1c24fa).
+        # `r2d2` the rows read no unbounded intercept of `a` and `c`. (The
+        # R2D2 slopes themselves are population cells of the native wrapper
+        # since snag adaptive-centrin-fe1c24fa; these rows leave them out.)
         @test all(r -> isempty(r.location.terms), rows.cells)
         centred_on_zero = label === :joined ? [:b] : label === :joined_r2d2 ? [:a, :c] : Symbol[]
         @test sort!(unique([r.margin.predictor for r in rows.cells

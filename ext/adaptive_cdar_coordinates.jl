@@ -205,7 +205,8 @@ end
 # chains read them at their model values. `ranef_order = :learned` makes the
 # pair cells BRM's learned-order stage (`_cdar_learned_stage`), likewise first.
 function _cdar_level_reparametrizer(frame, ordinary, derived, hsgp, levels, car,
-        locations; centeredness=nothing, ranef_order=:declared)
+        locations; centeredness=nothing, ranef_order=:declared,
+        population_blocks=_NO_POPULATION_BLOCKS)
     paths = frame.paths
     pair_ordinary, pair_derived, pair_locations =
         _cdar_level_pair_blocks(ordinary, derived, locations, frame)
@@ -214,7 +215,7 @@ function _cdar_level_reparametrizer(frame, ordinary, derived, hsgp, levels, car,
             vcat(BRM.AbstractAdaptiveCenteringBlock[], pair_ordinary, pair_derived))
         state, learned = _adaptive_ordered_centering_reparametrizer(pair_ordinary, hsgp,
             pair_derived, _NO_SCALAR_CELLS, car; locations=pair_locations,
-            level_blocks=levels)
+            level_blocks=levels, population_blocks)
         pair_controls, state_controls = _cdar_start_controls(centeredness, state,
             WarmupHMC.reparam_controls(learned), nstates)
         isnothing(pair_controls) ||
@@ -226,7 +227,7 @@ function _cdar_level_reparametrizer(frame, ordinary, derived, hsgp, levels, car,
     end
     state, pairs_only = _adaptive_joint_centering_reparametrizer(
         pair_ordinary, hsgp, pair_derived, _NO_SCALAR_CELLS, car;
-        locations=pair_locations, level_blocks=levels)
+        locations=pair_locations, level_blocks=levels, population_blocks)
     pair_controls, state_controls = _cdar_start_controls(centeredness, state,
         [last(p).source.c for p in pairs_only.pairs], nstates)
     _initial_centering!(state, pairs_only, pair_controls)
@@ -244,11 +245,12 @@ end
 
 function _cdar_level_centering_problem(model, problem, ad_backend, names,
         ordinary, derived, hsgp, levels, paths, car, locations;
-        walks=BRM._AdaptiveWalkTerm[], centeredness=nothing, ranef_order=:declared)
+        walks=BRM._AdaptiveWalkTerm[], centeredness=nothing, ranef_order=:declared,
+        population_blocks=_NO_POPULATION_BLOCKS)
     frame = BRM._adaptive_cdar_fixed_frame(model, names, paths,
         vcat(BRM.AbstractAdaptiveCenteringBlock[], ordinary, derived); walks)
     _, adaptive = _cdar_level_reparametrizer(frame, ordinary, derived,
-        hsgp, levels, car, locations; centeredness, ranef_order)
+        hsgp, levels, car, locations; centeredness, ranef_order, population_blocks)
     WarmupHMC.ReparametrizedProblem(
         _cdar_composed_reparametrizer(frame, adaptive), problem, ad_backend)
 end
@@ -262,9 +264,11 @@ _check_cdar_coordinates(cdar_coordinates) =
 # `cdar_coordinates = :level`: the walks become level chains behind the fixed
 # frame; every other cell keeps its family's pair (or its learned-order stage).
 _cdar_level_cells_problem(model, problem, ad_backend, names, ordinary, derived,
-        hsgp, levels, paths, car, locations; walks, centeredness, ranef_order) =
+        hsgp, levels, paths, car, locations; walks, centeredness, ranef_order,
+        population_blocks=_NO_POPULATION_BLOCKS) =
     _cdar_level_centering_problem(model, problem, ad_backend, names, ordinary,
-        derived, hsgp, levels, paths, car, locations; walks, centeredness, ranef_order)
+        derived, hsgp, levels, paths, car, locations; walks, centeredness, ranef_order,
+        population_blocks)
 
 const _CDARLevelMap = WarmupHMC.ComposedReparametrization{<:_BRMCDARFixedMap}
 const _CDARLevelProblem = WarmupHMC.ReparametrizedProblem{<:_CDARLevelMap}

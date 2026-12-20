@@ -16,6 +16,7 @@ reproduction commands continue to work.
 | RBesT | [Protocol](rbest/README.md) | [Public RBesT models and datasets](../rbest_centering/README.md) |
 | RKBRMI wrapper, synthetic panel (`1 + t + c1 + c2`) | Script header | [`rk_panel.jl`](rk_panel.jl) |
 | RKBRMI wrapper, block families | Script header | [`rk_families.jl`](rk_families.jl) |
+| Population cells, reporter-shaped synthetic model (snag adaptive-centrin-fe1c24fa) | [Results](results/population_cells/README.md) | [`population_cells.jl`](population_cells.jl) |
 
 The guide's efficiency figure reads the
 [recorded refresh](../centering_refresh/README.md), including all gradient

@@ -2030,10 +2030,14 @@ _rk_centering_key(latent::Symbol) = replace(String(latent), r"[^A-Za-z0-9_]" => 
 # HSGP hyperparameter has no native scale recipe, but the chart reads the
 # fitted program's spectral scales directly. Give its weights private planning
 # positions after the native rows. Never expose those positions as controls.
+# The native rows this bridge charts. Population coefficients keep their
+# emitted frame here (`population = false`): the charted module has no
+# population cells, and a random-effect cell's location reads a coefficient as
+# the program's value.
 function _rk_centering_rows(rk, names; hsgp, hsgp_levels, fields)
     chart_only = NamedTuple[]
     native = _adaptive_centering_cells(rk, names; hsgp, hsgp_levels, fields,
-        cdar_coordinates=:innovations, chart_only)
+        cdar_coordinates=:innovations, chart_only, population=false)
     isempty(chart_only) && return native
     blocks, cells = Vector{NamedTuple}(native.blocks), Vector{NamedTuple}(native.cells)
     for (; binding, term, weights, reads) in chart_only
@@ -2283,8 +2287,9 @@ each listed in `skipped` with its reason: random-effect columns the program
 reads in another form, cells centred on containing groupings or `rw` walks,
 stratified and multi-membership blocks, grouped HSGP level cells,
 `car` and `cdar` cells. Rows are read as `adaptive_centering_cells(rk;
-cdar_coordinates = :innovations)` gives them: the cdar level frame has no
-cells, and its walks stay in the emitted frame here.
+cdar_coordinates = :innovations, population = false)` gives them: the cdar
+level frame has no cells, and its walks stay in the emitted frame here, as do
+the population coefficients the native wrapper adapts.
 Walks with derived scales and sum-to-zero walks have no innovation rows in
 `adaptive_centering_cells`, so this bridge does not add cells for them.
 

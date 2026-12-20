@@ -32,9 +32,26 @@ const BRM = BayesianRegressionModels
 const ENZYME_EXT = Base.get_extension(BRM, :BayesianRegressionModelsWarmupHMCEnzymeExt)
 const AC_EXT = Base.get_extension(BRM, :BayesianRegressionModelsWarmupHMCExt)
 
+# A coordinate as a location reads it at a source-frame position: a population
+# cell (`location_cells`, snag adaptive-centrin-fe1c24fa) at its model value,
+# its own pair map `t*L + (u - c*L) * s^(t - c)` of its source `u`, prior
+# location `L` and control `c`, spelt as the extension spells it; any other
+# coordinate as it stands.
+function location_value(state, position, j)
+    (j <= length(state.location_cells) && state.location_cells[j] != 0) ||
+        return position[j]
+    a = state.location_cells[j]
+    block = state.blocks[state.pair_blocks[a]]
+    s = BRM._adaptive_block_cholesky(position, block, 1)[1, 1]
+    t, c, L = block.target_c, state.sources[a], state.pair_offset[a]
+    t * L + (position[j] - c * L) * exp(log(s) * (t - c))
+end
+
 # The declared-order scoring frame as it was built before: the factor and the
 # work arrays rebuilt for every level. A pair centred on a population
-# coefficient (`pair_location`, hierarchical centring) adds it to its location.
+# coefficient (`pair_location`, hierarchical centring) adds it to its location,
+# at its model value when it is itself a population cell (`location_value`); a
+# population cell's own location is its prior location (`pair_offset`).
 function per_level_frame(state, position, gradient)
     T = promote_type(eltype(position), eltype(gradient), Float64)
     n = length(state.sources)
@@ -56,18 +73,20 @@ function per_level_frame(state, position, gradient)
             end
             s = C[j, j]
             beta = state.pair_location[p]
-            loc = beta == 0 ? m : m + position[beta]
+            loc = beta == 0 ? m : m + location_value(state, position, beta)
             # The projection of the predictor's other columns on the level's
             # design (snag adaptive-centrin-647119ba), summed first as the
             # extension does; these models have no walk or containing cells.
             @test state.pair_walk_start[p] == state.pair_walk_start[p + 1]
             @test state.pair_container_start[p] == state.pair_container_start[p + 1]
-            if state.pair_factor_start[p] < state.pair_factor_start[p + 1]
-                acc = zero(T)
+            if state.pair_factor_start[p] < state.pair_factor_start[p + 1] ||
+                    state.pair_offset[p] != 0
+                acc = convert(T, state.pair_offset[p])
                 for f in state.pair_factor_start[p]:state.pair_factor_start[p + 1] - 1
                     jf, w = state.pair_factors[f], state.pair_factor_weights[f]
                     kf = state.pair_factor_scales[f]
-                    acc += kf == 0 ? w * position[jf] : (w * exp(position[kf])) * position[jf]
+                    v = location_value(state, position, jf)
+                    acc += kf == 0 ? w * v : (w * exp(position[kf])) * v
                 end
                 loc += acc
             end

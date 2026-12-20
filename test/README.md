@@ -3860,8 +3860,8 @@ adaptive = wrap(fit, controls)
 
 `adaptive_centering_cells.jl` reconstructs the wrapper's map from the public
 plain-data `adaptive_centering_cells` rows, without reading BRM's internal
-block types or mapping helpers. On both backends it checks random-effect,
-HSGP basis and grouped-level, `car` and `cdar` rows. On SBBRMI it also checks
+block types or mapping helpers. On both backends it checks population,
+random-effect, HSGP basis and grouped-level, `car` and `cdar` rows. On SBBRMI it also checks
 exact totals with constant or group-level design columns, totals beside other
 families, and S2Z contrast endpoints or interior group-coordinate frames.
 The reconstructed map and log-Jacobian must match the wrapper, its density
@@ -3870,6 +3870,18 @@ gradient. Row order and labels must agree with `adaptive_centering_controls`.
 Run `julia --project=test test/adaptive_centering_cells.jl`, optionally with
 testset substring filters such as `"grouped HSGP level rows"`, `"exact totals"`
 or `"S2Z"`.
+
+`adaptive_population_centering.jl` covers population cells (snag
+`adaptive-centrin-fe1c24fa`): one cell per population coefficient whose prior
+scale is a parameter (R2D2, `Normal(m, s)` with a sampled `s`, Horseshoe), on
+both backends. It checks which coefficients get a cell and in what order, that
+each compiled scale is the scale Stan computes, that RKBRMI reads the same cells
+and scales as SBBRMI, and that the wrapped map equals the `population = false`
+wrapper evaluated at the point mapped by each cell's pair map, plus log density,
+finite-difference gradient and inverse. It also checks that random-effect cells
+read a population cell's model value, the learned order with population cells,
+the `:pop` control rows, `:midpoint` and `population = false`, and a WarmupHMC
+run that is checkpointed and resumed.
 
 `adaptive_centering_learned_order.jl` covers `ranef_order=:learned`, where
 each group's triangular order follows its controls (snag
