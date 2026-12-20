@@ -404,9 +404,7 @@ function _run_case(spec_path::AbstractString, outdir::AbstractString;
         no_sb::Bool, print_coords::Bool)
     spec = _read_spec(spec_path)
     probe = _load_probe(spec.probe)
-    # World age: the probe include() defined builder methods newer than this
-    # running frame. Everything downstream (kernels, reporter, oracle) runs
-    # at latest world so generated-model calls resolve.
+    # The included probe can define a builder or oracle after this call began.
     return Base.invokelatest(_run_case_loaded, spec, probe, outdir;
         no_sb, print_coords)
 end
@@ -422,10 +420,8 @@ function _run_case_loaded(spec, probe, outdir::AbstractString;
     translated = BRM.rk_translate_artifact(artifact)
     # In-production skew tripwire: the artifact route must reproduce the
     # live RKBRMI route bit-equal at the origin.
-    # invokelatest throughout: these lower/compile stages eval generated
-    # model code and call it internally; only latest-at-call sees it.
-    live = Base.invokelatest(BRM.RKBRMI, brmi)
-    rt_model = Base.invokelatest(build_kernel, translated)
+    live = BRM.RKBRMI(brmi)
+    rt_model = build_kernel(translated)
     origin = zeros(Float64, rt_model.layout.total)
     _assert_live_equal(case_id, live, rt_model, translated, origin)
     rk_names = Vector{Symbol}(coordinate_names(rt_model.layout))
@@ -472,12 +468,10 @@ function _run_case_loaded(spec, probe, outdir::AbstractString;
     rk_grads = if no_sb
         [nothing for _ in u_probes]
     else
-        shim = Base.invokelatest(BRM.rk_logdensity_problem, live;
+        shim = BRM.rk_logdensity_problem(live;
             ad_backend=backend, u0=zeros(Float64, dim))
         map(1:length(u_probes)) do i
-            _, g = Base.invokelatest(
-                LogDensityProblems.logdensity_and_gradient,
-                shim, Vector{Float64}(u_probes[i]))
+            _, g = LogDensityProblems.logdensity_and_gradient(shim, Vector{Float64}(u_probes[i]))
             all(isfinite, g) || error(
                 "worker: case `$case_id`: probe $i RK gradient " *
                 "is not finite")
@@ -559,12 +553,10 @@ end
 
 function _assert_live_equal(case_id, live, rt_model, translated, u)
     live_plan = BRM.rk_bound_plan(live)
-    klive = Base.invokelatest(prepare_query, live.model, live_plan, :sampler)
-    krt = Base.invokelatest(prepare_query, rt_model, translated, :sampler)
-    # Call-site invokelatest: prepare() eval'd these kernel methods after
-    # this extent started, so only latest-at-call sees them.
-    v_live = Base.invokelatest(klive, Vector{Float64}(u))
-    v_rt = Base.invokelatest(krt, Vector{Float64}(u))
+    klive = prepare_query(live.model, live_plan, :sampler)
+    krt = prepare_query(rt_model, translated, :sampler)
+    v_live = klive(Vector{Float64}(u))
+    v_rt = krt(Vector{Float64}(u))
     v_rt == v_live || error(
         "worker: case `$case_id`: artifact route posterior $v_rt != " *
         "live RKBRMI route $v_live at the origin (emit/translate skew)")

@@ -100,7 +100,7 @@ end
 # ---- RKBRMI ----------------------------------------------------------------
 
 function rk_query(backend, name, u)
-    Base.invokelatest(prepare_query(backend.model, BRM.rk_bound_plan(backend), name), u)
+    prepare_query(backend.model, BRM.rk_bound_plan(backend), name)(u)
 end
 
 function check_rk_gradient(backend, u)
