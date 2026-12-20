@@ -695,6 +695,94 @@ end
     end
 end
 
+@stestset "coordinate transport matches fitted categorical random slopes" begin
+    data = (; category=["b", "a", "a", "b"], group=["x", "x", "y", "y"],
+        y=[0.2, 0.3, 0.2, 0.6], eta=2.0, K=2)
+    configured = @brm begin
+        mu ~ 0 + category + (0 + category | group)
+        sd(mu, group) ~ Exponential(1)
+        cor(mu, group) ~ LKJCholesky(K, eta)
+        y .~ Normal.(mu, 1)
+    end
+    plain = @brm begin
+        mu ~ 1 + (0 + category | group)
+        y .~ Normal.(mu, 1)
+    end
+    # Both spellings occur on both backends here, but the fitted order is
+    # the reverse of the suffixes on Stan's columns and of first appearance.
+    pool = categorical(["1", "2", "2", "1"]; levels=["2", "1"])
+    for (model, tag, expected) in (
+            (configured(data), "configured", ["a", "b"]),
+            (plain(merge(data, (; category=pool))), "plain", ["2", "1"]))
+        fixture = coordinate_transport_fixture(model, "category_" * tag)
+        (; rk, sb, transport, stan) = fixture
+        check_coordinate_transport(fixture)
+        record = only(r for r in BRM._rk_coordinate_records(rk) if r.kind === :ranef)
+        (; block, margins) = BRM._brm_sb_ranef_block(brm_descriptor(sb), record)
+        @test isnothing(block.id) == (tag == "plain")
+        @test [m.level for m in margins] == expected
+        @test length(transport.correlations) == 1
+        @test count(p -> p.address.kind === :ranef_z, transport.pairs) == 4
+        scales = filter(p -> p.address.kind === :ranef_scale, transport.pairs)
+        @test length(scales) == 2
+        u = collect(range(-0.4, 0.6; length=length(transport)))
+        moved = brm_rk_point_to_stan(transport, u)
+        draws = permutedims(BridgeStan.param_constrain(stan.model, moved; include_tp=true))
+        entry = only(brm_ranef_draws(brm_descriptor(sb), draws,
+            BridgeStan.param_names(stan.model; include_tp=true)))
+        for (j, label) in enumerate(expected)
+            p = only(p for p in scales if p.address.margin == (:mu, Symbol(:category_dummy_, label)))
+            @test entry.margins[j].level == label
+            @test entry.sd[1, j] ≈ exp(u[coordinate(transport.rk_names, p.rk)])
+        end
+        # A reordered factor is not a permutation of its packed coordinates.
+        positions(ms) = BRM._brm_transport_sb_margins(record, block, ms)
+        @test_throws "reordered correlation factor" positions(reverse(margins))
+        @test_throws "duplicate fitted margins" positions(fill(first(margins), 2))
+        @test_throws "no fitted margin" positions([first(margins),
+            merge(last(margins), (; source=:other))])
+        duplicate = merge(record, (; margin_keys=fill(first(record.margin_keys), 2)))
+        @test_throws "duplicate requested margins" BRM._brm_transport_sb_margins(
+            duplicate, block, margins)
+    end
+end
+
+@stestset "categorical random slopes in a stratified shared block and its starts" begin
+    data = (; category=repeat([30, 10, 20], 4), group=repeat(1:4; inner=3),
+        arm=repeat(["b", "a"]; inner=6), y=sin.(1:12))
+    model = @brm data begin
+        mu ~ 1 + (1 + category | p | gr(group, by=arm))
+        y .~ Normal.(mu, 1)
+    end
+    fixture = coordinate_transport_fixture(model, "category_strata")
+    (; rk, sb, transport, stan) = fixture
+    check_coordinate_transport(fixture)
+    @test [m.level for m in ranefcoefnames(model, :p)] == [nothing, 20, 30]
+    @test length(transport.correlations) == 2
+    inits = (; p=(; sd=["a" => [0.2, 0.5, 0.9], "b" => [0.3, 0.6, 0.7]],
+        effects=[1 => [0.1, -0.3, 0.2], 4 => [-0.5, 0.4, 0.6]]))
+    u = brm_start(rk, inits)
+    @test brm_rk_point_to_stan(transport, u) ≈ brm_start(sb, stan.model, inits) atol=1e-12
+end
+
+@stestset "categorical random slopes in the active part of a shared block" begin
+    data = (; category=["b", "a", "a", "b"], group=[1, 1, 2, 2], y=[0.1, 0.3, -0.2, 0.7])
+    model = @brm data begin
+        other ~ 1 + (1 | p | group)
+        mu ~ 1 + (0 + category | p | group)
+        sd(mu, p, category_dummy_2) ~ Exponential(0.7)
+        y .~ Normal.(mu, 1)
+        absent .~ Normal.(other, 1)
+    end
+    fixture = coordinate_transport_fixture(model, "category_active")
+    (; rk, sb, transport, stan) = fixture
+    check_coordinate_transport(fixture)
+    @test only(transport.correlations).margins == ((:mu, :category_dummy_a), (:mu, :category_dummy_b))
+    inits = (; p=(; sd=[0.4, 0.6, 0.9], effects=[1 => [0.2, -0.1, 0.3]]))
+    @test brm_rk_point_to_stan(transport, brm_start(rk, inits)) ≈
+        brm_start(sb, stan.model, inits) atol=1e-12
+end
+
 @stestset "coordinate transport correlated factors and categorical pool levels" begin
     groups = categorical(["b","b","a","a","c","c","d","d"])
     levels!(groups, ["d","b","a","c"])

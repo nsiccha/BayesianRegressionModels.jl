@@ -316,6 +316,7 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
         _rk_coordinate_record!(coordinates, (; kind=:stratified_ranef,
             group, by=grouping.by, id=bucket.id, bucket_kind=bucket.kind,
             margins=Tuple((m.predictor, m.coefficient) for m in bucket.margins),
+            margin_keys=Tuple(_brm_ranef_margin_key(m) for m in bucket.margins),
             scale=Symbol(draws, ".tau"),
             scales=all(isequal(first(priors)), priors) ? nothing :
                 Tuple(Symbol(draws, ".tau_", k) for k in 1:K),
@@ -371,6 +372,7 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
                 group=grouping.form === :plain ? bucket.group : Tuple(grouping.columns),
                 id=bucket.id, bucket_kind=bucket.kind,
                 margins=Tuple((m.predictor, m.coefficient) for m in bucket.margins),
+                margin_keys=Tuple(_brm_ranef_margin_key(m) for m in bucket.margins),
                 scale=Symbol(draws, ".tau"),
                 scales=known ?
                     Tuple(p isa Real ? nothing : Symbol(draws, ".tau_", k)

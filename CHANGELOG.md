@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.90
+
+- `brm_coordinate_transport` now matches categorical random slopes by
+  predictor, column and fitted level. String labels, nonconsecutive integers
+  and custom categorical orders work even when their values differ from
+  Stan's indicator indices. Shared-block starts follow `ranefcoefnames`
+  order on both backends, including stratified and partially observed blocks.
+
 ## 0.3.89
 
 - **Breaking:** `@brm`, `brm(source)`, `merge` of builders and a component's
