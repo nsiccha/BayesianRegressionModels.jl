@@ -3363,6 +3363,8 @@ their separate active sampled reference scales.
 `rk_coordinate_transport.jl` checks the public complete semantic RK/Stan
 coordinate map: scalar and population coefficients, categorical reference and
 cell-mean coding, grouping levels, random-effect scales and standardized draws,
+categorical random slopes with fitted labels distinct from column positions
+(including shared-block starts, omitted responses and stratification),
 simplexes by name (RK samples Stan's simplex transform since
 ReactiveKernelsPPL 0.1.377, which the file re-derives independently),
 and whole correlation factors, including independent predictor blocks on the

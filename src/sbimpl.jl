@@ -8981,17 +8981,23 @@ end
 
 # A margin's category comes from the same fitted record that emitted its
 # indicator column, never from its spelling or the order rows first appear.
-function _sb_ranef_margin(predictor, coefficient, preproc)
+function _sb_ranef_design_margin(predictor, coefficient, preproc)
     entry = get(preproc, coefficient, nothing)
-    level = if !isnothing(entry) && entry.kind === :ranef_factor_dummy
-        _sb_factor_source_level(entry.raw_ref, entry.const_.levels[entry.const_.level])
-    else
-        nothing
+    if !isnothing(entry) && entry.kind === :ranef_factor_dummy
+        level = _sb_factor_source_level(entry.raw_ref, entry.const_.levels[entry.const_.level])
+        return (; predictor, coefficient, level, source=_sb_factor_block(entry.raw_ref))
     end
+    (; predictor, coefficient, level=nothing, source=nothing)
+end
+
+# Public labels keep the emitted coefficient. Cross-backend readers also
+# need the factor that supplied the level (two columns may share a level).
+function _sb_ranef_margin(predictor, coefficient, preproc)
+    level = _sb_ranef_design_margin(predictor, coefficient, preproc).level
     (; predictor, coefficient, level)
 end
 
-function _sb_id_bucket_margins(bucket; frozen_preproc=nothing)
+function _sb_id_bucket_margins(bucket; frozen_preproc=nothing, margin=_sb_ranef_margin)
     out = NamedTuple[]
     recorded = Dict{Symbol,PreprocEntry}()
     scratch_data = Dict{Symbol,Any}(_SB_PREPROC_KEY =>
@@ -9002,7 +9008,7 @@ function _sb_id_bucket_margins(bucket; frozen_preproc=nothing)
             if t isa Integer
                 t == 1 || error(
                     "ranefcoefnames: unsupported integer random-effect term `$t`")
-                push!(out, _sb_ranef_margin(predictor, :Intercept, recorded))
+                push!(out, margin(predictor, :Intercept, recorded))
                 continue
             end
             cols = Any[]
@@ -9016,7 +9022,7 @@ function _sb_id_bucket_margins(bucket; frozen_preproc=nothing)
                 col isa Symbol || error(
                     "ranefcoefnames: random-effect column for predictor " *
                     "`$predictor` is not symbol-addressable: $(repr(col))")
-                push!(out, _sb_ranef_margin(predictor, col, recorded))
+                push!(out, margin(predictor, col, recorded))
             end
         end
     end
@@ -9048,13 +9054,13 @@ function ranefcoefnames(brmi::BRMI, id::Symbol)
     _sb_ranefcoefnames(_sb_collect_id_buckets(brmi), id)
 end
 
-function _sb_ranefcoefnames(buckets, id; frozen_preproc=nothing)
+function _sb_ranefcoefnames(buckets, id; kwargs...)
     matches = Pair[k => bucket for (k, bucket) in pairs(buckets) if first(k) === id]
     isempty(matches) && return nothing
     length(matches) == 1 || error(
         "ranefcoefnames: `|$id|` identifies $(length(matches)) random-effect " *
         "blocks with different grouping factors; the ID-only address is ambiguous")
-    _sb_id_bucket_margins(last(only(matches)); frozen_preproc)
+    _sb_id_bucket_margins(last(only(matches)); kwargs...)
 end
 
 # Resolve formula-level random-effect prior statements onto collected ID

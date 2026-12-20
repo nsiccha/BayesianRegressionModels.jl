@@ -392,6 +392,27 @@ struct _RKRanefMargin
     z::_RKRanefZRecipe
 end
 
+# A dummy's RK label contains a value, its Stan label a column index. Use
+# the inputs of the fitted indicators, keeping ordinary coefficients (even
+# ones named like dummies) in a separate address space.
+_brm_ranef_margin_key(m::_RKRanefMargin) = m.z.kind === :dummy ?
+    (m.predictor, m.z.column, m.z.level) : (m.predictor, m.coefficient)
+_brm_ranef_margin_key(m::NamedTuple) = isnothing(m.source) ?
+    (m.predictor, m.coefficient) : (m.predictor, m.source, m.level)
+
+# The requested margins can be a subset when the block has been marginalized.
+function _brm_ranef_positions(requested, fitted, what)
+    positions = Dict(key => i for (i, key) in enumerate(fitted))
+    length(positions) == length(fitted) || error(
+        "$what has duplicate fitted margins $(Tuple(fitted))")
+    allunique(requested) || error("$what has duplicate requested margins $(Tuple(requested))")
+    map(collect(requested)) do key
+        get(positions, key) do
+            error("$what has no fitted margin $key among $(Tuple(fitted))")
+        end
+    end
+end
+
 struct _RKRanefGrouping
     form::Symbol # :plain | :mm | :gr
     columns::Tuple # mm: membership group columns; gr: (group,); plain: (group,),
@@ -5058,7 +5079,8 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
     # A partially reached block uses its full width K for the exact marginal
     # LKJ(a, eta + (K - a) / 2) and its own scale priors (src/sb_marginal_ranef.jl).
     full = Dict{Tuple{Symbol,Any},Vector{NamedTuple}}(
-        key => _sb_id_bucket_margins(b) for (key, b) in declared)
+        key => _sb_id_bucket_margins(b; margin=_sb_ranef_design_margin)
+        for (key, b) in declared)
     overrides = _brm_resolve_ranef_effect_overrides(direct, full; prefix)
     whole = isempty(decompositions) ? Set{Symbol}() :
         Set(s.predictor for s in r2d2_priors(brmi))
@@ -5071,12 +5093,9 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
         all_margins = get(full, block_key, nothing)
         reduced = !isnothing(all_margins) && length(all_margins) > length(bucket.margins)
         override === nothing && decomposition === nothing && !reduced && continue
-        found = reduced ? [findfirst(x -> x.predictor === m.predictor &&
-                                          x.coefficient === m.coefficient, all_margins)
-                           for m in bucket.margins] : Int[]
-        any(isnothing, found) && error(
-            "$prefix: internal: `|$(bucket.id)|` plans margins outside its shared block")
-        positions = Int[p for p in found]
+        positions = reduced ? _brm_ranef_positions(
+            _brm_ranef_margin_key.(bucket.margins), _brm_ranef_margin_key.(all_margins),
+            "$prefix: shared block `|$(bucket.id)|`") : Int[]
         dist = override === nothing ? nothing : override.dist
         if dist !== nothing
             decomposition === nothing || error(
