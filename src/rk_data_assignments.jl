@@ -34,6 +34,9 @@ _rk_plan_taken(plan::_RKValuePlan) = union!(_rk_plan_taken(plan.regression),
 function _rk_attach_data_assignments!(derived::Vector{_RKDerivedSpec}, columns,
         taken::Set{Symbol}, assignments, constants;
         scalar_constants::Union{Bool,AbstractSet{Symbol}}=true)
+    # An observed literal (`target = 0.0`, then `target ~ …`) reads nothing the
+    # graph could compute it from: it is bound as the data it is.
+    assignments = [a for a in assignments if !isempty(a.inputs)]
     by_name = Dict{Symbol,Any}(a.name => a for a in assignments)
     constant_nodes = Dict{Symbol,Any}(c.name => c.node for c in constants)
     constant_values = Dict{Symbol,Any}(c.name => c.value for c in constants)

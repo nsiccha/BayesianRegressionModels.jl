@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.79
+
+- **Breaking:** `@brm`, `brm(source)`, `merge` of builders and a component's
+  body refuse a name that two statements declare, when the block is parsed. The
+  message shows both statements with their files and lines. Before, the first
+  statement left the model without a message: with `m = 2 * a` and later
+  `m = 3 * b`, the parameter `a` was gone, and a statement that read the first
+  `m` read the second. Give each value a name of its own. A second law for the
+  same response observes a copy of it (`y_copy = copy(y)`).
+- Observing a value computed from data stays one declaration: `ly = log.(yp)`
+  followed by `ly .~ Normal.(mu, sigma)`. The value may now also be a number
+  (`ybar = mean(y)`, or a literal) or computed from a response with a law of
+  its own. Both used to sample the name as if it had no data. A value computed
+  from parameters (`total = 2 * a`, then `total ~ Normal(0, 0.1)`) is refused
+  when the model is built; it used to become a new parameter.
+- `merge` of built `BRMI`s still replaces a statement by name.
+
 ## 0.3.78
 
 - **Breaking:** RKBRMI needs ReactiveKernels 0.2.80 or later. Move its pin
