@@ -361,6 +361,64 @@ end
     end
 end
 
+@testset "@plate reads its own output by cell index" begin
+    # A bare output denotes the unfinished collection. Substituting one
+    # entry for it silently changes the density (decision 1hqzs2i).
+    function declaration(stmt)
+        :(@brm begin
+            s ~ Normal(0, 1)
+            @plate for j in eachindex(y)
+                w[j] = s * x[j]
+                $stmt
+            end
+        end)
+    end
+    scan = :(@scan begin
+        h[1] = w[j]
+        for t in 2:3
+            h[t] = h[t-1] + sum(w)
+        end
+    end)
+    # Both backends share this check at macro expansion, before either
+    # gets the cell-local name that w[j] lowers to.
+    for stmt in (:(q[j] = sum(w)), :(y[j] ~ Normal(length(w), 1.0)),
+                 :(y[j] .~ Normal.(w, 1.0)), scan, :(q[j] = [w * k for k in 1:3]),
+                 :(q[j] = [k for k in w]), :(q[j] = map(k -> k + w, x[j])))
+        @test_throws "Read `w[j]` for this cell's value or read the whole `w` after the plate" macroexpand(
+            @__MODULE__, declaration(stmt))
+    end
+    local_index = :(@scan begin
+        h[1] = w[j]
+        for w in 2:3
+            h[w] = h[w-1] + w
+        end
+    end)
+    for stmt in (:(q[j] = [w + 1 for w in 1:3 if w > 1]),
+                 :(q[j] = map(w -> w + 1, x[j])), :(q[j] = map((w::Float64) -> w, x[j])),
+                 :(q[j] = f(x[j]; w=w[j])), local_index)
+        @test macroexpand(@__MODULE__, declaration(stmt)) isa Expr
+    end
+
+    data = (; x=[1.0, 2.0, 3.0], y=[0.3, -0.2, 0.9], total=[0.8])
+    model = @brm data begin
+        s ~ Normal(0, 1)
+        @plate for j in eachindex(y)
+            w[j] = s * x[j]
+            y[j] ~ Normal(w[j], 1.0)
+        end
+        total .~ Normal.(sum(w), 1.0)
+    end
+    _, problem = consumer_problem(model)
+    stan = consumer_stan(model, "plate_output_by_index")
+    for s in (0.6, -0.3)
+        w = s .* data.x
+        expected = logpdf(Normal(), s) + sum(logpdf.(Normal.(w, 1.0), data.y)) +
+            logpdf(Normal(sum(w), 1.0), only(data.total))
+        @test LogDensityProblems.logdensity(problem, [s]) ≈ expected
+        @test BridgeStan.log_density(stan.model, [s]; propto=false) ≈ expected
+    end
+end
+
 @testset "@brm @plate for — syntax fails at the formula boundary" begin
     # refused: a cell with neither an indexed output nor an observation computes
     # nothing the model can use.

@@ -16,9 +16,10 @@ name is gensym-ed). The two-argument form bakes `df` in and returns the
   sampling LHS; `[y1, y2] ~ ...` stays the joint multivariate response.
 - `lhs = rhs` — a literal binding (named intermediate).
 - `@plate for i in eachindex(x) ... end` — a group-local kernel cell. In
-  `x[i] + sum(x)`, `x[i]` reads the cell's slice and `sum(x)` uses the whole
-  vector. `result[i] = ...` declares a model-scope output, and bare assignments
-  remain cell locals.
+  `x[i] + sum(x)`, `x[i]` reads the cell's slice of the input and `sum(x)`
+  uses the whole input vector. For an output `result[i] = ...`, read
+  `result[i]` in the cell. The whole `result` is available after the plate.
+  Bare assignments remain cell locals.
 - `rows = groups(event_subject => subject)` — a model-scope binding: for each
   entry of `subject`, the indices of `event_subject` that hold it. A
   `@plate for i in …` cell reads a vector at them, `x[rows[i]]`, and observes
@@ -920,8 +921,14 @@ function _brm_scan_block_bound!(acc, block)
     acc
 end
 _brm_bound_symbols!(acc, x::Symbol) = push!(acc, x)
-_brm_bound_symbols!(acc, x::Expr) =
-    Meta.isexpr(x, :tuple) ? (foreach(a -> _brm_bound_symbols!(acc, a), x.args); acc) : acc
+function _brm_bound_symbols!(acc, x::Expr)
+    if Meta.isexpr(x, :tuple)
+        foreach(a -> _brm_bound_symbols!(acc, a), x.args)
+    elseif Meta.isexpr(x, :(::), 2) || Meta.isexpr(x, :..., 1)
+        _brm_bound_symbols!(acc, first(x.args))
+    end
+    acc
+end
 _brm_bound_symbols!(acc, _) = acc
 
 # A `~` name another statement (or a kernel cell) reads is a parameter or
@@ -1973,6 +1980,11 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
             header === nothing || error(
                 "@brm: a grouped `@plate` index selects a group's rows; use it in `x[$i]` reads")
             return Expr(:brm_plate_index)
+        elseif ex isa Symbol && ex in output_set && !(ex in bound)
+            # Only an explicit output slice may lower to the cell-local name.
+            # Otherwise e.g. sum(w) silently becomes sum(w[i]).
+            error("@brm: this `@plate` defines `$ex[$i]` one cell at a time. " *
+                "Read `$ex[$i]` for this cell's value or read the whole `$ex` after the plate.")
         end
         ex isa Expr || return ex
         if ex.head === :generator
@@ -1994,6 +2006,12 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
         elseif ex.head === :->
             inner = _brm_bound_symbols!(copy(bound), first(ex.args))
             return Expr(:->, first(ex.args), rewrite(last(ex.args), inner))
+        elseif ex.head === :quote
+            return ex
+        elseif (ex.head in (:kw, :(=), :call, :macrocall) || _brm_is_broadcast_call(ex)) &&
+                first(ex.args) isa Symbol && first(ex.args) in output_set
+            # A keyword, field label or function name does not read the output.
+            return Expr(ex.head, first(ex.args), map(a -> rewrite(a, bound), ex.args[2:end])...)
         elseif i in bound || (ex.head === :ref && first(ex.args) isa Symbol && first(ex.args) in bound)
             return Expr(ex.head, map(a -> rewrite(a, bound), ex.args)...)
         end
@@ -2104,34 +2122,35 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
             "Observe `$name` through one binding.")
     end
 
-    function rewrite_draw(stmt)
+    function rewrite_draw(stmt, bound=Set{Symbol}())
         draw = _brm_cell_draw(stmt, checks)
         lhs, rhs = draw.args[2:3]
         _brm_plate_check_observed(lhs, i, bare_bindings, output_set)
         observe!(lhs)
-        Expr(:call, :~, rewrite(lhs), rewrite(rhs))
+        Expr(:call, :~, rewrite(lhs, bound), rewrite(rhs, bound))
     end
 
     # A `@scan` block keeps its shape: seeds, then one `for` loop of steps. Its
     # slice reads are rewritten like every other cell read; its `=`/`~` targets
     # are the scan's carried arrays and step locals, or (`y[i][t] ~ …`) entries
     # of an observed slice.
-    function rewrite_scan(block)
+    function rewrite_scan(block, bound=Set{Symbol}())
         Meta.isexpr(block, :block) || error(
             "@brm: a kernel `@plate` cell's `@scan` takes `@scan begin … end`")
-        Expr(:block, map(rewrite_scan_statement, block.args)...)
+        Expr(:block, map(stmt -> rewrite_scan_statement(stmt, bound), block.args)...)
     end
-    function rewrite_scan_statement(stmt)
+    function rewrite_scan_statement(stmt, bound)
         stmt isa LineNumberNode && return stmt
         if Meta.isexpr(stmt, :for) && Meta.isexpr(stmt.args[1], :(=), 2) &&
                 stmt.args[1].args[1] isa Symbol
             loop = stmt.args[1]
-            return Expr(:for, Expr(:(=), loop.args[1], rewrite(loop.args[2])),
-                rewrite_scan(stmt.args[2]))
+            step, steps = loop.args
+            return Expr(:for, Expr(:(=), step, rewrite(steps, bound)),
+                rewrite_scan(stmt.args[2], push!(copy(bound), step)))
         elseif Meta.isexpr(stmt, :(=), 2)
-            return Expr(:(=), rewrite(stmt.args[1]), rewrite(stmt.args[2]))
+            return Expr(:(=), rewrite(stmt.args[1], bound), rewrite(stmt.args[2], bound))
         elseif _brm_sampling_statement(stmt)
-            return rewrite_draw(stmt)
+            return rewrite_draw(stmt, bound)
         end
         error(
             "@brm: a `@scan` block in a kernel `@plate` cell holds `=`/`~` seeds " *
@@ -2143,7 +2162,10 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
         if _is_prior_address_statement(stmt)
             # A formula declared in this lexical cell owns its prior addresses.
             # Preserve them for formula preparation after rewriting sliced reads.
-            push!(rewritten, rewrite(stmt))
+            # The address names slots. Only its law or assigned value reads them.
+            lhs = _brm_statement_lhs(stmt)
+            push!(rewritten, Expr(stmt.head, (arg === lhs ? rewrite(arg, output_set) :
+                rewrite(arg) for arg in stmt.args)...))
         elseif Meta.isexpr(stmt, :(=), 2)
             lhs, rhs = stmt.args
             if lhs isa Symbol
