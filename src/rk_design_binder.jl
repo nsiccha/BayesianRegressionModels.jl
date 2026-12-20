@@ -741,6 +741,22 @@ function _rk_plan_fit_inputs(plan::_RKValuePlan)
     inputs
 end
 _rk_plan_fit_inputs(_plan) = Dict{Symbol,Symbol}()
+# The labels of the inputs that a plan's component calls bind for themselves.
+_rk_plan_component_labels(_plan) = _RKComponentLabels()
+function _rk_plan_component_labels(plan::_RKValuePlan)
+    labels = _RKComponentLabels()
+    for assignment in plan.assignments
+        if assignment isa _RKPreparedSubmodelAssignment
+            merge!(labels, assignment.labels)
+        elseif assignment isa _RKPreparedKernelAssignment
+            for statement in assignment.body
+                _rk_is_cell_component(statement) &&
+                    merge!(labels, _rk_prepared_cell_component(statement).labels)
+            end
+        end
+    end
+    labels
+end
 function _rk_fit_inputs(derived)
     inputs = Dict{Symbol,Symbol}()
     for spec in derived

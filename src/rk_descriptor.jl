@@ -61,7 +61,8 @@ RK program:
   `<g>_level`), which RK preparation evaluates once and binds in place of its
   definition, is `:computed`; on a frozen replay that is the fit's value. A
   `name = constant(...)` is `:constant`, as is an observed literal
-  (`target = 0.5; target ~ Normal(a, 1)`): a replay keeps its value.
+  (`target = 0.5; target ~ Normal(a, 1)`): a replay keeps its value. What a
+  component binds for itself (`<call>_component_<name>`) has the same labels.
 
 No Stan program is built, so the Stan-only readers (`brm_output`,
 `brm_operation`, the coordinate resolvers) have no method for it. The RK
@@ -148,6 +149,9 @@ function _brm_rk_descriptor_inputs(rk, emitted)
     # A fit-role input (`_rk_fit_twin!`) is a bound copy of the column the
     # program fits its preprocessing from; it names the column it copies.
     fits = _rk_plan_fit_inputs(plan)
+    # An input a component binds for itself holds no column.
+    private = _rk_plan_component_labels(plan)
+    label(name) = get(private, name, (; transform=nothing, derived=false))
     function column(name)
         (haskey(generated, name) || name in extents) && return nothing
         copied = _brm_rk_fit_column(fits, name)
@@ -163,7 +167,8 @@ function _brm_rk_descriptor_inputs(rk, emitted)
     # `constant(...)`, or an observed literal (`target = 0.5; target ~ ...`).
     constant(name) = name in constants || name in assigned && name in source
     Tuple(_brm_rk_input(name, value; observed=name in observed,
-            generated=get(generated, name, nothing), derived=name in extents,
+            generated=haskey(generated, name) ? generated[name].kind : label(name).transform,
+            derived=name in extents || label(name).derived,
             column=column(name), fit=haskey(fits, name), constant=constant(name),
             computed=computed(name))
         for (name, value) in pairs(bound))
@@ -204,7 +209,7 @@ _brm_rk_port_columns(plan::_RKValuePlan) = Dict{Symbol,Symbol}(
 
 function _brm_rk_input(name, value; observed, generated, derived, column, fit, constant,
         computed)
-    transform = !isnothing(generated) ? generated.kind : fit ? :fit :
+    transform = !isnothing(generated) ? generated : fit ? :fit :
         constant ? :constant : computed ? :computed : nothing
     BRMInput(name, _brm_rk_input_type(value), _brm_rk_input_size(value), (;),
         observed, false, derived, false, column, transform)

@@ -159,6 +159,8 @@ const _RK_SCOPED_RECORD_FIELDS = (:declaration, :scale, :scales, :z, :L, :mixing
     :level_correlation, :beta_declaration)
 _brm_rk_scoped_name(path, name::Symbol) = _brm_component_start_name(path, name)
 _brm_rk_scoped_name(path, ::Nothing) = nothing
+# An `hsgp` record says whether its levels are correlated, not by what.
+_brm_rk_scoped_name(path, flag::Bool) = flag
 _brm_rk_scoped_name(path, names::Tuple) = map(n -> _brm_rk_scoped_name(path, n), names)
 function _brm_rk_scoped_record(path, r)
     fields = Tuple(f for f in (_RK_SCOPED_RECORD_FIELDS..., :mixing_shape) if haskey(r, f))

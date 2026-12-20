@@ -460,6 +460,91 @@ component_data = (; unit_l=["a", "a", "b", "c"], unit_r=["p", "q", "q"],
     @test all(i -> bound[i.name] == getfield(component_data, i.column), fits)
 end
 
+# What a component binds for itself, its constants, a factor's level table and
+# level count, has the label of the same value written in the model.
+@brm function labelled(v, g, s)
+    c = constant(2 * s)
+    w = constant(v .- mean(v))
+    mu ~ 1 + g
+    b ~ Normal(0, c)
+    return mu .+ b .* w
+end
+@brm function labelled_outer(v, g, s)
+    inner ~ labelled(v, g, s)
+    return 2 .* inner
+end
+@brm function labelled_member(r, v)
+    c = constant(2 * r.scale)
+    b ~ Normal(0, c)
+    return b * sum(v)
+end
+@brm function labelled_curve(r)
+    f ~ 0 + hsgp(r.time; k=3, c=1.5, by=r.unit)
+    return sum(f)
+end
+labelled_curves(data) = @brm data begin
+    for entry in records
+        blocks[entry.id] ~ labelled_curve(entry)
+    end
+    z .~ Normal.(blocks, 1)
+end
+labelled_inline(data) = @brm data begin
+    c = constant(2 * guess)
+    w = constant(x .- mean(x))
+    mu ~ 1 + g
+    b ~ Normal(0, c)
+    y .~ Normal.(mu .+ b .* w, 1)
+end
+labelled_call(data) = @brm data begin
+    m ~ labelled(x, g, guess)
+    y .~ Normal.(m, 1)
+end
+labelled_nested(data) = @brm data begin
+    m ~ labelled_outer(x, g, guess)
+    y .~ Normal.(m, 1)
+end
+labelled_members(data) = @brm data begin
+    for entry in records
+        blocks[entry.id] ~ labelled_member(entry, x)
+    end
+    z .~ Normal.(blocks, 1)
+end
+labelled_data = (; x=[1.0, 2.0, 3.0, 1.5], g=["a", "b", "a", "c"], guess=0.7,
+    y=[0.2, 0.5, 0.1, 0.4], z=[0.3, -0.2],
+    records=[(id=:p, scale=0.5), (id=:q, scale=0.9)])
+labelled_other = (; x=[1.2, 2.5, 1.1, 2.0], g=["c", "a", "b", "a"], guess=0.4,
+    y=[0.1, 0.9, 0.3, -0.2], z=[0.1, 0.4], records=labelled_data.records)
+generated_labels(d) = sort!([string(i.transform) => i.derived for i in d.inputs
+    if i.column === nothing && i.transform !== :computed])
+
+@stestset "a component's own inputs have the labels they have in the model" begin
+    inline = generated_labels(brm_descriptor(RKBRMI(labelled_inline(labelled_data))))
+    @test count(==("constant" => false), inline) == 2
+    @test any(label -> first(label) == "levels", inline)
+    for build in (labelled_call, labelled_nested)
+        rk = RKBRMI(build(labelled_data))
+        for backend in (rk, reprocess(rk, labelled_other))
+            d = brm_descriptor(backend)
+            @test classified(d)
+            @test generated_labels(d) == inline
+            @test Set(d.columns) == Set((:g, :guess, :x, :y))
+        end
+    end
+    rk = RKBRMI(labelled_members(labelled_data))
+    d = brm_descriptor(rk)
+    @test classified(d)
+    constant = only(i for i in d.inputs if i.transform === :constant)
+    @test rk_bound_data(rk)[constant.name] == [1.0, 1.8]
+    # A member's grouped smooth reads its own fitted levels, one table each.
+    curves(units...) = [(; id, time=repeat([0.0, 1.0, 2.0], length(unit)),
+        unit=repeat(unit; inner=3)) for (id, unit) in zip((:p, :q), units)]
+    rk = RKBRMI(labelled_curves((; z=[0.3, -0.2], records=curves([1, 2, 3], [1, 3]))))
+    d = brm_descriptor(rk)
+    @test classified(d)
+    levels = only(i for i in d.inputs if i.transform === :levels)
+    @test rk_bound_data(rk)[levels.name] == [[1, 2, 3], [1, 3]]
+end
+
 @stestset "a frozen replay runs the fit's program on the new data" begin
     rk = RKBRMI(plain_model(plain_data))
     d = brm_descriptor(rk)

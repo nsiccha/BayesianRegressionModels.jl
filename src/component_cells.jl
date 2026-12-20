@@ -106,6 +106,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     columns, bound = Dict{Symbol,Any}(), Pair{Symbol,Any}[]
     sliced = Set{Symbol}()
     fit_inputs = Dict{Symbol,Symbol}()
+    input_labels = _RKComponentLabels()
     level_records = NamedTuple[]
     sources = Dict(param => input.source for (param, input) in zip(params, inputs)
         if haskey(kernel_columns, input.source))
@@ -128,6 +129,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     if isnothing(calls)
         claimed = _rk_submodel_rhs!(defs, statements, columns, bound, lhs, component, rhs)
         law = claimed.law
+        merge!(input_labels, claimed.labels)
     else
         member_programs() = map(eachindex(calls)) do i
             defs, body = Expr[], Expr[]
@@ -136,7 +138,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
                 _rk_submodel_rhs!(defs, body, data, bindings, lhs, component, calls[i];
                     cell=(; sources, position=i))
             end
-            (; defs, body, data, bindings, member.fits, member.coordinates, member.transforms,
+            (; defs, body, data, bindings, member.fits, member.labels, member.coordinates, member.transforms,
                 member.observed, member.plan, member.levels, member.law,
                 member.source, member.fitted_names)
         end
@@ -157,6 +159,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         append!(statements, head.body)
         append!(bound, head.bindings)
         merge!(fit_inputs, head.fits)
+        merge!(input_labels, head.labels)
         # Transport shares the declarations without adaptive-only records.
         # Centering needs each member's own levels, scales and predictor geometry.
         records = _rk_strip_adaptive_records!(copy(head.coordinates))
@@ -190,6 +193,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     end
     fits = Dict{Symbol,Symbol}(fields[input] => get(fields, source, get(sources, source, source))
         for (input, source) in fit_inputs)
+    labels = _RKComponentLabels(fields[input] => label for (input, label) in input_labels)
     responses = Tuple(get(fields, key, get(sources, key, key)) for key in observed)
     levels = [(; r..., level_set=get(fields, r.level_set, r.level_set),
         columns=Tuple(get(fields, c, get(sources, c, c)) for c in r.columns))
@@ -198,7 +202,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     # component and then over the plate. Keep the actual names at both steps.
     fitted_names = isempty(adaptive) ? Dict{Symbol,Symbol}() :
         Dict(key => fields[name] for (key, name) in head.fitted_names)
-    (; defs, statement=last(statements), preparations, bound, fields, sliced, fits,
+    (; defs, statement=last(statements), preparations, bound, fields, sliced, fits, labels,
         coordinates=records, plans, adaptive, fitted_names, transforms, observed=responses, levels,
         law=_rk_canonical_component_law(law))
 end

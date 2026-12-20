@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.102
+
+- `rk_logdensity_problem` accepts a model whose component has an `hsgp` term,
+  also one inside a nested component or with `by=`. It stopped with
+  `MethodError: no method matching _brm_rk_scoped_name(::Tuple{Symbol}, ::Bool)`,
+  so such a model could not be sampled (`test/component_plain_hsgp.jl`).
+- `brm_descriptor(rk::RKBRMI)` labels the inputs a component binds for itself as
+  it labels the same values in the model: `transform = :constant` for a
+  `c = constant(...)`, `:levels` and `:level_count` for a factor, and so on, also
+  for a nested component and for record members. They had no label
+  (`test/rk_descriptor.jl`).
+
 ## 0.3.101
 
 - A component may assign to its own argument (`v = log.(v)`), as in Julia. The

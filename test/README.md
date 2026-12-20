@@ -298,6 +298,9 @@ input has a column or a transform: the fit-role inputs copy `site` and `x`
 (`transform = :fit`, the training columns on a frozen replay), and the
 grouping's level table and row levels are `:computed`. A function component
 that groups by its input names the caller's columns for its fit-role inputs.
+What a component binds for itself (constants, a factor's level table and count, a
+record member's level table) has the labels of the same values in the model, also
+in a nested component.
 Run it with
 `julia --startup-file=no --project=test test/rk_descriptor.jl`.
 
@@ -621,6 +624,11 @@ and gradients with an independent density, checks each input's contribution
 along its coordinate, and covers a nested call and a call whose input is a
 number. The SD case is also checked on `RKBRMI`. It accepts testset substring
 filters; run it as a standalone script in the test environment.
+
+`component_plain_hsgp.jl` checks an `hsgp` term in the body of a plain component
+against the same term in the model: its densities, its replay on new rows, and,
+through `rk_logdensity_problem`, its density and gradient, also in a nested
+component and with correlated levels. It accepts testset substring filters.
 
 `component_reassigned_inputs.jl` checks components that assign to their own
 argument (`v = log.(v)`) on both backends: each one against the same component
