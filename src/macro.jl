@@ -3596,13 +3596,24 @@ end
 # Look up the same columns as an ordinary read, including a component's
 # explicit arguments. Keep the column intact so inspection can carry an
 # unbound argument and _brm_constant_argument can reject a model value.
+#
+# In `x = log.(x); c = constant(mean(x))` the constant names the assigned x, a
+# model value, although the data hold a field of that name too.
 function _brm_constant_input(columns, key::Symbol, input::Symbol, scope)
-    hasproperty(columns, input) && return getproperty(columns, input)
     value = try
         scope()
     catch err
         err isa UndefVarError && err.var === input || rethrow()
-        return NamedColumn(input, MissingColumn())
+        NamedColumn(input, MissingColumn())
+    end
+    if hasproperty(columns, input)
+        isnothing(_brm_assignment_column(value)) || error(
+            "@brm: `$key = constant(...)` reads `$input`, which the model assigns " *
+            "above. A constant reads only fields of the data and Julia values; it " *
+            "is computed once, before anything is sampled. Declare `$key` above " *
+            "`$input = ...` to read the data's `$input`, or write the assigned " *
+            "expression inside `constant(...)`.")
+        return getproperty(columns, input)
     end
     value isa NamedColumn || return _BRMConstantScopeValue(value)
     parent(value) isa Union{DataColumn,MissingColumn} && return NamedColumn(input, parent(value))

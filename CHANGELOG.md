@@ -12,6 +12,29 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.101
+
+- A component may assign to its own argument (`v = log.(v)`), as in Julia. The
+  statements below read the assigned value, on both backends and for an argument
+  that is a data column, a number, a model value or passed to a record member
+  (`test/component_reassigned_inputs.jl`).
+  - **`SBBRMI` gave such a model the wrong density, without an error**, in most
+    cases: its program read the argument where the component reads the result.
+    Refit a Stan model with such a component. The same component with a new name
+    for the result (`u = log.(v)`) was right.
+  - `RKBRMI` did not build it: it stopped with a `StackOverflowError` for a data
+    column, and otherwise with "is both an argument and a local".
+- **Breaking:** `c = constant(...)` refuses to read a name that the model assigns
+  above it. In `x = log.(x); c = constant(mean(x))` both backends silently took
+  the mean of the data's `x`, not of the assigned one. Write
+  `c = constant(mean(log.(x)))`, or declare the constant above the assignment to
+  read the data's `x`.
+- On new data, `reprocess` of an `RKBRMI` model fits a term over a column that a
+  component computes (`zscale(u)` with `u = log.(v)`) to the training values, as
+  for the same term in the model itself. Before, `zscale(u)` stopped with
+  `KeyError: key :u not found`, and `hsgp(u)` accepted values outside its fitted
+  range.
+
 ## 0.3.100
 
 - Give each `brm_model_view` on a page a distinct `id` to keep HTML links

@@ -622,6 +622,15 @@ along its coordinate, and covers a nested call and a call whose input is a
 number. The SD case is also checked on `RKBRMI`. It accepts testset substring
 filters; run it as a standalone script in the test environment.
 
+`component_reassigned_inputs.jl` checks components that assign to their own
+argument (`v = log.(v)`) on both backends: each one against the same component
+with a new name for the result, on the fit, on new data and, on `RKBRMI`, from a
+saved fit. The arguments are data columns, numbers, model values and record
+members. Start values are checked on both backends. It also checks that a fit of a column the component computes keeps its
+training values on new data, and that a `constant(...)` refuses to read a name
+the model assigned above. It accepts testset substring filters; run it as a
+standalone script in the test environment. It compiles five Stan models.
+
 `component_prior_scalar_fields.jl` checks component priors that compute an
 argument or a bound from a scalar data input, such as
 `LogNormal(log(entry.guess), 1)`, on `RKBRMI`: members of a record collection
