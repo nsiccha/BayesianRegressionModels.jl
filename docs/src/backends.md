@@ -52,10 +52,43 @@ rk = RKBRMI(model)
 ```
 
 [`rk_logdensity_problem`](@ref) provides the `LogDensityProblems` interface.
-Choose an AD backend when constructing it; the sampler then consumes that
-interface. `stan_instantiate` compiles the Stan density through
+Choose an automatic differentiation backend when constructing it.
+`stan_instantiate` compiles the Stan density through
 BridgeStan. Neither lowering call alone runs MCMC. The
 [adaptive-centering guide](adaptive-centering.md) explains coordinate choices.
+
+## Reuse gradient storage
+
+For repeated evaluations at packed `Vector{Float64}` positions `u`, allocate
+the gradient once. Give each concurrent caller its own problem and buffer.
+
+```julia
+using DifferentiationInterface: AutoEnzyme
+import Enzyme, LogDensityProblems
+
+u = brm_start(rk, (;); base=:prior_median)
+problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse), u0=u)
+g = Vector{Float64}(undef, LogDensityProblems.dimension(problem))
+value, gradient = ReactiveKernelsPPL.sampler_value_and_gradient!(problem, g, u)
+@assert gradient === g
+```
+
+Keep `g` separate from `u`. Reuse it only after the previous gradient is no
+longer needed. If a sampler retains a trajectory of gradients,
+`LogDensityProblems.logdensity_and_gradient(problem, u)` gives each point
+its own vector.
+
+[`rk_sampler_query`](@ref) returns the existing preparation. Check what
+automatic selection chose for both the density and the gradient.
+
+```julia
+q = rk_sampler_query(problem)
+(density = q.kernel isa ReactiveKernels.NonAllocatingKernel,
+ gradient = q.ad.kernel isa ReactiveKernels.NonAllocatingKernel)
+```
+
+Measure the warmed in-place call separately. A kernel that reuses its
+workspace can still allocate elsewhere in the evaluation.
 
 ## Replay and outputs
 

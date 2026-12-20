@@ -19,17 +19,63 @@ function gaussian_emission_reference(data, q)
     value, gradient
 end
 
-function gaussian_emission_allocations(query, u)
+function gaussian_emission_allocations(problem, u)
+    query = rk_sampler_query(problem)
     gradient = similar(u)
     density() = query(u)
     reverse() = sampler_value_and_gradient!(query, gradient, u)
+    wrapped() = sampler_value_and_gradient!(problem, gradient, u)
     for _ in 1:10
         density()
         reverse()
+        wrapped()
     end
     density_bytes = minimum([@allocated(density()) for _ in 1:5])
     reverse_bytes = minimum([@allocated(reverse()) for _ in 1:5])
-    (; density_bytes, reverse_bytes)
+    wrapped_bytes = minimum([@allocated(wrapped()) for _ in 1:5])
+    @test wrapped_bytes == reverse_bytes
+    (; density_bytes, reverse_bytes, wrapped_bytes)
+end
+
+function check_gradient_storage(problem, a, b)
+    query = rk_sampler_query(problem)
+    @test query isa SamplerQuery
+    @test rk_sampler_query(problem) === query
+    other = deepcopy(problem)
+    @test rk_sampler_query(other) !== query
+    _, kept = LogDensityProblems.logdensity_and_gradient(problem, a)
+    saved = copy(kept)
+    g = similar(a)
+    h = similar(b)
+    for u in (a, b, a, b, view(a, :), Float32.(b), Any[a...])
+        before = copy(u)
+        expected = LogDensityProblems.logdensity_and_gradient(problem, u)
+        @test last(expected) !== kept
+        fill!(g, NaN)
+        result = sampler_value_and_gradient!(problem, g, u)
+        @test last(result) === g
+        @test isequal(result, expected)
+        @test isequal(sampler_value_and_gradient!(query, h, u), expected)
+        @test isequal(u, before)
+        @test isequal(kept, saved)
+    end
+    # A second chain can overwrite its destination while the first stays live.
+    previous = copy(g)
+    expected_b = LogDensityProblems.logdensity_and_gradient(problem, b)
+    @test isequal(sampler_value_and_gradient!(other, h, b), expected_b)
+    @test !isequal(g, h)
+    @test isequal(g, previous)
+    @test isequal(kept, saved)
+
+    # Reject an unsafe destination before the kernel can overwrite the input
+    # or write past the end of a short buffer.
+    before = copy(a)
+    @test_throws ArgumentError sampler_value_and_gradient!(problem, a, a)
+    @test_throws ArgumentError sampler_value_and_gradient!(problem, g, view(g, :))
+    @test_throws DimensionMismatch sampler_value_and_gradient!(problem, g[2:end], a)
+    @test_throws DimensionMismatch sampler_value_and_gradient!(problem, g, a[2:end])
+    @test isequal(a, before)
+    @test isequal(g, previous)
 end
 
 function check_gaussian_emission(n)
@@ -85,7 +131,9 @@ function check_gaussian_emission(n)
         @test isequal(u, before) && isequal(stan_u, stan_before)
         @test isequal(data, saved)
     end
-    measured = gaussian_emission_allocations(problem.query, points[2][invperm(order)])
+    a, b = points[2][invperm(order)], points[3][invperm(order)]
+    check_gradient_storage(problem, a, b)
+    measured = gaussian_emission_allocations(problem, a)
     println("GAUSSIAN_EMITTED rows=$n allocations=$measured")
     @test isequal(data, saved)
 end
@@ -94,4 +142,21 @@ end
     for n in (300, 3000, 30000)
         check_gaussian_emission(n)
     end
+end
+
+@testset "automatic buffer reuse for a vector of Gaussian means" begin
+    data = (; n=64, y=sin.(1:64))
+    model = @brm data begin
+        z[1:n] .~ Normal.(0, 1)
+        y .~ Normal.(z, 1)
+    end
+    rk = RKBRMI(model)
+    a = fill(0.125, data.n)
+    b = fill(-0.25, data.n)
+    problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse), u0=a)
+    q = rk_sampler_query(problem)
+    @test q.kernel isa NonAllocatingKernel
+    @test q.ad.kernel isa NonAllocatingKernel
+    check_gradient_storage(problem, a, b)
+    @test gaussian_emission_allocations(problem, a).wrapped_bytes == 0
 end

@@ -1005,18 +1005,28 @@ function BRM.rk_logdensity_problem(backend::BRM.RKBRMI;
     RKLogDensityProblem(query)
 end
 
+BRM.rk_sampler_query(problem::RKLogDensityProblem) = problem.query
+
 LogDensityProblems.capabilities(::Type{<:RKLogDensityProblem}) =
     LogDensityProblems.LogDensityOrder{1}()
 LogDensityProblems.dimension(problem::RKLogDensityProblem) =
     problem.query.layout.total
 LogDensityProblems.logdensity(problem::RKLogDensityProblem,
         position::AbstractVector) = problem.query(position)
+function ReactiveKernelsPPL.sampler_value_and_gradient!(problem::RKLogDensityProblem,
+        gradient::AbstractVector, position::AbstractVector)
+    n = LogDensityProblems.dimension(problem)
+    length(position) == n && length(gradient) == n || throw(DimensionMismatch(
+        "expected $n coordinates and gradient entries, got $(length(position)) and $(length(gradient))"))
+    Base.mightalias(gradient, position) && throw(ArgumentError(
+        "the gradient destination must not alias the sampler position"))
+    sampler_value_and_gradient!(BRM.rk_sampler_query(problem), gradient, position)
+end
 function LogDensityProblems.logdensity_and_gradient(
         problem::RKLogDensityProblem, position::AbstractVector)
-    u = position isa Vector{Float64} ? position : Vector{Float64}(position)
-    gradient = Vector{Float64}(undef, length(u))
-    value, _ = sampler_value_and_gradient!(problem.query, gradient, u)
-    value, gradient
+    # Samplers can retain each result at a different point on a trajectory.
+    gradient = Vector{Float64}(undef, LogDensityProblems.dimension(problem))
+    sampler_value_and_gradient!(problem, gradient, position)
 end
 
 Base.@nospecializeinfer BRM.rk_bound_plan(@nospecialize(backend::BRM.RKBRMI)) =

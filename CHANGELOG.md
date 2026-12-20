@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.105
+
+- `ReactiveKernelsPPL.sampler_value_and_gradient!(problem, g, u)` writes
+  directly into the caller's gradient vector for an `rk_logdensity_problem`.
+  `LogDensityProblems.logdensity_and_gradient` still returns a fresh vector.
+  `rk_sampler_query(problem)` exposes the same prepared sampler for inspection.
+
 ## 0.3.104
 
 - On RKBRMI, an observation named `zero` or `sum` now gives the same log
