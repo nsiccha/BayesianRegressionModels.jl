@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.86
+
+- `RKBRMI` fits a response declared with `mi(v) .~ Normal.(a, 1)` inside a
+  component. A single call used to reject missing entries. A record member
+  with `mi(entry.v)` raised a `KeyError` even for a complete vector. Members
+  can have different numbers of readings and missing entries.
+
 ## 0.3.85
 
 - On RKBRMI and SBBRMI, `cor(mu, group)` and `cor(:, group)` now accept

@@ -605,6 +605,14 @@ _brm_register_sampling_lhs!(ctx::AbstractDict,
                             lhs::ExprColumn{typeof(mi)}) =
     _brm_register_skipped_inner!(ctx, only(getargs(lhs)))
 
+Base.@nospecializeinfer function _brm_sampling_prepass(@nospecialize(brmi::BRMI))
+    prepass = Dict{Symbol,Any}()
+    for op in _brm_operation_values(brmi)
+        _brm_visit_op!(prepass, op)
+    end
+    prepass
+end
+
 _brm_register_skipped_inner!(_, _) = nothing
 # A skipped column never reaches the materialized data as itself, yet it can be
 # the only observation that sizes an intercept-only predictor (`log(sigma) ~ 1`
@@ -658,8 +666,9 @@ end
 # `rows=`-masked HSGP terms may hold `missing` in the rows no mask carries: those
 # rows contribute nothing, so they read as an inert 0.0. Any other read of the
 # column keeps the never-drop-a-row refusal above. `refs.masked` maps each axis
-# to its NamedColumn and its terms' mask columns; `refs.other` collects every
-# other data-column read.
+# to its NamedColumn and its terms' mask columns. `refs.component` collects
+# arguments prepared by a component's own mi(...) declaration. `refs.other`
+# collects ordinary data-column reads.
 _brm_classify_data_refs!(_refs, @nospecialize(_x), _seen) = nothing
 function _brm_classify_data_refs!(refs, @nospecialize(x::NamedColumn), seen)
     parent(x) isa DataColumn && push!(refs.other, name(x))
@@ -680,6 +689,28 @@ function _brm_classify_data_refs!(refs, @nospecialize(x::ExprColumn), seen)
     _brm_foreach_item((@nospecialize(a)) -> _brm_classify_data_refs!(refs, a, seen), getkwargs(x))
 end
 _brm_classify_data_refs!(_refs, @nospecialize(_x::ExprColumn{typeof(constant)}), _seen) = nothing
+# A component's mi(v) owns the raw argument just as a model-scope mi(v)
+# owns its column. Only exempt it in the caller if no other read needs it
+# as ordinary data. Match the selected body's formal to the actual argument.
+function _brm_classify_data_refs!(refs,
+        @nospecialize(x::ExprColumn{F}), seen) where {F<:Union{BRMComponent,_BRMComponentCall}}
+    component = getf(x)
+    args = _brm_component_arguments(component, x)
+    skipped = nothing
+    for (input, arg) in zip(component.inputs, args)
+        if arg isa NamedColumn && parent(arg) isa DataColumn && parent(parent(arg)) isa AbstractVector
+            if skipped === nothing
+                instance = _brm_component_instance(component, x; prepare=false)
+                skipped = get(_brm_sampling_prepass(instance), :skip_data, ())
+            end
+            if input in skipped
+                push!(refs.component, name(arg))
+                continue
+            end
+        end
+        _brm_classify_data_refs!(refs, arg, seen)
+    end
+end
 function _brm_classify_data_refs!(refs, @nospecialize(x::MultiMembershipTerm), seen)
     foreach(a -> _brm_classify_data_refs!(refs, a, seen), getargs(x))
     weights = getfield(x, :weights)
@@ -688,18 +719,23 @@ end
 _brm_classify_data_refs!(refs, @nospecialize(x::JointResponseColumn), seen) =
     foreach(a -> _brm_classify_data_refs!(refs, a, seen), joint_response_columns(x))
 
-# Each masked-only HSGP axis, with the mask columns of the terms reading it.
 # A top-level data binding (`t = <column>`) declares the column; it is not a read.
-Base.@nospecializeinfer function _brm_masked_axis_refs(@nospecialize(brmi::BRMI))
+Base.@nospecializeinfer function _brm_data_refs(@nospecialize(brmi::BRMI))
     refs = (; masked=Dict{Symbol,Tuple{NamedColumn,Vector{NamedColumn}}}(),
-            other=Set{Symbol}())
+            component=Set{Symbol}(), other=Set{Symbol}())
     seen = _BRMVisitedDeclarations()
     for op in _brm_operation_values(brmi)
         op isa NamedColumn && parent(op) isa DataColumn && continue
         _brm_classify_data_refs!(refs, op, seen)
     end
-    filter(entry -> !(first(entry) in refs.other), refs.masked)
+    component = setdiff(refs.component, refs.other, keys(refs.masked))
+    masked = filter(entry -> !(first(entry) in refs.other || first(entry) in refs.component),
+        refs.masked)
+    (; component, masked)
 end
+
+# Each masked-only HSGP axis, with the mask columns of the terms reading it.
+_brm_masked_axis_refs(@nospecialize(brmi::BRMI)) = _brm_data_refs(brmi).masked
 
 # The rows any of an axis's masks carries; `masks` pairs each mask's column
 # name with its values.
@@ -707,10 +743,10 @@ _brm_masked_axis_union(n::Int, masks) =
     reduce((a, b) -> a .| b, (_brm_hsgp_row_mask(raw, n, source) for (source, raw) in masks);
            init=falses(n))
 
-Base.@nospecializeinfer function _brm_masked_axis_rows(@nospecialize(brmi::BRMI))
+function _brm_masked_axis_rows(masked)
     Dict{Symbol,BitVector}(axis => _brm_masked_axis_union(
             length(parent(parent(column))), [(name(m), parent(parent(m))) for m in masks])
-        for (axis, (column, masks)) in _brm_masked_axis_refs(brmi))
+        for (axis, (column, masks)) in masked)
 end
 
 # Each masked-only HSGP axis's column as the data holds it.
@@ -1441,11 +1477,7 @@ end
 Base.@nospecializeinfer function _brm_backend_context(@nospecialize(brmi::BRMI);
                               data::AbstractDict=Dict{Symbol,Any}(),
                               retain_mm_sources::Bool=false)
-    prepass = Dict{Symbol,Any}()
-    for op in _brm_operation_values(brmi)
-        _brm_visit_op!(prepass, op)
-    end
-
+    prepass = _brm_sampling_prepass(brmi)
     skip_data = copy(get(prepass, :skip_data, Set{Symbol}()))
     seen = _BRMVisitedDeclarations()
     mm_sources = Set{Symbol}()
@@ -1458,9 +1490,11 @@ Base.@nospecializeinfer function _brm_backend_context(@nospecialize(brmi::BRMI);
     mm_only = setdiff(mm_sources, non_mm_sources)
     prepass[:mm_only] = mm_only
     retain_mm_sources || union!(skip_data, mm_only)
+    refs = _brm_data_refs(brmi)
+    union!(skip_data, refs.component)
     prepass[:skip_data] = skip_data
 
-    masked = _brm_masked_axis_rows(brmi)
+    masked = _brm_masked_axis_rows(refs.masked)
     seen = _BRMVisitedDeclarations()
     for op in _brm_operation_values(brmi)
         # A retained column only `mm(...)` reads may hold `missing`, which

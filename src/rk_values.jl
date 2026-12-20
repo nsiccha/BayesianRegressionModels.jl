@@ -1852,7 +1852,7 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
     _rk_offset_scalar_reductions!(defs, stmts, bindings, taken, plan, cells)
     for completion in plan.completions
         parts = _rk_emit_missing_value!(defs, stmts, bindings, taken, completion;
-            laws=laws === nothing ? nothing : program_laws)
+            collection_cell, laws=laws === nothing ? nothing : program_laws)
         # `declaration` holds the completion's sampled coordinates: the missing
         # values, or their standardized draws when non-centered; with group
         # totals, the free entries and the grouped entries' shares. A part that

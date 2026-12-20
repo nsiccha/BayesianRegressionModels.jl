@@ -732,6 +732,13 @@ with a statement of the component's body (`entry.y .~ Normal.(a, entry.s)`, and 
 weighted, double interval-censored delay), without a declaration guard: native RK
 densities and gradients against a plain-Julia oracle, the guarded spelling and
 compiled Stan. It also checks which left-hand sides are still refused.
+`component_missing_responses.jl` checks `mi(v) .~ Normal.(a, 1)` inside a
+single call and `mi(entry.v)` inside guarded and unguarded record members.
+Members have zero, one or two missing entries. The test checks the likelihood
+separately, then compares RK log densities and reverse gradients with separate
+model-scope declarations, compiled Stan and a sum of Normal log densities
+over the observed entries. A separate read of the raw vector in the caller
+still rejects missing data.
 `component_length_scale_floor.jl` checks `length_scale_floor` in a record
 member's own `length_scale(trend, hsgp(config.time))` prior, with and without
 a declaration guard: each member against the same smooth fitted alone
