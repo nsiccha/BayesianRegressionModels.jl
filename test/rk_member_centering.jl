@@ -48,8 +48,8 @@ const member_slopes = @brm begin
     y .~ Normal.(curves, 1)
 end
 
-# The budget sets the slope's prior, so only the intercept has a population
-# record: the member's location reads one of its two design columns.
+# The budget sets the slope's prior. Each member's intercept location
+# includes the slope times that unit's mean of x.
 @brm function r2d2_member(config)
     base ~ 1 + config.x + (1 | q | config.unit)
     sd(:, q) ~ r2d2(include=:population)
@@ -363,6 +363,7 @@ end
     members = component(true).member_adaptive
     @test length(members) == 2
     @test all(m -> count(r -> r.kind === :r2d2_ranef, m.coordinates) == 1, members)
+    @test all(m -> count(r -> r.kind === :population, m.coordinates) == 2, members)
     # ReactiveKernelsPPL first lowered Dirichlet draws inside a plate in 0.1.419.
     if pkgversion(ReactiveKernelsPPL) >= v"0.1.419"
         rk = RKBRMI(model)
@@ -384,11 +385,25 @@ end
                 c.block == i || continue
                 @test c.name == "curves_member_all.b_q_config_unit.z.$i.$(c.level_index).1"
                 @test names[c.location.coefficient] == "curves_member_all.pop_base.beta_pop.$i.1"
-                @test isempty(c.location.terms)
             end
         end
-        fewer = [(; r..., unit=r.unit[1:2], x=r.x[1:2]) for r in records_slope]
-        @test adaptive_centering_cells(reprocess(rk, (; records=fewer, y=[0.2, -0.1]))) == rows
+        # A replay omits u2, retains its sampled coordinate, and recomputes
+        # the projections from the remaining observations.
+        fewer = [(; r..., unit=r.unit[[1, end]], x=r.x[[1, end]]) for r in records_slope]
+        replay = adaptive_centering_cells(reprocess(rk, (; records=fewer, y=[0.2, -0.1])))
+        @test replay.blocks == rows.blocks
+        @test [c.name for c in replay.cells] == [c.name for c in rows.cells]
+        for (plan, data) in ((rows, records_slope), (replay, fewer)), c in plan.cells
+            r = data[c.block]
+            x = r.x[r.unit .== c.level]
+            if isempty(x) || iszero(sum(x))
+                @test isempty(c.location.terms)
+            else
+                t = only(c.location.terms)
+                @test names[t.coordinate] == "curves_member_all.pop_base.beta_pop.$(c.block).2"
+                @test t.weight ≈ sum(x) / length(x)
+            end
+        end
         push!(cases, ("r2d2", rk, rows, 1))
     else
         @test_broken (RKBRMI(model); true)

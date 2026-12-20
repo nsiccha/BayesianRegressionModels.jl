@@ -343,10 +343,9 @@ _rk_ast_population_prior(entry, j) =
 
 function _rk_ast_population_records!(coordinates, entry)
     for (j, c) in enumerate(entry.coefficients)
-        c.paired || continue
         slot = entry.slots !== nothing ? entry.slots[j] :
             entry.mixed ? (; beta=Symbol(:beta_pop_, j), index=()) : (; beta=:beta_pop, index=(j,))
-        _rk_coordinate_record!(coordinates, (; kind=:population,
+        _rk_population_record!(coordinates, c.paired, (; kind=:population,
             declaration=Symbol(entry.name, ".", slot.beta), index=slot.index,
             predictor=c.predictor, coefficient=c.coefficient,
             prior=_rk_ast_population_prior(entry, j)))
@@ -449,7 +448,7 @@ function _rk_ast_joint_population!(definitions, statements, taken, coordinates,
         entry.call.head = :(=)
         entry.call.args = Any[entry.name, Expr(:ref, joint, :(:), t)]
         for (j, c) in enumerate(entry.coefficients)
-            c.paired && _rk_coordinate_record!(coordinates, (; kind=:population,
+            _rk_population_record!(coordinates, c.paired, (; kind=:population,
                 declaration=Symbol(joint, ".beta_pop"), index=(j, t),
                 predictor=c.predictor, coefficient=c.coefficient,
                 prior=_rk_ast_population_prior(entry, j)))

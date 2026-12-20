@@ -401,12 +401,47 @@ end
     end
 end
 
+@stestset "RKBRMI: joint R2D2 random-effect locations agree with SBBRMI" begin
+    sb, rk = sb_fixture(:joint), rk_fixture(:joint)
+    # Replay and coordinate transport still pair only the ordinary intercept.
+    @test only(keys(BRM._rk_population_slots(rk.rk))) == (:mu, :Intercept)
+    @test only(r.coefficient for r in BRM._rk_coordinate_records(rk.rk)
+               if r.kind === :population) === :Intercept
+    # Match by group and term. The two layouts use different offsets and spell
+    # the same population component with a different separator.
+    stan_name(s) = isnothing(s) ? nothing : replace(s, "pop_mu.beta_pop" => "pop_mu_beta_pop")
+    function locations(model, f, population)
+        cells = adaptive_centering_cells(model, f.names; population).cells
+        wrapped = adaptive_centering_problem(model, f.problem, AD; population)
+        controls = adaptive_centering_controls(wrapped, model)
+        name(i) = iszero(i) ? nothing : stan_name(f.names[i])
+        matched = Dict((r.level, r.term) => name(r.location.coefficient)
+                       for r in cells if r.family === :ranef)
+        projected = Dict((r.level, r.term) =>
+            [(name(t.coordinate), t.weight, t.log_scale) for t in r.location.terms]
+            for r in cells if r.family === :ranef)
+        labels = Dict((r.level, r.term) => stan_name(r.location)
+                      for r in controls if r.family === :ranef)
+        (; matched, projected, labels)
+    end
+    ref = locations(sb.sb, sb, true)
+    @test length(ref.matched) == length(ref.labels) == 24
+    @test all(v == "pop_mu_beta_pop.$k" for ((_, k), v) in ref.matched)
+    # z is constant within each group, so only the intercept projects it.
+    @test all(k == 1 ? ts == [("pop_mu_beta_pop.3", DATA.z[findfirst(==(g), DATA.g)], 0)] :
+              isempty(ts) for ((g, k), ts) in ref.projected)
+    for population in (true, false)
+        rows = locations(rk.rk, rk, population)
+        @test rows.matched == ref.matched
+        @test rows.projected == ref.projected
+        @test rows.labels == ref.labels
+    end
+end
+
 @stestset "random-effect cells read a population cell's model value" begin
     # `(1 + x1 | g)`'s slope cells are centred on `x1`'s coefficient, itself a
     # cell with prior location 0.3; the random intercepts' locations project the
-    # group-level `z` coefficient and the factor's, also cells. (On RKBRMI a
-    # random effect is not centred on a coefficient under a shared R2D2 budget,
-    # with or without these cells, so only SBBRMI reads one.)
+    # group-level `z` coefficient and the factor's, also cells.
     f = sb_fixture(:normal_scale)
     rows = adaptive_centering_controls(adaptive_centering_problem(f.sb, f.problem, AD), f.sb)
     pop = Dict(r.term => r.name for r in rows if r.family === :pop)
@@ -419,9 +454,9 @@ end
     # A level absent from a group has no weight there.
     @test all(r -> any(l -> reads(r, pop[l]), (Symbol("f[b]"), Symbol("f[c]"), Symbol("f[d]"))),
               intercepts)
-    for name in (:joint, :whole)
-        f = sb_fixture(name)
-        rows = adaptive_centering_controls(adaptive_centering_problem(f.sb, f.problem, AD), f.sb)
+    for name in (:joint, :whole), f in (sb_fixture(name), rk_fixture(name))
+        model = haskey(f, :rk) ? f.rk : f.sb
+        rows = adaptive_centering_controls(adaptive_centering_problem(model, f.problem, AD), model)
         pop = [r.name for r in rows if r.family === :pop]
         ranef = filter(r -> r.family === :ranef, rows)
         @test all(r -> any(p -> reads(r, p), pop), ranef)
@@ -541,11 +576,13 @@ end
     check_against_reference(rk.rk, rk.problem, rk.cells.blocks, length(rk.names))
     # The random intercepts are centred on the intercept plus the slope times
     # each group's mean of `x`, so they read the slope cell.
-    rows = adaptive_centering_controls(adaptive_centering_problem(sb.sb, sb.problem, AD), sb.sb)
-    slope = only(r.name for r in rows if r.family === :pop)
-    intercepts = filter(r -> r.family === :ranef, rows)
-    @test !isempty(intercepts) &&
-        all(r -> r.location !== nothing && occursin(slope, r.location), intercepts)
+    for (model, problem) in ((sb.sb, sb.problem), (rk.rk, rk.problem))
+        rows = adaptive_centering_controls(adaptive_centering_problem(model, problem, AD), model)
+        slope = only(r.name for r in rows if r.family === :pop)
+        intercepts = filter(r -> r.family === :ranef, rows)
+        @test !isempty(intercepts) &&
+            all(r -> r.location !== nothing && occursin(slope, r.location), intercepts)
+    end
 
     f = sb_fixture(:partly_bounded)
     @test isempty(f.cells.blocks)

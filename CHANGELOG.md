@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.107
+
+- On RKBRMI, random-effect cells now use their predictor's unbounded
+  coefficients under joint R2D2 budgets, as on SBBRMI.
+  For `1 + x + (1 + x | p | g)` the fully centred slope is the group's total
+  slope. Other numeric columns and factor contrasts contribute their usual
+  within-group projections. `adaptive_centering_cells`,
+  `adaptive_centering_controls` and `rk_centering_cells` use these locations
+  even with population adaptation off. The cell order is unchanged.
+  **Breaking:** start a fresh run for affected models because earlier
+  checkpoints use different centred coordinates.
+
 ## 0.3.106
 
 - **Breaking:** Refit RKBRMI models that combine `effect(lp, :) ~ r2d2(...)`

@@ -727,8 +727,7 @@ function block_centering_models(data)
             y .~ Normal.(a + b, sigma)
         end),
         # The two predictors share X but the budget gives each slope a
-        # different prior scale. Only the intercept in each beta_pop vector
-        # has a population record. Budgeted contrasts are unpaired too.
+        # different prior scale. The rows use both slopes and the contrasts.
         r2d2joint=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + t + factor(h) + (1 | p | g)
@@ -746,7 +745,7 @@ function block_centering_models(data)
             y .~ Normal.(a + b, sigma)
         end),
         # The budget over a matrix column's coefficients: the design's width
-        # comes from the layout, and again only the intercepts are located.
+        # comes from the layout.
         r2d2matrix=RKBRMI(@brm matrix_data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + M + (1 | p | g)
@@ -845,10 +844,17 @@ function check_block_centering_models(models)
             @test !occursin("brm_joint_population_effects(", before)
             @test all(r -> r.location.coefficient != 0, rows.cells)
             label === :r2d2matrix && @test occursin(r"size\(\w+, 2\)", before)
-            if label in (:r2d2joint, :r2d2matrix)
-                @test all(r -> isempty(r.location.terms), rows.cells)
-            else
-                @test any(r -> !isempty(r.location.terms), rows.cells)
+            @test all(r -> !isempty(r.location.terms), rows.cells)
+            if label === :r2d2joint
+                # Each predictor projects x and t, plus its own factor levels.
+                cells = adaptive_centering_cells(rk).cells
+                for p in (:a, :b)
+                    projected = Set(t.coordinate for r in rows.cells for t in r.location.terms
+                                    if r.margin.predictor === p)
+                    budgeted = Set(c.effect for c in cells if c.family === :pop && c.binding === p)
+                    @test length(budgeted) == 4
+                    @test projected == budgeted
+                end
             end
         end
         label in (:student1,) && @test terms == [1]
@@ -1033,6 +1039,11 @@ end
         # the allocation. Only `b` of `joined` lacks a matching intercept.
         @test all(r -> isempty(r.location.terms), rows.cells)
         centred_on_zero = label === :joined ? [:b] : Symbol[]
+        if label === :joined_r2d2
+            names = String.(BRM._rk_layout_coordinate_names(rk))
+            @test all(r -> names[r.location.coefficient] ==
+                      "pop_$(r.margin.predictor).beta_pop.1", rows.cells)
+        end
         @test sort!(unique([r.margin.predictor for r in rows.cells
                             if r.location.coefficient == 0])) == centred_on_zero
     end

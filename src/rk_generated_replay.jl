@@ -48,14 +48,15 @@ function _rk_with_path(values::NamedTuple, path, value)
     merge(values, NamedTuple{(name,)}((field,)))
 end
 
-# Every declaration the program states, fitted or generated.
-_rk_stated_records(rk) = _rk_select_records!(copy(_rk_once!(_rk_complete_records, rk.plan,
-    rk.prepared.coordinates)); term_starts=false, adaptive=true)
+# Every declaration the program states, fitted or generated. Transfers only
+# use declarations paired for transport.
+_rk_stated_records(rk; adaptive=true) = _rk_select_records!(copy(_rk_once!(_rk_complete_records,
+    rk.plan, rk.prepared.coordinates)); term_starts=false, adaptive)
 
 function _rk_population_slots(rk)
     Dict((r.predictor, r.coefficient) =>
         (; path=_rk_draw_path(r.declaration), index=get(r, :index, ()))
-        for r in _rk_stated_records(rk) if r.kind === :population)
+        for r in _rk_stated_records(rk; adaptive=false) if r.kind === :population)
 end
 
 # The target's population declarations that the fit states otherwise: each

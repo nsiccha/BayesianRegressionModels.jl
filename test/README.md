@@ -3884,7 +3884,9 @@ each compiled scale is the scale Stan computes, that RKBRMI reads the same cells
 and scales as SBBRMI, and that the wrapped map equals the `population = false`
 wrapper evaluated at the point mapped by each cell's pair map, plus log density,
 finite-difference gradient and inverse. It also checks that random-effect cells
-read a population cell's model value, the learned order with population cells,
+read a population cell's model value, that the two backends agree on matched
+coefficients, projections and control labels under a joint R2D2 budget with
+population adaptation on and off, the learned order with population cells,
 the `:pop` control rows, `:midpoint` and `population = false`, and a WarmupHMC
 run that is checkpointed and resumed.
 

@@ -3888,9 +3888,10 @@ order, as on SBBRMI: an R2D2 coefficient (whole-predictor or joint budget; one
 of the predictor's population component, of a factor's coefficient block, or
 its own statement), compiled centred, and a Horseshoe coefficient, whose cell is
 its `raw` draw. RKBRMI takes only a literal or data scale in `Normal(m, s)`, so
-no `Normal` coefficient has a sampled scale there; and a random-effect cell is
-not centred on a coefficient under a shared R2D2 budget, with or without these
-cells. Every other coordinate (population coefficients with constant scales,
+no `Normal` coefficient has a sampled scale there. Random-effect locations use
+the model values of coefficients under joint and whole-predictor R2D2 budgets
+even with `population = false`, which omits the separate population cells.
+Every other coordinate (population coefficients with constant scales,
 scales, mixing weights, correlation factors, car/cdar/gmrf fields, cell
 latents, completions) passes through unchanged, and returned draws stay in the
 RK layout's frame. Blocks whose scales are not plain sampled `exp` coordinates

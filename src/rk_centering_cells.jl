@@ -480,9 +480,8 @@ _rk_centering_joint_column(cx::_RKCenteringContext, s::Symbol) =
 
 # The component of the population call `call ~ f(X, ncoef, ...)` (`column`
 # `nothing`), or of predictor `column`'s column of a joint block `call ~ f(X,
-# ncoef, ntargets, ...)`. A joint R2D2 budget sets the priors of selected
-# coefficients in `beta_pop`: only the others (often just the intercept) have
-# `:population` records and enter the native location. `slots` keeps their
+# ncoef, ntargets, ...)`. The adaptive inventory includes coefficients whose
+# priors come from an R2D2 budget. `slots` keeps the recorded coefficients'
 # columns of the full design, and `ncoef` is the design's width. `nothing` when
 # no record names the coefficients, `false` when the bridge cannot read them.
 # `width(declaration)` gives the width from the layout when the call states it
@@ -651,9 +650,8 @@ end
 
 # Component `c`'s summands of a level location, given its least-squares
 # `weights` (levels × design columns): the weights times the coefficients the
-# native rows read. A joint block contributes its predictor's column. Under an
-# `r2d2` budget only the recorded `c.slots` enter, each through its own design
-# column (as `_rk_centering_check_term_weights` reads them).
+# native rows read. A joint block contributes its predictor's column. Each
+# recorded slot enters through its own design column.
 function _rk_centering_component_summands(c, weights)
     c.split === nothing || return Any[Expr(:call, :.*, Expr(:ref, weights, :(:), j),
         _rk_centering_path(c.split[j])) for j in c.slots]
@@ -2277,10 +2275,8 @@ the term's hyperparameters). When a model expression sets the amplitude or
 length scale, the chart reads the term's spectral scales at the current draw
 with the same smooth floor as for sampled scales. An expression that reads
 another charted effect is listed in `skipped` for the whole latent.
-With a joint `sd(:, id) ~ r2d2(..., include=(:population, :contrasts))` prior,
-the location uses only the coefficients in the native rows (typically the
-intercept), as `adaptive_centering_cells` does. The other coefficients retain
-their budget-derived priors.
+Locations include the same population coefficients as `adaptive_centering_cells`,
+including those under joint and whole-predictor R2D2 budgets.
 
 Not covered,
 each listed in `skipped` with its reason: random-effect columns the program
