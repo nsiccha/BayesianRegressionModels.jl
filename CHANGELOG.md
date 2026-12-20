@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.84
+
+- On RKBRMI, a `truncated`, `censored` or `interval_censored` `family_by`
+  response is scored by the same density graph as one without bounds, when
+  every law is continuous and has log tail functions. It used Distributions'
+  constructors before, and the reverse gradient of a truncated or
+  interval-censored one was `NaN` where a bound met the end of the law's
+  support: `truncated.(family_by.(code, Normal(mu, 1), Gamma(2, mu)), 0.0,
+  5.0)`, no upper bound, or an interval that starts at 0 or ends at `Inf`.
+  Discrete laws keep the constructors. One case is still `NaN`: a truncated
+  response whose single upper bound, shared by all rows, is `Inf` in the data.
+  Write `nothing` for it instead.
+
 ## 0.3.83
 
 `RKBRMI` now accepts assignments such as `x = log.(yp) .+ x` and
