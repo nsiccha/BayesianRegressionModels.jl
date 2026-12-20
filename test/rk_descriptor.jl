@@ -61,6 +61,8 @@ series_other = (; y=[[0.4, -0.1, 0.3], [1.0, 0.2], [0.5]], base=[0.0, 0.7, -0.1]
 
 input(d, name) = only(i for i in d.inputs if i.name === name)
 input_names(d) = Set(i.name for i in d.inputs)
+# RKPPL's own names of bound inputs, each with the caller's name.
+internal_names(rk) = bound_value_inputs(BRM.rk_bound_plan(rk))
 # Every input is a dataframe column, a value BRM generates or the program
 # computes (its kind in `transform`), or an extent of another input.
 classified(d) = all(i -> i.column !== nothing || i.transform !== nothing || i.derived,
@@ -145,7 +147,9 @@ plain_other = (; x=[0.3, -0.5, 1.0, 0.75, -1.2, 0.1],
     # The factor's level table and count are inputs BRM generates.
     generated = [i for i in d.inputs if i.column === nothing]
     @test any(i -> i.transform === :levels, generated)
-    @test any(i -> i.transform === :level_count, generated)
+    # One level count: RKPPL's internal copy of it is not listed (`ScalarInputs`).
+    @test count(i -> i.transform === :level_count, generated) == 1
+    @test :g_n in values(internal_names(rk)) && isdisjoint(keys(internal_names(rk)), input_names(d))
     @test all(i -> !i.observed, generated)
     # Data-only definitions RK preparation evaluates (the design matrix, the
     # group indices) are bound as computed values.
@@ -155,6 +159,92 @@ plain_other = (; x=[0.3, -0.5, 1.0, 0.75, -1.2, 0.1],
     # Other values of the same shape, levels in another order: the same program.
     @test brm_descriptor(RKBRMI(plain_model(plain_other))).id == d.id
     @test brm_descriptor(RKBRMI(plain_fewer(plain_data))).id != d.id
+end
+
+# RKPPL binds a data number under an internal copy of its name, alone (`tau`)
+# or beside the name itself (`lam`, `s`). The descriptor lists the data field.
+module ScalarInputs
+using BayesianRegressionModels, Distributions
+between_groups(data) = @brm data begin
+    sigma ~ Exponential(1)
+    mu ~ 0 + hsgp(t; k=3, by=g, cor=multigroup(Omega, tau))
+    y .~ Normal.(mu, sigma)
+end
+by_coordinates(data) = @brm data begin
+    sigma ~ Exponential(1)
+    mu ~ 0 + hsgp(t; k=3, by=g, cor=multigroup((sx, sy), lam; k=3, c=1.5))
+    y .~ Normal.(mu, sigma)
+end
+in_a_prior(data) = @brm data begin
+    sigma ~ Exponential(s)
+    mu ~ 1 + t
+    y .~ Normal.(mu, sigma)
+end
+observed(data) = @brm data begin
+    a ~ Normal(0, 1)
+    b ~ Normal(a, 1)
+    y .~ Normal.(a .+ t, 1)
+end
+in_a_constant(data) = @brm data begin
+    c = constant(2 * scale)
+    z = t .* c
+    sigma ~ Exponential(1)
+    mu ~ 1 + z
+    y .~ Normal.(mu, sigma)
+end
+end
+scalar_data = let t = collect(range(0.0, 5.0; length=24))
+    (; t, y=sin.(t), g=mod1.(eachindex(t), 4))
+end
+grouped_fields = (; Omega=[1.0 0.3 0.1 0.0; 0.3 1.0 0.2 0.1; 0.1 0.2 1.0 0.3; 0.0 0.1 0.3 1.0],
+    sx=[0.1, 0.5, 0.9, 1.3], sy=[0.2, 0.1, 0.6, 0.9])
+
+@stestset "a data number is one input, under its column's name" begin
+    for (build, name, fields) in (
+            (ScalarInputs.between_groups, :tau, (; grouped_fields.Omega, tau=0.5)),
+            (ScalarInputs.by_coordinates, :lam, (; grouped_fields.sx, grouped_fields.sy, lam=0.7)),
+            (ScalarInputs.in_a_prior, :s, (; s=1.7)))
+        rk = RKBRMI(build(merge(scalar_data, fields)))
+        d = brm_descriptor(rk)
+        @test allunique(i.name for i in d.inputs)
+        i = input(d, name)
+        @test i.column === name && i.transform === nothing && !i.observed
+        @test i.size == () && i.type === :Float64
+        # No internal copy is left, as data or as a computed value, and no other
+        # input of the program is missing.
+        own = internal_names(rk)
+        @test name in values(own)
+        @test input_names(d) == Set(get(own, n, n) for n in keys(rk_bound_data(rk)))
+        @test classified(d)
+        @test name in d.columns
+    end
+end
+
+@stestset "an observed number is one input, with and without its value" begin
+    rk = RKBRMI(ScalarInputs.observed(merge(scalar_data, (; b=0.3))))
+    d = brm_descriptor(rk)
+    i = input(d, :b)
+    # BRM binds one observed number as a vector of one entry.
+    @test i.column === :b && i.observed && i.transform === nothing && i.size == (1,)
+    # A prediction of `b` leaves it out of the design.
+    replay = reprocess(rk, scalar_data)
+    r = brm_descriptor(replay)
+    @test r.id == d.id && :b in r.columns
+    for (backend, descriptor) in ((rk, d), (replay, r))
+        own = internal_names(backend)
+        @test allunique(i.name for i in descriptor.inputs)
+        @test input_names(descriptor) == Set(get(own, n, n) for n in keys(rk_bound_data(backend)))
+    end
+end
+
+@stestset "a number a constant reads is the fit-role input of its column" begin
+    rk = RKBRMI(ScalarInputs.in_a_constant(merge(scalar_data, (; scale=1.5))))
+    d = brm_descriptor(rk)
+    @test only(i.name for i in d.inputs if i.column === :scale) === :scale_fit
+    @test input(d, :scale_fit).transform === :fit
+    @test isdisjoint(keys(internal_names(rk)), input_names(d))
+    @test allunique(i.name for i in d.inputs) && classified(d)
+    @test :scale in d.columns
 end
 
 @stestset "a design without a response keeps the fitted program identity" begin
@@ -267,7 +357,10 @@ end
     replay = reprocess(rk, plain_other)
     r = brm_descriptor(replay)
     @test r.id == d.id
-    @test Tuple(i.name for i in r.inputs) == Tuple(keys(rk_bound_data(replay)))
+    # The bound inputs in their order, without RKPPL's internal copy of the
+    # level count `g_n`, which is bound as well.
+    @test [i.name for i in r.inputs] ==
+        setdiff(keys(rk_bound_data(replay)), keys(internal_names(replay)))
     @test input(r, :x).column === :x
     @test classified(r)
 end

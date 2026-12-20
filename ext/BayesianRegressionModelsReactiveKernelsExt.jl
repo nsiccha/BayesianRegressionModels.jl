@@ -1038,6 +1038,16 @@ include("rk_generated_replay.jl")
 Base.@nospecializeinfer BRM.rk_bound_data(@nospecialize(backend::BRM.RKBRMI)) =
     _rk_bound_inputs(BRM.rk_bound_plan(backend))
 
+# RKPPL binds a data number under a name of its own, alone or beside the
+# column's name; `bound_value_inputs` maps each such name to the column's. An
+# input bound without a value, such as the response of a prediction, is kept.
+Base.@nospecializeinfer function BRM._rk_named_inputs(@nospecialize(rk::BRM.RKBRMI))
+    bound = BRM.rk_bound_data(rk)
+    own = ReactiveKernelsPPL.bound_value_inputs(BRM.rk_bound_plan(rk))
+    listed = filter(name -> !haskey(own, name) || !haskey(bound, own[name]), keys(bound))
+    NamedTuple{map(name -> get(own, name, name), listed)}(map(name -> bound[name], listed))
+end
+
 Base.@nospecializeinfer BRM.rk_bound_data(@nospecialize(backend::BRM.RKBRMI),
         source::ReactiveKernels.JAXSource) =
     BRM._rk_jax_bound_data(BRM.rk_bound_plan(backend), source)
