@@ -229,6 +229,21 @@ end
 
 # ---- native ------------------------------------------------------------------
 
+@stestset "coverage includes coordinates that were never cell candidates" begin
+    data = (; y=zeros(12), g=repeat(1:3, 4), n=12)
+    rk = RKBRMI(@brm data begin
+        mu ~ 1 + (1 | g)
+        z[1:n] .~ Normal.(0.0, 1.0)
+        y .~ Normal.(mu .+ z, 1.0)
+    end)
+    c = rk_centering_cells(rk)
+    @test isempty(c.skipped)
+    @test length(only(values(c.design)).effects) == 3
+    # The intercept, group scale and one latent per observation are outside.
+    @test length(ReactiveKernelsPPL.coordinate_names(rk.model.layout)) == 17
+    @test c.coverage == (total=17, in_cells=3, outside_cells=14)
+end
+
 @stestset "the fixture's cells, design and native endpoints" begin
     rk = RKBRMI(centering_model(centering_data()))
     plain = jax_source(rk.model, rk_bound_plan(rk)).text
@@ -240,6 +255,8 @@ end
     @test BRM._brm_rk_binding_identity(rk, "brm-test") == identity_before
     @test keys(c.cells) == (Symbol("b_g.z"), Symbol("hsgp_t.beta_raw"))
     @test isempty(c.skipped)
+    total = length(ReactiveKernelsPPL.coordinate_names(rk.model.layout))
+    @test c.coverage == (; total, in_cells=8 + 4, outside_cells=total - 12)
     @test sort!(reduce(vcat, [d.rows for d in values(c.design)])) == 1:length(rows.cells)
     @test c.cells[Symbol("b_g.z")].target == 0.0
     @test c.cells[Symbol("hsgp_t.beta_raw")].location == 0.0
@@ -313,6 +330,9 @@ end
     # grouped HSGP term are covered.
     @test !isempty(c.skipped)
     @test all(s -> occursin("containing grouping", s.reason), c.skipped)
+    total = length(ReactiveKernelsPPL.coordinate_names(rk.model.layout))
+    in_cells = length(unique(rows.cells[id].effect for id in covered))
+    @test c.coverage == (; total, in_cells, outside_cells=total - in_cells)
     @test any(d -> d.family === :ranef && d.grouping === :f, values(c.design))
     g = [d for d in values(c.design) if d.family === :ranef && d.grouping === :g]
     @test length(g) == 1 && only(g).column === :x
@@ -327,6 +347,8 @@ end
     end)
     c = rk_centering_cells(none; hsgp_levels=true)
     @test c.cells === nothing && c.model === none.model
+    total = length(ReactiveKernelsPPL.coordinate_names(none.model.layout))
+    @test c.coverage == (; total, in_cells=0, outside_cells=total)
     @test length(c.skipped) == length(adaptive_centering_cells(none; hsgp_levels=true).cells) > 0
     @test all(s -> occursin("level cells", s.reason), c.skipped)
     @test jax_source(c.model, c.plan; cells=c.cells).text ==

@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.105
+
+- `rk_centering_cells(rk)` now reports `coverage.total`, `coverage.in_cells`
+  and `coverage.outside_cells` so you can size a chart fit before building
+  the target. An empty `skipped` can still leave many coordinates outside
+  the cells. **Breaking:** callers that require the exact five-field result
+  should allow the new sixth field or select the fields they use by name.
+
 ## 0.3.104
 
 - On RKBRMI, an observation named `zero` or `sum` now gives the same log
