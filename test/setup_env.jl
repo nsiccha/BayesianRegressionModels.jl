@@ -745,6 +745,8 @@ const PINS = [
     # its seeded length, so a grown cell vector no longer makes the next Enzyme
     # gradient write past it (test/nlme_view.jl); 0.2.184 (98b36144, main)
     # shares a freshly packed row between cells again.
+    # RK 0.2.166 keeps a typed input named zero distinct from the function
+    # called by a summed plate (test/rk_observation_source_names.jl).
     ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "98b36144fb8522eb52a20ededa125f1427fc74f9"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
@@ -801,7 +803,9 @@ const PINS = [
     # (test/rk_producer_plate_locality.jl). Previously pinned at 0.2.86 (e12646b4).
     # RKPPL 0.2.94 (69764cef) draws Normal arrays with each plate member's
     # own key (test/rk_collection_resample.jl).
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "69764cef058c10bfe1dc1ac720e952dd2cb71c6a"),  # master
+    # RKPPL 0.2.96 protects generated calls to sum when an observation has
+    # that name (test/rk_observation_source_names.jl).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "f98fb9cad1ad2fe80b9b8d7be16f88bbf3421d8e"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now

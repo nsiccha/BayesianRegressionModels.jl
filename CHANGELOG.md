@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.103
+
+- On RKBRMI, an observation named `zero` or `sum` now gives the same log
+  density and gradient as one named `target`. Generated code could try to
+  call the observed value when summing a vector likelihood. This requires
+  ReactiveKernels 0.2.166 and ReactiveKernelsPPL 0.2.96.
+
 ## 0.3.102
 
 - `rk_logdensity_problem` accepts a model whose component has an `hsgp` term,
