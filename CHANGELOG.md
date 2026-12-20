@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.109
+
+- `brm_start(rk, inits; base=:prior_median)` now leaves coefficients that
+  share a whole-predictor R2D2 budget at zero unless you initialize them.
+  Intercepts and coefficients with individual Normal priors still start
+  at their prior medians.
+
 ## 0.3.108
 
 - `rk_centering_cells(rk)` now reports `coverage.total`, `coverage.in_cells`
