@@ -98,7 +98,7 @@ rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"
 url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl"
 rev = "5470bb186f9ea73efa2807a9fafd11b866d832f8"
 
-# Registered ReadStatTables 0.4.0 excludes CEnum 1.
+# Allow CEnum 1 and keep the precompile workload out of the read-only package tree.
 [sources.ReadStatTables]
 url = "https://github.com/nsiccha/ReadStatTables.jl.git"
-rev = "6015af98bd97ed684ed3b5422da37aa6eab6496d"
+rev = "c5f85c0153fcdf4219ee4a0743250832c50d2538"
