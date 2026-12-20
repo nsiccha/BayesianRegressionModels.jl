@@ -1,5 +1,42 @@
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
+@stestset "observations named zero and sum leave generated calls intact" begin
+    rows = (; y=[0.3, -0.2, 0.5, 0.1])
+    control = @brm merge(rows, (; target=0.0)) begin
+        a ~ Normal(0, 1)
+        target ~ Normal(a, 0.1)
+        y .~ Normal.(a, 1.0)
+    end
+    named_zero = @brm merge(rows, (; zero=0.0)) begin
+        a ~ Normal(0, 1)
+        zero ~ Normal(a, 0.1)
+        y .~ Normal.(a, 1.0)
+    end
+    named_sum = @brm merge(rows, (; sum=0.0)) begin
+        a ~ Normal(0, 1)
+        sum ~ Normal(a, 0.1)
+        y .~ Normal.(a, 1.0)
+    end
+    oracle(u) = logpdf(Normal(), u[1]) + logpdf(Normal(u[1], 0.1), 0.0) +
+        sum(logpdf.(Normal(u[1], 1.0), rows.y))
+    function evaluate(model)
+        # consumer_problem also runs the :sampler query on the emitted model.
+        _, problem = consumer_problem(model)
+        u = [0.1]
+        value = LogDensityProblems.logdensity(problem, u)
+        @test isfinite(value)
+        joint, gradient = check_consumer_point(problem, u, oracle)
+        @test value ≈ joint
+        value, gradient
+    end
+    expected, expected_gradient = evaluate(control)
+    @testset "$name" for (name, model) in pairs((; zero=named_zero, sum=named_sum))
+        value, gradient = evaluate(model)
+        @test value ≈ expected
+        @test gradient ≈ expected_gradient
+    end
+end
+
 # A provider's definitions are evaluated in the build's own module, not in the
 # module that defines the provider, so a law body sees neither `logsumexp` nor
 # any other function of the consumer's imports. The two documented routes call

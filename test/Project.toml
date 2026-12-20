@@ -665,6 +665,8 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # RK 0.2.141 translates `similar` and `logbeta`, which a cell `Dirichlet` with a
 # sampled concentration reads, and RK 0.2.145 (c5acef58, main) `length` of a
 # number, which a shares cell with one bound per cell takes (test/rk_cpp_cells.jl).
+# RK 0.2.166 keeps a typed input named zero distinct from the function
+# called by a summed plate (test/rk_observation_source_names.jl).
 # RK 0.2.175 keeps a prepared gradient buffer at its seeded length: a cell
 # vector that grew between calls made the next Enzyme gradient write past its
 # buffer, which crashed test/nlme_view.jl in the GC (RK snag
@@ -750,8 +752,10 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # (test/rk_producer_plate_locality.jl). Previously pinned at 0.2.86 (e12646b4).
 # RKPPL 0.2.94 (69764cef) draws Normal arrays with each plate member's
 # own key (test/rk_collection_resample.jl).
+# RKPPL 0.2.96 protects generated calls to sum when an observation has
+# that name (test/rk_observation_source_names.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "69764cef058c10bfe1dc1ac720e952dd2cb71c6a"
+rev = "f98fb9cad1ad2fe80b9b8d7be16f88bbf3421d8e"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
