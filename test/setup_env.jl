@@ -741,8 +741,11 @@ const PINS = [
     # RK 0.2.141 translates `similar` and `logbeta`, which a cell `Dirichlet`
     # with a sampled concentration reads, and RK 0.2.145 (c5acef58, main)
     # `length` of a number, which a shares cell with one bound per cell takes
-    # (test/rk_cpp_cells.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "c5acef58e1b0e181d7e6075da6f971f1ad83fd89"),
+    # (test/rk_cpp_cells.jl). RK 0.2.175 keeps a prepared gradient buffer at
+    # its seeded length, so a grown cell vector no longer makes the next Enzyme
+    # gradient write past it (test/nlme_view.jl); 0.2.184 (98b36144, main)
+    # shares a freshly packed row between cells again.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "98b36144fb8522eb52a20ededa125f1427fc74f9"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
@@ -802,8 +805,9 @@ const PINS = [
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
-    # consumed by RK, retaining concrete-call apply!! specialization.
-    ("MutatingFunctions", "https://github.com/nsiccha/MutatingFunctions.jl.git", "0a288a655832b7cd8fe45907cd5af6c8ba92c743"),  # main
+    # consumed by RK, retaining concrete-call apply!! specialization. 0.1.10
+    # (7f029c3e, main) has apply_fixed!! (0.1.9), which RK 0.2.175 requires.
+    ("MutatingFunctions", "https://github.com/nsiccha/MutatingFunctions.jl.git", "7f029c3e7e7bae54c2cda8ff41c3b0d20bc359da"),  # main
     # d37cb0b4 (Enzyme 0.13.216 dogfood, libEnzyme build 4be29b19): contains
     # 93c452bd, Base concatenation of views, reshapes and transposes of Arrays
     # beside dense or Const arrays in Reverse and Forward (snag
