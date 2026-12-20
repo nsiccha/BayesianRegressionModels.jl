@@ -98,8 +98,9 @@ end
 function _rk_population_source(binder, sites)
     rk = binder.rk
     plan = BRM.rk_bound_plan(rk)
-    inputs = _rk_program(rk).inputs
-    saved = rk.fitted === nothing ? nothing : rk.fitted.frozen
+    program = _rk_program(rk)
+    inputs = program.inputs
+    saved = _rk_frozen(rk)
     columns = BRM._rk_source_data_columns(rk.plan, inputs; frozen=saved)
     for response in BRM._rk_conditioned_names(rk.plan)
         delete!(columns, response)
@@ -108,7 +109,15 @@ function _rk_population_source(binder, sites)
     # original labels. The generator needs only the new tables themselves.
     keep = Set(a.name for list in (plan.assignments, plan.derived) for a in list
         if a.name in inputs.computed && haskey(plan.columns, a.name))
-    saved === nothing || union!(keep, keys(saved.values))
+    if saved !== nothing
+        # A saved fit binds summaries such as a mean and scale. The plan
+        # still names the intermediate columns computed from the omitted
+        # training rows, but those columns have no values to freeze.
+        omitted = Set{Symbol}(keys(saved.inputs))
+        from_training = BRM._rk_fitted_definitions(program.emitted, rk.plan, omitted)
+        setdiff!(keep, keys(from_training))
+        union!(keep, keys(saved.values))
+    end
     setdiff!(keep, BRM._rk_observed_names(rk.plan))
     fitted = isempty(keep) ? FrozenValues() : frozen_values(plan, keep)
     tables = Dict(binder.levels.level_sets[_rk_population_block(binder, site)] => i
