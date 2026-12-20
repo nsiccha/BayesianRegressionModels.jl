@@ -731,7 +731,14 @@ end
     u = point(rk)
     replay = reprocess(rk, rows_of(PK, [4, 1]))
     @test replay.program !== rk.program
-    @test isequal(Dict(pairs(rk_bound_data(replay))), fresh(replay))
+    # A fresh translation supplies the data columns. The graph also takes
+    # the helper captured by this replay, which changes on every emission.
+    bound, columns = rk_bound_data(replay), fresh(replay)
+    inputs = ReactiveKernelsPPL.bound_inputs(rk_bound_plan(replay))
+    @test isequal(Dict(pairs(bound)), merge(Dict{Symbol,Any}(pairs(inputs)), columns))
+    helper = ext._rk_program(replay).definitions.fresh_leaf
+    @test helper !== ext._rk_program(rk).definitions.fresh_leaf
+    @test any(name -> bound[name] === helper, setdiff(keys(bound), keys(columns)))
     @test graph_value(replay, :conc, u) ≈
         pk_reads(graph_value(rk, :conc, u), [4, 1]) atol=1e-12 rtol=1e-12
 end
