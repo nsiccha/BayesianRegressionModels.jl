@@ -24,7 +24,6 @@ Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"
 InverseFunctions = "3587e190-3f89-42d0-90ee-14403ec27112"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 KLU = "ef3ab10e-7fda-4108-b977-705223b18434"
-LMDB = "11f193de-5e89-5f17-923a-7d207d56daf9"
 LimitedLDLFactorizations = "f5a24dde-3ab7-510b-b81b-6a72c6098d3b"
 MUMPS = "55d2b088-9f4e-11e9-26c0-150b02ea6a46"
 SparseMatrixColorings = "0a514795-09f3-496d-8182-132a7b665d35"
@@ -686,11 +685,6 @@ rev = "a4c896f47f4a6e01bbc79277f88f6e56e460f891"
 url = "https://github.com/nsiccha/Enzyme.jl.git"
 rev = "a4c896f47f4a6e01bbc79277f88f6e56e460f891"
 subdir = "lib/EnzymeCore"
-
-# Current CompilerCaching and CEnum together, retaining Julia 1.10.
-[sources.LMDB]
-url = "https://github.com/nsiccha/LMDB.jl.git"
-rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"

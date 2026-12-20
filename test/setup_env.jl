@@ -92,8 +92,6 @@ const PINS = [
     # Select both maintained dependencies explicitly on Julia 1.10.
     ("SpecialFunctions", "https://github.com/nsiccha/SpecialFunctions.jl.git", "51941d72276a8838a56c43b2cbe07df9faa1c6d4"),
     ("StatsFuns", "https://github.com/nsiccha/StatsFuns.jl.git", "12e056b8a3c84f77bd773361f986d5dad3dcc1ab"),
-    # Current CompilerCaching and CEnum together, retaining Julia 1.10.
-    ("LMDB", "https://github.com/nsiccha/LMDB.jl.git", "029c338dab880bae326a35415a87c76984a2ed28"),
     # 359a4fae (StanBlocks 0.2.8) adds the native explicit-total
     # Dirichlet-multinomial density, pointwise likelihood and predictive RNG.
     # StanBlocks 0.2.10 preserves infinite bound data through BridgeStan JSON.
