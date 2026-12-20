@@ -15,22 +15,19 @@ _role(::Val{:component}) = "Derived · component result"
 _role(::Val{:prior_modifier}) = "Prior specification"
 _role(::Val{R}) where R = _role(R)
 
-# Every element id in a view derives from its `id`: the details tab set takes it
-# as is and the Source tab's nested definition tabs take `<id>-source`. Without
-# one, HTMXObjects derives each tab set's default id from its tab labels and
-# panel contents, so two views of one model share every id (aria-controls then
-# names the first copy). `id=nothing` keeps that default rather than passing it.
+# The details tab set takes the view id as is. Nested tabs and documentation
+# derive their own scopes from it. Without an id, keep HTMXObjects' defaults.
 _tabset_id(::Nothing) = (;)
 _tabset_id(id::AbstractString) = (; id)
 _child_id(::Nothing, _) = nothing
 _child_id(id::AbstractString, suffix) = string(id, "-", suffix)
 _view_id(::Nothing) = nothing
 # An HTML id is non-empty and contains no whitespace (HTML Living Standard,
-# "the id attribute"); every derived id extends this one.
+# "the id attribute"). NUL cannot round-trip in HTML or a heading scope.
 function _view_id(id::AbstractString)
-    if isempty(id) || any(isspace, id)
+    if isempty(id) || any(c -> isspace(c) || c == '\0', id)
         throw(ArgumentError("brm_model_view: `id` must be a non-empty HTML id " *
-            "without whitespace, got $(repr(id))"))
+            "without whitespace or NUL, got $(repr(id))"))
     end
     String(id)
 end
@@ -58,9 +55,17 @@ function _inventory(title, records; empty="No quantities in this category.")
     SemanticSection(title, isempty(records) ? SemanticProse(empty) : SemanticTable(_rows(records)))
 end
 
+# A heading can recur in two docstrings even in a single view. Use the
+# document's position within its group so arbitrary binding names and paths
+# never become HTML ids. The renderer owns heading slugs and local links.
+function _doc_prose(doc, id, group, index)
+    isnothing(id) && return SemanticProse(doc)
+    SemanticProse(doc; heading_scope=_child_id(id, "doc-$group-$index"))
+end
+
 # Query only documentation attached to the actual callable's binding. Do not
 # call the function, infer a meaning from its spelling, or dump fallback help.
-function _documentation(callables)
+function _documentation(callables, id)
     entries = Pair{String,Any}[]
     for callable in callables
         callable isa Union{Function,Type} || continue
@@ -80,27 +85,29 @@ function _documentation(callables)
     sort!(entries; by=first)
     isempty(entries) && return nothing
     SemanticSection("Callable documentation",
-        [SemanticDisclosure(name, SemanticProse(doc)) for (name, doc) in entries]...)
+        [SemanticDisclosure(name, _doc_prose(doc, id, "callable", i))
+            for (i, (name, doc)) in enumerate(entries)]...)
 end
 
 _path_label(path) = isempty(path) ? "Root" : join(
     [Base.isidentifier(string(part)) ? string(part) : repr(part) for part in path], " › ")
 
-function _authored_documentation(records)
+function _authored_documentation(records, id)
     isempty(records) && return nothing
     SemanticSection("Authored documentation", [
-        SemanticSection(_path_label(doc.path), SemanticProse(Markdown.parse(doc.markdown)),
+        SemanticSection(_path_label(doc.path),
+            _doc_prose(Markdown.parse(doc.markdown), id, "authored", i),
             SemanticDisclosure("Declaration and provenance",
                 SemanticCode(:julia, _source_text(doc.statement)),
                 SemanticFields(; path=repr(doc.path), owner=string(doc.owner),
                     file=isnothing(doc.file) ? "Not recorded" : string(doc.file),
                     line=doc.line > 0 ? string(doc.line) : "Not recorded")))
-        for doc in records]...)
+        for (i, doc) in enumerate(records)]...)
 end
 
-function _documentation_panel(records, callables)
-    authored = _authored_documentation(records)
-    callable = _documentation(callables)
+function _documentation_panel(records, callables, id)
+    authored = _authored_documentation(records, id)
+    callable = _documentation(callables, id)
     isnothing(authored) && isnothing(callable) && return nothing
     HTMXObjects.h.div(authored, callable)
 end
@@ -165,7 +172,7 @@ function _declaration(facts; title, id, note, extra=(), data_title="Data")
             _inventory(data_title, facts.inputs; empty="No bound data inputs."),
             _inventory("Model quantities", facts.quantities), extra...),
     ]
-    documentation = _documentation_panel(facts.documentation, facts.callables)
+    documentation = _documentation_panel(facts.documentation, facts.callables, id)
     isnothing(documentation) || push!(panels, "Documentation" => documentation)
     SemanticSection(title,
         SemanticProse(note),
@@ -192,7 +199,7 @@ function BRM.brm_model_view(builder::BRM.BRMBuilder; title="Model", id=nothing)
         "Potential data inputs" => _inventory("Potential data inputs", inputs;
             empty="No potential data inputs."),
     ]
-    documentation = _authored_documentation(BRM.brm_documentation(builder))
+    documentation = _authored_documentation(BRM.brm_documentation(builder), id)
     isnothing(documentation) || push!(panels, "Documentation" => documentation)
     SemanticSection(title,
         SemanticProse("Unbound declaration. Bind data to determine observed versus latent " *
@@ -216,7 +223,7 @@ function BRM.brm_model_view(component::BRM.BRMComponent; title="Model component"
                 "An omitted optional input uses its authored default at the call site."),
             isempty(inputs) ? SemanticProse("No explicit component inputs.") : SemanticTable(inputs)),
     ]
-    documentation = _authored_documentation(BRM.brm_documentation(component))
+    documentation = _authored_documentation(BRM.brm_documentation(component), id)
     isnothing(documentation) || push!(panels, "Documentation" => documentation)
     SemanticSection(title,
         SemanticProse("Reusable component definition. Each call owns its local declarations " *

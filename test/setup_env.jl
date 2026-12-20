@@ -74,8 +74,8 @@ const PINS = [
     ("ReparametrizableDistributions", "https://github.com/nsiccha/ReparametrizableDistributions.jl.git", "1724b6454d3c1e4b81a441aa759d88a1f5e12bbf"),  # 0.3.4: JAX source for the log-space Dirichlet simplex, integer stick stability and RK 0.2 compat
     ("PowerScaling", "https://github.com/nsiccha/PowerScaling.jl.git", "125ea24d8f19fed66312a54174791e191d00629b"),  # 0.1.1: offset columns, small components and extreme-support corrections
     ("HTMX", "https://github.com/nsiccha/HTMX.jl.git", "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"), # 1.4.7, dev
-    ("HTMXObjects", "https://github.com/nsiccha/HTMXObjects.jl.git", "da78a1cc84b0efb676d48c5c41d8beddd72eab1e"), # 0.1.232, devibe
-    ("DynamicObjects", "https://github.com/nsiccha/DynamicObjects.jl.git", "13f0ebc0a3a7dc9632560b85d05af767f8895cc1"), # 0.5.57, pre-inference
+    ("HTMXObjects", "https://github.com/nsiccha/HTMXObjects.jl.git", "5dd6bf59efd241883d90f6d01bcc2c04842de01e"), # 0.1.311, devibe
+    ("DynamicObjects", "https://github.com/nsiccha/DynamicObjects.jl.git", "b40fbb507691843445e5b8000b9e036f0739576b"), # 0.5.75, pre-inference
     ("TreeArrays", "https://github.com/nsiccha/TreeArrays.jl.git", "e474d649249ab851ffef3e3aeff70f8f7d24533a"),
     ("AlgebraOfVega", "https://github.com/nsiccha/AlgebraOfVega.jl.git", "61735aecd76dc4a88f36cbe243627d92fbcff7ea"),
     # Public dogfood retains pivoted KLU inversion and its checked boundaries;

@@ -557,14 +557,14 @@ in-cell consumers. It compares physical values, normalized densities and native
 Reverse gradients with independent formulas and compiled Stan, and retains the
 row-length and scalar-cell checks. It accepts testset substring filters.
 
-`model_view_documentation.jl` checks authored Julia documentation in builder and
-bound-model views, plus callable docs after binding: references become formatted labels,
-ordinary URLs remain linked, doctest contents survive, and source/doc records
-remain unchanged. A callable docstring with its own outline, inside nested
-sections, keeps consecutive heading levels in Markdown and HTML. The bootstrap
-selects HTMXObjects 0.1.135, which nests prose headings under their section and
-renders tabbed views as readable plain text without internal node
-representations.
+`model_view_documentation.jl` checks authored Julia documentation in builder,
+component and bound-model views, plus callable docs after binding. References
+become formatted labels, ordinary URLs remain linked, doctest contents survive,
+and source and documentation records stay unchanged. Nested sections keep
+consecutive heading levels in Markdown and HTML. Two views with distinct IDs
+share a page, with several docstrings headed "Usage" in each view. The test
+checks that every HTML ID is unique, each local link reaches its own heading,
+and the view ID leaves Markdown and plain text unchanged.
 
 `heterogeneous_mixtures.jl` checks native mixtures of different full-real
 scalar families and custom component graphs against independent normalized

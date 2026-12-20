@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.100
+
+- Give each `brm_model_view` on a page a distinct `id` to keep HTML links
+  to documentation headings inside their own docstring. Two views using
+  `censored` previously repeated the IDs for Usage and Implementation.
+  Authored docstrings and callable documentation now have separate heading
+  IDs even within a view. This requires HTMXObjects 0.1.311 or later.
+  View IDs containing NUL are rejected because HTML cannot preserve them.
+
 ## 0.3.99
 
 - `brm_descriptor(rk::RKBRMI)` labels four kinds of input as its documentation
