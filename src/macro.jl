@@ -827,9 +827,10 @@ brm_columns(b::BRMBuilder) = b.columns
 One builder whose source is the fragments' statements in order, exactly as if
 they had been written in one `@brm` block: a fragment may read names another
 defines, and a `@plate` cell may read a `groups(...)` binding declared in
-another fragment. A statement repeated across fragments is a duplicate, as in
-one block. To replace a built model's statements by address, `merge` the
-built [`BRMI`](@ref)s instead.
+another fragment. A name two fragments declare is refused with both
+statements, as in one block: a name has one declaration. To replace a built
+model's statements by name or address, `merge` the built [`BRMI`](@ref)s
+instead.
 
 The merged builder is [`brm`](@ref)`(source; mod)` of the composed source, so
 merging evaluates no code: names resolve in the fragments' module.
@@ -1023,9 +1024,11 @@ function _brm_builder_code(x::Expr; df=nothing)
     x = _brm_desugar_cell_bijections(x)
     info = _brm_parse_info(_brm_plate_groupings(x))
     (; alllocals, captures, groupings, grouped_reads, inventory) = info
+    statements = x
     # `mi(x)::shares(total, rows) ~ Law(…)` (cell_total_coordinates.jl).
     x = _brm_desugar_mi_totals(x, groupings, grouped_reads)
     x = parse!(x; info)
+    _brm_refuse_repeated_names(statements, x)
     # A builder fragment may declare groupings that a cell in another fragment
     # reads: `merge` re-parses the composed source, which checks them again.
     # The fragment itself refuses only when built on its own.
@@ -1082,6 +1085,135 @@ function _brm_builder_code(x::Expr; df=nothing)
     columns = fragment ? _brm_inventory_columns_expr(inventory, captures, keys(alllocals)) :
         nothing
     (; named, lhs, body, source, columns)
+end
+
+# A name has one declaration. Statements may stand in any order, and a read of a
+# name refers to its declaration wherever that stands (`_brm_resolve_forward_reads`),
+# so two declarations of one name leave its readers without a meaning. The body
+# would run both and keep what the name holds at its end: the first statement
+# would leave the model, with every parameter only it reads, and its readers
+# would read the second (snag repeated-name-in-2755931b). Refuse the pair and
+# show both, for a block, builders `merge`d into one and a component's body
+# alike. `parsed` is what `parse!` made of `statements`, position by position: it
+# holds exactly the names the body binds.
+#
+# One pair is no repetition: `ly = log.(yp)` followed by `ly .~ Normal.(mu, s)`
+# observes the value assigned above it, which the likelihood carries as its
+# left-hand side. Whether that value is data is known once the data is bound
+# (`_brm_refuse_observed_model_values`).
+struct _BRMDeclarationSite
+    statement::Any
+    location::LineNumberNode
+end
+function _brm_refuse_repeated_names(statements, parsed)
+    _brm_refuse_repeated_names!(Dict{Symbol,_BRMDeclarationSite}(), statements, parsed,
+        LineNumberNode(0))
+    nothing
+end
+function _brm_refuse_repeated_names!(declared, statement, parsed, location)
+    if Meta.isexpr(statement, :block)
+        for (inner, inner_parsed) in zip(statement.args, parsed.args)
+            inner isa LineNumberNode ? (location = inner) :
+                _brm_refuse_repeated_names!(declared, inner, inner_parsed, location)
+        end
+        return declared
+    end
+    site = _BRMDeclarationSite(statement, location)
+    names = _is_brm_plate_binding(statement) ? Any[first(statement.args)] :
+        _brm_body_bound_names!(Any[], parsed)
+    for name in names
+        previous = get(declared, name, nothing)
+        isnothing(previous) || _brm_observes_assigned(previous.statement, statement, name) ||
+            error(_brm_repeated_name_message(name, previous, site))
+        declared[name] = site
+    end
+    declared
+end
+
+# The names one parsed statement assigns in the builder's body.
+_brm_body_bound_names!(names, _parsed) = names
+function _brm_body_bound_names!(names, parsed::Expr)
+    if parsed.head === :block
+        foreach(p -> _brm_body_bound_names!(names, p), parsed.args)
+    elseif parsed.head === :macrocall && first(parsed.args) == GlobalRef(@__MODULE__, Symbol("@n"))
+        _brm_body_bound_names!(names, last(parsed.args))
+    elseif Meta.isexpr(parsed, :(=), 2)
+        _brm_declared_names!(names, first(parsed.args))
+    end
+    names
+end
+# The names of an assigned left-hand side, as `xassignable` unwraps it.
+_brm_declared_names!(names, _lhs) = names
+_brm_declared_names!(names, lhs::Symbol) = push!(names, lhs)
+function _brm_declared_names!(names, lhs::Expr)
+    if Meta.isexpr(lhs, (:tuple, :vect))
+        foreach(l -> _brm_declared_names!(names, l), lhs.args)
+    elseif Meta.isexpr(lhs, :call, 2) || Meta.isexpr(lhs, :call, 3) && Meta.isexpr(lhs.args[2], :parameters)
+        _brm_declared_names!(names, last(lhs.args))
+    end
+    names
+end
+
+# Whether `statement` observes the value `assignment` gives `name`: the name
+# itself, bare or as the completion `mi(name)`, on the left of `~` or `.~`.
+_brm_observes_assigned(assignment, statement, name) =
+    Meta.isexpr(assignment, :(=), 2) && first(assignment.args) === name &&
+    !_is_brm_plate_binding(assignment) && _brm_sampling_statement(statement) &&
+    count(lhs -> _brm_observed_name(lhs) === name, _brm_sampling_targets(statement.args[2])) == 1
+_brm_sampling_targets(lhs) = Meta.isexpr(lhs, :tuple) ? lhs.args : Any[lhs]
+_brm_observed_name(lhs) =
+    Meta.isexpr(lhs, :(::), 2) ? _brm_observed_name(first(lhs.args)) :
+    isxcall(lhs, :mi) && length(lhs.args) >= 2 ? last(lhs.args) : lhs
+
+function _brm_repeated_name_message(name, above::_BRMDeclarationSite, below::_BRMDeclarationSite)
+    above === below && return "@brm: $(_brm_site_text(above)) declares `$name` twice. A name " *
+        "has one declaration."
+    response = _brm_shared_plate_response(above.statement, below.statement)
+    what = isnothing(response) ? "two statements declare `$name`" :
+        "two `@plate` cells observe `$response`"
+    data = something(response, name)
+    law = _brm_sampling_statement(above.statement)
+    advice = if !isnothing(response) || law && _brm_sampling_statement(below.statement)
+        "Give one of them another name. If `$data` is data, the second law can observe a " *
+            "copy of it, such as `$(data)_copy = copy($data)`."
+    elseif law && Meta.isexpr(below.statement, :(=), 2)
+        "Give one of them another name, or, to observe a value computed from data, write " *
+            "its assignment above the `~` statement."
+    else
+        "Give one of them another name."
+    end
+    "@brm: $what: $(_brm_site_text(above)) and $(_brm_site_text(below)). A name has one " *
+        "declaration, and every statement that reads it, above or below, reads that one. " *
+        advice
+end
+function _brm_site_text(site::_BRMDeclarationSite)
+    (; file, line) = site.location
+    text = "`$(_brm_statement_text(site.statement))`"
+    line == 0 ? text : "$text ($(basename(string(something(file, "none")))):$line)"
+end
+# A statement as written; a `@plate` or `@scan` block by its first line.
+function _brm_statement_text(statement)
+    text = sprint(io -> _brm_print_cell_statements(io, Any[statement], ""))
+    String(_is_brm_plate(statement) || _is_brm_scan(statement) ?
+        first(split(text, '\n'; limit=2)) : chomp(text))
+end
+# The response two observation-only cells both observe first, or `nothing`. It
+# names such a cell (`_brm_plate_effect_name`), which the model never writes.
+function _brm_shared_plate_response(statements...)
+    responses = map(_brm_plate_first_response, statements)
+    allequal(responses) ? first(responses) : nothing
+end
+function _brm_plate_first_response(statement)
+    _is_brm_plate(statement) || return nothing
+    i, _, body = _brm_plate_loop(statement)
+    stmts, outputs = _brm_plate_outputs(body, i)
+    isempty(outputs) || return nothing
+    for stmt in _brm_plate_flat_statements(stmts)
+        _brm_sampling_statement(stmt) || continue
+        name = _brm_plate_observed_name(stmt.args[2], i)
+        isnothing(name) || return name
+    end
+    nothing
 end
 
 """
@@ -4402,11 +4534,11 @@ likelihood. The fragment's reads then refer to the declaration, as they would
 in one block.
 """
 Base.merge(a::BRMI, b::BRMI) = _brm_julia_values(_brm_bind_plate_products(
-    _brm_resolve_forward_reads(
+    _brm_refuse_observed_model_values(_brm_resolve_forward_reads(
         BRMI(Base.merge(a.operations,
             _brm_drop_shadowing_reads(b.operations, a.operations)),
             _brm_merge_documentation(a, b)),
-        _brm_read_binding_names(a, b))))
+        _brm_read_binding_names(a, b)), ())))
 Base.merge(a::BRMI, b::BRMI, rest::BRMI...) =
     foldl(Base.merge, rest; init=Base.merge(a, b))
 
@@ -4499,6 +4631,9 @@ _brm_is_completion(op) = op isa NamedColumn && parent(op) isa ExprColumn{typeof(
     first(getargs(parent(op))) isa ExprColumn{typeof(mi)}
 function _brm_rebind_value(x::ExprColumn{typeof(~)}, reads::_BRMForwardReads)
     lhs, rest... = getargs(x)
+    # A value observed below its assignment (`ly = log.(c)`, then `ly .~ …`) is
+    # no slot: what the assignment reads resolves as in any other.
+    isnothing(_brm_observed_assignment(lhs)) || (lhs = _brm_rebind_value(lhs, reads))
     ExprColumn(~, lhs, map(value -> _brm_rebind_value(value, reads), rest)...;
                _brm_rebind_value(getkwargs(x), reads)...)
 end
@@ -4728,9 +4863,76 @@ Base.@nospecializeinfer function _brm_finalize_operations(
     isempty(captures) || (operations = Base.merge(operations, captures))
     restricted = Dict{Symbol,Any}()
     operations = _brm_restricted_operations(operations, restricted)
-    _brm_julia_values(_brm_bind_plate_products(
-        _brm_resolve_forward_reads(_expand_nested_predictor_formulas(operations), forward));
-        locations, restricted)
+    brmi = _brm_resolve_forward_reads(_expand_nested_predictor_formulas(operations), forward)
+    _brm_refuse_observed_model_values(brmi, locations)
+    _brm_julia_values(_brm_bind_plate_products(brmi); locations, restricted)
+end
+
+# `ly = log.(yp)` followed by `ly .~ Normal.(mu, s)` observes a value computed
+# from data (`_brm_observes_assigned`). When the assignment reads a sampled
+# value there is nothing to observe: a backend would declare a new parameter
+# `ly` under that law, and the assignment would leave the model without a
+# message (snag repeated-name-in-2755931b).
+Base.@nospecializeinfer function _brm_refuse_observed_model_values(@nospecialize(brmi::BRMI),
+        locations::Tuple)
+    entries = _brm_operation_entries(brmi)
+    for (key, op) in entries
+        op isa NamedColumn && parent(op) isa ExprColumn{typeof(~)} || continue
+        assigned = _brm_observed_assignment(first(getargs(parent(op))))
+        isnothing(assigned) && continue
+        read = _brm_sampled_reads!(Symbol[], last(getargs(parent(assigned), 2)),
+            entries, _BRMVisitedDeclarations())
+        isempty(read) && continue
+        lines = [" ($(basename(string(something(file, "none")))):$line)"
+            for (target, file, line) in locations if target === key && line != 0]
+        above, below = length(lines) == 2 ? lines : ("", "")
+        error("@brm: the `~` statement of `$key`$below observes the value `$key = …`$above " *
+            "computes, but that assignment reads `$(join(unique(read), "`, `"))`, which the " *
+            "model samples. Only a value computed from data alone can be observed. Give the " *
+            "assignment or the sampled value another name.")
+    end
+    brmi
+end
+# The assignment a `~` statement's left-hand side observes, or `nothing`.
+_brm_observed_assignment(@nospecialize(_lhs)) = nothing
+_brm_observed_assignment(@nospecialize(lhs::NamedColumn)) =
+    parent(lhs) isa ExprColumn{typeof(assign)} ? lhs : nothing
+_brm_observed_assignment(lhs::ExprColumn{typeof(mi)}) =
+    _brm_observed_assignment(first(getargs(lhs)))
+
+# The names of the sampled values a value reads, through the assignments and
+# cells it reads. An observed data column is data.
+_brm_sampled_reads!(names, @nospecialize(_value), entries, seen) = names
+function _brm_sampled_reads!(names, @nospecialize(x::ExprColumn), entries, seen)
+    _brm_foreach_child((@nospecialize(arg)) -> _brm_sampled_reads!(names, arg, entries, seen), x)
+    names
+end
+function _brm_sampled_reads!(names, values::Union{Tuple,NamedTuple}, entries, seen)
+    foreach(value -> _brm_sampled_reads!(names, value, entries, seen), values)
+    names
+end
+function _brm_sampled_reads!(names, body::_BRMInlineBody, entries, seen)
+    read = _brm_operation_references!(Set{Symbol}(), body)
+    for (key, op) in entries
+        key in read && _brm_sampled_reads!(names, op, entries, seen)
+    end
+    names
+end
+function _brm_sampled_reads!(names, x::NamedColumn, entries, seen)
+    _brm_first_visit!(seen, x) || return names
+    payload = parent(x)
+    payload isa _BRMComponentInput &&
+        return _brm_sampled_reads!(names, payload.value, entries, seen)
+    payload isa ExprColumn{typeof(~)} ||
+        return _brm_sampled_reads!(names, payload, entries, seen)
+    lhs = first(getargs(payload))
+    assigned = _brm_observed_assignment(lhs)
+    if lhs isa NamedColumn && !isnothing(assigned)
+        _brm_sampled_reads!(names, assigned, entries, seen)
+    elseif lhs isa ExprColumn{typeof(mi)} || isnothing(_brm_observation_name(lhs))
+        push!(names, name(x))
+    end
+    names
 end
 
 # Where each statement of a `@brm` block is written, `(name, file, line)`, for

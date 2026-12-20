@@ -1408,6 +1408,16 @@ read each other in either order, builders and built `BRMI`s alike; and a
 fragment that only reads a data column no longer replaces another fragment's
 likelihood of it. Snag `formula-covariat-5673c470`.
 
+`repeated_names.jl` checks that a name has one declaration: two statements of a
+block, of `merge`d builders or of a component's body that declare one name are
+refused when the block is parsed, with both statements and their lines, for
+every pair of assignments, `~` statements, `@plate` outputs, `@scan` arrays and
+groupings. Observing a value computed from data (`ly = log.(yp)`, then
+`ly .~ …`) stays one declaration: a column, a number, a literal and a value
+computed from another response give the coordinates, RK density and Stan model
+of the same value given as data. One computed from parameters is refused when
+the model is built. Snag `repeated-name-in-2755931b`.
+
 `rk_inline_response_location.jl` checks a response whose location is computed
 inline from model values (`y ~ NegativeBinomial2(exp(dev) * (…), phi)`) against
 the same location assigned first: SBBRMI gives both spellings one density, and

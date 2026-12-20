@@ -422,9 +422,15 @@ struct _BRMDataAssignments
     inputs::Dict{Symbol,Set{Symbol}}
     unresolved::Set{Symbol}
     prefix::String
+    # Whether the assignments are observed (`ly = log.(yp)`, then `ly .~ …`).
+    # Such a value is data, also where it reads a response: a read of `yp`
+    # below `yp .~ …` is its observed column. Any other assignment reads that
+    # response as a model value, which a prior draw simulates.
+    observed::Bool
 end
-_BRMDataAssignments(prefix) = _BRMDataAssignments(Dict{Symbol,Any}(),
-    Dict{Symbol,Set{Symbol}}(), Set{Symbol}(), prefix)
+_BRMDataAssignments(prefix; observed=false) = _BRMDataAssignments(Dict{Symbol,Any}(),
+    Dict{Symbol,Set{Symbol}}(), Set{Symbol}(), prefix, observed)
+_brm_observes_assignment(op) = parent(op) isa ExprColumn{typeof(~)}
 
 _brm_is_elementwise_builtin(f) = haskey(_RK_DERIVED_BINOPS, f) ||
     haskey(_RK_DERIVED_CMP, f) || haskey(_RK_DERIVED_MATH, f)
@@ -439,7 +445,7 @@ _brm_is_data_value(::AbstractArray) = true
 # something without a Julia method for its data. `inputs` collects the data
 # fields it reads.
 _brm_data_assignment_value(x, state, inputs) =
-    _brm_data_assignment_value(x, state, inputs, false)
+    _brm_data_assignment_value(x, state, inputs, state.observed)
 _brm_data_assignment_value(x::Real, _state, _inputs, _observed) = x
 # The whole dimension of an index, `d[:, 2]`.
 _brm_data_assignment_value(x::Colon, _state, _inputs, _observed) = x
@@ -503,7 +509,7 @@ function _brm_data_assignment!(state::_BRMDataAssignments, key::Symbol, rhs)
     key in state.unresolved && return nothing
     inputs = Set{Symbol}()
     frozen = _brm_frozen_replay()
-    observed = frozen !== nothing && frozen.fits !== nothing &&
+    observed = state.observed || frozen !== nothing && frozen.fits !== nothing &&
         haskey(frozen.fits, (:data_assignment, key))
     value = _brm_data_assignment_value(rhs, state, inputs, observed)
     # A value no data field can hold (a tuple) keeps its assignment, and so
@@ -541,7 +547,8 @@ end
 
 Replace every column-valued data-only assignment of `brmi` (one that reads at
 least one data field and no model value) by a data field holding its value. A
-scalar one stays a model value, which such a column computes inline. Returns
+scalar one stays a model value, which such a column computes inline, unless a
+`~` statement observes it: what a likelihood reads is always data. Returns
 the resolved `BRMI` and one `(; name, value, node, inputs)` per resolved
 assignment in formula order: `node` is its right-hand side as written and
 `inputs` the data fields and resolved assignments it reads. A model without
@@ -549,19 +556,23 @@ one is returned unchanged.
 """
 Base.@nospecializeinfer function _brm_resolve_data_assignments(@nospecialize(brmi::BRMI);
         prefix::AbstractString="BRM")
-    state = _BRMDataAssignments(prefix)
+    read = _BRMDataAssignments(prefix)
+    observing = _BRMDataAssignments(prefix; observed=true)
     resolved = Any[]
     for (key, op) in _brm_operation_entries(brmi)
         assignment = _brm_assignment_column(op)
         assignment === nothing && continue
         node = last(getargs(parent(assignment), 2))
+        observed = _brm_observes_assignment(op)
+        state = observed ? observing : read
         value = _brm_data_assignment!(state, key, node)
-        (value === nothing || isempty(state.inputs[key])) && continue
+        (value === nothing || isempty(state.inputs[key]) && !observed) && continue
         value = _brm_assignment_column_value(key, value)
+        value === nothing && continue
         # A literal alone (`n = 3`) reads no data and stays a model constant. A
         # scalar (`m = mean(x)`) stays a model value that a prior or bound reads
         # by name; a column assignment that reads it computes it inline.
-        value isa AbstractArray || continue
+        value isa AbstractArray || observed || continue
         push!(resolved, (; name=key, value, node, inputs=state.inputs[key]))
     end
     isempty(resolved) && return brmi, ()

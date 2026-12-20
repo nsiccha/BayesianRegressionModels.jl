@@ -3920,7 +3920,8 @@ function _sb_replay_data(sb::SBBRMI, df, freeze::Bool)
         (assignment === nothing || hasproperty(df, key)) && continue
         value = try
             node = _brm_rebind_value(last(getargs(parent(assignment), 2)), base)
-            _brm_data_assignment_value(node, _BRMDataAssignments(prefix), Set{Symbol}())
+            _brm_data_assignment_value(node,
+                _BRMDataAssignments(prefix; observed=_brm_observes_assignment(op)), Set{Symbol}())
         catch err
             _BRMReplayFailure(string(prefix, ": the replay data cannot evaluate ",
                 "data-only assignment `", key, "`: ", sprint(showerror, err)))

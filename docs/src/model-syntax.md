@@ -506,7 +506,9 @@ effects from `brm_ranef_draws(descriptor, draws, names; id=:p)`.
 
 Use `merge(structure_a, structure_b, priors_a, priors_b)` for fragments that
 share one namespace. Put structure first and priors last within each scope;
-moving a cell-local prior outside the plate changes the model. A retained
+moving a cell-local prior outside the plate changes the model. A name has one
+declaration, so two fragments that declare the same name are refused, as two
+statements of one block are, with both statements in the message. A retained
 builder can bind new data; `reprocess(backend, new_data)` instead preserves
 the fit's preprocessing. These are different operations.
 
