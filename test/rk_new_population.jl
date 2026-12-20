@@ -184,8 +184,16 @@ end
 # and must recover the grouping inputs behind the frozen level sets without
 # requiring training rows or binding each reporting design.
 @stestset "new populations from saved fits opened without resampling" begin
+    # Standardization saves the mean and scale. The columns leading to
+    # them have no training rows to read when drawing new subjects.
+    transformed = @brm begin
+        shifted = x .+ 1
+        squared = shifted .* shifted
+        mu ~ 1 + standardize(squared) + (1 | subject)
+        y .~ Normal.(mu, 1.0)
+    end
     subset = map(v -> v[[6, 3, 5]], training)
-    for builder in (gaussian, student, curves)
+    for builder in (gaussian, student, curves, transformed)
         groups = builder === curves ? (:series, :subject) : (:subject,)
         rk = RKBRMI(builder(training))
         buffer = IOBuffer()

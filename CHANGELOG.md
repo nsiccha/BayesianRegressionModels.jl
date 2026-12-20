@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.96
+
+- `rk_new_population_effects` can again draw new groups from a saved fit
+  when the model fits a transformation of a computed column, such as
+  `standardize(squared)` after `squared = x .* x`. It uses the saved
+  summaries without trying to recover the intermediate training rows.
+  Existing saved fits work without refitting.
+
 ## 0.3.95
 
 - `cpp_source` and `cpp_entry` no longer refuse a grouped read's row
