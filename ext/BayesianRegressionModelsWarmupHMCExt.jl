@@ -401,7 +401,8 @@ end
 # model value of every population cell a location reads (`location_cells`),
 # rebuilt once by `_population_values!` with the inner `reader`, which also
 # reads every control. A location may read the same population cell in each of
-# its levels (a group-level predictor's slope, read through `pair_factors`), so
+# its levels: a group effect is centred on the intercept plus every slope times
+# the level's mean of its predictor (`pair_factors`, `pair_factor_weights`), so
 # rebuilding it per read multiplies the rebuild by the number of levels: on the
 # reporter-shaped model of snag adaptive-centrin-fe1c24fa (`research/
 # adaptive_centering/population_cells.jl`: 22 population slopes, 61 groups),
