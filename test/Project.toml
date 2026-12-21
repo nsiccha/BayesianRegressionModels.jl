@@ -773,8 +773,10 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # resolves bound helpers while preparing data for JAX export.
 # 0.2.110 exposes the keyed generator's kernel and ordered ports.
 # 0.2.117 exports indexed queries to JAX. 0.2.118 exports compact LKJ factors.
+# 0.2.124 reads a -Inf interval response as a row open below
+# (test/rk_interval_open_below.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "8ca4519cdfc720d502f25925b8b69db7222c3f9a"
+rev = "0b9c766b4ac8b0a06e89b2bf4eb9857af877eb2c"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"

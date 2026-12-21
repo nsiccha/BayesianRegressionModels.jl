@@ -827,7 +827,9 @@ const PINS = [
     # 0.2.112 binds the functions a model captures in its C++ entries, instead
     # of taking them as inputs (the completions in test/rk_cpp_cells.jl).
     # 0.2.118 exposes the compact LKJ transform to JAX for field SVI.
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "8ca4519cdfc720d502f25925b8b69db7222c3f9a"),  # master
+    # 0.2.124 reads a -Inf interval response as a row open below
+    # (test/rk_interval_open_below.jl).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "0b9c766b4ac8b0a06e89b2bf4eb9857af877eb2c"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now

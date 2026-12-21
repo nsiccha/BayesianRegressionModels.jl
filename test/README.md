@@ -1259,6 +1259,17 @@ NaN, the opposite side's infinity, a bound column also read as a covariate and
 a column read as both a lower and an upper bound stay refused. Run it with the
 test environment; its `@stestset` blocks accept substring filters.
 
+`rk_interval_open_below.jl` checks interval-censored responses whose lower end
+is `-Inf` (rows open below) through `RKBRMI`, mixed in one response with closed
+intervals and rows open above: Normal, frequency-weighted, Student-t,
+intercept-only, Normal-mixture and scalar-location models. Each compares the
+value and pointwise rows with an independent Distributions.jl oracle, the
+native Enzyme Reverse gradient with its central differences, and the
+single-family formula models with SBBRMI's compiled Stan density and gradient.
+A model fitted on closed rows also replays onto rows open below. `Inf` and
+`NaN` responses, and `-Inf` without interval evidence, stay refused. Run it with
+the test environment; its `@stestset` blocks accept substring filters.
+
 `kernel_closure_dots.jl` checks that a deprecated `kernel(...) do` cell takes
 the dotted laws of an `@plate for` cell. Each dotted cell must give the undotted
 cell's Stan program and its RKBRMI coordinates, log density and gradient: one

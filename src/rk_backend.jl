@@ -2716,14 +2716,15 @@ function _rk_bound_values(bound, columns::Dict{Symbol,AbstractVector},
     columns[bound]
 end
 
-# An interval response is each row's lower endpoint: finite, and below its
-# upper end. An absent replay response has no endpoints to compare.
+# An interval response is each row's lower endpoint: finite, or `-Inf` on a row
+# open below (the event `(-Inf, upper]`), and below its upper end. An absent
+# replay response has no endpoints to compare.
 _rk_gate_interval_endpoints(response::Symbol, ::_BRMAbsentResponse, upper) = nothing
 function _rk_gate_interval_endpoints(response::Symbol, values, upper)
     prefix = "RK backend"
-    all(isfinite, values) || error(
+    all(y -> isfinite(y) || y == -Inf, values) || error(
         "$prefix: response `$response` interval evidence " *
-        "requires finite response values")
+        "requires finite response values, or `-Inf` on a row open below")
     all(values .< upper) || error(
         "$prefix: response `$response` interval evidence " *
         "requires response < upper every row")
@@ -8378,12 +8379,15 @@ function _rk_gate_acyclic!(parameters::AbstractVector,
 end
 
 # An absent replay response has no values to gate; it stays unbound.
+# `open_below`: the response is an interval's lower end, which a row open below
+# gives as `-Inf` (`_rk_gate_interval_endpoints`).
 _rk_gate_response_values!(family::Symbol, values::_BRMAbsentResponse, response::Symbol,
-    interval::Union{Nothing,Tuple{Float64,Float64}} = nothing; n_levels=nothing) = values
+    interval::Union{Nothing,Tuple{Float64,Float64}} = nothing;
+    n_levels=nothing, open_below::Bool=false) = values
 function _rk_gate_response_values!(family::Symbol, values::AbstractVector,
         response::Symbol,
         interval::Union{Nothing,Tuple{Float64,Float64}} = nothing;
-        n_levels::Union{Nothing,Int}=nothing)
+        n_levels::Union{Nothing,Int}=nothing, open_below::Bool=false)
     prefix = "RK backend"
     any(ismissing, values) && error(
         "$prefix: response `$response` has missing values; wrap it in " *
@@ -8391,8 +8395,9 @@ function _rk_gate_response_values!(family::Symbol, values::AbstractVector,
     if family === :gaussian || family === :student_t
         eltype(values) <: Real || error(
             "$prefix: response `$response` must be real-valued")
-        all(isfinite, values) || error(
-            "$prefix: response `$response` must be finite")
+        all(y -> isfinite(y) || (open_below && y == -Inf), values) || error(
+            "$prefix: response `$response` must be finite" *
+            (open_below ? ", or `-Inf` on an interval row open below" : ""))
     elseif family === :von_mises
         # Exact `VonMises` support moves with mu (unknowable here), so
         # only finiteness gates; the kernel returns -Inf out of support
@@ -9260,6 +9265,14 @@ _rk_plan_reads!(names::Set{Symbol}, x::_BRMPreparedExpr) =
     (_rk_plan_reads!(names, x.args); _rk_plan_reads!(names, x.kwargs))
 _rk_plan_reads!(names::Set{Symbol}, x::Pair) =
     (_rk_plan_reads!(names, first(x)); _rk_plan_reads!(names, last(x)))
+# A predictor's `row_source` gives its row count alone (`length` in the emitted
+# program), never its values: `mu ~ 1` takes its rows from the response.
+function _rk_plan_reads!(names::Set{Symbol}, x::_RKPredictorSpec)
+    for field in fieldnames(_RKPredictorSpec)
+        field === :row_source || _rk_plan_reads!(names, getfield(x, field))
+    end
+    names
+end
 function _rk_plan_reads!(names::Set{Symbol},
         @nospecialize(x::Union{AbstractArray,Tuple,NamedTuple,AbstractSet,AbstractDict}))
     eltype(x) <: Union{Number,AbstractString} && return names
@@ -9281,15 +9294,18 @@ end
 # upper end (the right-censored event). RKPPL binds those values and drops that
 # side of the row's evidence lazily, in the value and in the gradient
 # (ReactiveKernelsPPL 0.1.134, rkppl-use §9), as SBBRMI and the value route
-# accept. A column read anywhere else in the plan, or as both a lower and an
-# upper bound, keeps the finite rule: an infinity there is no absent bound.
+# accept. An interval response is its interval's lower end, so a row open below
+# gives `-Inf` there (the event `(-Inf, upper]`). A column read anywhere else
+# in the plan, or as both a lower and an upper bound, keeps the finite rule: an
+# infinity there is no absent bound.
 # Returns each bound column's side, its infinity, and whether it is shared.
 function _rk_bound_columns(response_specs::AbstractVector, readers::Set{Symbol})
     bounds = Dict{Symbol,@NamedTuple{side::String,open::Float64,shared::Bool}}()
     for spec in response_specs
         evidence = spec.evidence
         evidence.kind === :coarsened && continue
-        for (bound, side, open) in ((evidence.lower, "lower", -Inf),
+        lower = _rk_interval_response(spec) ? spec.response : evidence.lower
+        for (bound, side, open) in ((lower, "lower", -Inf),
                 (evidence.upper, "upper", Inf))
             bound isa Symbol || continue
             previous = get(bounds, bound, nothing)
@@ -9300,13 +9316,18 @@ function _rk_bound_columns(response_specs::AbstractVector, readers::Set{Symbol})
     end
     isempty(bounds) && return bounds
     for spec in response_specs, field in fieldnames(typeof(spec))
-        field === :evidence || _rk_plan_reads!(readers, getfield(spec, field))
+        field === :evidence && continue
+        # An interval response names its own lower-end column (and labels
+        # itself with it); any other read of that column still shares it.
+        _rk_interval_response(spec) && field in (:response, :label) && continue
+        _rk_plan_reads!(readers, getfield(spec, field))
     end
     for key in collect(keys(bounds))
         key in readers && (bounds[key] = (; bounds[key]..., shared=true))
     end
     bounds
 end
+_rk_interval_response(spec) = spec.evidence.kind === :interval_censored
 
 function _rk_gate_crossed_columns!(columns::Dict{Symbol,AbstractVector},
         n_obs::Int, mi_packed::Set{Symbol}=Set{Symbol}();
@@ -10073,7 +10094,8 @@ Base.@nospecializeinfer function _brm_rk_prepared_plan(@nospecialize(brmi::BRMI)
                 family
             gated = _rk_gate_response_values!(gate_family,
                 leveled.response_values, entry.key, interval;
-                n_levels=leveled.n_levels)
+                n_levels=leveled.n_levels,
+                open_below=evidence.kind === :interval_censored)
             columns[entry.key] = gated
         end
         push!(response_specs, _RKLikelihoodSpec(family, link, entry.key,

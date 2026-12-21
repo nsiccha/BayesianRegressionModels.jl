@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.134
+
+- `RKBRMI` accepts `-Inf` as an `interval_censored` response: the row is open
+  below and contributes `P(Y <= upper)`. One response can mix rows open below,
+  closed intervals and rows open above (`Inf` upper end), as SBBRMI does.
+  `Inf` and `NaN` responses stay refused, as do `-Inf` responses without
+  interval evidence. Requires ReactiveKernelsPPL 0.2.124.
+
 ## 0.3.133
 
 - `rk_centering_cells(rk; cross_terms=true)` supplies the contribution of
