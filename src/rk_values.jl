@@ -1175,6 +1175,13 @@ Base.@nospecializeinfer function _rk_value_leveled_responses(@nospecialize(obser
     records = Dict{Symbol,Any}()
     for observation in observations
         rhs, lhs = observation.rhs, observation.lhs
+        # `weighted(law, fweights(n) | weights(w))` scales each row's log density
+        # of the law, which is prepared as the unweighted law would be (snag
+        # build-an-rkbrmi-b233ad49); `_rk_value_leveled_law` re-wraps it, and
+        # `_brm_observation_weight_plan` below checks the wrapper's syntax.
+        weighted_rhs = rhs isa ExprColumn && getf(rhs) === weighted &&
+            !isempty(getargs(rhs)) ? rhs : nothing
+        weighted_rhs === nothing || (rhs = first(getargs(weighted_rhs)))
         # `coarsened(Ordinal(...); upper)` codes its response as its base does.
         range_plan = rhs isa ExprColumn && getf(rhs) === coarsened ?
             _brm_response_modifier_plan(rhs; prefix="RK backend") : nothing
@@ -1191,10 +1198,19 @@ Base.@nospecializeinfer function _rk_value_leveled_responses(@nospecialize(obser
             _rk_value_coarsened_explicit_upper(observation.key, range_plan, prepared,
                 raw, data) :
             _rk_value_coarsened_upper(observation.key, range_plan, prepared, raw, data)
-        records[observation.key] = (; raw, head=getf(rhs), prepared, upper, explicit)
+        weight = weighted_rhs === nothing ? nothing : (; rhs=weighted_rhs,
+            plan=_brm_observation_weight_plan(weighted_rhs, observation.key, raw;
+                prefix="RK backend"))
+        records[observation.key] = (; raw, head=getf(rhs), prepared, upper, explicit, weight)
     end
     records
 end
+
+# A leveled response's prepared law, inside its `weighted(...)` wrapper when it
+# has one: `_rk_value_observation_weight` then observes the prepared law and
+# binds the checked weight column, exactly as for any other weighted response.
+_rk_value_leveled_law(entry) = entry.weight === nothing ? entry.prepared.distribution :
+    ExprColumn(weighted, entry.prepared.distribution, last(getargs(entry.weight.rhs)))
 
 # Coarsened evidence over an explicit-threshold `Ordinal` (snag
 # ordinal-explicit-149b4a5f): both ends are category codes, the explicit form's
@@ -1286,10 +1302,11 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
     implicit = Pair{Symbol,Any}[parameter for entry in values(leveled)
         for parameter in entry.prepared.parameters]
     prepared = _brm_prepare_model(brmi; program, additional_parameters=implicit,
-        observation_overrides=Dict(key => (; distribution=entry.prepared.distribution,
+        observation_overrides=Dict(key => (; distribution=_rk_value_leveled_law(entry),
             response=_rk_value_response(entry),
             modifier=entry.upper === nothing ? nothing : entry.upper.modifier,
-            weight=nothing, missing_response=nothing) for (key, entry) in leveled))
+            weight=entry.weight === nothing ? nothing : entry.weight.plan,
+            missing_response=nothing) for (key, entry) in leveled))
     implicit_names = Set{Symbol}(first.(implicit))
     clashes = intersect(implicit_names,
         union(Set(op.name for op in program.operations), keys(context.data)))
