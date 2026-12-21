@@ -41,8 +41,11 @@ function _sb_submodel_rhs!(statements, data, target::Symbol,
     submodel = _sb_slic(body, Dict{Symbol,Any}(), compiled.model)
     keywords = Expr(:parameters, (Expr(:kw, key, value) for (key, value) in inputs)...)
     push!(statements, Expr(:call, :~, target, Expr(:call, submodel, keywords)))
+    # A nested call can take a number the enclosing call computes. Its replay
+    # reads that number by the enclosing input's name.
+    recorded = _brm_bind_data_inputs(value -> value isa Real, call)
     _sb_record_preproc!(data, _brm_component_replay_key(target), PreprocEntry(
-        :brm_component, _BRMComponentReplay(component, target, call, compiled, columns, formals),
-        target, true))
+        :brm_component, _BRMComponentReplay(component, target, recorded, compiled, columns,
+            formals), target, true))
     :component
 end

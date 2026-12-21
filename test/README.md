@@ -834,6 +834,12 @@ program's under `brm_coordinate_transport`. Its replay set checks frozen and
 refit replays of the data the cell's component owns. The sets are independent
 and take a filter each, so they can run in parallel processes.
 
+`declared_length_refit.jl` checks that a refit replay on SBBRMI sizes a declared
+vector or matrix by the new data, at model scope, in a component and in a nested
+one, for plain, expression and column lengths. Each refit equals a build on the
+new data, and RKBRMI has as many coordinates. A frozen replay, and a refit whose
+data omit the field, keep the fitted length.
+
 `component_argument_lengths.jl` checks a component call's argument written as an
 expression over data (`z ~ effects(n_levels - 1)`) as the size of the
 component's declarations, at model scope and in a `@plate` cell, against the

@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.132
+
+- `reprocess(sb, new; freeze_constants = false)` computes a declared length
+  again from the new data: `loc[1:n_groups] .~ Normal.(0.0, 1.0)`, a declared
+  matrix, and either one in a component the model calls. Before, an SBBRMI kept
+  the fitted length, so rows of a new group read past the end of the vector. A
+  frozen replay still keeps it, and so does a refit whose data omit the field.
+
 ## 0.3.131
 
 - SBBRMI compiles a component that declares a vector or a matrix

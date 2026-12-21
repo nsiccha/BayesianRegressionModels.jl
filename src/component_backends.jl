@@ -244,6 +244,10 @@ function _sb_replay_component!(new_data, new_preproc, handled, key, entry, sb, d
         backing = value isa NamedColumn ? parent(value) : value
         backing isa DataColumn && (inputs[input] = parent(backing))
         value isa AbstractColumn || (inputs[input] = value)
+        # A declared length can read an argument written as an expression.
+        backing isa Union{ExprColumn,_BRMComponentInput} && !freeze || continue
+        computed = _brm_extent_value(value)
+        isnothing(computed) || (inputs[input] = computed)
     end
     replay = reprocess(record.fitted, (; inputs...); freeze_constants=freeze)
     for (inner, outer) in record.columns
