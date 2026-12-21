@@ -117,6 +117,10 @@ _brm_nlme_stratum_entry(value::AbstractArray{<:Any,3}, stratum::Int) = value[:, 
 # correlation's factor the Cholesky factor of the matrix).
 function _brm_nlme_natural_factor(values, record, K, stratum)
     scale = _brm_nlme_joint_scale(values, record, K, stratum)
+    Diagonal(scale) * _brm_rk_correlation_factor(values, record, K, stratum)
+end
+
+function _brm_rk_correlation_factor(values, record, K, stratum)
     known_cor = get(record, :known_cor, nothing)
     L = !isnothing(record.L) ? Matrix{Float64}(_brm_nlme_stratum_entry(
             _brm_rk_declaration_value(values, record.L), stratum)) :
@@ -125,7 +129,7 @@ function _brm_nlme_natural_factor(values, record, K, stratum)
     size(L) == (K, K) || _brm_nlme_error(
         "NLME covariance: correlation factor of `$(record.group)` has size " *
         "$(size(L)), expected ($K, $K)")
-    Diagonal(scale) * L
+    L
 end
 
 # The factor taking a family's standardized draws to its η: `diag(scale) L`, where

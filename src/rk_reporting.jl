@@ -152,3 +152,105 @@ function parameter_draws(rk::RKBRMI, draws::AbstractMatrix, names;
     out[:, order[positions]] .= permutedims(point[positions])
     out
 end
+
+# Each submodel owns a nested NamedTuple. RKPPL stacks vectors by column
+# and stores one matrix per draw. Preserve that distinction at every level.
+_rk_draw_at(values::NamedTuple, i) = map(x -> _rk_draw_at(x, i), values)
+_rk_draw_at(values, i) = _brm_cut_draw(values, i)
+
+function _rk_report_margins(record)
+    map(record.margins, record.margin_keys) do (predictor, coefficient), key
+        (; predictor, coefficient, level=length(key) == 3 ? last(key) : nothing)
+    end
+end
+
+function _rk_report_blocks(rk)
+    records = _rk_coordinate_records(rk; adaptive=true)
+    any(r -> r.kind === :ranef_completion, records) && throw(ArgumentError(
+        "RK reporting does not yet reconstruct completed random-effect blocks"))
+    any(m -> !isempty(_rk_adaptive_records(m)), _rk_adaptive_members(rk)) &&
+        throw(ArgumentError("RK reporting cannot combine member-specific random effects"))
+    _rk_adaptive_records(rk)
+end
+
+"""
+    brm_ranef_draws(rk::RKBRMI, draws, names; id=nothing, group=nothing)
+    brm_ranef_draws(rk::RKBRMI, restored::NamedTuple; id=nothing, group=nothing)
+
+Read per-level deviations, SDs and correlations from named rows of
+unconstrained RK draws or the result of [`rk_restore_draws`](@ref). Each
+entry has the same axes as the Stan reader. `binding` and `family` refer
+to the RK block and its kind. Fitted levels and margin order are taken from
+the emitting model. R2D2 scales and completed blocks are unsupported.
+"""
+function brm_ranef_draws(rk::RKBRMI, draws::AbstractMatrix, names; kwargs...)
+    order = _rk_draw_order(rk, draws, names, "brm_ranef_draws")
+    brm_ranef_draws(rk, rk_restore_draws(rk, permutedims(view(draws, :, order))); kwargs...)
+end
+
+function brm_ranef_draws(rk::RKBRMI, restored::NamedTuple;
+        id::Union{Nothing,Symbol}=nothing, group::Union{Nothing,Symbol}=nothing)
+    out = NamedTuple[]
+    links = Dict(lp.name => lp.link_lhs_fn for lp in linear_predictors(brm_source(rk)))
+    blocks = NamedTuple[]
+    for record in _rk_report_blocks(rk)
+        _brm_ranef_draws_selects(record, id, group) || continue
+        record.kind === :r2d2_ranef && throw(ArgumentError(
+            "brm_ranef_draws: `$(record.group)` uses derived R2D2 scales"))
+        r = _brm_rk_start_record(rk, record)
+        margins = collect(_rk_report_margins(r))
+        link = [links[m.predictor] for m in margins]
+        levels = _rk_adaptive_levels(rk, r)
+        K, G = length(margins), length(levels)
+        z = _brm_rk_declaration_value(restored, r.z)
+        n = size(z, ndims(z))
+        n > 0 || throw(ArgumentError("brm_ranef_draws: no draws"))
+        strata = get(r, :strata, (nothing,))
+        entries = map(enumerate(strata)) do (s, stratum)
+            rows = isnothing(stratum) ? (1:G) : findall(==(s), r.level_strata)
+            dims = (n, length(rows), K)
+            entry = (; binding=_rk_adaptive_binding(r), family=r.bucket_kind,
+                group=r.group, id=r.id, by=get(r, :by, nothing), stratum, margins,
+                levels=levels[rows], link, inverse_link=InverseFunctions.inverse.(link),
+                sd=Matrix{Float64}(undef, n, K), cor=Array{Float64}(undef, n, K, K),
+                effects=Array{Float64}(undef, dims),
+                level_cor=haskey(r, :level_correlation) ? Array{Float64}(undef, n, G, G) : nothing)
+            push!(out, entry)
+            (; entry, rows, index=isnothing(stratum) ? nothing : s)
+        end
+        push!(blocks, (; r, K, G, n, entries))
+    end
+    isempty(out) && throw(ArgumentError(
+        "brm_ranef_draws: no fitted RK block matches id=$id, group=$group"))
+    n = first(blocks).n
+    all(b -> b.n == n, blocks) || throw(DimensionMismatch(
+        "brm_ranef_draws: inconsistent draw counts across random-effect blocks"))
+    # Select only the component roots used here. Large unrelated latent fields
+    # (including ragged cells) need never be unpacked to read a grouping.
+    roots = Set{Symbol}()
+    for b in blocks
+        union!(roots, _rk_record_roots(b.r))
+        _rk_record_roots!(roots, get(b.r, :level_correlation, nothing))
+    end
+    selected = (; (k=>v for (k,v) in pairs(restored) if k in roots)...)
+    for i in 1:n
+        values = _rk_draw_at(selected, i)
+        for (; r, K, G, entries) in blocks
+            effects = _brm_rk_block_effects(values, r, K)
+            size(effects) == (G, K) || throw(DimensionMismatch(
+                "brm_ranef_draws: expected $G fitted levels and $K margins"))
+            for (; entry, rows, index) in entries
+                L = _brm_rk_correlation_factor(values, r, K, index)
+                scales = _brm_nlme_joint_scale(values, r, K, index)
+                entry.sd[i, :] = scales
+                entry.cor[i, :, :] = L * L'
+                entry.effects[i, :, :] = view(effects, rows, :)
+                if !isnothing(entry.level_cor)
+                    factor = _brm_rk_level_correlation(values, r)
+                    entry.level_cor[i, :, :] = factor * factor'
+                end
+            end
+        end
+    end
+    out
+end
