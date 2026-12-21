@@ -23,6 +23,8 @@ function ScaledUnits(Ci, y)
     ScaledUnits([1], units, plan, [plan], [nothing], Ci, y)
 end
 
+# The settling ladder names the single global without a fitted model's coordinate map.
+_brm_svi_ladder_names(::ScaledUnits) = _ -> :log_scale
 _brm_svi_global_term(::ScaledUnits, g) = (-g[1]^2 / 2, [-g[1]])
 function _brm_svi_unit_term!(gg, gz, t::ScaledUnits, i, g, z, plan, work)
     d, s2 = length(z), exp(2g[1])

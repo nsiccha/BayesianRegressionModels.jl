@@ -6,6 +6,11 @@ const _BRM_SVI_SITE_PULL_STEP = 0.5
 const _BRM_SVI_SITE_SHRINK = 0.5
 const _BRM_SVI_SITE_GROW = 1.5
 
+# Limit each Newton step relative to the old factor, in precision along
+# any direction and in standard deviations of the mean displacement.
+const _BRM_SVI_REOPT_PRECISION_BOUND = 100.0
+const _BRM_SVI_REOPT_MEAN_TRUST = 4.0
+
 const _BRM_SVI_KERNEL_DEFINITIONS = (
     global_draw=:(function _svi_global_draw(mean, log_scale, loading, epsilon, eta)
         result = mean .+ exp.(log_scale) .* epsilon .+ loading * eta
@@ -217,6 +222,30 @@ const _BRM_SVI_KERNEL_DEFINITIONS = (
             vectors = factor.vectors
             Matrix(Symmetric(vectors * Diagonal(max.(factor.values, 0.0)) * transpose(vectors)))
         end
+        return result
+    end),
+    newton_factor=:(function _svi_newton_factor(root, gradient, curvature, positive)
+        old = LowerTriangular(root)
+        symmetric = (curvature .+ transpose(curvature)) ./ 2
+        estimate = positive ? _svi_positive_curvature(symmetric) : symmetric
+        factor = eigen(Symmetric(estimate))
+        bound = $(_BRM_SVI_REOPT_PRECISION_BOUND)
+        values = clamp.(factor.values, 1 / bound, bound)
+        stack = Matrix(transpose(old * factor.vectors * Diagonal(sqrt.(values))))
+        next_root = LowerTriangular(_svi_precision_root(qr(stack).R, 1.0))
+        delta = transpose(next_root) \ (next_root \ gradient)
+        weight = _svi_mean_trust(old, delta, $(_BRM_SVI_REOPT_MEAN_TRUST))
+        result = (Matrix(next_root), delta .* weight)
+        return result
+    end),
+    unit_objective=:(function _svi_unit_objective(value, neighbor_value, root)
+        # Preserve the native mapped reduction. Summing a materialized
+        # vector of logs can change the last bit and break an objective tie.
+        result = value + neighbor_value - sum(log, diag(root))
+        return result
+    end),
+    newton_accept=:(function _svi_newton_accept(valid, curvature, gradient, objective, best)
+        result = valid & all(isfinite.(curvature)) & all(isfinite.(gradient)) & (objective >= best)
         return result
     end),
     orthogonal_gap=:(function _svi_orthogonal_gap(curvature, positive)

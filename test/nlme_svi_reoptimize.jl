@@ -116,6 +116,8 @@ end
     old = BRMSVIOptimizerState(s.format, s.identity, s.previous,
         NamedTuple{filter(!=(:reoptimize_newton), keys(c))}(c), s.run)
     @test BRM._brm_svi_reoptimize_newton(old.controls) === false
+    @test_throws "legacy unit re-optimization" BRM._brm_svi_execute!(
+        identity, identity, nothing, old.run, old.controls)
     kept = brm_svi_resume(rk, old; ndraws=20)
     @test kept.diagnostics.iterations == full.diagnostics.iterations
     @test all(isfinite, kept.draws)
@@ -129,9 +131,9 @@ end
 # objective than the unit's own factor, their residuals pulled the noise sd from 0.83
 # to 2.3 (the data's is 0.1), and this fit stopped by its ELBO at exp(m) 0.32, ELBO
 # -495 (seeds 1-6: 3 ended more than 0.1 off; research/svi_reoptimize/
-# trend_ridge_coupling.jl). With the step standing only where it raises the unit's
-# objective, seeds 1-6 read 1.163-1.170 against the 400-window k = 0 fit's 1.166.
-@stestset "a non-Gaussian unit: a copy's step stands only where it raises the unit's objective" begin
+# trend_ridge_coupling.jl). Rejecting downhill steps, seeds 1-6 read
+# 1.163-1.170 against the 400-window k = 0 fit's 1.166.
+@stestset "a non-Gaussian unit: a copy rejects downhill steps" begin
     rk = RKBRMI(svi_ridge_model(svi_ridge_data(Xoshiro(101), 8)))
     opt = (; subject_group=:unit, batch_size=4, ndraws=200, stationarity=false,
         centering=nothing)

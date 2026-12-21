@@ -69,6 +69,37 @@ ar1_precision(d, ρ) = inv([ρ^abs(i - j) for i in 1:d, j in 1:d])
         [NaN 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0])
 end
 
+# Record exactly which trial designs are evaluated, including after a tie.
+struct TrialDesigns
+    visited::Vector{Int}
+end
+function UC._brm_svi_unit_design_terms(t::TrialDesigns, q, i, g, design, plan, work, touched, D;
+        centering, frame, zmean, U, local_objective)
+    push!(t.visited, design.index)
+    @test local_objective
+    @test zmean == [Float64(design.index)]
+    design
+end
+
+@testset "Newton copies keep ties and stop at the first rejection" begin
+    wide = Diagonal(exp.(randn(Xoshiro(1), 64)))
+    terms = (; value=-1.0, neighbor_value=0.25)
+    @test UC._brm_svi_unit_objective(terms, wide) === -0.75 - sum(log, diag(LowerTriangular(wide)))
+    q = (; M=[[0.0]], U=[ones(1, 1)], Λ=[ones(1, 1)])
+    base = (; value=-1.0, neighbor_value=0.25, S=ones(1, 1), gz=[1.0], problem=nothing, index=0)
+    tie = merge(base, (; index=1, value=-0.75, neighbor_value=0.0))
+    for rejected in ((; value=-1.01), (; problem=:failed), (; S=fill(NaN, 1, 1)), (; gz=[Inf]))
+        t = TrialDesigns(Int[])
+        designs = (tie, merge(base, (; index=2), rejected), merge(base, (; index=3, value=1.0)))
+        result = UC._brm_svi_reoptimized_terms(t, q, 1, [0.0], base, designs,
+            nothing, nothing, 1:1, 1; centering=nothing, frame=nothing, zmean=q.M[1])
+        @test result === tie
+        @test t.visited == [1, 2]
+        @test q.M == [[0.0]]
+        @test q.U == q.Λ == [ones(1, 1)]
+    end
+end
+
 # The exact optimum of a Gaussian q(ℓ) over the scale's log when each unit sits at
 # its optimum given every draw of ℓ: units Gaussian, so the profile is the marginal
 # log N(y_i | 0, σ² C + I), and the ELBO is E_q[log p(y, ℓ)] + log s, here by
