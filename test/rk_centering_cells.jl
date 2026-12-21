@@ -21,6 +21,8 @@ using Test
 include(joinpath(@__DIR__, "jax_module_driver.jl"))
 using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Random
 using CategoricalArrays
+using DifferentiationInterface: AutoEnzyme
+import Enzyme
 import SpecialFunctions
 include(joinpath(@__DIR__, "testset_filter.jl"))
 
@@ -337,6 +339,13 @@ end
     g = [d for d in values(c.design) if d.family === :ranef && d.grouping === :g]
     @test length(g) == 1 && only(g).column === :x
     @test count(d -> d.family === :hsgp && d.group === :h, values(c.design)) == 1
+    # All covered random-effect blocks here have just one column.
+    opt = rk_centering_cells(rk; cross_terms=true)
+    @test opt.skipped == c.skipped && opt.coverage == c.coverage
+    @test opt.cells == c.cells
+    for (key, d) in pairs(c.design)
+        @test opt.design[key] == (d.family === :ranef ? (; d..., cross_terms=(nothing,)) : d)
+    end
     # a model with no covered cell gives the module without a chart: a grouped
     # term whose levels are correlated has level cells, which no chart covers
     none = RKBRMI(@brm data begin
@@ -942,6 +951,78 @@ function block_centering_models(data)
     )
 end
 
+# Reconstruct the earlier-term contribution from the native rows. In this
+# frame the innovations are exactly the packed draws (target zero).
+function check_cross_terms(rk, rows, plain, points)
+    c = rk_centering_cells(rk; cross_terms=true)
+    @test keys(c.cells) == keys(plain.cells)
+    @test isempty(c.skipped)
+    @test c.coverage == plain.coverage
+    @test ReactiveKernelsPPL.coordinate_names(c.model.layout) ==
+          ReactiveKernelsPPL.coordinate_names(rk.model.layout)
+    for (key, d) in pairs(c.design)
+        @test d.effects == plain.design[key].effects
+        @test d.rows == plain.design[key].rows
+        @test !haskey(plain.cells[key], :columns)
+        @test length(d.cross_terms) == d.n_terms
+        @test first(d.cross_terms) === nothing
+        if d.n_terms == 1
+            @test c.cells[key] == plain.cells[key]
+            continue
+        end
+        cell = c.cells[key]
+        @test cell == (; plain.cells[key]..., columns=cell.columns)
+        @test length(cell.columns) == d.n_terms
+        @test first(cell.columns) == (;)
+        b = rows.blocks[rows.cells[first(d.rows)].block]
+        effects = reshape(d.effects, b.n_levels, b.n_terms)
+        for k in 2:b.n_terms
+            name = d.cross_terms[k]
+            @test cell.columns[k] == (; centre_features=(name,))
+            q = ReactiveKernelsPPL.prepare_query(c.model, c.plan, (name,))
+            reads = ReactiveKernels.partition_footprint(q, zeros(c.coverage.total)).unconstrained
+            @test reads !== :whole && intersect(d.effects, reads) == vec(effects[:, 1:k-1])
+            for x in points
+                partials = isempty(b.correlation.free) ? b.correlation.cpc : tanh.(x[b.correlation.free])
+                L = BRM._adaptive_cholesky_from_cpc(identity, partials, b.n_terms)
+                tau = exp(atoms_log_scale(b.log_scales[k], x))
+                r = isempty(b.mixing) ? 1.0 : exp.(x[b.mixing] ./ 2)
+                expected = r .* tau .* (x[effects[:, 1:k-1]] * L[k, 1:k-1])
+                @test Base.invokelatest(q, x) ≈ expected atol=1e-12
+            end
+        end
+    end
+    c
+end
+
+@stestset "column features preserve the shared block's density and gradient" begin
+    data = (; g=[1, 2, 1, 3, 3, 2], y=[0.1, 0.3, -0.5, 0.0, -0.1, 0.8],
+            v=[-0.1, 0.2, 0.2, 0.7, -0.4, 0.5])
+    rk = RKBRMI(@brm data begin
+        a ~ 1 + (1 | p | g)
+        b ~ 1 + (1 | p | g)
+        y .~ Normal.(a, 1)
+        v .~ Normal.(b, 1)
+    end)
+    before = rkppl_source(rk)
+    rows = adaptive_centering_cells(rk; population=false)
+    points = centering_points(rk, rows)[1:2]
+    c = check_cross_terms(rk, rows, rk_centering_cells(rk), points)
+    @test only(values(c.design)).n_terms == 2
+    @test rkppl_source(rk) == before
+    backend = AutoEnzyme(; mode=Enzyme.Reverse)
+    u = zeros(c.coverage.total)
+    orig = prepare_sampler(rk.model, rk_bound_plan(rk), u; backend)
+    aug = prepare_sampler(c.model, c.plan, u; backend)
+    for x in (u, points...)
+        a, ga = sampler_value_and_gradient!(orig, similar(x), x)
+        b, gb = sampler_value_and_gradient!(aug, similar(x), x)
+        @test isfinite(a) && all(isfinite, ga)
+        @test a ≈ b atol=1e-12
+        @test ga ≈ gb atol=1e-12
+    end
+end
+
 function check_block_centering_models(models)
     python = brm_jax_require_python()
     @testset "$label" for (label, rk) in pairs(models)
@@ -1019,6 +1100,9 @@ function check_block_centering_models(models)
         names = Tuple(unique!(Symbol[v for cell in values(c.cells)
             for v in (cell.location, cell.log_scale) if v isa Symbol]))
         points = centering_points(rk, rows)[1:2]
+        if label in (:three, :zero, :student, :known, :r2d2, :split, :joined, :joined_r2d2)
+            check_cross_terms(rk, rows, c, points)
+        end
         query = ReactiveKernelsPPL.prepare_query(c.model, c.plan, names; exemplars=(points[1],))
         for x in points
             vals = Base.invokelatest(query, x)

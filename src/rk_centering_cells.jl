@@ -912,7 +912,8 @@ end
 # endpoint that is not a shared parameter). So a correlated block's charted
 # coordinate at `c = 1` is `loc + C[k, k] * z`, the native centred coordinate
 # less `m`, whose prior given the shared parameters is exactly
-# `N(loc, C[k, k]^2)`, independently over cells.
+# `N(loc, C[k, k]^2)`, independently over cells. The optional column
+# features expose `m` separately, leaving both endpoints unchanged.
 function _rk_centering_ranef(cx::_RKCenteringContext, rows, b, ids)
     record = _rk_centering_ranef_record(cx, b.binding)
     record === nothing && return "its random-effect record is not an ordinary or " *
@@ -986,6 +987,48 @@ function _rk_centering_common_level(level_indices)
     length(read) == 1 ? only(read) : nothing
 end
 
+# Use the same namespace for endpoints and features. Expressions refer to
+# the record's local names until the definition is attached to its plate.
+function _rk_centering_ranef_define!(defs, cx, p, key, base, rhs, doc)
+    stem = string(base, "_", key)
+    if p.plate === nothing
+        name = lhs = _rk_centering_name!(cx, stem)
+    else
+        name = _rk_centering_member_name!(p.sub, stem)
+        lhs = Expr(:., Expr(:ref, p.plate, p.sub.ivar), QuoteNode(name))
+        rhs = _rk_centering_plate_expr(p.sub, p.sub.ivar, rhs)
+    end
+    push!(defs, _rk_documented_definition(Expr(:(=), lhs, rhs),
+        _RKDefinitionDoc(doc, LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl")))))
+    name
+end
+
+# Term k gets a vector over levels. Read fixed columns of z directly: a
+# product with the whole matrix would also read the term being charted.
+function _rk_centering_cross_terms!(defs, cx, p, key)
+    K = p.n_terms
+    K == 1 && return (nothing,)
+    z = _rk_centering_path(p.record.z)
+    corr = p.b.correlation
+    L = isempty(corr.free) ? _adaptive_cholesky_from_cpc(identity, corr.cpc, K) :
+        _rk_centering_path(p.record.L)
+    entry(k, j) = isempty(corr.free) ? L[k, j] : Expr(:ref, L, k, j)
+    ntuple(K) do k
+        k == 1 && return nothing
+        terms = [Expr(:call, :.*, entry(k, j), Expr(:ref, z, :(:), j)) for j in 1:k-1]
+        shift = length(terms) == 1 ? only(terms) : Expr(:call, :.+, terms...)
+        scale = Expr(:call, :exp, p.log_scale[k])
+        if p.mixing !== nothing
+            weight = Expr(:., :sqrt, Expr(:tuple, _rk_centering_path(p.mixing)))
+            scale = Expr(:call, :.*, scale, weight)
+        end
+        name = _rk_centering_ranef_define!(defs, cx, p, key, "centering_cross_$k",
+            Expr(:call, :.*, scale, shift),
+            "The contribution of earlier terms to term $k of `$(p.latent)` at each level.")
+        p.plate === nothing ? name : Symbol(p.plate, ".", name)
+    end
+end
+
 # The definitions of a covered block: its weights (data-only), location and log
 # scale. Returns the definitions and the endpoint names (or the constant 0.0).
 # A walk's and a one-term Gaussian block's log scale is one shared value; a
@@ -993,10 +1036,7 @@ end
 # whenever it reads population coefficients.
 function _rk_centering_ranef_definitions!(cx::_RKCenteringContext, p, key)
     defs = Any[]
-    define!(base, rhs, doc) = (name = _rk_centering_name!(cx, string(base, "_", key));
-        push!(defs, _rk_documented_definition(Expr(:(=), name, rhs),
-            _RKDefinitionDoc(doc, LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl")))));
-        name)
+    define!(base, rhs, doc) = _rk_centering_ranef_define!(defs, cx, p, key, base, rhs, doc)
     if p.kind === :rw
         log_scale = define!("centering_log_scale", p.log_scale,
             "The log scale of `$(p.latent)`'s adaptive-centring cells: the log of the walk's SD.")
@@ -1529,7 +1569,7 @@ end
 # per-member level counts and population projection weights are verified against
 # `adaptive_centering_cells` for every member.
 function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
-                                    local_binding::Symbol, ids, plates::Set{Symbol})
+                                    local_binding::Symbol, ids, plates::Set{Symbol}; cross_terms)
     haskey(sub.ranefs, local_binding) || return "its random-effect record is not an ordinary " *
         "or R2D2-scaled block"
     record = sub.ranefs[local_binding]
@@ -1613,6 +1653,9 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
             first_diag = nothing
             for m in active
                 cpc = member_blocks[m].correlation.cpc
+                # Opposite signs give the same diagonal but different shifts.
+                cross_terms && cpc != ref_b.correlation.cpc &&
+                    return "its members have different known correlations for the cross terms"
                 diag_m = Any[0.0 for _ in 1:K]
                 for k in 2:K
                     first_idx = (k - 1) * (k - 2) ÷ 2
@@ -1762,16 +1805,8 @@ end
 
 function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key)
     sub = p.sub
-    idx = sub.ivar
     defs = Any[]
-    define!(base, rhs, doc) = begin
-        local_name = _rk_centering_member_name!(sub, string(base, "_", key))
-        lhs = Expr(:., Expr(:ref, sub.plate, idx), QuoteNode(local_name))
-        scoped_rhs = _rk_centering_plate_expr(sub, idx, rhs)
-        push!(defs, _rk_documented_definition(Expr(:(=), lhs, scoped_rhs),
-            _RKDefinitionDoc(doc, LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl")))))
-        local_name
-    end
+    define!(base, rhs, doc) = _rk_centering_ranef_define!(defs, cx, p, key, base, rhs, doc)
     K = p.n_terms
     n_levels = p.local_table === nothing ? nothing : Expr(:call, :length, p.local_table)
     # Keep level-table reads (`fit_levels`, a string vector) strictly in
@@ -2191,7 +2226,8 @@ function _rk_centering_coverage(total, design)
 end
 
 """
-    rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=false)
+    rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=false,
+                       cross_terms=false)
         -> (; model, plan, cells, design, skipped, coverage)
 
 What ReactiveKernelsPPL's `jax_source(built, plan; cells)` needs to emit `rk`'s
@@ -2259,11 +2295,21 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   location. The rows' map also adds `m`, the mean the level's earlier terms
   contribute through `C[k, l]`, which reads the same latent, and no cell
   endpoint may (RKPPL refuses a cell that reads its own coordinates;
-  PreWarmupHMC requires endpoints of shared parameters only). So a correlated
-  block's chart centres each term on its population location at its
+  PreWarmupHMC requires endpoints of shared parameters only). By default a
+  correlated block's chart centres each term on its population location at its
   conditional scale: at chart 1 its coordinate is the effect less `m`, whose
   prior is exactly `N(location, C[k, k])`. Derived scales (known values,
   bounds, R2D2) are the rows' log-scale atoms read as program values.
+- For PreWarmupHMC 0.1.58 or later, `c = rk_centering_cells(rk; cross_terms=true)`
+  also exposes `m` as a separate centre feature for each term after the first.
+  Term `k` gets the vector `sum(C[k,j] * z[g,j] for j in 1:k-1)` over levels
+  `g`, with the level's mixing weight included in `C`. The chart learns a
+  coefficient for this feature. Pass `c.cells` to `Target(c.model, c.plan;
+  cells=c.cells)`. Each multi-term block keeps one matrix and one cell key,
+  with `columns` in term order. For each covered random-effect block,
+  `c.design[key].cross_terms` lists `nothing` for term one and the feature
+  names thereafter. Check `c.skipped` for rejected blocks. Use the default
+  `cross_terms=false` for the affine JAX module or older samplers.
 - `design`: per covered latent, `effects` lists the indices in the model's
   unconstrained vector in packed order. Each matching position of `rows` is a
   row id of `adaptive_centering_cells` or `nothing` for a weight or innovation
@@ -2344,11 +2390,12 @@ ReactiveKernelsPPL's plate vector and matrix chart endpoints). Other
 record-member rows (such as grouped HSGP level cells or unsupported block
 forms) appear in `skipped` with their reason.
 
-The keywords are those of `adaptive_centering_cells`. Needs ReactiveKernelsPPL
+`hsgp`, `hsgp_levels` and `fields` follow `adaptive_centering_cells`. Needs ReactiveKernelsPPL
 ≥ 0.1.411 (scoped plate vector and matrix chart endpoints in `jax_source`'s
 `cells`) and the ReactiveKernels extension.
 """
-function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=false)
+function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=false,
+                            cross_terms=false)
     names = String.(_rk_layout_coordinate_names(rk))
     # This chart leaves every cdar walk in its emitted frame (below), so read
     # the per-innovation rows: there, a block on the walk's predictor is a plain
@@ -2374,7 +2421,7 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
             sub = plate_info[part.plate]
             p = b.family === :hsgp ?
                 _rk_centering_member_hsgp(cx, rows, b, ids, sub, part.local_name, plates) :
-                _rk_centering_member_ranef(cx, rows, sub, part.local_name, ids, plates)
+                _rk_centering_member_ranef(cx, rows, sub, part.local_name, ids, plates; cross_terms)
             p isa AbstractString ? skip!(ids, p) : push!(covered, p)
             continue
         end
@@ -2441,7 +2488,6 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
         # The data hold an HSGP term's basis weights, like a walk's innovations
         # (marked on the next line), only in combination.
         p.kind === :hsgp && (cell = (; cell..., coupled=true))
-        push!(specs, p.latent => (p.kind === :rw ? (; cell..., coupled=true) : cell))
         effects = Int[rows.cells[id].effect for id in p.ids]
         controls = [rows.cells[id].cell for id in p.ids]
         design = p.kind === :ranef ? _rk_centering_ranef_design(p, controls) :
@@ -2451,7 +2497,17 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
             (; family=:hsgp, rows=controls, term=p.term, axes=p.record.axes,
                basis=p.basis, spectral_scale=p.spectral, group=p.record.group,
                levels=p.table)
-        push!(designs, p.latent => (; design..., effects))
+        design = (; design..., effects)
+        if cross_terms && p.kind === :ranef
+            features = _rk_centering_cross_terms!(definitions, cx, p, key)
+            design = (; design..., cross_terms=features)
+            if p.n_terms > 1
+                columns = map(f -> f === nothing ? (;) : (; centre_features=(f,)), features)
+                cell = (; cell..., columns)
+            end
+        end
+        push!(specs, p.latent => (p.kind === :rw ? (; cell..., coupled=true) : cell))
+        push!(designs, p.latent => design)
     end
     built = _rk_centering_build(rk, Expr(:block, definitions...))
     # The rows index `rk.model`'s layout. A binding with coordinates of its own
