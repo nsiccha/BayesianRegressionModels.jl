@@ -1738,11 +1738,8 @@ end
     end
     @test err isa BRMCoordinateTransportError
     @test err.reason === :unsupported_coverage
-    message = sprint(showerror, err)
-    covered, uncovered = split(message, "Other constructs")
-    @test occursin("scalar `x ~ Horseshoe(...)` priors", covered)
-    @test occursin("Horseshoe coefficients (`effect(mu, x) ~ Horseshoe(...)`)", covered)
-    @test occursin("Horseshoe coefficients inside a component call", uncovered)
+    @test occursin("`mu.value` of a component call has Horseshoe coefficients",
+        sprint(showerror, err))
 end
 
 @stestset "coordinate transport scalar Horseshoe parameters" begin

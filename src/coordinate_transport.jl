@@ -2055,6 +2055,11 @@ function _brm_transport_component_records!(pairs, blocks, simplexes, centered, m
                 binding = _brm_transport_population_binding(local_descriptor, record.predictor)
                 binding === nothing && _brm_transport_error(:unsupported_coverage,
                     "component population predictor $(Tuple((path..., record.predictor))) has no SB binding")
+                binding.kind === :horseshoe && _brm_transport_error(:unsupported_coverage,
+                    "brm_coordinate_transport: predictor `$(join((path..., record.predictor), "."))` " *
+                    "of a component call has Horseshoe coefficients, which are not paired " *
+                    "yet. A model-scope predictor's `effect(mu, x) ~ Horseshoe(...)` " *
+                    "coefficients and a scalar `x ~ Horseshoe(...)` are.")
                 binding.kind === :ordinary || _brm_transport_error(:unsupported_coverage,
                     "component population predictor $(Tuple((path..., record.predictor))) uses a $(binding.kind) prior scheme")
                 # Resolve the sampled coefficient carrier locally, then add
