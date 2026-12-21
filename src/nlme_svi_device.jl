@@ -84,6 +84,30 @@ precision_sum, pull_sum, grad_mean, grad_log_scale)` and, on each loading
 row, `site_loading_gradient(loading, precision_sum, grad_loading)`. These
 return the updated gradients. `sparse_entropy()` adds zero to the ELBO.
 
+Pack the global parameters as `x = [μ; ρ; vec(B)]` with `D, r = size(B)`
+and `n = length(x)`. Use the gradient after any site updates. Set
+`scale = global_step_scale(ρ, B, mean_scale, rank_step)` with `mean_scale`
+equal to `exp.(ρ)` when the iteration control `whiten` is true (settling
+and polishing) and `ones(D)` in exploration.
+
+On a whitened step with `r > 0`, append `global_mean_projection(B, grad[1:D])`
+to `scale .* grad`. The projection uses the unscaled mean gradient.
+If `run.adam.m` and `v` still have length `n` (including older checkpoints),
+append `r` zeros to each before this step. Preserve existing entries and
+`t`. Reuse the full `n + r` entries on subsequent steps and on resume.
+Exploration and rank zero use only `n` entries.
+
+Apply `clip_gradient` to the full vector with the previous variance
+correction when `t > 0` and the clip is finite. Count at most
+one clipped step. Call `adam` from a zero step with the corrections for
+`t + 1`. Add `scale .* step[1:n]` to `x` and, for the extra entries, add
+`global_mean_displacement(B, step[n+1:end], lr)` to its first `D` entries.
+This limits the joint coefficient norm to the current learning rate before
+multiplying by the **pre-step** loading matrix. Apply `bound_sd` afterward.
+On `synchronize!(:state)` resize the host moment vectors as needed and
+copy back all entries, `t` and `clipped`. Honor BRM's phase and recovery
+resets when uploading state again.
+
 For the ELBO, `unit_entropy(root)` is the unit's entropy contribution and
 `global_logdet(log_scale, loading) / 2` is the globals' contribution, both
 up to constants. Polishing initializes a dense unit's covariance average with

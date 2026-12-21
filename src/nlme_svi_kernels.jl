@@ -159,6 +159,18 @@ const _BRM_SVI_KERNEL_DEFINITIONS = (
         result = vcat(mean_scale, ones(length(log_scale)), loading_scale)
         return result
     end),
+    # The shared columns of the global mean's rectangular root. Project
+    # before clipping and Adam, then bound the joint step in coefficient space.
+    global_mean_projection=:(function _svi_global_mean_projection(loading, mean_gradient)
+        result = transpose(loading) * mean_gradient
+        return result
+    end),
+    global_mean_displacement=:(function _svi_global_mean_displacement(loading, coefficients, rate)
+        distance = norm(coefficients)
+        bounded = distance > rate ? coefficients .* (rate / distance) : coefficients
+        result = loading * bounded
+        return result
+    end),
     batch_clip=:(function _svi_batch_clip(weights, multiplier)
         result = multiplier * sqrt(maximum(weights))
         return result

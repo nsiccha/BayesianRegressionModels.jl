@@ -642,16 +642,13 @@ function _brm_svi_polish_global_step!(opt, q, x, grad, lr; clip=Inf, rank=1.0)
             append!(opt.m, zeros(r))
             append!(opt.v, zeros(r))
         end
-        mul!(view(g, n+1:n+r), q.Β', view(grad, 1:D))
+        g[n+1:n+r] .= _svi_global_mean_projection(q.Β, view(grad, 1:D))
     end
     step = zeros(n + r)
     _brm_svi_step!(opt, step, g, lr; clip)
     x .+= scale .* view(step, 1:n)
     if r > 0
-        shared = view(step, n+1:n+r)
-        distance = norm(shared)
-        distance > lr && (shared .*= lr / distance)
-        mul!(view(x, 1:D), q.Β, shared, 1.0, 1.0)
+        view(x, 1:D) .+= _svi_global_mean_displacement(q.Β, view(step, n+1:n+r), lr)
     end
     x
 end

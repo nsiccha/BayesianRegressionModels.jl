@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.122
+
+- SVI device providers can now use `global_mean_projection` and
+  `global_mean_displacement` from `problem.kernels` to match Julia's
+  low-rank mean update in settling and polishing. Each loading column
+  has one extra pair of Adam moments to preserve on resume.
+
 ## 0.3.121
 
 - `rk_centering_cells` now includes the innovations of a zero-start random
