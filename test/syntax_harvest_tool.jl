@@ -36,6 +36,9 @@ using Test
         @test isempty(unread.report)
 
         partly = harvest(driver)
+        # The harvest replaces a BRM method; one that no longer fits what BRM
+        # calls fails every build here (snag followed-brm-use-df0a58ec).
+        @test occursin(r"DONE driver\.jl .* errors=0\n", partly.output)
         @test occursin("1 of 2 written `@brm` blocks built; not built, so not read:", partly.output)
         @test !occursin("models.jl:3\n", partly.output) && occursin("models.jl:7\n", partly.output)
         @test occursin("y .~ Normal.(mu, 1)", partly.report)

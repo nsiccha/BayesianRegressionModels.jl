@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.125
+
+- `tools/syntax_harvest.jl` builds models again. From 0.3.59 to 0.3.124 every
+  model a harvested file built failed with `MethodError: no method matching
+  _brm_julia_values(...)`, so the report stayed empty and every `@brm` block
+  was named as not built. Harvest again with this version.
+
 ## 0.3.124
 
 - SVI device runners receive the learned field map, padded owner visits,
