@@ -39,6 +39,29 @@ const sensors = @brm begin
     end
 end
 
+# The explicit spelling that replaces the deprecated `@observe` clause: the
+# member reads its own fields beside the parent's level in its own plate.
+@brm function explicit_sensor(record, level)
+    bias ~ Normal(0.0, 1.0)
+    if record.adjust
+        pattern = record.grid .+ bias
+    else
+        pattern = calibrate(record.grid)
+    end
+    @plate for i in eachindex(record.y)
+        record.y[i] .~ Normal.(pattern[record.take[i]] .+ bias .+ level[i], 1.0)
+    end
+    return (; bias, pattern)
+end
+const explicit_sensors = @brm begin
+    @plate for i in eachindex(x)
+        level[i] = 0.5 * x[i]
+    end
+    for record in records
+        optical_20250101120000_channels[record.id] ~ explicit_sensor(record, level)
+    end
+end
+
 @brm function panel(entry)
     shift ~ 0 + (1 | parentblock(:p) | entry.site)
     return sum(shift)
@@ -66,6 +89,7 @@ end
         records=[(; id=:b, site=["y", "y", "x"]), (; id=:a, site=["x", "y"])])
     for (model, data, structs) in (
             (sensors, observed, (:_BRMCollectionAxis, :_BRMObservedMemberRows)),
+            (explicit_sensors, observed, (:_BRMCollectionAxis,)),
             (panels, grouped, (:_BRMCollectionAxis, :_BRMMemberCodes)))
         fit = RKBRMI(model(data))
         # Positive control: the plan holds the structs the binding must not.
@@ -87,7 +111,8 @@ end
     plain = (; id=:a, adjust=false, grid=[.7, -.1], take=[[1, 2], [2]], y=[[.1, .2], [.6]])
     adjusted = (; id=:b, adjust=true, grid=[.8, .2, .4], take=[[2], [1, 3]], y=[[.7], [-.2, .9]])
     changed = (; plain..., grid=[-.2, .9])
-    fit = RKBRMI(sensors((; records=[plain, adjusted], x=[1.0, 2.0])))
+    @testset "$spelling" for (spelling, model) in (("legacy", sensors), ("explicit", explicit_sensors))
+    fit = RKBRMI(model((; records=[plain, adjusted], x=[1.0, 2.0])))
     source = jax_source(fit.model, rk_bound_plan(fit))
     replay = reprocess(fit, (; records=[adjusted, changed], x=[1.0, 2.0]))
     bindings = (fit, replay)
@@ -125,5 +150,6 @@ end
                 @test p["grad"] ≈ grad atol=1e-10
             end
         end
+    end
     end
 end

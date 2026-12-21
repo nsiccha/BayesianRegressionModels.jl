@@ -35,6 +35,24 @@ const observed_model = @brm begin
     end
 end
 
+# The explicit spelling that replaces the deprecated `@observe` clause.
+@brm function explicit_observed(record, shared)
+    mu ~ 1 + record.x
+    effect(mu, :) ~ Normal(0, 1)
+    @plate for s in eachindex(record.y)
+        record.y[s] .~ Normal.(shared[s] .+ mu[record.pick[s]], 1)
+    end
+    return mu
+end
+const explicit_observed_model = @brm begin
+    @plate for s in eachindex(input)
+        shared[s] = 0.5 * input[s]
+    end
+    for record in records
+        readings[record.id] ~ explicit_observed(record, shared)
+    end
+end
+
 function state_bytes(state)
     io = IOBuffer()
     serialize(io, state)
@@ -116,5 +134,6 @@ end
         end
         value
     end
-    check_replay(observed_model, train, (changed, reordered), oracle)
+    @testset "legacy" check_replay(observed_model, train, (changed, reordered), oracle)
+    @testset "explicit" check_replay(explicit_observed_model, train, (changed, reordered), oracle)
 end

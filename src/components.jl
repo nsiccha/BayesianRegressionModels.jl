@@ -171,6 +171,7 @@ function _brm_component_attach_documentation(component::BRMComponent, docs)
 end
 
 function _brm_component(source::Expr, scope::Module)
+    _brm_warn_observe(source, scope; calls=false)
     (; name, inputs, keywords, defaults, body, located, value) = _brm_component_parts(source)
     source = _brm_normalize_docs(source)
     occupied = _brm_cell_value_refs!(Set{Symbol}(inputs), _brm_undoc(source).args[2])

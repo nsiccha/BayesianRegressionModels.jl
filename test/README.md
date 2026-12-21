@@ -751,6 +751,17 @@ adaptive centering's derived scales, replay, and the refusals.
 `component_collection_observations.jl` checks
 Gaussian, Student-t and censored readings of a shared subject trajectory,
 including readings indexed into each instrument's fitted curve.
+`component_observe_deprecation.jl` checks that an `@observe` clause and its
+`observe(collection, s, trajectory)` call each warn once, at their own line,
+with the explicit spelling, and that this spelling, exactly as the warning
+shows it, fits the same model without a warning (native RK and compiled Stan
+against a plain-Julia oracle, and each member's keyed locations). Until the
+clause is removed, every fixture that defines an `@observe` model also checks
+its explicit spelling, a trajectory argument and the member's own subject
+plate, against the same oracles: `component_collection_observations.jl`,
+`component_collection_groups.jl`, `component_collection_named_returns.jl`,
+`component_length_scale_floor.jl`, `component_member_ranef_observed.jl`,
+`rk_fitted_state_collections.jl` and `rk_jax_member_inputs.jl`.
 `component_member_readings.jl` checks the predictive draws and log densities of
 members that observe their own record field, selected by member key: ragged
 readings, subjects and members without readings, two declarations of one
