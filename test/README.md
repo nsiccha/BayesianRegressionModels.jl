@@ -3253,11 +3253,15 @@ grouped HSGP length scale with a site slope on the same page, it must show the
 module, with `prepare_data` and `log_density`. That needs ReactiveKernels 0.2.12
 or later.
 
+`new_groups_docs_page.jl` runs the model syntax page through the documentation
+validators, checks the generated Stan model with `stanc` and runs the compiled
+reader example on that same model for one and five new groups.
+
 The page tests load `Main.BRMDocsComparisons` once, as Documenter does.
 Run them together with
 
 ```sh
-julia --project=test test/run.jl docs_model_pages renewal_docs_page space_time_fields_docs_page variational_inference_docs_page
+julia --project=test test/run.jl docs_model_pages new_groups_docs_page renewal_docs_page space_time_fields_docs_page variational_inference_docs_page
 ```
 
 `api_docstrings.jl` parses every `@docs` block in `docs/src/api.md` and verifies
