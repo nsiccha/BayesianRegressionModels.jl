@@ -9,7 +9,29 @@ const FIELD_AD = AutoEnzyme(; mode=Enzyme.Reverse)
 
 include("svi_field_fixture.jl")
 
+function check_packed_layout(t)
+    problem = BRM._brm_svi_device_problem(t)
+    @test problem.fields.blanket == t.fields.blanket
+    @test length(problem.fields.fields) == length(t.fields.fields)
+    for (field, native) in zip(problem.fields.fields, t.fields.fields)
+        @test field.positions == native.positions
+        @test field.owner == problem.owner[field.positions]
+        @test all(>(0), field.slot)
+        @test (field.factor.known !== nothing) == isempty(field.factor.places)
+        for i in 0:length(t.units)
+            a = field.bucket(i)
+            @test count(a.active) == length(native.plans[i+1].own) + length(native.plans[i+1].other)
+            @test all(a.owner[a.state[a.owned]] .== i)
+            for j in findall(a.state_mask), c in 1:field.f.nchannels
+                block = a.owner[j] == 0 ? t.globals : t.units[a.owner[j]]
+                @test block[a.slot[c,j]] == field.positions[(a.ids[j]-1)*field.f.nchannels+c]
+            end
+        end
+    end
+end
+
 function check_whole_model(t, rk, m)
+    check_packed_layout(t)
     sampler = prepare_sampler(rk.model, rk_bound_plan(rk), m.unit; backend=FIELD_AD)
     for offset in (-0.2, 0.0, 0.25)
         u = [0.1sin(i) + offset for i in eachindex(m.unit)]
@@ -292,6 +314,7 @@ end
     end
     rk_fixed = RKBRMI(fixed)
     m = brm_nlme_model(rk_fixed; ad_backend=FIELD_AD, subject_group=:site, unit_partition=:subjects)
+    check_packed_layout(BRM._brm_svi_target(m; field_states=:units, separator=:none))
     check_centered_field(m, rk_fixed)
     fit = brm_svi_fit(m; rng=Xoshiro(23), batch_size=2, max_iterations=3, ndraws=2,
         separator=:none, field_states=:units, unit_reoptimize=1,

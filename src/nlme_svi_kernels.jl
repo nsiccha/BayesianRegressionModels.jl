@@ -2,6 +2,9 @@
 # the same definitions to @kernel so a device method can compose their graphs.
 _svi_lower_cholesky(A) = cholesky(Symmetric(A, :L)).L
 
+# The RK extension supplies ReactiveKernelsPPL's transform.
+function _svi_lkj_constrain end
+
 const _BRM_SVI_SITE_PULL_STEP = 0.5
 const _BRM_SVI_SITE_SHRINK = 0.5
 const _BRM_SVI_SITE_GROW = 1.5
@@ -11,7 +14,24 @@ const _BRM_SVI_SITE_GROW = 1.5
 const _BRM_SVI_REOPT_PRECISION_BOUND = 100.0
 const _BRM_SVI_REOPT_MEAN_TRUST = 4.0
 
-const _BRM_SVI_KERNEL_DEFINITIONS = (
+const _BRM_SVI_STEP_KERNEL_DEFINITIONS = (
+    field_reader=:(function _svi_field_reader(mean, offset)
+        result = mean .+ offset
+        return result
+    end),
+    field_length=:(function _svi_field_length(known, floor, coordinate, sampled)
+        x = exp(sampled ? coordinate : 0.0)
+        result = sampled ? (floor + x, x) : (known, 0.0)
+        return result
+    end),
+    field_lkj=:(function _svi_field_lkj(segment, channels)
+        result = _svi_lkj_constrain(segment, length(channels))
+        return result
+    end),
+    field_law_gradient=:(function _svi_field_law_gradient(jacobian, gradient)
+        result = transpose(jacobian) * vec(gradient)
+        return result
+    end),
     global_draw=:(function _svi_global_draw(mean, log_scale, loading, epsilon, eta)
         result = mean .+ exp.(log_scale) .* epsilon .+ loading * eta
         return result
@@ -492,6 +512,9 @@ const _BRM_SVI_KERNEL_DEFINITIONS = (
     end),
 )
 
-for definition in _BRM_SVI_KERNEL_DEFINITIONS
+for definition in _BRM_SVI_STEP_KERNEL_DEFINITIONS
     Core.eval(@__MODULE__, deepcopy(definition))
 end
+
+const _BRM_SVI_KERNEL_DEFINITIONS = merge(_BRM_VECCHIA_KERNEL_DEFINITIONS,
+    _BRM_SVI_STEP_KERNEL_DEFINITIONS)

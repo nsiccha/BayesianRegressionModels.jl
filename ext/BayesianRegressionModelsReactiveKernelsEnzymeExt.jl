@@ -88,8 +88,9 @@ BRM._rk_laplace_third(query, direction::Vector{Float64}, u::Vector{Float64}) =
 
 # An LKJ channel factor and the Jacobian of its entries, for a read-pair field held by units.
 function BRM._rk_svi_lkj_value_jacobian(segment::Vector{Float64}, K::Int)
-    jacobian = only(Enzyme.jacobian(Enzyme.Forward, s -> vec(lkj_chol_constrain(s, K)), segment))
-    lkj_chol_constrain(segment, K), jacobian
+    channels = 1:K
+    jacobian = only(Enzyme.jacobian(Enzyme.Forward, s -> vec(BRM._svi_field_lkj(s, channels)), segment))
+    BRM._svi_field_lkj(segment, channels), jacobian
 end
 
 # The compact sampler uses ordinary Reverse with the repaired Enzyme dogfood

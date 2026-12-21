@@ -2,6 +2,7 @@
 # lane, BRM_SVI_TEST_GPU=1 also checks the placement of every result.
 using Test, LinearAlgebra, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
 include("jax_module_driver.jl")
+using Enzyme, DifferentiationInterface
 const BRM = BayesianRegressionModels
 
 @testset "SVI kernels agree in Julia and compiled JAX" begin
@@ -52,6 +53,45 @@ const BRM = BayesianRegressionModels
         :site_loading_gradient => (0.4, 2.4, 0.3),
         :site_loading_gradient => (ε, 2.4, μ),
         :sparse_entropy => (),
+        :field_reader => (μ, ε),
+        :field_length => (2.5, 0.0, 0.0, false),
+        :field_length => (0.0, 1.5, -0.3, true),
+        :field_lkj => ([0.2], [1, 2]),
+        :field_lkj => ([-2.0, 0.0, 0.7], [1, 2, 3]),
+        :field_lkj => ([22.0], [1, 2]),
+        :field_law_gradient => (reshape(collect(0.1:0.1:0.4), 4, 1), root),
+        :field_residual => (0.2, 0.8, 1.3, true),
+        :field_residual => (0.2, 1.0, -8.0, false),
+        :field_kappa => (2.5,),
+        :field_matern => (0.0,),
+        :field_matern => (1e-10,),
+        :field_matern => (1.0,),
+        :field_matern => (80.0,),
+        :field_matern_slope => (0.0,),
+        :field_matern_slope => (1e-10,),
+        :field_matern_slope => (1.0,),
+        :field_matern_slope => (80.0,),
+        :field_system => ([1.0 0.3 0.0; 0.3 1.0 0.0; 0.0 0.0 1.0], [0.1, 0.4, 0.0]),
+        :field_system => (ones(2, 2), [0.1, 0.1]),
+        :field_solve => (Matrix(root), [0.2, -0.5]),
+        :field_time => (0.2, 1.5),
+        :field_correlation => (0.2, 0.3, true, false),
+        :field_correlation => (0.2, 0.3, false, false),
+        :field_correlation => (0.2, 0.3, false, true),
+        :field_slope => (0.5, 0.2, 0.1, 0.6, -0.4, true),
+        :field_slope => (0.5, 0.2, 0.1, 0.6, -0.4, false),
+        :field_score => (-0.8, 0.6, true, true),
+        :field_score => (-0.8, 0.6, true, false),
+        :field_score => (-0.8, 0.0, false, false),
+        :field_parent => (0.2, -0.8, 1.3, 0.4, true, true),
+        :field_parent => (0.2, -0.8, 1.3, 0.4, true, false),
+        :field_parent => (0.2, -0.8, 1.3, 0.4, false, false),
+        :field_density => (1.3, 4, 0.7),
+        :field_density => (4.1, 0, 0.0),
+        :field_normalizer => (3, 2, -0.1),
+        :field_cross_bar => (0.1, 0.8, 0.3, 0.7),
+        :field_matrix_bar => (-0.2, 0.6, -0.4, 0.7, 0.2),
+        :field_channel_bar => (-0.2, 0.6, -0.4),
         :streaming_dense => (ε, precision, root),
         :gram_solve => (root, ε),
         :streaming_dense => (Float64[], zeros(0, 0), zeros(0, 0)),
@@ -275,6 +315,14 @@ const BRM = BayesianRegressionModels
                     mod = "kernel_$i"
                     write(joinpath(dir, mod * ".py"), source)
                     println(io, "check(", repr(mod), ", ", _py(args), ", ", _py(expected), ")")
+                    if name === :field_lkj
+                        L, J = BRM._rk_svi_lkj_value_jacobian(args[1], length(args[2]))
+                        @test L == expected
+                        println(io, "factor = importlib.import_module(", repr(mod), ").evaluate")
+                        println(io, "jac = jax.jit(jax.jacfwd(lambda x, c: factor(x, c).T.reshape(-1)))")
+                        println(io, "np.testing.assert_allclose(jac(*", _py(args), "), ",
+                            _py(J), ", rtol=1e-12, atol=1e-14)")
+                    end
                 end
             end
             println(io, "print('SVI JAX', jax.default_backend(), 'Float64 max absolute error', max_error)")
@@ -282,3 +330,5 @@ const BRM = BayesianRegressionModels
         run_jax && @test success(pipeline(`$BRM_JAX_PYTHON $script`; stdout, stderr))
     end
 end
+
+include("svi_device_fields.jl")

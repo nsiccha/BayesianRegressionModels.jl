@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.123
+
+- For packed `field_states=:units` fits, SVI device runners can read each
+  owner's conditional terms, compact parent and channel indices and masks
+  from `problem.fields`. The native evaluator and the exported RK kernels
+  share the reader draw and the value and gradient calculations. External
+  conditionals contribute only to the owner's local gradient. A sampled
+  channel factor uses the compact LKJ transform from ReactiveKernelsPPL
+  0.2.118.
+
 ## 0.3.122
 
 - SVI device providers can now use `global_mean_projection` and
