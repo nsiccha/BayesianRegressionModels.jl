@@ -431,9 +431,11 @@ instead of failing at run time.
   interval-censored one was `NaN` where a bound met the end of the law's
   support: `truncated.(family_by.(code, Normal(mu, 1), Gamma(2, mu)), 0.0,
   5.0)`, no upper bound, or an interval that starts at 0 or ends at `Inf`.
-  Discrete laws keep the constructors. One case is still `NaN`: a truncated
-  response whose single upper bound, shared by all rows, is `Inf` in the data.
-  Write `nothing` for it instead.
+  Discrete laws keep the constructors. A truncated response whose single upper
+  bound, shared by all rows, is `Inf` in the data also needs Enzyme's
+  `bypassed_use_adjoints` repair (Enzyme.jl `dogfood` `6b5f5724` or later). On
+  an older build its gradient is still `NaN`; write `nothing` for the bound
+  there.
 
 ## 0.3.83
 
