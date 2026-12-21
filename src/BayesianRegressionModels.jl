@@ -263,6 +263,7 @@ include("adaptive_centering_cells.jl")
 include("rk_centering_cells.jl")
 include("posterior_diagnostics.jl")
 include("rk_reporting.jl")
+include("rk_description.jl")
 # A `MixtureModel` response's component membership on RKBRMI, replayed from
 # unconstrained draws through the RK graph (role `:membership`).
 include("rk_membership.jl")

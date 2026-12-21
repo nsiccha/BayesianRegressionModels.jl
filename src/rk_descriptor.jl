@@ -64,6 +64,11 @@ RK program:
   (`target = 0.5; target ~ Normal(a, 1)`): a replay keeps its value. What a
   component binds for itself (`<call>_component_<name>`) has the same labels.
 
+For [`brm_description`](@ref), [`brm_powerscale_inputs`](@ref),
+[`brm_conditional_draws`](@ref), [`brm_ranef_draws`](@ref), [`term_draws`](@ref)
+and [`parameter_draws`](@ref), pass the fitted `RKBRMI` itself. These methods
+need the bound model and its layout.
+
 No Stan program is built, so the Stan-only readers (`brm_output`,
 `brm_operation`, the coordinate resolvers) have no method for it. The RK
 parameters are the backend's ([`rk_restore_draws`](@ref)). A `MixtureModel`

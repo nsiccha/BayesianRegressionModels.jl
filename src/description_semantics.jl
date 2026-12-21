@@ -158,6 +158,34 @@ _brmd_family_arguments(_f)=nothing
 _brmd_distribution(x,env,id)=_brmd_value(x,env,id)
 _brmd_distribution(x::Expr,env,id)=_brmd_value(x,merge(env,(;distribution=true)),id)
 
+_brmd_callable(x) = x isa Union{Function,Type}
+
+function _brmd_value(x::Symbol, env, _id)
+    parameters=filter(b->b.name===x && b.role===:parameter &&
+        length(get(b,:path,(x,)))==1,env.bindings)
+    length(parameters)==1 && return only(parameters).value
+    if x in keys(env.references)
+        axis=env.references[x]
+        logical=axis===:cell ? (:cell,env.provenance.cell_owner,x) : x
+        return BRMDescriptionReference(x,axis,logical)
+    end
+    any(b->b.name===x,env.bindings) && return BRMDescriptionReference(x,:local)
+    bound=_brmd_binding(x,env.mod)
+    _brmd_callable(bound) && return bound
+    BRMDescriptionReference(x, get(env.references, x, :local))
+end
+
+function _brmd_value(x::ExprColumn, env, id)
+    args = Tuple(_brmd_value(x, env, (id..., :argument, i))
+                 for (i,x) in enumerate(_brm_semantic_args(x)))
+    kwargs = _brmd_call_keywords(x, env, (id..., :keyword))
+    env,included=last(id)===:expression ? _brmd_inclusions(env.descriptor,env,id) : (env,())
+    coordinates=_brmd_vector_prior_coordinates(env,getf(x),args,id)
+    callable,kwargs=_brmd_column_call(x,kwargs,env)
+    _brmd_component(env, id, :call, callable, args, kwargs;extra_children=(included...,coordinates...),
+        argument_children=isempty(coordinates))
+end
+
 _brmd_value(x::Number, _env, _id) = x
 _brmd_value(x::AbstractString, _env, _id) = String(x)
 _brmd_value(x::QuoteNode, _env, _id) = _brmd_snapshot(x.value)
@@ -466,6 +494,8 @@ function _brmd_constants(plan)
           if !(entry.kind in (:submodel_hook, :collection_cells)))
 end
 
+_brmd_module(d) = d.plan.model.mod
+
 function _brmd_environment(d, owner, kind, priors, constants, notation, texts;groups=(),
         shape_probe=Ref{Any}(nothing))
     refs = Dict{Symbol,Symbol}(key => get(d.plan.data,key,nothing) isa Number ? :scalar : :observation for key in d.columns)
@@ -498,7 +528,7 @@ function _brmd_environment(d, owner, kind, priors, constants, notation, texts;gr
                     value=BRMDescriptionReference(last(p.id),:scalar,p.id),prior_ids=(p.id,))
                    for p in priors if last(p.id) isa Symbol &&
                    owner in p.id && first(p.id) in (:parameter,:kernel))
-    (; mod=d.plan.model.mod, references=refs, axes, priors, constants, provenance,
+    (; mod=_brmd_module(d), references=refs, axes, priors, constants, provenance,
        notation,bindings,outputs=public_outputs,descriptor=d,shape_probe,
        observed,heldout)
 end
@@ -518,7 +548,7 @@ function _brmd_design_column(d,c)
           dependencies=Tuple(_brmd_design_column(d,dep) for dep in p.dependencies))
     end
     (;label=c.label,source=c.source,effect_addresses=c.effect_addresses,
-      effect_block=c.effect_block,preprocess,term=_brmd_snapshot(get(c,:term,nothing)))
+      effect_block=c.effect_block,preprocess,term=_brmd_snapshot(hasproperty(c,:term) ? c.term : nothing))
 end
 
 
@@ -528,4 +558,37 @@ _brm_lp_logical_name(brmi, key) = begin
     lhs = first(getargs(op))
     peeled = _peel_lp_lhs(lhs)
     isnothing(peeled) ? nothing : last(peeled)
+end
+
+function _brmd_components(d, priors, constants, notation, texts;groups=(), collections=(), members=Dict())
+    program = _brm_prepare_program(d.plan.parent)
+    byname = Dict(op.name => op for op in program.operations)
+    shape_probe = Ref{Any}(nothing)
+    result = BRMDescriptionComponent[]
+    for key in program.order
+        if haskey(members, key)
+            append!(result, members[key])
+            continue
+        end
+        any(axis -> key in axis.returns, collections) && continue
+        op = byname[key]
+        op.role === :prior_modifier && continue
+        op.expression isa ExprColumn || continue
+        args = getargs(op.expression)
+        length(args) == 2 || continue
+        lhs, rhs = args
+        # Prior selectors are resolved in the effective inventory, not rendered
+        # as spurious linear predictors.
+        lhs isa ExprColumn && getf(lhs) === effect && continue
+        owner = something(_brm_lp_logical_name(d.plan.parent, key), key)
+        role = _brmd_role(d,op,key)
+        env = _brmd_environment(d, owner, role, priors, constants, notation, texts;groups,shape_probe)
+        expr = _brmd_value(rhs, env, (role, owner, :expression))
+        outputs = Tuple((; name=o.name, logical=o.logical, role=o.role,
+                          kind=o.kind, segments=_brmd_snapshot(o.segments))
+                        for o in d.outputs if o.logical === owner)
+        push!(result, _brmd_component(env, (role, owner), role, nothing,
+              (_brmd_value(lhs, env, (role, owner, :lhs)), expr); outputs))
+    end
+    Tuple(result)
 end

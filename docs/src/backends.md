@@ -141,15 +141,16 @@ law. A restriction whose mass varies with an ancestor requires joint sampling.
 
 ## Descriptions and inspection
 
-`brm_descriptor` supplies a Stan-backed description of the prepared model.
-`brm_description` converts that inventory into equations, component prose
-and effective priors. Check `complete` and `diagnostics` before treating
-the result as a complete scientific description.
+Pass the fitted `RKBRMI` to [`brm_description`](@ref) for equations, component
+prose and effective priors. The RK method covers ordinary population terms,
+offsets, factors and plain grouped regressions. For a Stan reference model,
+pass its descriptor. Check `complete` and `diagnostics` before using the report.
 
 ```@example backend_description
-using BayesianRegressionModels, StanBlocks
+using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
 model = Main.BRMDocsComparisons.example_module(:BackendGuide).model
-description = brm_description(brm_descriptor(SBBRMI(model; total_groups=())))
+rk = RKBRMI(model)
+description = brm_description(rk)
 @assert description.complete
 (complete=description.complete, components=length(description.components),
     priors=length(description.priors), diagnostics=description.diagnostics)
@@ -171,6 +172,36 @@ model or evaluates a custom helper to guess its shape. Unknown dimensions
 remain unknown. Component source and declaration docstrings are retained
 under their logical call paths. The view supports HTML, Markdown and text;
 HTMXObjects can also export it to a PDF.
+
+## Reading an RK fit
+
+Keep the fit and its unconstrained draws together. The sampler returns
+`U` with one draw per **column**. The named reporting calls take one draw
+per **row**. The following example compares the response mean before and
+after removing the population slope for `x` in the model above.
+
+```julia
+names = coordinate_names(rk.model.layout)
+draws = permutedims(U)
+grid = brm_prediction_grid(rk; focal=:x, n=25)
+full = brm_conditional_draws(rk, draws, grid)
+removed = term_draws(rk, draws, names; predictor=:mu, term=:x)
+reduced = brm_conditional_draws(rk, removed, grid)
+difference = full.draws - reduced.draws
+```
+
+Each column of `difference` corresponds to a grid row. The same fitted
+transformations apply to both predictions. [`brm_contrast_draws`](@ref)
+pairs grid rows within each draw. [`brm_slope_draws`](@ref) computes a
+central difference. To change a declared scalar, pass its constrained
+value, for example `parameter_draws(rk, draws, names; parameter=:sigma, to=0.5)`.
+
+[`brm_ranef_draws`](@ref) accepts `(rk, draws, names)` or
+`(rk, rk_restore_draws(rk, U))`. The fitted levels index its effects.
+[`brm_powerscale_inputs`](@ref) takes `(rk, draws, names)` and returns
+the joint log prior and log likelihood for each row, excluding the sampler
+Jacobian. Pass those vectors, the same matrix and the same names to
+[`brm_powerscale_sensitivity`](@ref) for sensitivity on the sampler scale.
 
 ## Python/JAX export
 

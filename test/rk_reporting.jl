@@ -1,0 +1,151 @@
+# Run before loading StanBlocks to exercise the stand-alone RK path.
+using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+using Distributions: Normal, Exponential, logpdf
+using Statistics: mean, std
+import TreeArrays
+const BRM = BayesianRegressionModels
+@test !isnothing(Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt))
+@test isnothing(Base.get_extension(BRM, :BayesianRegressionModelsStanBlocksExt))
+
+data = (; x=[-1.0, 0.0, 2.0, 3.0], y=[1.0, 1.4, 1.9, 2.1])
+regression = @brm begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + x
+    effect(mu, x) ~ Normal(0, 2)
+    y .~ Normal.(mu, sigma)
+end
+rk = RKBRMI(regression(data))
+points = [(; mu=(; Intercept=0.25, x=1.5), sigma=0.5),
+          (; mu=(; Intercept=2.0, x=-0.2), sigma=1.8)]
+U = stack(p -> brm_start(rk, p), points)
+draws = permutedims(U)
+names_rk = coordinate_names(rk.model.layout)
+perm = reverse(eachindex(names_rk))
+ordered = draws[:, perm]
+reversed_names = names_rk[perm]
+
+@testset "RK reporting without Stan" begin
+    @testset "joint densities on named unconstrained RK draws" begin
+        inputs = brm_powerscale_inputs(rk, ordered, reversed_names)
+        @test inputs.variables == Symbol.(reversed_names)
+        @test inputs.descriptor.id == brm_descriptor(rk).id
+        for (i, p) in enumerate(points)
+            @test inputs.log_prior[i] ≈ logpdf(Normal(), p.mu.Intercept) +
+                logpdf(Normal(0, 2), p.mu.x) + logpdf(Exponential(), p.sigma)
+            @test inputs.log_lik[i] ≈ sum(logpdf(Normal(p.mu.Intercept + x*p.mu.x, p.sigma), y)
+                for (x,y) in zip(data.x, data.y))
+        end
+        # A matrix with a foreign layout cannot establish the model's density.
+        @test_throws ArgumentError brm_powerscale_inputs(rk, draws, [:wrong, :names, :here])
+    end
+
+    @testset "conditional predictions and interventions" begin
+        grid = brm_prediction_grid(rk; focal=Dict(:x => [-1.0, 2.0, 3.0]))
+        result = brm_conditional_draws(rk, draws, grid)
+        @test result.draws ≈ [p.mu.Intercept + x*p.mu.x for p in points, x in grid.x]
+        @test result.response === :y && result.logical === :mu
+        @test result.problem === nothing
+        labelled = brm_conditional_tree(rk, draws, grid; focal=:x)
+        @test parent(labelled.draws) == result.draws
+        @test brm_contrast_draws(result; by=:x, pairs=:sequential).draws ≈ diff(result.draws; dims=2)
+        @test brm_slope_draws(rk, draws, grid; wrt=:x).draws ≈
+            [p.mu.x for p in points, x in grid.x]
+        predictive(seed) = brm_conditional_draws(rk, draws, grid; target=:predictive, seed).draws
+        @test predictive(31) == predictive(31) != predictive(18)
+        @test size(predictive(31)) == size(result.draws)
+        omitted = term_draws(rk, ordered, reversed_names; predictor=:mu, term=:x)
+        @test brm_conditional_draws(rk, omitted[:, perm], grid).draws ≈
+            [p.mu.Intercept for p in points, x in grid.x]
+        fixed = parameter_draws(rk, ordered, reversed_names; parameter=:sigma, to=1.4)
+        @test rk_restore_draws(rk, permutedims(fixed[:, perm])).sigma ≈ fill(1.4, 2)
+        @test brm_conditional_draws(rk, fixed[:,perm], grid; target=:predictive, seed=31).draws != predictive(31)
+        @test draws[:, perm] == ordered
+        # Only sampled terms and parameters can be changed. A truncated row
+        # cannot represent a draw on the fitted grid.
+        @test_throws ArgumentError term_draws(rk, draws, names_rk; predictor=:mu, term=:unknown)
+        @test_throws ArgumentError parameter_draws(rk, draws, names_rk; parameter=:mu, to=0)
+        @test_throws DimensionMismatch brm_conditional_draws(rk, draws[:, 2:end], grid)
+    end
+
+    @testset "a vector intervention reaches every element" begin
+        vector = @brm begin
+            beta[1:n] .~ Normal.(0, 1)
+            y .~ Normal.(sum(beta), 1)
+        end
+        model = RKBRMI(vector((; n=2, y=data.y)))
+        labels = coordinate_names(model.model.layout)
+        @test parameter_draws(model, zeros(3,2), labels; parameter=:beta, to=2.0) == fill(2.0,3,2)
+    end
+
+    @testset "new rows use the fitted transform" begin
+        scaled = @brm begin
+            mu ~ 0 + zscale(x)
+            y .~ Normal.(mu, 1)
+        end
+        model = RKBRMI(scaled(data))
+        grid = brm_prediction_grid(model; focal=Dict(:x => [5.0, 8.0]))
+        got = brm_conditional_draws(model, ones(1,1), grid)
+        @test vec(got.draws) ≈ (grid.x .- mean(data.x)) ./ std(data.x)
+    end
+
+    @testset "grouped draws retain the fit's level and margin order" begin
+        grouped = @brm begin
+            mu ~ 1 + x + (1 + x | p | g)
+            y .~ Normal.(mu, 1)
+        end
+        model = RKBRMI(grouped(merge(data, (; g=["b", "a", "a", "b"]))))
+        labels = coordinate_names(model.model.layout)
+        u = reshape(collect(1.0:2 * length(labels)), :, 2) ./ 20
+        a = only(brm_ranef_draws(model, permutedims(u), labels; id=:p))
+        b = only(brm_ranef_draws(model, rk_restore_draws(model, u); group=:g))
+        @test a.effects == b.effects
+        tree = brm_ranef_tree(model, permutedims(u), labels; id=:p)
+        @test parent(only(parent(tree)).effects) == a.effects
+        @test size(a.effects) == (2,2,2)
+        @test Set(a.levels) == Set(["a", "b"])
+        @test [m.coefficient for m in a.margins] == [:Intercept, :x]
+        # Missing block filters must not return an apparently valid empty result.
+        @test_throws ArgumentError brm_ranef_draws(model, permutedims(u), labels; id=:missing)
+    end
+
+    @testset "whole categorical block and HSGP basis weights" begin
+        factor_model = @brm begin
+            mu ~ 1 + g
+            y .~ Normal.(mu, 1)
+        end
+        model = RKBRMI(factor_model(merge(data, (; g=["a","c","b","a"]))))
+        labels = coordinate_names(model.model.layout)
+        changed = term_draws(model, ones(2,length(labels)), labels; predictor=:mu, term=:g)
+        @test vec(sum(changed; dims=2)) == [1,1]
+        description = brm_description(model)
+        @test Set(p.source.level for p in description.priors if haskey(p.source, :level)) == Set(["b","c"])
+
+        smooth = @brm begin
+            mu ~ 1 + hsgp(x; k=3)
+            y .~ Normal.(mu, 1)
+        end
+        model = RKBRMI(smooth(data))
+        labels = coordinate_names(model.model.layout)
+        changed = term_draws(model, ones(2,length(labels)), labels; predictor=:mu, term=:hsgp_x)
+        @test count(iszero, changed[1,:]) == 3
+        @test all(v -> v ≈ ones(length(data.x)), rk_draw_values(model, permutedims(changed), (:mu,)).mu)
+        # A report that omitted the HSGP hyperpriors would be incomplete.
+        @test_throws ArgumentError brm_description(model)
+    end
+
+    @testset "scientific description without Stan" begin
+        description = brm_description(rk; labels=Dict(:x => "dose"),
+            prior_anchors=Dict((:population,:mu,:x) => "dose-prior"))
+        @test description.complete
+        @test !isempty(brm_description_markdown(description))
+        seen = Ref(false)
+        hook(c) = (seen[] = true; nothing)
+        @test brm_description(rk; hooks=(Normal=>hook,)).complete
+        @test seen[]
+        @test description.model_id == brm_descriptor(rk).id
+        @test any(n -> n.name === :x && n.meaning == "dose", description.notation)
+        @test only(p for p in description.priors if p.id == (:population,:mu,:x)).anchor == "dose-prior"
+        @test brm_description(rk; texts=description_texts(:de)).prose != description.prose
+    end
+    @test isnothing(Base.get_extension(BRM, :BayesianRegressionModelsStanBlocksExt))
+end
