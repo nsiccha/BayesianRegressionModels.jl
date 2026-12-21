@@ -22,7 +22,7 @@ include(joinpath(@__DIR__, "jax_module_driver.jl"))
 using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Random
 using CategoricalArrays
 using DifferentiationInterface: AutoEnzyme
-import Enzyme
+import Enzyme, MutatingFunctions
 import SpecialFunctions
 include(joinpath(@__DIR__, "testset_filter.jl"))
 
@@ -995,6 +995,23 @@ function check_cross_terms(rk, rows, plain, points)
     c
 end
 
+# Measure the same buffered feature and seeded pullback that a sampler uses.
+# Keep preparation, compilation and the world-age boundary outside the counts.
+function check_feature_storage(k::K, pullback, seed, points) where K
+    g = similar(first(points))
+    for x in points
+        k(x)
+        ReactiveKernels.ad_value_and_pullback!(pullback, g, seed, x)
+        @test all(isfinite, g)
+    end
+    for x in points
+        @test (@allocated k(x)) == 0
+        @test (@allocations k(x)) == 0
+        @test (@allocated ReactiveKernels.ad_value_and_pullback!(pullback, g, seed, x)) == 0
+        @test (@allocations ReactiveKernels.ad_value_and_pullback!(pullback, g, seed, x)) == 0
+    end
+end
+
 @stestset "column features preserve the shared block's density and gradient" begin
     data = (; g=[1, 2, 1, 3, 3, 2], y=[0.1, 0.3, -0.5, 0.0, -0.1, 0.8],
             v=[-0.1, 0.2, 0.2, 0.7, -0.4, 0.5])
@@ -1012,6 +1029,14 @@ end
     @test rkppl_source(rk) == before
     backend = AutoEnzyme(; mode=Enzyme.Reverse)
     u = zeros(c.coverage.total)
+    feature = only(values(c.design)).cross_terms[2]
+    q = prepare_query(c.model, c.plan, (feature,); exemplars=(u,))
+    k = Base.invokelatest(ReactiveKernels.prepare_nonallocating, q, u)
+    @test k isa ReactiveKernels.NonAllocatingKernel
+    seed = ones(3)
+    pb = Base.invokelatest(ReactiveKernels.prepare_ad_pullback, k, backend, seed, u;
+                           active=:unconstrained)
+    Base.invokelatest(check_feature_storage, k, pb, seed, points)
     orig = prepare_sampler(rk.model, rk_bound_plan(rk), u; backend)
     aug = prepare_sampler(c.model, c.plan, u; backend)
     for x in (u, points...)
