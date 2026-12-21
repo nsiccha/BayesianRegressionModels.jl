@@ -193,7 +193,9 @@ end
     @test resumed.draws == update.draws
     @test resumed.diagnostics.sampling.visits == update.diagnostics.sampling.visits
     @test resumed.diagnostics.sampling.draws == update.diagnostics.sampling.draws
-    @test resumed.diagnostics.sampling.field_neighbor_calls == update.diagnostics.sampling.field_neighbor_calls
+    # Packed windows evaluate no learned sweep, even with shared field states.
+    @test !hasproperty(update.diagnostics.sampling, :field_neighbor_calls)
+    @test !hasproperty(resumed.diagnostics.sampling, :field_neighbor_calls)
     @test resumed.diagnostics.unit_gradient_calls == update.diagnostics.unit_gradient_calls
     @test_throws "field_states" brm_svi_fit(state, m; controls..., field_states=:global)
 
