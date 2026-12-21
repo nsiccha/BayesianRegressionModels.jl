@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.113
+
+- `@observe` component clauses and their `observe(collection, s, trajectory)`
+  call are deprecated. Defining either now warns once per source line; the
+  models still fit as before. Pass the trajectory to the component as an
+  ordinary argument and score the readings in the component's own subject
+  plate, with `@plate for s in eachindex(entry.y)` and
+  `entry.y[s] .~ Normal.(loc[s], scale)` or the actual law. Where the clause
+  read `member`, use the component's own value. Choose a family with an
+  ordinary `if` on the record. The guide's sensor example shows the
+  rewritten form. A later release will remove the clause.
+- `brm_term_coordinates(...; submodel=(collection, key))` now resolves a
+  member whose program reads a value that only the parent's call binds, such
+  as a trajectory passed as an argument. The member's carriers are read from
+  the parent's program, because the member alone is not a complete model.
+
 ## 0.3.112
 
 - Read power-scaling inputs, scientific descriptions, conditional predictions,

@@ -361,29 +361,30 @@ For prediction on new time grids, keep the data-bound backend and call
 requires fitted summaries at model scope, so these per-member smooths need
 the original fitted backend for replay.
 
-An observation clause lets each member use a trajectory computed in a
-parent plate. Here each sensor supplies its readings as one vector per
-subject, in the order of `input`. An empty vector represents a subject
-with no readings from that sensor.
+A member can score its readings against a trajectory computed in a parent
+plate. Pass the trajectory to the component as an ordinary argument and
+observe the readings in the member's own subject plate. Here each sensor
+supplies its readings as one vector per subject, in the order of `input`. An
+empty vector represents a subject with no readings from that sensor.
 
 ```@eval
 Main.BRMDocsComparisons.comparison(
     Main.BRMDocsComparisons.example_module(:ObservedComponentGuide), raw"""
-@brm function instrument(setting)
+@brm function instrument(setting, trajectory)
     bias ~ Normal(0, setting.scale)
-    @observe s trajectory member begin
-        setting.y[s] ~ Normal(trajectory .+ member, 1)
+    @plate for s in eachindex(setting.y)
+        loc[s] = trajectory[s] .+ bias
+        setting.y[s] .~ Normal.(loc[s], 1)
     end
-    return bias
+    return (; bias, loc)
 end
 
 experiment = @brm begin
-    for setting in instruments
-        meters[setting.id] ~ instrument(setting)
-    end
     @plate for s in eachindex(input)
         trajectory[s] = 0.5 * input[s]
-        observe(meters, s, trajectory[s])
+    end
+    for setting in instruments
+        meters[setting.id] ~ instrument(setting, trajectory)
     end
 end
 
@@ -399,13 +400,12 @@ model = Main.BRMDocsComparisons.example_module(:ObservedComponentGuide).model
 [call.path for call in brm_components(model)]
 ```
 
-`member` receives the component's return value for each observed row.
-If the component returns a vector on its own time grid,
-`member[setting.read_index[s]]` selects one grid position per reading.
-For a named return such as `(; curve, scale)`, use
-`member.curve[setting.read_index[s]]` and `member.scale`.
-The clause can sit inside a declaration guard, so different members can
-use different likelihoods in the same subject plate. A grouped intercept
+The member reads its own values in the plate. If it computes a vector on
+its own time grid, `curve[setting.read_index[s]]` selects one grid position
+per reading. Put the plate under an ordinary `if setting.robust` guard to
+give different members different likelihoods. Returning `loc` lets
+`rk_draw_values(rk, U, (:loc,); submodel=(:meters, :left))` read each
+member's fitted location for every subject. A grouped intercept
 `(1 | p | setting.site)` belongs to that member. Use
 `(1 | parentblock(:p) | setting.site)` to put its margin in the parent's
 `p` correlation block. The site labels match rows across members and the
@@ -414,6 +414,13 @@ member's formula can carry its own terms beside that margin, as in
 `shift ~ 1 + (1 | parentblock(:p) | setting.site)`, and
 `effect(shift, Intercept) ~ Normal(0, 1)` then sets that member's intercept
 prior.
+
+!!! warning "Deprecated: `@observe` clauses"
+    The older `@observe s trajectory member begin … end` clause, with
+    `observe(meters, s, trajectory[s])` in the parent's plate, hides that
+    subject loop behind four positional names. It is deprecated since BRM
+    0.3.113 and warns when a model defines it. Rewrite it as above: `member`
+    becomes the component's own value and `trajectory` its argument.
 
 The member can also set the between-site SD prior of its own margin. Here each
 meter's site effects are measured against its own residual `scale`:

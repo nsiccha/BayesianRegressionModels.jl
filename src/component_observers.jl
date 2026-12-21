@@ -4,6 +4,58 @@ _brm_is_observer(st) = Meta.isexpr(st, :macrocall) && first(st.args) === Symbol(
 _brm_observe_call(st) = isxcall(st, :observe)
 _brm_has_observer(st) = st isa Expr && (_brm_is_observer(st) || any(_brm_has_observer, st.args))
 
+# The clause and its caller are deprecated (decision `1k4xog5`, principle
+# `explicit-model-iteration`): they hide the subject loop behind four
+# positional names. The same model passes the trajectory as an argument and
+# scores the readings in the member's own plate.
+const _BRM_OBSERVE_DEPRECATION = """
+`@observe` clauses and their `observe(collection, s, trajectory)` call are \
+deprecated and will be removed. Pass the subject trajectory to the component \
+as an ordinary argument and score the readings in the component's own subject \
+plate:
+
+    @brm function reading(entry, trajectory)
+        shift ~ Normal(0, 1)
+        @plate for s in eachindex(entry.y)
+            loc[s] = trajectory[s] .+ shift
+            entry.y[s] .~ Normal.(loc[s], 1)
+        end
+        return (; shift, loc)
+    end
+
+The parent computes `trajectory[s]` in its `@plate` and calls \
+`channels[entry.id] ~ reading(entry, trajectory)`. Where the clause read \
+`member`, use the component's own value (`curve[entry.pick[s]]` for \
+`member.curve[entry.pick[s]]`), and choose a family with an ordinary `if` on \
+the record."""
+
+# The location of each `@observe` clause in a component's `source` or, with
+# `calls`, of each `observe(...)` call in a caller's `source`.
+function _brm_observe_sites!(sites, ex, calls, location=nothing)
+    ex isa Expr || return sites
+    for arg in ex.args
+        if arg isa LineNumberNode
+            location = arg
+        elseif !calls && _brm_is_observer(arg)
+            push!(sites, something(arg.args[2], location, Some(nothing)))
+        elseif calls && _brm_observe_call(arg)
+            push!(sites, location)
+        else
+            _brm_observe_sites!(sites, arg, calls, location)
+        end
+    end
+    sites
+end
+
+function _brm_warn_observe(source, scope; calls)
+    for location in _brm_observe_sites!(Any[], source, calls)
+        file, line = location isa LineNumberNode ?
+            (string(location.file), location.line) : ("none", 0)
+        @warn "@brm: " * _BRM_OBSERVE_DEPRECATION _module=scope _file=file _line=line _id=(:brm_observe, scope, file, line) maxlog=1
+    end
+    nothing
+end
+
 struct _BRMObservedMemberRows{T,A<:AbstractVector{T},L} <: AbstractVector{T}
     rows::A
     layout::L

@@ -57,6 +57,7 @@ function _brm_collection_loop(statement, scope)
 end
 
 function _brm_collection_builder(source, scope)
+    _brm_warn_observe(source, scope; calls=true)
     statements = Any[Meta.isexpr(st, :for) ? _brm_collection_loop(st, scope) : st
         for st in _brm_source_statements!(Any[], source)]
     loops = filter(st -> st isa _BRMCollectionLoop, statements)
