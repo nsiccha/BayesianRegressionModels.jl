@@ -1052,6 +1052,7 @@ function _rk_kernel_latent_family(scope, law, kernel, lhs)
     end
     callable = _rk_kernel_observation_callee(scope, law, kernel)
     callable === family_by && _brm_cell_latent_family_by_error("RK backend", kernel, lhs)
+    spec === nothing && _rk_kernel_latent_stan_spelling(law, callable, kernel, lhs)
     _brm_stan_family(callable) === :normal && (callable = Normal)
     # A simplex per cell (`theta ~ Dirichlet(K, a)`, cell_total_coordinates.jl).
     if spec !== nothing && _brm_is_simplex_bijection(spec.bijection)
@@ -1065,6 +1066,44 @@ function _rk_kernel_latent_family(scope, law, kernel, lhs)
         "RK backend: kernel `$kernel` cell latent `$lhs` takes positional law arguments only")
     spec === nothing || _brm_check_shares_family(callable, lhs)
     callable
+end
+
+# A cell latent whose law is StanBlocks' language: an `@slic` submodel, or a
+# SLIC family token sized by its `n` keyword (`z ~ std_normal(; n = K)`). A
+# cell body is Julia on RKBRMI (brm-use kernel "Cell bodies are Julia"; user
+# principle `julian-model-syntax`), and each has a Julia declaration with the
+# same latent and the same priors, which the refusal names: a BRM component
+# called in the cell, and the declared cell vector `z[1:K] .~ F.(args...)`.
+# Any other law returns `nothing` here.
+function _rk_kernel_latent_stan_spelling(law, callable, kernel, lhs)
+    head = first(law.args)
+    written = sprint(Base.show_unquoted, Expr(:call, :~, lhs, law))
+    _brm_stan_submodel(callable) && error(
+        "RK backend: kernel `$kernel` cell latent `$written` calls a StanBlocks " *
+        "`@slic` submodel, which RKBRMI does not run: a cell body is Julia. Define " *
+        "it as a BRM component, `@brm function $head(…) … end`, declaring its " *
+        "parameters in Julia (`loc[1:m] .~ Normal.(0.0, 1.0)`), and call it in the " *
+        "cell as `$lhs ~ $head(…)`; each call owns its cell's parameters " *
+        "(brm-use fitting, \"Reusable components with local parameters\")")
+    head isa Symbol && callable === _brm_stan_token(head) || return nothing
+    keywords = _rk_call_keywords(law.args[2:end])
+    keywords === nothing && return nothing
+    width = findfirst(keyword -> first(keyword) === :n, keywords)
+    width === nothing && return nothing
+    declared = Expr(:ref, lhs, Expr(:call, :(:), 1, last(keywords[width])))
+    positional = filter(!_rk_is_keyword_argument, law.args[2:end])
+    # The exact rewrite where the Distributions family takes the token's own
+    # arguments; any other token is named by the declaration's shape.
+    family = length(keywords) > 1 ? nothing :
+        head === :std_normal && isempty(positional) ? Expr(:., :Normal, Expr(:tuple, 0.0, 1.0)) :
+        _brm_stan_family(callable) === :normal && length(positional) == 2 ?
+            Expr(:., :Normal, Expr(:tuple, positional...)) : nothing
+    rewrite = family === nothing ?
+        "`$(sprint(Base.show_unquoted, declared)) .~ F.(…)` with the Distributions family `F`" :
+        "`$(sprint(Base.show_unquoted, Expr(:call, :.~, declared, family)))`"
+    error("RK backend: kernel `$kernel` cell latent `$written` is StanBlocks' vector " *
+        "spelling, which RKBRMI does not read: a cell body is Julia. Declare the cell " *
+        "vector by its width instead: $rewrite")
 end
 
 # A declared cell vector `z[1:n] .~ F.(args...)` reaches the backends as

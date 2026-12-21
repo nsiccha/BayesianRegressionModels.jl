@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.129
+## 0.3.130
 
 - SBBRMI compiles a component that declares a vector or a matrix
   (`loc[1:m] .~ Normal.(0.0, 1.0)`) when a `@plate` cell calls it, as RKBRMI
@@ -33,6 +33,22 @@ instead of failing at run time.
   plate. A frozen `reprocess` keeps its fitted value, and one with
   `freeze_constants = false` computes it again from the scalar data the new
   frame gives.
+
+## 0.3.129
+
+- On RKBRMI, a cell latent written in StanBlocks' language is now refused with
+  the Julia declaration that gives the same latent and priors. Before, both
+  forms stopped with "needs a univariate Distributions family … got
+  `std_normal`" (or the submodel's name). A cell body is Julia on RKBRMI.
+  - `z ~ std_normal(; n = K)`, or another SLIC token sized by `n`, is refused
+    with the declared cell vector: `z[1:K] .~ Normal.(0.0, 1.0)` for
+    `std_normal`, `z[1:K] .~ Normal.(a, b)` for `normal(a, b; n = K)`, and the
+    shape `z[1:K] .~ F.(…)` for any other token.
+  - An `@slic` submodel called in the cell is refused with its Julia
+    equivalent. That is a BRM component, `@brm function f(m) … end`, whose
+    body declares its parameters (`loc[1:m] .~ Normal.(0.0, 1.0)`), called in
+    the cell as `z ~ f(n_groups)`. RKBRMI gives each cell the component's own
+    coordinates (`z.loc.<cell>.<k>`).
 
 ## 0.3.128
 
