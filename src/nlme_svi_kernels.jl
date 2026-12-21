@@ -15,6 +15,83 @@ const _BRM_SVI_REOPT_PRECISION_BOUND = 100.0
 const _BRM_SVI_REOPT_MEAN_TRUST = 4.0
 
 const _BRM_SVI_STEP_KERNEL_DEFINITIONS = (
+    # Push explicit length tangents into the solve. Differentiating x K₁(x)
+    # as a product loses accuracy where the two large terms cancel.
+    sweep_correlation=:(function _svi_sweep_correlation(east, north, lag, mask, i, j, spatial, temporal)
+        distance = _svi_field_distance(east, north, i, j)
+        gap = _svi_field_gap(lag, i, j)
+        active = mask[i] && mask[j]
+        k = _svi_field_kappa(spatial)
+        x = k[1] * distance
+        space = _brm_vecchia_matern(x)
+        slope = distance * _brm_vecchia_matern_slope(x) * k[2]
+        time = _svi_field_time(gap, temporal)
+        cor = _svi_field_correlation(space, time[1], active, i == j)
+        partials = _svi_field_slope(1.0, space, slope, time[1], time[2], active)
+        result = (cor, partials[1], partials[2])
+        return result
+    end),
+    # A conditional row ends in its standard deviation. Its variational
+    # map and derivatives use log SD, including for a scale-only parent.
+    sweep_logsd=:(function _svi_sweep_logsd(sd, partials)
+        result = (log(sd), partials ./ sd)
+        return result
+    end),
+    sweep_map=:(function _svi_sweep_map(c, logsd)
+        logD = (1 - c) * logsd
+        D = exp(logD)
+        result = (D, 1 - c * D, logD)
+        return result
+    end),
+    sweep_location=:(function _svi_sweep_location(coefficient, multiplier, raw, active)
+        result = active ? coefficient * multiplier * raw : 0.0
+        return result
+    end),
+    sweep_value=:(function _svi_sweep_value(D, H, raw, location)
+        result = H == 0 ? D * raw : D * raw + H * location
+        return result
+    end),
+    sweep_parent=:(function _svi_sweep_parent(ybar, H, weight, D, raw, logsd, active)
+        x = active ? D * raw : 0.0
+        xb = active ? ybar * H * weight : 0.0
+        result = (x, xb, active ? xb * D : 0.0, active ? -xb * x * logsd : 0.0)
+        return result
+    end),
+    sweep_hyper=:(function _svi_sweep_hyper(ybar, H, x, dw, xb, c, dlogsd, share)
+        result = share ? ybar * H * x * dw + xb * x * (1 - c) * dlogsd : 0.0
+        return result
+    end),
+    sweep_control=:(function _svi_sweep_control(ybar, raw, location, c, D, logsd, jac)
+        residual = D * (raw - c * location)
+        bar = ybar * residual + jac
+        result = (-ybar * location * D - logsd * bar, (1 - c) * bar)
+        return result
+    end),
+    sweep_prior=:(function _svi_sweep_prior(value, location, logsd, active)
+        r = active ? value - location : 0.0
+        ell = active ? logsd : 0.0
+        score = r * exp(-2 * ell)
+        square = r * score
+        density = active ? -($(log(2pi)) + 2 * ell + square) / 2 : 0.0
+        result = (density, score, active ? square - 1 : 0.0)
+        return result
+    end),
+    sweep_prior_gradient=:(function _svi_sweep_prior_gradient(score, dmean, scale_bar, dlogsd)
+        result = score * dmean + scale_bar * dlogsd
+        return result
+    end),
+    # A saved reader contributes its slope both to the probe shift and to
+    # the global adjoint. A missing column contributes zero in either case.
+    sweep_slope=:(function _svi_sweep_slope(slope, delta, active)
+        result = active ? slope * delta : 0.0
+        return result
+    end),
+    sweep_objective=:(function _svi_sweep_objective(value, weight, share, active)
+        own = (active && share) ? value : 0.0
+        neighbor = (active && !share) ? weight * value : 0.0
+        result = (own, neighbor)
+        return result
+    end),
     field_reader=:(function _svi_field_reader(mean, offset)
         result = mean .+ offset
         return result

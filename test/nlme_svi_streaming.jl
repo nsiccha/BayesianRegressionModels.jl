@@ -49,7 +49,7 @@ using LinearAlgebra, Serialization, WarmupHMC
     @test problem.prior.coupling === t.prior.coupling
     @test problem.prior.controls === t.prior.controls
     @test problem.prior.global_factor === t.prior.global_factor
-    @test_throws "field_states=:units" BRM._brm_svi_device_problem(merge(t, (; field_states=:units)))
+    @test problem.field_geometry === nothing && problem.field_sweep === nothing
     g = fill(0.9, length(t.globals))
     value, grad = BRM._brm_svi_global_term(t, g)
     h = problem.prior.geometry

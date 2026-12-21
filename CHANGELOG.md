@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.124
+
+- SVI device runners receive the learned field map, padded owner visits,
+  selected rows and saved sources for `field_states=:units`. Julia and RK
+  share the map, the conditional density and their first derivatives.
+  A streaming window can keep the fitted field geometry while the saved
+  Gaussian replaces its prior. Check the installed runtime's support for
+  field sweeps and streaming before using `device=:gpu`.
+
 ## 0.3.123
 
 - For packed `field_states=:units` fits, SVI device runners can read each

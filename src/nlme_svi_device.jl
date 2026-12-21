@@ -185,8 +185,69 @@ the owned factor gradient, including the log determinant.
 Gaussian replaces the global prior and each unit prior with `prior.carried[i]`.
 Their event buckets and selections are empty. Retain the observation
 likelihood for every unit and the authored events for each new unit.
-The carry is frozen over the window. Streaming with `field_states=:units`
-requires the CPU.
+The carry is frozen over the window. For `field_states=:units` the saved
+Gaussian replaces the whole field prior. In that case `problem.fields`
+is `nothing` and `problem.field_geometry` retains the fitted layout. Apply
+no packed field density. Continue to evaluate the observation factors.
+
+A learned field map has a `problem.field_sweep`. Its `authored` flag
+selects the field prior and map Jacobian. In a carried window both cancel
+against the previous map. Apply the saved Gaussian to the coordinates
+before the field map, transport the ordinary controls as usual and leave
+the carried field controls fixed. Map fields for observations even then.
+
+For each iteration use `field.visits[j]` for `batch.indices[j]` in the
+supplied order. `field_sweep.visits(field, j; terms=n)` pads them with
+inactive entries, returning `owner`, `weight` and `active`. Skip inactive
+entries even for counters. Duplicate draws share one weighted visit. Use the
+same visits on both signs, curvature probes and Newton designs. Evaluate
+the focal visit for the ELBO and global derivatives. Other visits add
+their weighted local gradients and a separate Newton objective through
+`sweep_objective`. Count a positive external owner once per evaluation,
+including probes. Add these counts to both `sampling.field_neighbor_calls`
+and `unit_gradient_calls` in addition to the packet's base count. Increment
+`visits` once for a selected unit and `draws` by its batch multiplicity.
+
+For each sweep field call `bucket(field.owners, focus)` with the selected
+units in `focus`, prepending zero for an authored law. Optional `rows`
+and `parents` sizes pad the input rows and their parent columns. `ids`
+are channel coordinates, `row` selects the local representative for each
+pattern and channel, and `parent` points into `ids`. Use `active` and
+`parent_mask` before reading. `outputs[o+1]` lists the states to map for
+owner `o`, and `owned[o+1]` the states whose conditionals it owns.
+
+Each sweep field has a compact `reader`. Select a representative with
+`reader.row(ids[row[r]]; parents=m)`. Here `m` counts spatial and temporal
+neighbors, before expanding their channels. Use at least one padded
+neighbor when tracing a bucket of isolated points. The result names the channel
+`c` and the actual number of neighbors `count`. The first
+`(count + 1) * c - 1` entries of a row multiply the corresponding parent
+coordinates in order. Skip the zero padding before the final scale slot.
+
+- A fixed row's `values` already end in log SD and have no derivatives.
+- Otherwise `reader.spatial`, `reader.temporal` and `reader.factor` index
+  **only** `g[places]`. Use `field_length` for the lengths, and the known
+  channel matrix or `field_lkj(segment, reader.channels)`. For every pair
+  of points in the returned `geometry` use `sweep_correlation(east, north,
+  lag, active, i, j, spatial, temporal)` with one-based indices and both
+  lengths. It gives the padded correlation and both length derivatives.
+  Use the child at index one for the cross vector. Apply `field_system`
+  to the parent matrix and cross vector with the same checks as above.
+  Pass the weights, variance, `count`, channel matrix and `c` to
+  `sweep_row`. Its last slot is the SD. Use `sweep_logsd` to convert
+  that slot and its derivatives to log SD.
+- For `full`, propagate the two explicit correlation derivatives and
+  channel derivatives through the solve and row with forward mode. For
+  `scale_only`, take derivatives of the last slot alone. Otherwise read
+  only values. Never contract a skipped derivative, even with zero.
+
+Use `cell` to read each owner's control, one for a shared coordinate, or
+`retained[k].c` for a saved coordinate. A retained coordinate has zero
+owner and zero slot.
+Its negative reader `-i` names `field_sweep.absent.sources[i]`. Apply
+the saved conditional shift to the supplied draw once and gather by
+`entries`. Include the retained slope in the global derivative and in
+the shift of a probe with fixed noise.
 
 For globals use `δ = g - prior.global_factor.μ` and `h = prior.geometry`.
 Pass `δ`, `factor_precision(h.s, h.V, h.lower, δ)` and `h.logdet_cov` to
@@ -365,10 +426,99 @@ function _brm_svi_device_field(field, ownership)
     (; layout..., bucket, geometry)
 end
 
-function _brm_svi_device_fields(t)
-    t.fields === nothing && return nothing
-    fields = map(field -> _brm_svi_device_field(field, t.ownership), t.fields.fields)
-    (; fields, t.fields.blanket)
+function _brm_svi_device_fields(t, state=t.fields)
+    state === nothing && return nothing
+    fields = map(field -> _brm_svi_device_field(field, t.ownership), state.fields)
+    (; fields, state.blanket)
+end
+
+# One input row per channel coordinate, one solve per (pattern, channel).
+# Only the rows needed by this batch appear. Shared global rows with c=1
+# can have no parents in the batch even when their full conditional does.
+function _brm_svi_sweep_bucket(f, owners, focus; rows=nothing, parents=nothing)
+    (; needed, whole, scaled) = _brm_svi_sweep_requests(f, owners; focus)
+    mapped(k) = f.cell[k] > 0 || haskey(f.retained, k)
+    output = Set(k for o in owners for k in f.outputs[o+1])
+    prior = Set(k for o in owners for k in f.owned[o+1])
+    use(k) = k in output && (mapped(k) || (f.authored && k in prior))
+    width = maximum((length(f.parents[k]) for k in needed if use(k)); init=0)
+    n = something(rows, length(needed))
+    m = something(parents, width)
+    n >= length(needed) && m >= width ||
+        throw(DimensionMismatch("field sweep bucket is too small"))
+    ids, row = ones(Int, n), ones(Int, n)
+    active, full, scale_only = falses(n), falses(n), falses(n)
+    parent, parent_mask = ones(Int, m, n), falses(m, n)
+    representatives = Dict{Tuple{Int,Int},Int}()
+    for (r, k) in enumerate(needed)
+        key = _brm_svi_sweep_key(f, k)
+        ids[r], active[r] = k, true
+        row[r] = get!(representatives, key, r)
+        full[r] = !isempty(f.places) && key in whole
+        scale_only[r] = !isempty(f.places) && !full[r] && key in scaled
+        use(k) || continue
+        for (a, j) in enumerate(f.parents[k])
+            parent[a,r] = searchsortedfirst(needed, j)
+            parent_mask[a,r] = true
+        end
+    end
+    (; ids, active, row, full, scale_only, parent, parent_mask)
+end
+
+# Pad the supplied order. An inactive visit has a valid owner, zero
+# weight and no objective or counter contribution, even when owner 0
+# itself is among the active visits.
+function _brm_svi_device_visits(packet, j; terms=nothing)
+    visits = packet.visits[j]
+    n = something(terms, length(visits))
+    n >= length(visits) || throw(DimensionMismatch("field visit bucket is too small"))
+    owner = fill(first(visits).o, n)
+    weight, active = zeros(n), falses(n)
+    for (r, visit) in enumerate(visits)
+        owner[r], weight[r], active[r] = visit.o, visit.weight, true
+    end
+    (; owner, weight, active)
+end
+
+# Keep the draw cache, differentiated Julia reader and mutable work buffers
+# private to the native iteration. Expose one static descriptor per field.
+# A native indexed query can return a different number of coefficients
+# at every coordinate. Give an RK runner a fixed-width row per bucket,
+# with the same law, ordering and selected hyperparameters as that query.
+function _brm_svi_sweep_reader(f)
+    field, places, layout, rows = f.field, f.places, f.layout, f.reader.rows
+    position(j) = j == 0 ? 0 : searchsortedfirst(places, j)
+    compact(h) = (; h.known, h.floor, place=position(h.place))
+    factor = (; field.factor.known, places=position.(field.factor.places))
+    channels = collect(layout.channel_ids)
+    footprint = field.f
+    function row(k; parents=nothing)
+        p, c = layout.pattern[k], layout.channel[k]
+        count = footprint.item_ptr[p+1] - footprint.item_ptr[p]
+        m = something(parents, count)
+        m >= count || throw(DimensionMismatch("field pattern $p needs $count neighbors"))
+        if rows !== nothing
+            src = rows[k]
+            values = zeros((m + 1) * length(channels))
+            copyto!(values, 1, src, 1, length(src) - 1)
+            values[end] = src[end]
+            return (; c, count, values, geometry=nothing)
+        end
+        geometry = _brm_svi_field_pattern(footprint, p; parents=m)
+        (; c, count, values=nothing, geometry)
+    end
+    (; row, spatial=compact(field.spatial), temporal=compact(field.temporal), factor, channels)
+end
+
+function _brm_svi_device_sweep(s)
+    s === nothing && return nothing
+    fields = map(s.fields) do f
+        layout = (; f.field.positions, f.layout, f.parents, f.owner, f.slot, f.owned,
+            f.outputs, f.inputs, f.places, f.cell, f.retained, s.authored)
+        bucket(owners, focus; kwargs...) = _brm_svi_sweep_bucket(layout, owners, focus; kwargs...)
+        (; layout..., bucket, reader=_brm_svi_sweep_reader(f))
+    end
+    (; fields, s.readers, s.authored, s.absent, visits=_brm_svi_device_visits)
 end
 
 function _brm_svi_device_problem(t, sites=nothing)
@@ -397,7 +547,9 @@ function _brm_svi_device_problem(t, sites=nothing)
         levels=_brm_svi_unit_levels(t), observation_units=t.plan.labels,
         point=t.m.unit, coordinates=t.m.view.coordinates, t.globals, t.units,
         t.touched, t.prior_mean, t.sd_prior, centering=_brm_svi_centering(t),
-        fields=_brm_svi_device_fields(t), field_sweep=get(t, :field_sweep, nothing), t.previous)
+        fields=_brm_svi_device_fields(t),
+        field_geometry=_brm_svi_device_fields(t, get(t, :field_geometry, nothing)),
+        field_sweep=_brm_svi_device_sweep(get(t, :field_sweep, nothing)), t.previous)
 end
 
 function _rk_jax_bound_data end

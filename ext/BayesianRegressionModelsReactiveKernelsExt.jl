@@ -1715,7 +1715,8 @@ function BRM._rk_svi_conditional_reader(rk::BRM.RKBRMI, record, base, positions,
                 values
             end
         end
-        return (; layout, coefficients=(hyper, k, derivatives; scale_only=false) -> rows[k])
+        return (; layout, rows,
+            coefficients=(hyper, k, derivatives; scale_only=false) -> rows[k])
     end
 
     built, plan = rk.model, _rk_translated(rk)
@@ -1749,13 +1750,14 @@ function BRM._rk_svi_conditional_reader(rk::BRM.RKBRMI, record, base, positions,
                     J[j, 2:end] .= ad_pullback(pullback, bar, hyper, k)
                     bar[j] = 0.0
                 end
-                J[n, 2:end] ./= scale
             end
-            J[n, 1] = log(scale)
+            logsd, slopes = BRM._svi_sweep_logsd(scale, view(J, n, 2:size(J,2)))
+            J[n, 1] = logsd
+            J[n, 2:end] .= slopes
             J
         end
     end
-    (; layout, coefficients)
+    (; layout, coefficients, rows=nothing)
 end
 
 # Use the program's own fitted group and step positions for the level map.
