@@ -17,7 +17,7 @@ function check_packed_layout(t)
         @test field.positions == native.positions
         @test field.owner == problem.owner[field.positions]
         @test all(>(0), field.slot)
-        @test (field.factor_name === nothing) == isempty(field.factor.places)
+        @test (field.factor.known !== nothing) == isempty(field.factor.places)
         for i in 0:length(t.units)
             a = field.bucket(i)
             @test count(a.active) == length(native.plans[i+1].own) + length(native.plans[i+1].other)

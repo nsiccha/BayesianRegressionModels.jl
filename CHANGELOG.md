@@ -18,7 +18,9 @@ instead of failing at run time.
   owner's conditional terms, compact parent and channel indices and masks
   from `problem.fields`. The native evaluator and the exported RK kernels
   share the reader draw and the value and gradient calculations. External
-  conditionals contribute only to the owner's local gradient.
+  conditionals contribute only to the owner's local gradient. A sampled
+  channel factor uses the compact LKJ transform from ReactiveKernelsPPL
+  0.2.118.
 
 ## 0.3.122
 

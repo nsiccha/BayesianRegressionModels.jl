@@ -18,7 +18,8 @@ The `kernels` named tuple contains RK graphs for the global draw, entropy
 gradient, variance bound, antithetic pair, work weights, Adam, clipping,
 dense-factor triangular solves, curvature, trust bounds and linear coupling.
 For JAX fitting, use ReactiveKernels 0.2.196 or later with ReactiveKernelsPPL
-0.2.112 or later. RK 0.2.196 exports the Matérn correlation and slope.
+0.2.118 or later. RK exports the Matérn correlation and slope and
+ReactiveKernelsPPL exports the compact channel transform.
 These versions support categorical station labels,
 differentiate a selected station's density through bounded and positive
 local parameters, select a station's rows of a shared matrix when stations
@@ -173,8 +174,9 @@ and `states` keyword sizes pad only this bucket.
 
 `f.spatial` and `f.temporal` use `field_length(known, floor, coordinate,
 sampled)` for value and derivative. A zero `place` means fixed. Otherwise
-read `g[place]`. Use `f.factor.known` or the constrained LKJ factor
-`f.factor_name` at `g[f.factor.places]`. Whiten channels in order with
+read `g[place]`. Use `f.factor.known` for fixed channels. Otherwise use
+`field_lkj(g[f.factor.places], channels)` with one entry in `channels` per
+channel. Differentiate in the compact segment. Whiten channels in order with
 its lower triangle and reverse in descending order. For a sampled factor,
 `field_law_gradient` takes the Jacobian of its column-major vector and
 the owned factor gradient, including the log determinant.
@@ -356,9 +358,8 @@ function _brm_svi_device_field(field, ownership)
     for pairs in field.global_slots, (k, j) in pairs
         slot[k] = j
     end
-    factor_name = field.factor.known === nothing ? field.record.correlation.name : nothing
     layout = (; field.f, field.positions, field.plans, field.unit_slots, field.global_slots,
-        field.global_states, field.spatial, field.temporal, field.factor, factor_name, owner, slot)
+        field.global_states, field.spatial, field.temporal, field.factor, owner, slot)
     bucket(i; kwargs...) = _brm_svi_field_bucket(layout, i; kwargs...)
     geometry(p; kwargs...) = _brm_svi_field_pattern(layout.f, p; kwargs...)
     (; layout..., bucket, geometry)
