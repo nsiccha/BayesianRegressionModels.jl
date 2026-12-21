@@ -291,8 +291,10 @@ coef ~ Horseshoe(local_scale=0.5, global_scale=0.1)
 
 `local_scale` and `global_scale` are positive finite formula constants and
 default to one. sbimpl emits the standard reparameterised hierarchy
-`beta = raw * lambda * tau`. Each scalar call owns its own `tau`; "global"
-means global only within that call, not shared across several coefficients.
+`beta = raw * lambda * tau`. Each scalar call owns its own `tau`. The
+`effect(mu, x) ~ Horseshoe(...)` coefficients of one predictor share one `tau`
+instead: with equal `global_scale`s that is its prior scale, and different ones
+multiply a `tau` of scale one.
 Marker struct only — the `@brm` parser never constructs an instance.
 """
 struct Horseshoe end

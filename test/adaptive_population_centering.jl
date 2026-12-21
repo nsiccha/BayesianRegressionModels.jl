@@ -327,8 +327,9 @@ end
     # Stan's value of each cell's prior scale: `v(name)` reads a constrained or
     # transformed parameter, `k(b)` the cell's column of its predictor's design.
     r2d2(b, v, k) = v("r2d2_$(b.ranef.binding)_beta_scale.$(k(b))")
+    # The predictor's two Horseshoe coefficients share one global scale.
     horseshoe(b, v, raw) = v(replace(raw, r"_raw$" => "_lambda")) *
-                           v(replace(raw, r"_raw$" => "_tau"))
+                           v("pop_$(b.ranef.binding)_hs_tau")
     for (name, expected) in (
             (:reporter, (b, v, k, raw) -> b.ranef.binding === :b_lp ? v("s") : r2d2(b, v, k)),
             (:whole, (b, v, k, raw) -> r2d2(b, v, k)),
@@ -359,12 +360,24 @@ end
         sb, rk = sb_fixture(name), rk_fixture(name)
         @test isempty(rk.cells.unsupported)
         if name === :r2d2_horseshoe
-            # Horseshoe: one global scale per predictor on RKBRMI, one per
-            # coefficient on SBBRMI, so only the R2D2 cells compare.
+            # Horseshoe: the coordinates have other names on each backend.
             hs = filter(b -> b.ranef.binding === :b_lp, rk.cells.blocks)
             @test [only(b.ranef.levels) for b in hs] == [:x4, :x5]
             @test all(b -> b.target_c == 0.0, hs)
             @test [rk.names[only(b.effects)] for b in hs] == ["b_lp_x4.raw", "b_lp_x5.raw"]
+            sb_hs = filter(b -> b.ranef.binding === :b_lp, sb.cells.blocks)
+            @test only.(getproperty.(getproperty.(sb_hs, :ranef), :levels)) == [:x4, :x5]
+            for (a, b) in zip(sb_hs, hs)
+                stem(names, c) = replace(names[only(c.effects)], r"raw$" => "lambda")
+                xs, xr = zeros(length(sb.names)), zeros(length(rk.names))
+                tau, lambda = randn(rng, 2)
+                xs[findfirst(==("pop_b_lp_hs_tau"), sb.names)] = tau
+                xr[findfirst(==("b_lp_tau"), rk.names)] = tau
+                xs[findfirst(==(stem(sb.names, a)), sb.names)] = lambda
+                xr[findfirst(==(stem(rk.names, b)), rk.names)] = lambda
+                @test cell_scale(xs, a) ≈ exp(tau + lambda) rtol=1e-12
+                @test cell_scale(xr, b) ≈ exp(tau + lambda) rtol=1e-12
+            end
         end
         sb_blocks = filter(b -> b.target_c == 1.0, sb.cells.blocks)
         rk_blocks = filter(b -> b.target_c == 1.0, rk.cells.blocks)

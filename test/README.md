@@ -1632,6 +1632,12 @@ family at a carried array itself against its oracle on RKBRMI, including
 read on the link scale (snag `rkppl-linked-fam-7ae83008`).
 Run it with `julia --project=test test/model_scope_scan.jl`.
 
+`horseshoe_shared_scale.jl` checks that several `effect(mu, x) ~ Horseshoe(...)`
+coefficients of one predictor share one global scale on both backends, for
+equal, different and data-field scales. RK density and gradient equal an
+independent density written with Distributions, and the compiled Stan program's
+at the same coordinates.
+
 `hidden_markov.jl` checks `y[s] ~ HiddenMarkov(initial, transition, emissions)`
 in a plate cell. The Julia law is checked against the sum over every state path
 (per-step emissions and transitions, log weights, mixed families). The four

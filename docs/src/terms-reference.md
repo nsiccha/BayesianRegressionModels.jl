@@ -378,6 +378,7 @@ standard normal; they are not configurable prior targets.
 | `x ~ restricted(D; lower,upper)` | Original density kernel on bounded support; no interval-mass normalizer |
 | `x ~ truncated(D; lower,upper)` | Conditional law with its interval-mass normalizer |
 | `x ~ Horseshoe(...)` | Scalar local/global shrinkage construction; not an implicit shared scale across independent declarations |
+| `effect(mu,x) ~ Horseshoe(...)` | Population-coefficient shrinkage; a predictor's Horseshoe coefficients share one global scale |
 | `share ~ Dirichlet(K,a)` or `Dirichlet(alpha)` | K-dimensional simplex, K≥2, positive finite data concentrations, K−1 free coordinates |
 | `x ~ MvNormal(mean,covariance)` | Joint vector; matrix and `Diagonal` arguments are covariance; scalar/vector SD constructors retain their Julia convention |
 | `x[1:n] .~ Family.(args...)` | Declared vector of independent elements; n is an integer or data expression |

@@ -9859,9 +9859,9 @@ _sb_r2d2_prior_vector!(data, name, values::AbstractVector) =
 
 # ---- structured Horseshoe over population coefficients -----------------------
 #
-# `effect(lp, coef) ~ Horseshoe(...)` lowers each addressed `beta_pop` column
-# to its own bare-form triple (SB-literal per-coefficient tau: the structured
-# form over N columns is exactly N stacked bare scalars). The generic
+# `effect(lp, coef) ~ Horseshoe(...)` gives each addressed `beta_pop` column its
+# own draw and local scale. The global scale belongs to the predictor: several
+# such columns share one, as on RKBRMI, and a single column is the bare form. The generic
 # vector-prior path cannot compose it (a hierarchical prior has no
 # `<dist>_lpdf` triad), and StanBlocks rejects hierarchical RHS on indexed
 # targets, so each column gets a scalar temporary inside a generated `popefs`
@@ -9901,6 +9901,9 @@ function _sb_hs_structured_scale(value, target, key)
 end
 _sb_hs_scale_name(scale::Real) = scale
 _sb_hs_scale_name(scale::NamedTuple) = scale.name
+# The global scale several Horseshoe columns of one predictor share, inside its
+# population block.
+const _SB_HORSESHOE_TAU = :hs_tau
 
 function _sb_hs_literal_sibling_args!(expr, spelling)
     for arg in getargs(expr)

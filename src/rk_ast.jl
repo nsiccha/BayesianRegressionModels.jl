@@ -514,6 +514,7 @@ _rk_fit_of(_fit_sources, value) = value
 
 # A horseshoe coefficient, as StanBlocks' `_sb_horseshoe`: the local scale
 # and standardized draw, scaled by the predictor's shared global scale `tau`.
+# Returns the call and the block's names for its two draws.
 function _rk_ast_horseshoe_block!(definitions, taken, local_scale, tau, ratio)
     block = _rk_block_body()
     global_scale = _rk_block_argument!(block, :tau, tau)
@@ -527,8 +528,9 @@ function _rk_ast_horseshoe_block!(definitions, taken, local_scale, tau, ratio)
         Draws the local scale `$lambda ~ HalfCauchy($local_scale)` and a standardized draw
         `$raw ~ Normal(0, 1)`, and returns `$raw * $lambda * $global_scale * $ratio`, where
         `$global_scale` is the predictor's shared global scale."""
-    _rk_ast_block_call!(definitions, taken, "brm_horseshoe", block,
+    call = _rk_ast_block_call!(definitions, taken, "brm_horseshoe", block,
         Expr(:call, :*, raw, lambda, global_scale, ratio); doc)
+    call, (; raw, lambda)
 end
 
 # A scalar `name ~ Horseshoe(...)`, as StanBlocks' `_sb_horseshoe_scaled`: the
@@ -2769,6 +2771,9 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             hs_scale = shared ? first(scales) : 1.0
             hs_tau = _rk_ast_fresh_name(string(predictor.name, "_tau"), taken)
             push!(stmts, Expr(:call, :~, hs_tau, Expr(:call, :HalfCauchy, hs_scale)))
+            # RK's half-Cauchy scales are normalized, Stan's are not.
+            _rk_coordinate_record!(coordinates, (; kind=:horseshoe_scale,
+                predictor=predictor.name, declaration=hs_tau, logdensity_offset=log(2)))
         end
         coefs = Dict{Int,Symbol}()
         colactual = Dict{Int,Any}()
@@ -2991,8 +2996,12 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                         string(predictor.name, "_", term.addressee), taken)
                     coefs[index] = coef
                     ratio = hs_scale isa Symbol ? 1.0 : hs_spec[2] / hs_scale
-                    push!(scalar_stmts, Expr(:call, :~, coef, _rk_ast_horseshoe_block!(
-                        defs, taken, hs_spec[1], hs_tau, ratio)))
+                    call, locals = _rk_ast_horseshoe_block!(defs, taken, hs_spec[1],
+                        hs_tau, ratio)
+                    push!(scalar_stmts, Expr(:call, :~, coef, call))
+                    _rk_coordinate_record!(coordinates, (; kind=:horseshoe,
+                        predictor=predictor.name, coefficient=term.addressee,
+                        declaration=coef, locals, logdensity_offset=log(2)))
                 else
                     push!(scalar_stmts, scalar_coefficient!(index, term, override))
                 end

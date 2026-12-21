@@ -143,9 +143,9 @@ reference-scale choices. These constructions replace independent priors;
 they are not extra priors on top of them.
 
 `beta ~ Horseshoe(...)` declares a coefficient used through an assignment such
-as `mu = beta * x`. `effect(mu, x) ~ Horseshoe(...)` addresses an existing
-population coefficient. Inspect the backend's supported form before sharing
-a shrinkage scale across coefficients.
+as `mu = beta * x`, with its own global scale. `effect(mu, x) ~ Horseshoe(...)`
+addresses an existing population coefficient, and several of them on one
+predictor share one global scale.
 
 For a fitted application of group and scale priors, continue to the
 [Warfarin example](warfarin.md).
