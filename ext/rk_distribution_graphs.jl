@@ -2,13 +2,33 @@
 # arithmetic comes only from the public RKPPL distribution graph hook.
 _rk_density_argument(argument, index) = :($argument isa Real ? $argument : $argument[$index])
 
+# A failed parameter check in the native graph rejects just this proposal.
+# In particular a DomainError raised while *computing* the argument must
+# still propagate, so do not catch errors around the density evaluation.
+struct _NegativeBinomial2Failure <: ReactiveKernels.NumericalFailure
+    parameter::Symbol
+    value::Float64
+end
+function Base.showerror(io::IO, err::_NegativeBinomial2Failure)
+    print(io, "NegativeBinomial2: ", err.parameter, " must be finite and positive, got ", err.value)
+end
+
+ReactiveKernels.@traceable _valid_nb2_parameter(x) = isfinite(x) && x > zero(x)
+function _rk_nb2_mu(mu)
+    _valid_nb2_parameter(mu) || throw(_NegativeBinomial2Failure(:mu, mu))
+    mu
+end
+function _rk_nb2_phi(phi)
+    _valid_nb2_parameter(phi) || throw(_NegativeBinomial2Failure(:phi, phi))
+    phi
+end
+
 # BRM owns this constructor; RK owns the mean/dispersion count-law graph.
 function ReactiveKernelsPPL.sampling_distribution_graph(::Type{<:BRM.NegativeBinomial2}, args::Tuple)
     length(args) == 2 || return nothing
-    mu = Expr(:call, GlobalRef(BRM, :_negative_binomial2_check_mu), args[1])
-    phi = Expr(:call, GlobalRef(BRM, :_negative_binomial2_check_phi), args[2])
-    Expr(:call, GlobalRef(DistributionKernelSources, :negative_binomial2),
-        :(Float64($mu)), :(Float64($phi)))
+    mu = Expr(:call, GlobalRef(@__MODULE__, :_rk_nb2_mu), Expr(:call, :Float64, args[1]))
+    phi = Expr(:call, GlobalRef(@__MODULE__, :_rk_nb2_phi), Expr(:call, :Float64, args[2]))
+    Expr(:call, GlobalRef(DistributionKernelSources, :negative_binomial2), mu, phi)
 end
 
 function _rk_density_score(F, arguments::Tuple, value)

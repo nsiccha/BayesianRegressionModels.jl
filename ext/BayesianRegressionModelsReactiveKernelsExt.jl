@@ -27,6 +27,16 @@ for (def, signature, mod) in BRM._BRM_SOURCE_DEFINITIONS
                signature.parameters[1].instance),
           signature => ReactiveKernels.TraceableSource(names, def.args[2], mod; keywords))
 end
+# The exporters understand DomainError, not the native sampler's exception.
+for (check, name) in ((_rk_nb2_mu, "mu"), (_rk_nb2_phi, "phi"))
+    message = "NegativeBinomial2: $name must be finite and positive"
+    body = quote
+        _valid_nb2_parameter(x) || throw(DomainError(x, $message))
+        x
+    end
+    push!(get!(Vector{Pair{Any,ReactiveKernels.TraceableSource}}, _BRM_SOURCES, check),
+          Tuple{typeof(check),Any} => ReactiveKernels.TraceableSource((:x,), body, @__MODULE__))
+end
 # `_brm_log_besselix` translates as RK's own `rk_logbesselix` (ReactiveKernels
 # 0.1.613): `log(besselix(nu, x))`, finite where `besselix` underflows, with
 # derivatives on native, JAX and C++. BRM's series has a data-dependent `while`
