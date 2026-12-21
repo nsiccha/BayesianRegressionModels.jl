@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.132
+
+- `reprocess` on an `RKBRMI`, `brm_smc_update` and a replay from
+  `brm_fitted_state` now work when a model's outcome tables go from equal to
+  unequal row counts, or back. An example is a model with several outcome
+  tables fitted while all of them are empty, whose first update fills one.
+  Before, `reprocess` returned a backend, but its first density failed with
+  "this binding generates a different program than the one this graph was built
+  from".
+  - Such a replay now builds a graph of its own (`replay.model !== rk.model`).
+    Its coordinates are the fit's, in the same order, so the fit's draws still
+    apply. A replay that generates the fit's program still shares the fit's
+    graph.
+  - To tell the two apart, `reprocess` generates the replay's program once.
+
 ## 0.3.131
 
 - SBBRMI compiles a component that declares a vector or a matrix
