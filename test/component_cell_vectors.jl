@@ -194,7 +194,7 @@ const three_effects = read -> (effects_cell(read, "z", 3)..., nothing)
     check_cell_model(ComponentCellVectors.constant_width(leveled), "constant", n, three_effects)
 end
 
-@stestset "nested calls, named returns, matrices and two calls in one cell" begin
+@stestset "nested calls, named returns and two calls in one cell" begin
     check_cell_model(ComponentCellVectors.nested_cell(CELLS), "nested", 1 + 2 * 7, read -> begin
         z, prior = effects_cell(read, "z.inner", 3)
         shift = read("z.shift")

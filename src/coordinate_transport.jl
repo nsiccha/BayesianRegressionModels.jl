@@ -201,7 +201,7 @@ of the same [`BRMI`](@ref):
   against one area of Stan's field; see below);
 - `stan_value` — the Stan constrained parameter name holding the physical
   value this coordinate parameterizes. It equals `stan` except inside a Stan
-  array of vectors, whose unconstrained values BridgeStan stores array-major
+  array of vectors or matrices, whose unconstrained values BridgeStan stores array-major
   while `param_unc_names` lists the same block first-index-fastest, so the
   name at a position can belong to another element.
 
@@ -1737,8 +1737,8 @@ function _brm_transport_scoped(name::Symbol)
     (Symbol(join(parts[1:(k - 1)], ".")), Tuple(index))
 end
 
-# RK puts the member first. Stan puts it last in a rectangular carrier and
-# packs member vectors end-to-end in a segmented vector.
+# RK puts the member first. Stan puts it last in a rectangular carrier of scalars
+# or vectors, and packs member vectors end-to-end in a segmented vector.
 function _brm_transport_member_index(output, index)
     isempty(index) && return index
     if length(index) == 2 && length(output.size) == 1 && !isnothing(output.segments)
@@ -1749,6 +1749,30 @@ function _brm_transport_member_index(output, index)
         return (segment[position],)
     end
     (Base.tail(index)..., first(index))
+end
+
+# A matrix declared in every cell is one Stan array of them,
+# `array[C] matrix[m, n]`, where the cell stays first, as on RK.
+_brm_transport_is_matrix_array(output) =
+    output.type === :matrix && length(output.size) == 3
+
+# Pair such an array's elements. Stan stores one whole matrix after another
+# while `param_unc_names` lists the block first-index-fastest, so the name at an
+# element's position can belong to another element, as in `ranef_coordinates`.
+function _brm_transport_matrix_array_pairs!(pairs, address, elements, declaration,
+        relation, output, positions, stan)
+    ordered = sort(elements; by=e -> (first(e.index), reverse(Base.tail(e.index))))
+    values = [string(output.name, ".", join(e.index, ".")) for e in ordered]
+    names = stan[sort!(collect(positions))]
+    issetequal(values, names) && length(values) == length(names) || _brm_transport_error(
+        :parameterization_mismatch,
+        "brm_coordinate_transport: RK declaration `$declaration` and the SB matrix array " *
+        "`$(output.name)` have different elements")
+    for (element, name, value) in zip(ordered, names, values)
+        push!(pairs, BRMCoordinatePair((; address..., index=element.index),
+            element.name, name, declaration, element.index, relation, value))
+    end
+    nothing
 end
 
 # A provider's or missing completion's scoped declarations. RK scopes each
@@ -1813,6 +1837,11 @@ function _brm_transport_scoped_pairs!(pairs, correlations, simplexes,
                 "brm_coordinate_transport: SB simplex `$carrier` pairs with RK " *
                 "declaration `$declaration` of layout transform `$(only(transforms))`")
             positions = Set(_brm_element_coordinates(output, stan))
+            if member_first && _brm_transport_is_matrix_array(output)
+                _brm_transport_matrix_array_pairs!(pairs, address, elements, declaration,
+                    relation, output, positions, stan)
+                continue
+            end
             for element in elements
                 stan_index = member_first ?
                     _brm_transport_member_index(output, element.index) : element.index
