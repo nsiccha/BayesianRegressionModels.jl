@@ -863,6 +863,15 @@ end
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test likelihood.scale === :k
+    # A modeled shape rides the scale-predictor slot.
+    brmi = @brm df begin
+        log(mu) ~ 1 + x
+        log(k) ~ 1 + x
+        z .~ Weibull.(k, mu)
+    end
+    likelihood = only(BRM._brm_rk_plan(brmi).responses)
+    @test (likelihood.family, likelihood.link) === (:weibull, :log)
+    @test likelihood.scale_predictor === :k
 end
 
 @stestset "group-C wald plan shapes" begin
@@ -1108,6 +1117,15 @@ end
     @test (likelihood.family, likelihood.link) === (:lognormal, :identity)
     @test likelihood.scale == 1.5
     @test isnothing(likelihood.scale_predictor)
+    # A modeled scale rides the scale-predictor slot, as a Normal's does.
+    brmi = @brm df begin
+        mu ~ 1 + x
+        log(sigma) ~ 1 + x
+        z .~ LogNormal.(mu, sigma)
+    end
+    likelihood = only(BRM._brm_rk_plan(brmi).responses)
+    @test (likelihood.family, likelihood.link) === (:lognormal, :identity)
+    @test likelihood.scale_predictor === :sigma
 end
 
 @stestset "weights, evidence, and multi-response" begin
@@ -3012,11 +3030,8 @@ end
         s ~ Exponential(1)
         y .~ truncated.(BernoulliLogit.(mu); lower=0, upper=1)
     end)
-    @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
-        mu ~ 1 + x
-        s ~ Exponential(1)
-        y .~ weighted.(Normal.(mu, s), aweights(n))
-    end)
+    # NOTE: Normal `aweights` lived here until RK read them as the Normal's
+    # precision (test/rk_coordinate_transport.jl).
     # NOTE: `Normal(mu, s)` with `s ~ 1 + x` lived here until the
     # distributional lift admitted a scale predictor; it now plans in
     # "distributional scale/shape predictors".
@@ -3405,10 +3420,11 @@ end
         mu ~ 1 + x
         z .~ Weibull.(2.0, mu)
     end)
-    # Modeled shape: out of slice (term-nuisance owns it).
-    @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
+    # A modeled shape is a log-link submodel (plan shape in "group-C weibull
+    # plan shapes"); an identity-link one could go negative.
+    @test_throws "must be log-link" BRM._brm_rk_plan(@brm df begin
         log(mu) ~ 1 + x
-        log(k) ~ 1 + x
+        k ~ 1 + x
         z .~ Weibull.(k, mu)
     end)
     # A data shape is a runtime input: the value route
@@ -3756,14 +3772,9 @@ end
         sigma ~ Exponential(1)
         z .~ LogNormal.(mu, sigma)
     end)
-    # Modeled sigma is term-nuisance scope: a scale predictor fails
-    # closed with attribution, whatever its link.
-    @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
-        mu ~ 1 + x
-        log(sigma) ~ 1 + x
-        z .~ LogNormal.(mu, sigma)
-    end)
-    @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
+    # A modeled sigma is a log-link submodel (`log(sigma) ~ ...`, plan shape in
+    # "group-C lognormal plan shapes"); an identity-link one could go negative.
+    @test_throws "must be log-link" BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x
         sigma ~ 1 + x
         z .~ LogNormal.(mu, sigma)
@@ -5173,15 +5184,8 @@ end
             y .~ Normal.(mu, s)
         end)
     end
-    # factor() slopes are refused (shared slope surface takes bare
-    # columns; SB recodes — narrowing, disclosed).
-    rk_throws_admission("bare columns") do
-        BRM._brm_rk_plan(@brm df begin
-            mu ~ 1 + x + (1 + factor(c) | g)
-            s ~ Exponential(1)
-            y .~ Normal.(mu, s)
-        end)
-    end
+    # NOTE: `factor(...)` slopes lived here until RK coded them as SBBRMI
+    # does (test/rk_coordinate_transport.jl).
     # Non-1 integers are not ranef terms (mirrors SB).
     rk_throws_admission("unsupported integer") do
         BRM._brm_rk_plan(@brm df begin

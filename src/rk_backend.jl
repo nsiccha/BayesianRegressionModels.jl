@@ -79,15 +79,14 @@ const _RK_ADMITTED_TRIPLES = Set{Tuple{Symbol,Symbol,Symbol}}([
     # principal interval rides the plan's `interval` slot.
     (:von_mises, :identity, :identity),
     # Group C (positive continuous): log-Normal over an
-    # identity-link location predictor; sigma rides the
-    # scalar-only scale slot (sampled / positive literal /
-    # scalar assignment — modeled sigma is term-nuisance
-    # scope, so a predictor fails closed here).
+    # identity-link location predictor; sigma rides the scale slot
+    # (sampled / positive literal / scalar assignment) or the
+    # scale-predictor slot (a `log(sigma)` submodel).
     (:lognormal, :identity, :identity),
     # Group C (survival): Weibull over a log-link scale predictor;
-    # shape rides the scalar-only scale slot (sampled / assignment /
-    # positive literal — modeled shape deferred, the Beta-kappa
-    # precedent). Arguments are Distributions `(shape, scale)` order.
+    # shape rides the scale slot (sampled / assignment / positive
+    # literal) or the scale-predictor slot (a `log(shape)` submodel).
+    # Arguments are Distributions `(shape, scale)` order.
     (:weibull, :log, :log),
     # Group C (exponential): exponential over a log-link mean
     # predictor; the single-argument head takes no scale slot
@@ -215,10 +214,10 @@ struct _RKLikelihoodSpec
                    # :von_mises (kappa rides the
                    # scale / scale-predictor slots, the principal
                    # interval the `interval` slot) |
-                   # :lognormal (sigma rides the scalar-only scale
-                   # slot) |
-                   # :weibull (shape rides the scalar-only scale slot;
-                   # the scale predictor is the location) |
+                   # :lognormal (sigma rides the scale /
+                   # scale-predictor slots) |
+                   # :weibull (shape rides the scale / scale-predictor
+                   # slots; the scale predictor is the location) |
                    # :exponential_log (single-argument head, no scale
                    # slot — Poisson-shaped) |
                    # longtail: :mvnormal_cholesky (joint correlated outcomes)
@@ -384,7 +383,11 @@ struct _RKRanefZRecipe
     kind::Symbol # :ones | :column | :dummy
     column::Symbol # :none for :ones
     level::Union{Nothing,Int,String} # dummy only: raw level value
+    # The categorical block the dummy codes: its column, or a releveled
+    # `factor(x; ref=k)`'s block (`x__ref_k`), as SBBRMI keys its margins.
+    block::Symbol
 end
+_RKRanefZRecipe(kind, column, level) = _RKRanefZRecipe(kind, column, level, column)
 
 struct _RKRanefMargin
     predictor::Symbol
@@ -396,7 +399,7 @@ end
 # the inputs of the fitted indicators, keeping ordinary coefficients (even
 # ones named like dummies) in a separate address space.
 _brm_ranef_margin_key(m::_RKRanefMargin) = m.z.kind === :dummy ?
-    (m.predictor, m.z.column, m.z.level) : (m.predictor, m.coefficient)
+    (m.predictor, m.z.block, m.z.level) : (m.predictor, m.coefficient)
 _brm_ranef_margin_key(m::NamedTuple) = isnothing(m.source) ?
     (m.predictor, m.coefficient) : (m.predictor, m.source, m.level)
 
@@ -1034,6 +1037,15 @@ function _rk_scale_argument(arg, parameters::Set{Symbol},
           "a positive numeric literal, or the second linear predictor " *
           "(`log(sigma) ~ ...` + bare `sigma`; deterministic wrappers " *
           "such as `exp(...)` spell as an LP link instead)")
+end
+
+# A positive scale or shape read from a linear predictor must invert a `log`
+# link, so every row's value is positive by construction.
+function _rk_log_scale_predictor(predictor, predictor_link, response, what, spelling)
+    predictor === nothing || predictor_link[predictor] === :log || error(
+        "RK backend: response `$response` $what predictor `$predictor` " *
+        "must be log-link; write a `$spelling ~ ...` submodel")
+    nothing
 end
 
 # Binomial trials: an integer data column (values validated once columns
@@ -1679,24 +1691,18 @@ function _rk_classify_response(rhs::ExprColumn, candidates::Vector{Symbol},
             "$prefix: response `$response` `Weibull` needs " *
             "`(shape, scale)`; write `Weibull(k, theta)` " *
             "with a `log(theta)` predictor")
-        # Distributions `(shape, scale)` order: the shape rides the
-        # scalar-only slot (the wald/Beta-kappa precedent — modeled
-        # shape is deferred, term-nuisance owns it) and the scale is
-        # the location predictor.
-        _rk_is_predictor_ref(args[1], candidates) && error(
-            "$prefix: response `$response` `Weibull` shape cannot " *
-            "be the linear predictor `$(name(args[1]))`; modeled shape " *
-            "is out of slice — write a sampled parameter, a positive " *
-            "literal, or a scalar assignment")
-        shape, shape_predictor = _rk_scale_argument(args[1], parameters,
-            assignments, consts, aliases, response, "shape",
-            Symbol[])
-        shape_predictor === nothing || error(
-            "$prefix: response `$response` `Weibull` shape cannot " *
-            "be a linear predictor (predictor-fed shape is not admitted)")
+        # Distributions `(shape, scale)` order: the scale is the location
+        # predictor, and the shape rides the scale slot (scalar sampled
+        # parameter / assignment / positive literal) or the
+        # scale-predictor slot (a `log(shape)` submodel — the VonMises
+        # kappa precedent), as SBBRMI reads it.
         location = _rk_location_arg(args[2], candidates, response, "scale",
             "itself; write `Weibull(k, theta)` with a `log(theta)` " *
             "predictor (slice 2 has no `Weibull(k, exp(..))` spelling)")
+        shape, shape_predictor = _rk_scale_argument(args[1], parameters,
+            assignments, consts, aliases, response, "shape", candidates)
+        _rk_log_scale_predictor(shape_predictor, predictor_link, response,
+            "`Weibull` shape", "log(shape)")
         plink = predictor_link[location]
         triple = (:weibull, plink, plink)
         triple in _RK_ADMITTED_TRIPLES || error(
@@ -1704,7 +1710,7 @@ function _rk_classify_response(rhs::ExprColumn, candidates::Vector{Symbol},
             "a $plink-link predictor; write " *
             "`Weibull(k, theta)` with a `log(theta)` predictor")
         return (; family=:weibull, link=plink, scale=shape,
-            scale_predictor=nothing, trials=nothing, location)
+            scale_predictor=shape_predictor, trials=nothing, location)
     elseif head === OrderedLogistic
         length(args) == 1 || error(
             "$prefix: response `$response` `OrderedLogistic` needs one " *
@@ -1890,28 +1896,21 @@ function _rk_classify_response(rhs::ExprColumn, candidates::Vector{Symbol},
             "itself, not a deterministic transform; write the transform " *
             "into the predictor formula")
         plink = predictor_link[location]
-        # Scalar-only sigma (the wald arm's Beta-kappa rule):
-        # modeled sigma is term-nuisance scope, so a predictor in
-        # the scale slot fails closed here with attribution
-        # instead of crossing.
-        _rk_is_predictor_ref(args[2], candidates) && error(
-            "$prefix: response `$response` `LogNormal` scale cannot " *
-            "be the linear predictor `$(name(args[2]))`; modeled sigma " *
-            "is out of slice — write a sampled parameter, a positive " *
-            "literal, or a scalar assignment")
+        # sigma rides the scale slot (scalar sampled parameter /
+        # assignment / positive literal) or the scale-predictor slot (a
+        # `log(sigma)` submodel — the VonMises kappa precedent), as
+        # SBBRMI reads it.
         sigma, sigma_predictor = _rk_scale_argument(args[2], parameters,
-            assignments, consts, aliases, response, "scale",
-            Symbol[])
-        sigma_predictor === nothing || error(
-            "$prefix: response `$response` `LogNormal` scale cannot " *
-            "be a linear predictor (predictor-fed scale is not admitted)")
+            assignments, consts, aliases, response, "scale", candidates)
+        _rk_log_scale_predictor(sigma_predictor, predictor_link, response,
+            "`LogNormal` scale", "log(sigma)")
         triple = (:lognormal, plink, plink)
         triple in _RK_ADMITTED_TRIPLES || error(
             "$prefix: response `$response` pairs `LogNormal` with a " *
             "$plink-link predictor; write `LogNormal(mu, sigma)` " *
             "with an identity-link predictor")
         return (; family=:lognormal, link=plink, scale=sigma,
-            scale_predictor=nothing, trials=nothing, location)
+            scale_predictor=sigma_predictor, trials=nothing, location)
     elseif head === MvNormalCholesky
         # Joint correlated-outcomes response (SB
         # `[y1..yK] ~ MvNormalCholesky([mu1..muK], L)`): Phase 4 resolved
@@ -4431,13 +4430,15 @@ end
 
 function _rk_ranef_dummies!(margins::Vector{_RKRanefMargin}, target::Symbol,
         term::NamedColumn, columns::Dict{Symbol,AbstractVector},
-        what::String, first_level::Int)
+        what::String, first_level::Int, data::AbstractDict)
     prefix = "RK backend"
     backing = parent(term)
     backing isa DataColumn || error(
         "$prefix: $what slope `$(name(term))` is not a raw data column")
     source = name(term)
     raw = parent(backing)
+    raw isa _SBReleveledFactor && return _rk_releveled_dummies!(margins,
+        target, raw, columns, what, first_level, data)
     eltype(raw) === Bool && error(
         "$prefix: $what slope `$source` is a Bool column; the draws " *
         "regime needs integer codes (recodify true/false as 1/0)")
@@ -4473,6 +4474,35 @@ function _rk_ranef_dummies!(margins::Vector{_RKRanefMargin}, target::Symbol,
     length(kept_values)
 end
 
+# A `factor(x; ref=k)` slope, which SBBRMI lowers to its coded block `x__ref_k`
+# (`_SBReleveledFactor`), reads `x` itself: one indicator per level that block's
+# treatment (or cell-means) coding keeps, in its level order (reference first),
+# each named by `x`'s own value (`_sb_factor_source_level`) and keyed by the
+# block, as SBBRMI keys the margin (`_sb_ranef_design_margin`). The program binds
+# the raw column, so a replay design reads it as written. (`coded` is an
+# `_SBReleveledFactor`, which src/sbimpl.jl defines after this file.)
+function _rk_releveled_dummies!(margins::Vector{_RKRanefMargin}, target::Symbol,
+        coded, columns::Dict{Symbol,AbstractVector},
+        what::String, first_level::Int, data::AbstractDict)
+    prefix = "RK backend"
+    origin = coded.source
+    raw = get(data, origin.source, nothing)
+    raw isa AbstractVector || error(
+        "$prefix: $what slope `factor($(origin.source); ref=$(repr(origin.ref)))` " *
+        "reads no data column `$(origin.source)`")
+    levels = [_sb_factor_source_level(origin, level) for level in _brm_fit_levels(coded)]
+    first_level == 2 && length(levels) < 2 && error(
+        "$prefix: $what slope `factor($(origin.source); ...)` has a single " *
+        "observed level, so a treatment contrast is empty")
+    columns[origin.source] = raw
+    for level in levels[first_level:end]
+        push!(margins, _RKRanefMargin(target,
+            Symbol(string(origin.block), "_dummy_", string(level)),
+            _RKRanefZRecipe(:dummy, origin.source, level, origin.block)))
+    end
+    length(levels) - first_level + 1
+end
+
 function _rk_ranef_recipes!(margins::Vector{_RKRanefMargin}, lowered::Vector{Any},
         target::Symbol, data::AbstractDict,
         columns::Dict{Symbol,AbstractVector}, derived::Vector{_RKDerivedSpec},
@@ -4488,7 +4518,7 @@ function _rk_ranef_recipes!(margins::Vector{_RKRanefMargin}, lowered::Vector{Any
             push!(margins, _RKRanefMargin(target, :Intercept,
                 _RKRanefZRecipe(:ones, :none, nothing)))
         elseif t isa _SBCellMeansTerm
-            _rk_ranef_dummies!(margins, target, t.term, columns, what, 1)
+            _rk_ranef_dummies!(margins, target, t.term, columns, what, 1, data)
         elseif t isa ExprColumn && getf(t) === (&)
             # Same `&` recipe as the population path (D5a in-graph):
             # each crossed pair is a derived `.*` definition the thin
@@ -4521,7 +4551,7 @@ function _rk_ranef_recipes!(margins::Vector{_RKRanefMargin}, lowered::Vector{Any
             # (SB itself chokes materializing them).
             if !isnothing(_sb_cat_levels(t)) ||
                     (raw isa AbstractVector && eltype(raw) <: AbstractString)
-                _rk_ranef_dummies!(margins, target, t, columns, what, 2)
+                _rk_ranef_dummies!(margins, target, t, columns, what, 2, data)
             else
                 raw isa AbstractVector{<:Real} &&
                     !(eltype(raw) <: Integer) || error(
@@ -4548,16 +4578,6 @@ function _rk_ranef_recipes!(margins::Vector{_RKRanefMargin}, lowered::Vector{Any
         end
     end
     margins
-end
-
-function _rk_gate_ranef_factor!(effects, target::Symbol, what::String)
-    prefix = "RK backend"
-    for t in effects
-        t isa ExprColumn && getf(t) === factor || continue
-        error("$prefix: $what `factor(...)` slopes are not in the draws " *
-            "regime (the shared slope surface takes bare columns; use a " *
-            "bare categorical column)")
-    end
 end
 
 # Ranef `&` takes continuous leaves only. SB lowers ranef crosses
@@ -4623,7 +4643,6 @@ function _rk_bucket_margins!(margins::Vector{_RKRanefMargin},
     for ((target, d), (_, lowered)) in zip(targets, lowered_targets)
         what = id === nothing ? "predictor `$target` $form" :
             "`|$id|` $form block for predictor `$target`"
-        _rk_gate_ranef_factor!(d.effects, target, what)
         before = length(margins)
         _rk_ranef_recipes!(margins, lowered, target, data, columns,
             derived, taken, what; context)
@@ -7421,10 +7440,39 @@ function _rk_plan_parameters!(prepared, data::AbstractDict,
                 retain_inputs=retain_lkj_inputs))
             continue
         end
+        if callable === Horseshoe
+            push!(specs, _rk_horseshoe_parameter(parameter.name, prior, data,
+                consts, aliases, parameters, assign_names))
+            continue
+        end
         push!(specs, _rk_sampled_parameter(parameter.name, prior, data,
             consts, aliases, parameters, assign_names))
     end
     specs
+end
+
+# A scalar `name ~ Horseshoe(; local_scale, global_scale)`, as SBBRMI's
+# `_sb_horseshoe[_scaled]`: `name = raw * lambda * tau` with `raw ~ Normal(0, 1)`,
+# `lambda ~ HalfCauchy(local_scale)` and the call's own `tau ~
+# HalfCauchy(global_scale)` (`_rk_ast_scalar_horseshoe_block!`). Each scale is a
+# validated positive number, read by name when a data scalar holds it (user
+# principle `0ikeidi`), or a live model value, which the block reads as SBBRMI does.
+function _rk_horseshoe_parameter(name::Symbol, prior::_BRMPreparedExpr, data,
+        consts, aliases, parameters, assign_names)
+    prefix = "RK backend"
+    _brm_horseshoe_spec(name, prior.args, prior.kwargs; prefix)
+    scales = map((:local_scale, :global_scale)) do key
+        value = get(prior.kwargs, key, 1.0)
+        value isa Real && return _brm_horseshoe_scale(name, key, value; prefix)
+        origin = "parameter `$name` prior `Horseshoe($key=...)`"
+        spelled = _rk_prior_argument_expr(value, name, data, consts, aliases,
+            parameters, assign_names; origin)
+        folded = spelled isa Real ? spelled : _rk_prior_argument_expr(value, name,
+            data, consts, aliases, parameters, assign_names; origin, fold=true)
+        folded isa Real && _brm_horseshoe_scale(name, key, folded; prefix)
+        spelled isa Real ? _brm_horseshoe_scale(name, key, spelled; prefix) : spelled
+    end
+    _RKSampledParameter(name, :Horseshoe, Tuple(scales), nothing, name)
 end
 _rk_vector_prior_callable(f) =
     f === Dirichlet || f === _brm_vector_prior || f isa _BRMMatrixMarker ||
@@ -8540,15 +8588,14 @@ Base.@nospecializeinfer function _rk_peel_observation(@nospecialize(brmi::BRMI),
     weight_plan = _brm_observation_weight_plan(
         rhs, observation.key, raw_response; prefix)
     if !isnothing(weight_plan)
-        # An absent response and its replay target both need the predictive
-        # law. Observed formula-level analytic weights remain unsupported.
+        # Analytic weights are a Normal's precision: observed, absent and
+        # replayed rows all read `Normal(m, s ./ sqrt.(k))` (`_RKPrecisionWeights`).
         precision = weight_plan.kind === :analytic &&
-            raw_response isa _BRMAbsentResponse &&
             getf(weight_plan.distribution) === Normal
         precision || weight_plan.kind in (:frequency, :power) || error(
             "$prefix: response `$(observation.key)` weights are " *
             "$(weight_plan.kind); slice 1 admits frequency/power " *
-            "objective weights only")
+            "objective weights and Normal precision weights only")
         rhs = weight_plan.distribution
     end
     modifier = _brm_response_modifier_plan(rhs; prefix)

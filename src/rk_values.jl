@@ -1395,10 +1395,12 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
             "RK backend: response `$(original.name)` combines `mi()` with " *
             "`weighted(...)`; the reader route weights only fully observed responses")
         o = _rk_prepare_missing_value!(value_columns, taken, original, completions, derived, context)
+        # Analytic weights fold into the law, so ask before they do.
+        weighted_rows = o.weight !== nothing
         o = _rk_value_observation_weight(value_columns, o, o.weight)
         layout = isempty(kernels) ? (; values=o.response, lengths=nothing) :
             _rk_observed_layout(o.response)
-        o.weight === nothing || layout.lengths === nothing || error(
+        !weighted_rows || layout.lengths === nothing || error(
             "RK backend: response `$(o.name)` holds one array per subject; " *
             "`weighted(...)` takes one weight per row of a flat response")
         cells = isempty(kernels) ? nothing :
@@ -1766,15 +1768,18 @@ end
 # regression route does (`_rk_plan_response_spec`): the base family is
 # observed, and the checked weight column binds unchanged under its own name,
 # so a replay design rebinds it like any other data input. Analytic weights
-# change a Normal's scale rather than its density's power; neither RK route
-# lowers them at formula level yet.
+# (`aweights(k)`) change a Normal's scale rather than its density's power: the
+# row's law is `Normal(m, s ./ sqrt.(k))`, as SBBRMI and an in-cell
+# `aweights` read it (`_brm_cell_typed_weight`), with the weight column a
+# row-aligned data input of that law.
 _rk_value_observation_weight(columns, observation, ::Nothing) = observation
 _rk_value_observation_weight(columns, observation, ::_BRMPreparedRef) = observation
 function _rk_value_observation_weight(columns, observation,
         weight::_BRMObservationWeightPlan)
-    weight.kind in (:frequency, :power) || error(
+    weight.kind in (:frequency, :power, :analytic) || error(
         "RK backend: response `$(observation.name)` weights are $(weight.kind); " *
-        "RKBRMI admits frequency (`fweights`) and power (`weights`) weights")
+        "RKBRMI admits frequency (`fweights`), power (`weights`) and Normal " *
+        "precision (`aweights`) weights")
     law = observation.distribution
     law isa _BRMPreparedExpr && law.callable === weighted || error(
         "RK backend: internal: weighted response `$(observation.name)` has no " *
@@ -1784,9 +1789,31 @@ function _rk_value_observation_weight(columns, observation,
         "RK backend: internal: weight column `$(weight.source)` of response " *
         "`$(observation.name)` is bound to other values")
     columns[weight.source] = weight.column
+    weight.kind === :analytic && return _BRMPreparedObservation(observation.name,
+        observation.lhs, _rk_value_precision_law(observation.name, first(law.args),
+            _BRMPreparedRef(weight.source, :observation)),
+        observation.response, observation.modifier, nothing,
+        observation.missing_response)
     _BRMPreparedObservation(observation.name, observation.lhs, first(law.args),
         observation.response, observation.modifier,
         _BRMPreparedRef(weight.source, :whole), observation.missing_response)
+end
+
+# `Normal(m, s)` under `aweights(k)`: `Normal(m, s ./ sqrt.(k))`, with the
+# constructor defaults (`m = 0`, `s = 1`) for omitted arguments.
+function _rk_value_precision_law(name::Symbol, base, weight::_BRMPreparedRef)
+    normal = base isa _BRMPreparedExpr && (base.callable === Normal ||
+        base.callable isa _BRMBroadcastCall && base.callable.f === Normal)
+    normal || error(
+        "RK backend: response `$name` analytic weights `aweights(...)` support " *
+        "only Normal observations, as SBBRMI's do")
+    isempty(base.kwargs) && length(base.args) <= 2 || error(
+        "RK backend: response `$name` `Normal` takes at most a location and a " *
+        "scale under `aweights(...)`")
+    location = length(base.args) >= 1 ? base.args[1] : 0.0
+    scale = length(base.args) == 2 ? base.args[2] : 1.0
+    precision = _BRMPreparedExpr(/, (scale, _BRMPreparedExpr(sqrt, (weight,), (;))), (;))
+    _BRMPreparedExpr(base.callable, (location, precision), (;))
 end
 
 # An in-cell `weighted(family, weight, args...)` observation keeps RKPPL's

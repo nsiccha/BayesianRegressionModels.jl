@@ -12,6 +12,30 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.127
+
+RKBRMI now builds five kinds of model it used to refuse. Each one's log density
+and gradient equal SBBRMI's.
+
+- A LogNormal scale or a Weibull shape can have its own log-link formula,
+  `log(sigma) ~ ...` or `log(shape) ~ ...`. Before, RKBRMI stopped with
+  "scale cannot be the linear predictor" or "shape cannot be the linear
+  predictor". A formula with an identity link is still refused, because the
+  scale could become negative.
+- A Normal response can be weighted with `weighted(Normal(m, s), aweights(k))`,
+  observed or not. Each row is read as `Normal(m, s / sqrt(k))`, as in SBBRMI.
+  Before, RKBRMI stopped with "weights are analytic". `aweights` on any other
+  family is still refused, as SBBRMI refuses it.
+- A random slope can be written as `factor(x; ref=k)`. Its levels, their order
+  and its coordinates follow SBBRMI's coding. Before, RKBRMI stopped with
+  "`factor(...)` slopes are not in the draws regime".
+- A parameter can have its own `Horseshoe(; local_scale, global_scale)` prior.
+  It is sampled as `raw * lambda * tau`, with its own `tau`, as in SBBRMI.
+  `brm_coordinate_transport` pairs these three coordinates with SBBRMI's. RK's
+  half-Cauchy scales are normalized, so `logdensity_offset` gains `2 log(2)`
+  for each such parameter. Before, RKBRMI stopped with "prior `Horseshoe` is
+  out of slice 1".
+
 ## 0.3.126
 
 - RKBRMI fits `weighted(law, fweights(n))` and `weighted(law, weights(w))`

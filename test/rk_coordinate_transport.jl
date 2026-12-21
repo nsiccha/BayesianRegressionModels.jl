@@ -1500,3 +1500,206 @@ end
     end
     @test isequal(data, saved)
 end
+
+# Five public inventory models RKBRMI once refused at binding (FlatPPL RB-6):
+# each now binds, and its full density and gradient are SBBRMI's at every
+# compared point, by the same coordinate transport as every other binding.
+const RB6_DATA = (;
+    x=[-1.0, -0.4, 0.1, 0.7, 1.2, 1.8, -0.6, 0.3],
+    g=[1, 1, 2, 2, 3, 3, 1, 2], h=[1, 2, 1, 2, 1, 2, 2, 1],
+    cat=[1, 2, 3, 1, 2, 3, 2, 1],
+    c=["b", "a", "c", "a", "c", "b", "a", "b"],
+    k=[1.0, 2.5, 0.5, 4.0, 1.0, 3.0, 2.0, 0.25],
+    y=[-0.8, -0.2, 0.1, 0.7, 1.0, 1.4, 0.3, -0.1],
+    t=[0.4, 1.3, 0.6, 2.1, 0.9, 1.7, 0.5, 3.2])
+
+@stestset "coordinate transport modeled LogNormal and Weibull scales" begin
+    saved = deepcopy(RB6_DATA)
+    # The historical inventory's spellings: an intercept-only `log(sigma) ~ 1`
+    # (LogNormal) and `log(shape) ~ 1` (Weibull), and a covariate on each.
+    lognormal_intercept = @brm RB6_DATA begin
+        loc ~ 1 + x
+        log(sigma) ~ 1
+        t .~ LogNormal.(loc, sigma)
+    end
+    lognormal_covariate = @brm RB6_DATA begin
+        loc ~ 1 + x + (1 | g)
+        log(sigma) ~ 1 + x
+        effect(sigma, x) ~ Normal(0, 0.5)
+        t .~ LogNormal.(loc, sigma)
+    end
+    weibull_intercept = @brm RB6_DATA begin
+        log(scale) ~ 1 + x
+        log(shape) ~ 1
+        t .~ Weibull.(shape, scale)
+    end
+    weibull_covariate = @brm RB6_DATA begin
+        log(scale) ~ 1 + x
+        log(shape) ~ 1 + x
+        effect(shape, x) ~ Normal(0, 0.5)
+        t .~ Weibull.(shape, scale)
+    end
+    for (model, name, scale) in (
+            (lognormal_intercept, "lognormal_scale_intercept", :sigma),
+            (lognormal_covariate, "lognormal_scale_covariate", :sigma),
+            (weibull_intercept, "weibull_shape_intercept", :shape),
+            (weibull_covariate, "weibull_shape_covariate", :shape))
+        @testset "$name" begin
+            fixture = coordinate_transport_fixture(model, name)
+            @test any(p -> p.address.kind === :population &&
+                p.address.predictor === scale, fixture.transport.pairs)
+            check_coordinate_transport(fixture)
+        end
+    end
+    # Only the log link inverts to a positive scale: an identity-link scale
+    # predictor would reach the family as a negative value.
+    @test_throws "must be log-link" RKBRMI(@brm RB6_DATA begin
+        loc ~ 1 + x
+        sigma ~ 1 + x
+        t .~ LogNormal.(loc, sigma)
+    end)
+    @test_throws "must be log-link" RKBRMI(@brm RB6_DATA begin
+        log(scale) ~ 1 + x
+        shape ~ 1 + x
+        t .~ Weibull.(shape, scale)
+    end)
+    @test isequal(RB6_DATA, saved)
+end
+
+@stestset "coordinate transport Normal precision weights" begin
+    saved = deepcopy(RB6_DATA)
+    data = merge(RB6_DATA, (; s=0.6))
+    # The inventory's `analytic_weights`: a data-scalar scale, a runtime input
+    # of the reader (value) route.
+    inventory = @brm data begin
+        mu ~ 1 + x
+        y .~ weighted.(Normal.(mu, s), aweights(k))
+    end
+    sampled = @brm data begin
+        mu ~ 1 + x + (1 | g)
+        sigma ~ Exponential(1)
+        y .~ weighted.(Normal.(mu, sigma), aweights(k))
+    end
+    # A location read through an assignment takes the reader route too; a
+    # sampled scale and a predictor location take the regression route.
+    reader = @brm data begin
+        mu ~ 1 + x
+        sigma ~ Exponential(1)
+        loc = 2 .* mu
+        y .~ weighted.(Normal.(loc, sigma), aweights(k))
+    end
+    # Todo `0msenjm`'s cell summaries: each cell's mean under `aweights(n)`, and
+    # its sum of squares, `sigma^2` times a chi-square with `n - 1` degrees of
+    # freedom, as a Gamma whose shape is a data column.
+    cells = @brm (; g=[1, 1, 2, 2, 3, 3], n=[3, 5, 4, 6, 2, 7],
+            mittel=[0.4, 0.1, -0.3, 0.6, 0.2, -0.1], streuung=[0.8, 2.1, 1.3, 3.0, 0.4, 2.6],
+            halb_fg=[1.0, 2.0, 1.5, 2.5, 0.5, 3.0]) begin
+        mu ~ 1 + (1 | g)
+        log(sigma) ~ 1 + (1 | g)
+        mittel .~ weighted.(Normal.(mu, sigma), aweights(n))
+        streuung .~ Gamma.(halb_fg, 2 .* sigma .^ 2)
+    end
+    for (model, name, route) in ((inventory, "aweights_inventory", :value),
+            (sampled, "aweights_sampled", :regression), (reader, "aweights_reader", :value),
+            (cells, "aweights_cell_summaries", :value))
+        @testset "$name" begin
+            fixture = coordinate_transport_fixture(model, name)
+            @test (fixture.rk.plan isa BRM._RKValuePlan) == (route === :value)
+            check_coordinate_transport(fixture)
+        end
+    end
+    # A precision is a Normal's: SBBRMI refuses other families too.
+    @test_throws "support only Normal observations" RKBRMI(@brm data begin
+        mu ~ 1 + x
+        sigma ~ Exponential(1)
+        loc = 2 .* mu
+        t .~ weighted.(LogNormal.(loc, sigma), aweights(k))
+    end)
+    @test isequal(RB6_DATA, saved)
+end
+
+@stestset "coordinate transport releveled factor random slopes" begin
+    saved = deepcopy(RB6_DATA)
+    # The preservation corpus's `categorical_zerocorr`, a cell-means block, a
+    # string reference and the default reference.
+    corpus = @brm RB6_DATA begin
+        mu ~ 1 + factor(cat; ref=2) + (1 + factor(cat; ref=2) | g) + (0 + x || h)
+        y .~ Normal.(mu, 1.0)
+    end
+    cells = @brm RB6_DATA begin
+        mu ~ 1 + (0 + factor(cat; ref=3) | g)
+        y .~ Normal.(mu, 1.0)
+    end
+    strings = @brm RB6_DATA begin
+        mu ~ 1 + (1 + factor(c; ref="c") | g)
+        y .~ Normal.(mu, 1.0)
+    end
+    default = @brm RB6_DATA begin
+        mu ~ 1 + (1 + factor(cat) | g)
+        y .~ Normal.(mu, 1.0)
+    end
+    # SBBRMI's level order: the reference first, then the coded levels, each
+    # reported by its own value (test/ranef_margin_levels.jl).
+    for (model, name, levels) in ((corpus, "factor_ref_corpus", [1, 3]),
+            (cells, "factor_ref_cells", [3, 2, 1]), (strings, "factor_ref_string", ["b", "a"]),
+            (default, "factor_default", [2, 3]))
+        @testset "$name" begin
+            fixture = coordinate_transport_fixture(model, name)
+            (; rk, sb, transport) = fixture
+            record = first(r for r in BRM._rk_coordinate_records(rk)
+                if r.kind === :ranef && r.group === :g)
+            (; margins) = BRM._brm_sb_ranef_block(brm_descriptor(sb), record)
+            @test [m.level for m in margins if m.level !== nothing] == levels
+            check_coordinate_transport(fixture)
+        end
+    end
+    # The program reads the raw column, so a replay design binds as written.
+    rk = RKBRMI(corpus)
+    design = merge(RB6_DATA, (; cat=[3, 1, 2, 2, 1, 3, 3, 2], y=reverse(RB6_DATA.y)))
+    replayed = rk_logdensity_problem(reprocess(rk, design);
+        ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    fresh = rk_logdensity_problem(RKBRMI(@brm design begin
+            mu ~ 1 + factor(cat; ref=2) + (1 + factor(cat; ref=2) | g) + (0 + x || h)
+            y .~ Normal.(mu, 1.0)
+        end); ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    for u in (zeros(LogDensityProblems.dimension(fresh)),
+            [0.3sin(i) for i in 1:LogDensityProblems.dimension(fresh)])
+        @test LogDensityProblems.logdensity(replayed, u) ≈
+            LogDensityProblems.logdensity(fresh, u) atol=1e-12
+    end
+    @test isequal(RB6_DATA, saved)
+end
+
+@stestset "coordinate transport scalar Horseshoe parameters" begin
+    saved = deepcopy(RB6_DATA)
+    data = merge(RB6_DATA, (; local_s=0.25))
+    # The preservation corpus's `simple_and_horseshoe_priors`, and two
+    # horseshoes, one with a data-scalar local scale and the default global one.
+    corpus = @brm data begin
+        beta ~ Horseshoe(local_scale=0.25, global_scale=0.1)
+        sigma ~ Exponential(2)
+        effect(mu, x) ~ Normal(0, 0.4)
+        mu ~ 1 + x
+        y .~ Normal.(mu .+ beta, sigma)
+    end
+    two = @brm data begin
+        a ~ Horseshoe()
+        b ~ Horseshoe(local_scale=local_s)
+        sigma ~ Exponential(2)
+        mu ~ 1 + x
+        y .~ Normal.(mu .+ a .+ b .* x, sigma)
+    end
+    for (model, name, horseshoes) in ((corpus, "horseshoe_corpus", (:beta,)),
+            (two, "horseshoe_two", (:a, :b)))
+        @testset "$name" begin
+            fixture = coordinate_transport_fixture(model, name)
+            (; transport) = fixture
+            paired = filter(p -> p.address.kind === :scalar_horseshoe, transport.pairs)
+            @test Set((p.address.name, p.address.part) for p in paired) ==
+                Set((h, part) for h in horseshoes for part in (:raw, :lambda, :tau))
+            # Two normalized half-Cauchy scales per horseshoe on RK.
+            check_coordinate_transport(fixture; offset=2log(2) * length(horseshoes))
+        end
+    end
+    @test isequal(RB6_DATA, saved)
+end
