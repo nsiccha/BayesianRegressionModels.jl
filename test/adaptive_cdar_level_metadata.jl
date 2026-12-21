@@ -29,7 +29,9 @@ end
         @test term.row_steps == DATA.t
         @test term.block.factor ≈ Matrix(cholesky(Symmetric(DATA.C)).L)
         walks = BRM._adaptive_cell_walks(model, names)
-        loc = only(BRM._adaptive_cdar_locations(model, names, terms; walks))
+        cols = only(BRM._adaptive_cdar_columns(model, names, terms, walks))
+        loc = BRM._adaptive_cdar_group_means(cols.groups, cols.n_groups,
+            cols.numeric, cols.categorical, cols.walks)
         population = if model isa RKBRMI
             (; pos, transforms) = BRM._rk_adaptive_layout(model, names)
             BRM._rk_adaptive_population(model, pos, transforms)

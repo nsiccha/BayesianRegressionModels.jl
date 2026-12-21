@@ -2861,7 +2861,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 _rk_coordinate_record!(coordinates, (; kind=:cdar,
                     declaration=term.options.value, predictor=predictor.name,
                     step=term.options.source, group=term.options.group,
-                    levels=term.options.levels, steps=term.options.steps,
+                    levels=term.options.levels, steps=term.options.steps, rows,
                     cor_factor=term.options.L,
                     field_coordinates=get(term.options, :field_coordinates, false), locals))
                 _rk_start_term_record!(coordinates, predictor.name, term, term.options.value,

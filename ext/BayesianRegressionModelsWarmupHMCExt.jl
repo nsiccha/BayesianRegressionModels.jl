@@ -3318,8 +3318,7 @@ function _midpoint_controls(state, current)
     isnothing(ranef) && return out
     for p in eachindex(ranef.sources)
         family = ranef.blocks[ranef.pair_blocks[p]].ranef.family
-        family in BRM._ADAPTIVE_R2D2_FAMILIES || family === :rw_walk ||
-            family === :pop || (out[p] = 0.5)
+        BRM._adaptive_midpoint_family(family) && (out[p] = 0.5)
     end
     out
 end
@@ -3664,11 +3663,6 @@ _candidate_scoring_plan(state) = WarmupHMC.CandidateScoringPlan(
     synchronize! = ir_ -> _sync_sources!(state, ir_),
 )
 
-# Containing blocks first (snag brm-zone-8-adapt-1b407672): the rule lives in
-# `src/adaptive_centering_cells.jl`, so the pair order here and the public
-# `adaptive_centering_cells` rows come from one definition.
-_containers_first!(blocks, locations) = BRM._adaptive_containers_first!(blocks, locations)
-
 # The population cells a wrapper maps (`population = true`):
 # `BRM._adaptive_population_wrapper_blocks`, which `adaptive_centering_cells`
 # reads too, warning once about the coefficients that keep their frame.
@@ -3730,7 +3724,7 @@ function BRM.adaptive_centering_problem(model, problem, ad_backend; unc_names=no
     end
     population_blocks = population ? _population_cells(
         BRM._adaptive_population_cells(model, names), car_blocks, level_blocks,
-        cdar_coordinates === :level ? Set(b.logical for b in cdar_blocks) : Set{Symbol}()) :
+        BRM._adaptive_cdar_predictors(cdar_blocks, cdar_coordinates)) :
         _NO_POPULATION_BLOCKS
     if scalar && isempty(blocks) && isempty(walk_blocks) && isempty(hsgp_blocks) &&
             isempty(car_blocks) && isempty(level_blocks) && isempty(population_blocks)
@@ -3757,12 +3751,7 @@ function BRM.adaptive_centering_problem(model, problem, ad_backend; unc_names=no
             "that reads them, or sample this model without adaptive centering."))
     end
     # Walk cells first: the random-effect cells read them at their model values.
-    ordinary = vcat(walk_blocks, BRM.AdaptiveCenteringBlock[
-        b for b in blocks if b isa BRM.AdaptiveCenteringBlock])
-    r2d2_blocks = BRM.R2D2AdaptiveCenteringBlock[
-        b for b in blocks if b isa BRM.R2D2AdaptiveCenteringBlock]
-    _containers_first!(ordinary, locations)
-    _containers_first!(r2d2_blocks, locations)
+    ordinary, r2d2_blocks = BRM._adaptive_pair_blocks(blocks, walk_blocks, locations)
     # Totals beside other cells: mean-located totals next to the wrapper the
     # other cells would have without them.
     isempty(total_blocks) || return _totals_beside_centering_problem(model, problem,
@@ -3784,7 +3773,7 @@ end
 # order wrapper when a correlated block asks for it, otherwise the per-pair
 # wrapper of the cell families present (the joint one when they mix). Shared by
 # the SBBRMI and RKBRMI methods, so both choose the same wrapper for the same
-# cells. `ordinary` and `r2d2_blocks` are in pair order (`_containers_first!`).
+# cells. `ordinary` and `r2d2_blocks` are in pair order (`_adaptive_pair_blocks`).
 function _cells_centering_problem(problem, ad_backend, ordinary, r2d2_blocks,
         hsgp_blocks, level_blocks, cdar_blocks, car_blocks, locations, scalar_cells;
         centeredness, ranef_order, population_blocks=_NO_POPULATION_BLOCKS)
@@ -3975,7 +3964,7 @@ function BRM.adaptive_centering_problem(model::BRM.RKBRMI, problem, ad_backend;
     walk_blocks = BRM._adaptive_walk_blocks(walks)
     population_blocks = population ? _population_cells(
         BRM._rk_adaptive_population_cells(model, layout), car_blocks, level_blocks,
-        cdar_coordinates === :level ? Set(b.logical for b in cdar_blocks) : Set{Symbol}()) :
+        BRM._adaptive_cdar_predictors(cdar_blocks, cdar_coordinates)) :
         _NO_POPULATION_BLOCKS
     if isempty(blocks) && isempty(walk_blocks) && isempty(hsgp_blocks) &&
             isempty(level_blocks) && isempty(car_blocks) && isempty(cdar_blocks) &&
@@ -3998,12 +3987,7 @@ function BRM.adaptive_centering_problem(model::BRM.RKBRMI, problem, ad_backend;
     end
     locations = BRM._adaptive_ranef_locations(model, blocks, layout; walks)
     # Walk cells first: the random-effect cells read them at their model values.
-    ordinary = vcat(walk_blocks, BRM.AdaptiveCenteringBlock[
-        b for b in blocks if b isa BRM.AdaptiveCenteringBlock])
-    r2d2_blocks = BRM.R2D2AdaptiveCenteringBlock[
-        b for b in blocks if b isa BRM.R2D2AdaptiveCenteringBlock]
-    _containers_first!(ordinary, locations)
-    _containers_first!(r2d2_blocks, locations)
+    ordinary, r2d2_blocks = BRM._adaptive_pair_blocks(blocks, walk_blocks, locations)
     cdar_coordinates === :level && !isempty(cdar_blocks) &&
         return _cdar_level_cells_problem(model, problem, ad_backend, layout, ordinary,
             r2d2_blocks, hsgp_blocks, level_blocks, cdar_blocks, car_blocks, locations;

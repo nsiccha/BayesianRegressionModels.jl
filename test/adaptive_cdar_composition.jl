@@ -43,15 +43,14 @@ function build_problem(builder, backend)
 end
 
 function wrap_problem(model, target, names, c)
-    blocks, locations = BRM._adaptive_cell_blocks(model, names)
-    ordinary = BRM.AdaptiveCenteringBlock[b for b in blocks if b isa BRM.AdaptiveCenteringBlock]
-    derived = BRM.R2D2AdaptiveCenteringBlock[b for b in blocks if b isa BRM.R2D2AdaptiveCenteringBlock]
+    walks = BRM._adaptive_cell_walks(model, names)
+    ordinary, derived, locations = BRM._adaptive_cell_blocks(model, names, walks)
     paths = BRM._adaptive_cell_cdar_blocks(model, names, true)
     EXT._cdar_level_centering_problem(model, target, DI.AutoEnzyme(), names,
         ordinary, derived, BRM._adaptive_cell_hsgp_blocks(model, names, true),
         BRM._adaptive_cell_hsgp_level_blocks(model, names, false), paths,
         BRM._adaptive_cell_car_blocks(model, names, true), locations;
-        walks=BRM._adaptive_cell_walks(model, names), centeredness=c)
+        walks, centeredness=c)
 end
 
 function finite_jacobian(f, x; h=1e-5)
