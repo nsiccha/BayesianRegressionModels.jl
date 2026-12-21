@@ -3296,7 +3296,7 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
     elseif e.kind === :missing_center || e.kind === :missing_standardize ||
            e.kind === :missing_zscale
         fit = freeze ? e.const_.fit : _sb_mi_transform_constants(
-            e.kind, _sb_mi_training_values(e.raw_ref, df))
+            e.kind, e.raw_ref, _sb_mi_training_values(e.raw_ref, df))
         new_data[key] = fit.mean
         new_data[e.const_.scale_key] = fit.scale
         push!(handled, e.const_.scale_key)
@@ -12972,7 +12972,7 @@ function _sb_mi_declared_values(x::NamedColumn, df, known)
     plan = _sb_mi_predictor_plan(x)
     !isnothing(plan) && return isnothing(df) ? plan.values : _brm_df_column(df, plan.source)
     rhs = _sb_mi_assignment_rhs(x)
-    !isnothing(rhs) && return _sb_mi_training_values(rhs, df, known)
+    !isnothing(rhs) && return _sb_mi_assigned_values(rhs, df, known)
     if parent(x) isa DataColumn
         return isnothing(df) ? _sb_materialize_vec(x) : _brm_df_column(df, name(x))
     end
@@ -12992,9 +12992,36 @@ _sb_mi_training_values(x::ExprColumn, df, known) = _brm_data_call(
     getf(x), map(a -> _sb_mi_training_values(a, df, known), getargs(x)),
     map(a -> _sb_mi_training_values(a, df, known), getkwargs(x)))
 
-function _sb_mi_transform_constants(kind::Symbol, raw)
+# The right-hand side of an assignment is model code, so its calls compute what
+# they compute in the model: `M * v` is the matrix product, whose every row
+# reads each missing entry of `v`, and not `M .* v`.
+_sb_mi_assigned_values(x, df, known) = _sb_mi_training_values(x, df, known)
+# The whole dimension of an index, `X[:, 1]`.
+_sb_mi_assigned_values(x::Colon, _df, _known) = x
+function _sb_mi_assigned_values(x::ExprColumn, df, known)
+    args = map(a -> _sb_mi_assigned_values(a, df, known), getargs(x))
+    kwargs = map(a -> _sb_mi_assigned_values(a, df, known), getkwargs(x))
+    refuse(reason) = throw(ArgumentError("sbimpl: cannot fit fixed observed-only " *
+        "transform anchors through `$(sprint(_show_bare, x))`: $reason"))
+    value = try
+        _brm_assigned_call(getf(x), args, kwargs)
+    catch err
+        refuse("Julia could not compute it from the training data, in which a completed " *
+            "covariate's missing entries are `missing` " *
+            "($(first(eachline(IOBuffer(sprint(showerror, err))))))")
+    end
+    value === nothing && refuse("it has no Julia method for the training data, in " *
+        "which a completed covariate's missing entries are `missing`")
+    something(value)
+end
+
+# `raw` holds the training values of `inner`, `missing` in each row that reads a
+# missing entry.
+function _sb_mi_transform_constants(kind::Symbol, inner, raw)
     observed = collect(Float64, skipmissing(raw))
-    make_error = message -> ArgumentError("sbimpl: missing covariate transform: $message")
+    make_error = message -> ArgumentError("sbimpl: missing covariate transform: $message; " *
+        "$(length(observed)) of the $(length(raw)) values of `$(sprint(_show_bare, inner))` " *
+        "read observed entries alone")
     kind === :missing_center && return (;
         mean=_brm_fit_mean_numeric(observed, :predictor, :center, make_error), scale=1.0)
     _brm_fit_zscale_numeric(observed, :predictor, make_error)
@@ -13020,8 +13047,8 @@ function _sb_emit_mi_transform!(stmts, data, kind::Symbol, inner, cn::Symbol)
     frozen = ctx isa _SBPreprocContext ? get(ctx.frozen, mean_key, nothing) : nothing
     isnothing(frozen) || frozen.kind === kind || error(
         "sbimpl: fitted missing covariate transform `$cn` changed kind")
-    fit = isnothing(frozen) ? _sb_mi_transform_constants(kind, _sb_mi_training_values(inner)) :
-                             frozen.const_.fit
+    fit = isnothing(frozen) ?
+        _sb_mi_transform_constants(kind, inner, _sb_mi_training_values(inner)) : frozen.const_.fit
     data[mean_key], data[scale_key] = fit.mean, fit.scale
     _sb_record_preproc!(data, mean_key,
         PreprocEntry(kind, (; fit, scale_key), inner, false))

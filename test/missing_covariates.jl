@@ -5,6 +5,7 @@ using Distributions
 using Statistics
 using BridgeStan
 using LogDensityProblems
+using LinearAlgebra: dot
 include(joinpath(@__DIR__, "testset_filter.jl"))
 
 const MISSING_TOY = (;
@@ -325,6 +326,90 @@ end
     changed = merge(complete, (; x=complete.x .+ 0.2,))
     @test reprocess(sb, changed).data[:standardize_combined_mean] == sb.data[:standardize_combined_mean]
     @test reprocess(sb, changed; freeze_constants=false).data[:standardize_combined_mean] ≈ mean(observed) + 0.2
+end
+
+const MISSING_WHOLE_CALLS_TOY = (;
+    x=Union{Missing,Float64}[-0.4, 0.3, 0.2, missing, 0.7, -0.1],
+    w=[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+    W=[i == j ? 1.0 : 0.1 for i in 1:6, j in 1:6],
+    y=[0.1, 0.2, 0.5, 0.9, 0.3, 0.4],
+)
+
+@stestset "an assignment's whole-array calls keep their meaning in the anchors" begin
+    # `W * x` is the matrix product. Each of its rows reads the missing entry of
+    # `x`, so no row has an observed value to fit a mean or SD to, as with
+    # `x .- sum(x)`. It is not the entrywise `W .* x`, whose 30 observed entries
+    # are values of no row of `v`.
+    product = @brm begin
+        mi(x) .~ Normal.(0, 1)
+        v = W * x
+        mu ~ 1 + standardize(v)
+        y .~ Normal.(mu, 1)
+    end
+    centered = @brm begin
+        mi(x) .~ Normal.(0, 1)
+        v = W * x
+        shifted = v .+ 1
+        mu ~ 1 + center(shifted)
+        y .~ Normal.(mu, 1)
+    end
+    total = @brm begin
+        mi(x) .~ Normal.(0, 1)
+        v = x .- sum(x)
+        mu ~ 1 + standardize(v)
+        y .~ Normal.(mu, 1)
+    end
+    @test_throws r"at least two training values.*0 of the 6 values of `v`" SBBRMI(
+        product(MISSING_WHOLE_CALLS_TOY); mod=@__MODULE__)
+    @test_throws r"at least one training value.*0 of the 6 values of `shifted`" SBBRMI(
+        centered(MISSING_WHOLE_CALLS_TOY); mod=@__MODULE__)
+    @test_throws r"at least two training values.*0 of the 6 values of `v`" SBBRMI(
+        total(MISSING_WHOLE_CALLS_TOY); mod=@__MODULE__)
+
+    solve = @brm begin
+        mi(x) .~ Normal.(0, 1)
+        v = W \ x
+        mu ~ 1 + standardize(v)
+        y .~ Normal.(mu, 1)
+    end
+    @test_throws r"observed-only transform anchors through `W \\ x`" SBBRMI(
+        solve(MISSING_WHOLE_CALLS_TOY); mod=@__MODULE__)
+
+    # With every entry observed, the anchors are those of the product.
+    complete = merge(MISSING_WHOLE_CALLS_TOY, (; x=[-0.4, 0.3, 0.2, 0.5, 0.7, -0.1],))
+    sb = SBBRMI(product(complete); mod=@__MODULE__)
+    @test sb.data[:standardize_v_mean] ≈ mean(complete.W * complete.x)
+    @test sb.data[:standardize_v_scale] ≈ std(complete.W * complete.x)
+
+    # A row that reads observed entries alone keeps its value: the first three
+    # partial sums, and the observed rows of `x` times a weight from the data.
+    partial = @brm begin
+        mi(x) .~ Normal.(0, 1)
+        v = cumsum(x)
+        s = (W * w) .* x
+        t = W[:, 2] .* x .* dot(w, w)
+        mu ~ 1 + standardize(v) + standardize(s) + center(t)
+        y .~ Normal.(mu, 1)
+    end
+    df = MISSING_WHOLE_CALLS_TOY
+    sb = SBBRMI(partial(df); mod=@__MODULE__)
+    @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+    sums(x) = cumsum(Float64.(x[1:3]))
+    scaled(x) = collect(skipmissing((df.W * df.w) .* x))
+    @test sb.data[:standardize_v_mean] ≈ mean(sums(df.x))
+    @test sb.data[:standardize_v_scale] ≈ std(sums(df.x))
+    @test sb.data[:standardize_s_mean] ≈ mean(scaled(df.x))
+    @test sb.data[:standardize_s_scale] ≈ std(scaled(df.x))
+    @test sb.data[:center_t_mean] ≈
+        mean(skipmissing(df.W[:, 2] .* df.x .* sum(abs2, df.w)))
+    changed = merge(df, (; x=df.x .* 2 .+ 0.1,))
+    frozen = reprocess(sb, changed)
+    @test frozen.data[:standardize_v_mean] == sb.data[:standardize_v_mean]
+    @test frozen.data[:standardize_s_scale] == sb.data[:standardize_s_scale]
+    refit = reprocess(sb, changed; freeze_constants=false)
+    @test refit.data[:standardize_v_mean] ≈ mean(sums(changed.x))
+    @test refit.data[:standardize_v_scale] ≈ std(sums(changed.x))
+    @test refit.data[:standardize_s_mean] ≈ mean(scaled(changed.x))
 end
 
 const MISSING_SHARED = @brm begin

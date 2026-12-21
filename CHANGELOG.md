@@ -12,6 +12,26 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.130
+
+- **Breaking:** SBBRMI fits `standardize(x)`, `zscale(x)` and `center(x)` of an
+  assignment that reads a completed `mi(...)` covariate to the values that
+  assignment computes in the model. It read each whole-array call in the
+  assignment entry by entry, and fitted a wrong mean and SD without a message.
+  Below, `lx` is the completed covariate, and `M` and `w` are data. Refit a
+  model with one of these forms.
+  - `x = (M * w) .* lx`, `x = lx .* dot(w, w)` and `x = lx .* (w' * w)` now get
+    the mean and SD of `x` over the rows where `lx` is observed.
+  - `x = M * lx`, `x = M^2 * lx` and `x = M \ lx` are refused when `lx` has a
+    missing entry, as `x = lx .- sum(lx)` always was. Every row of `x` reads that
+    entry, so there is no observed value to fit to. Transform the covariate
+    itself (`standardize(lx)`), or use `x` in the formula as it is.
+  - `x = cumsum(lx)`, `x = vcat(lx[1:3], w[4:6])` and `x = M[:, 1] .* lx` stopped
+    with a `MethodError` and now fit to the values that read observed entries
+    alone.
+  - The refusal names the transformed value and says how many of its values read
+    observed entries alone.
+
 ## 0.3.129
 
 - On RKBRMI, a cell latent written in StanBlocks' language is now refused with
