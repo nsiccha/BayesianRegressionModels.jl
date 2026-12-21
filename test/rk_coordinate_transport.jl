@@ -1701,5 +1701,37 @@ end
             check_coordinate_transport(fixture; offset=2log(2) * length(horseshoes))
         end
     end
+    # A Horseshoe prior on a population coefficient is outside the coverage
+    # `brm_coordinate_transport` documents, and the error says which of the two
+    # spellings is covered (snag i-checked-brm-us-0244ef82).
+    refusal(model, name) = begin
+        rk = RKBRMI(model)
+        sb = SBBRMI(model; mod=PublicCoordinateTransport, total_groups=())
+        stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(),
+            "brm-coordinate-transport", name * ".stan"))
+        err = try
+            brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
+        catch e
+            e
+        end
+        @test err isa BRMCoordinateTransportError
+        @test err.reason === :unsupported_coverage
+        sprint(showerror, err)
+    end
+    alone = refusal((@brm RB6_DATA begin
+            mu ~ 0 + x
+            effect(mu, x) ~ Horseshoe()
+            y .~ Normal.(mu, 1.0)
+        end), "horseshoe_coefficient")
+    covered, uncovered = split(alone, "Other constructs")
+    @test occursin("scalar `x ~ Horseshoe(...)` priors", covered)
+    @test occursin("`effect(mu, x) ~ Horseshoe(...)`", uncovered)
+    # Beside an ordinary coefficient, whose pairing reads the same Stan block.
+    beside = refusal((@brm RB6_DATA begin
+            mu ~ 1 + x
+            effect(mu, x) ~ Horseshoe()
+            y .~ Normal.(mu, 1.0)
+        end), "horseshoe_beside_intercept")
+    @test occursin("predictor `mu` has a Horseshoe prior on a population coefficient", beside)
     @test isequal(RB6_DATA, saved)
 end
