@@ -825,6 +825,15 @@ verifies row/channel selection, strict per-row dependency footprints, emitted
 source replay, normalized densities and native gradients against compiled Stan.
 Run it as a standalone script in the same test environment.
 
+`component_cell_vectors.jl` checks components that declare vectors or matrices
+and are called in a `@plate` cell: sizes from a literal, scalar data, a
+`constant(...)` and an expression in the component, nested calls, named
+returns and two calls in one cell. Each model's RK density and gradient equal
+an independent density written with Distributions, and the compiled Stan
+program's under `brm_coordinate_transport`. Its replay set checks frozen and
+refit replays of the data the cell's component owns. The sets are independent
+and take a filter each, so they can run in parallel processes.
+
 `component_direct_rows.jl` checks direct downstream reads of component cells
 with shared matrix inputs, including nested calls and a component result as
 the plate's only extent. It compares physical values, normalized densities,

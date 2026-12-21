@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.129
+
+- SBBRMI compiles a component that declares a vector or a matrix
+  (`loc[1:m] .~ Normal.(0.0, 1.0)`) when a `@plate` cell calls it, as RKBRMI
+  already did. The size can come from a literal argument (`z ~ effects(3)`), a
+  scalar field of the data (`z ~ effects(n_groups)`) or a `constant(...)`.
+  Every cell draws its own vectors, and `brm_coordinate_transport` pairs them
+  with RKBRMI's. Before, a size from data stopped with "needs a nonnegative
+  integer length" and a literal one with StanBlocks' "inferred cell size
+  references local".
+- The data such a component needs, for example a declared length, is now a
+  data field of the whole Stan program named
+  `<plate>_<call>_component_<name>`, as for a component called outside a
+  plate. A frozen `reprocess` keeps its fitted value, and one with
+  `freeze_constants = false` computes it again from the scalar data the new
+  frame gives.
+
 ## 0.3.128
 
 RKBRMI now builds five kinds of model it used to refuse. Each one's log density
