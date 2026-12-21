@@ -329,6 +329,21 @@ end
     @test length(rows_slope.cells) == 10
     @test [b.n_levels for b in rows_slope.blocks] == [3, 2]
     @test [b.n_terms for b in rows_slope.blocks] == [2, 2]
+    # Vary just the known correlations in two otherwise compatible rows.
+    # The diagonals agree, so the existing chart can share its log scales.
+    # A single constant in the plate would give one member the wrong sign.
+    let cx = BRM._rk_centering_context(rk_slope, String.(BRM._rk_layout_coordinate_names(rk_slope)))
+        info = BRM._rk_centering_plate_info(cx)
+        plates = Set(keys(info))
+        part = BRM._rk_centering_plate_part(first(rows_slope.blocks).binding, plates)
+        blocks = [(; b..., correlation=(; free=Int[], cpc=[rho]))
+                  for (b, rho) in zip(rows_slope.blocks, (0.4, -0.4))]
+        rows = (; blocks, cells=rows_slope.cells)
+        analyze(enable) = BRM._rk_centering_member_ranef(cx, rows, info[part.plate],
+            part.local_name, collect(eachindex(rows.cells)), plates; cross_terms=enable)
+        @test analyze(false) isa NamedTuple
+        @test occursin("different known correlations", analyze(true))
+    end
 
     # Case 3: Student-t random intercept (per-level mixing weights, ragged G = [3, 2]).
     rk_student = RKBRMI(member_student_t((; records=records_shift, y=[0.1, -0.2])))
@@ -482,6 +497,27 @@ end
                 fill(ltau(b1, 2) + log(vals[L_port][1][2, 2]), 3),
                 fill(ltau(b2, 1), 2),
                 fill(ltau(b2, 2) + log(vals[L_port][2][2, 2]), 2)) atol=1e-12
+
+            # Each record packs both columns before the next record starts.
+            # The second term must see only the first column of each member.
+            c = rk_centering_cells(rk; cross_terms=true)
+            @test keys(c.cells) == (key,)
+            @test isempty(c.skipped)
+            @test c.design[key].effects == d.effects
+            @test ReactiveKernelsPPL.coordinate_names(c.model.layout) ==
+                  ReactiveKernelsPPL.coordinate_names(rk.model.layout)
+            feature = c.design[key].cross_terms[2]
+            @test c.design[key].cross_terms == (nothing, feature)
+            @test c.cells[key].columns == ((;), (; centre_features=(feature,)))
+            q = prepare_query(c.model, c.plan, (feature,))
+            reads = ReactiveKernels.partition_footprint(q, zeros(length(names))).unconstrained
+            @test reads !== :whole && intersect(d.effects, reads) == d.effects[[1, 2, 3, 7, 8]]
+            contributions = Base.invokelatest(q, u_pt)
+            @test length.(contributions) == [3, 2]
+            for (m, block, range) in ((1, b1, 1:3), (2, b2, 7:8))
+                expected = exp(ltau(block, 2)) * vals[L_port][m][2, 1] .* u_pt[d.effects[range]]
+                @test contributions[m] ≈ expected atol=1e-12
+            end
         elseif label == "known scale"
             @test want_ls ≈ fill(log(0.5), 5) atol=1e-12
         elseif label == "r2d2"

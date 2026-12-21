@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.133
+
+- `rk_centering_cells(rk; cross_terms=true)` supplies the contribution of
+  earlier columns to each correlated random effect as a centre feature.
+  Inspect `c.design[key].cross_terms` for the feature names. This option
+  needs PreWarmupHMC 0.1.58 or later. The default cells are unchanged.
+
 ## 0.3.132
 
 - `reprocess` on an `RKBRMI`, `brm_smc_update` and a replay from

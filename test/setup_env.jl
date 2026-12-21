@@ -755,7 +755,10 @@ const PINS = [
     # RK 0.2.178 keeps bound mean and std calls translatable in JAX.
     # RK 0.2.187 lists inputs the new-group calculation reads, including checks.
     # RK 0.2.196 resolves the bound type calls used by Bessels.jl in JAX.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "8f616d07134c300b902455d1bb008aa2cbbe4d6e"),
+    # 6ba283b1 (main, 0.2.208) reads a dotted call's slice of a reshaped view in
+    # place, so a correlated block's cross-term feature allocates nothing in a
+    # prepared program (test/rk_centering_cells.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "6ba283b16ebef80efb9aefcb02c93cae96bfedb2"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
