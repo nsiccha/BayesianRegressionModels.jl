@@ -6,6 +6,18 @@
   --aov-category: #2a78d6, #eb6834, #888888;
 }
 
+/* The full-height outline precedes the article in the DOM. Keep the scroll
+   anchor in the article when comparison code blocks collapse into tabs. */
+.VPDoc .aside {
+  overflow-anchor: none;
+}
+
+/* VitePress closes the outline dropdown when the link itself receives the
+   click. Make its title text part of that same click target. */
+.VPLocalNavOutlineDropdown .outline-link > bdi {
+  pointer-events: none;
+}
+
 .brm-figure {
   margin: 1.5rem 0;
   max-width: 100%;

@@ -61,6 +61,11 @@ RKPPL model, Stan source and JAX module. The comparison dialog initially selects
 BRM, StanBlocks and RKPPL. The build emits each backend view from the displayed
 model; unavailable backends keep their tab and show the emission diagnostic.
 
+After changing the theme or comparison layout, run
+`python docs/check_heading_links.py <URL-of-model-syntax.html>` with Playwright
+and Chromium against a served build. It checks direct links and outline clicks
+after the tabs appear at both desktop widths in light and dark mode.
+
 ## Landing notes
 
 The Warfarin page draws its five figures at build time from the committed
