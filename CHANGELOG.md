@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.129
+
+- `brm_coordinate_transport` now stops with a `BRMCoordinateTransportError`
+  (`reason == :unsupported_coverage`) when a predictor has a Horseshoe prior on
+  one coefficient, `effect(mu, x) ~ Horseshoe(...)`, beside ordinary ones.
+  Before, it stopped with a plain error about "coefficient carriers". Its
+  message for unpaired coordinates now says that a scalar `x ~ Horseshoe(...)`
+  is paired and that the `effect(...)` form is not.
+
 ## 0.3.128
 
 RKBRMI now builds five kinds of model it used to refuse. Each one's log density

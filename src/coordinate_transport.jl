@@ -343,7 +343,10 @@ With no centered block, standardized completion or separated field,
 `stan_u == rk_u[permutation]` for points and gradients alike
 ([`brm_rk_to_stan`](@ref), [`brm_stan_to_rk`](@ref)). Each sampled
 whole-predictor R2D2 total scale adds `log(2)` to `logdensity_offset`
-for RK's normalized half-normal prior. Fixed totals add nothing.
+for RK's normalized half-normal prior. Fixed totals add nothing. Each scalar
+`x ~ Horseshoe(...)` adds `2 log(2)`: RK's `HalfCauchy` priors on its local and
+global scales are normalized on the positive half-line, while Stan's
+`cauchy(0, s)` with `lower=0` keeps the density of the whole line, half as large.
 With a centered block, completion or field, points and gradients move differently:
 use [`brm_rk_point_to_stan`](@ref), [`brm_stan_point_to_rk`](@ref),
 [`brm_stan_gradient_to_rk`](@ref) and [`brm_stan_logdensity_to_rk`](@ref).
@@ -423,7 +426,11 @@ Its grouping level is a separate axis. A grouped
 `margin + K(level - 1)` vector through the level and margin labels, never
 through matching dimensions.
 
-Covered in this version: scalar parameters, vector parameters (a response's
+Covered in this version: scalar parameters, a scalar `x ~ Horseshoe(...)` (its
+standardized draw and its own local and global scales: RK `x.raw`, `x.lambda`
+and `x.tau` with Stan `x_raw`, `x_lambda` and `x_tau`; a Horseshoe prior on a
+population coefficient, `effect(mu, x) ~ Horseshoe(...)`, is not covered),
+vector parameters (a response's
 `OrderedLogistic` cutpoints and `Ordinal` cumulative or stopping-ratio
 thresholds, element by element under the shared ordered or unconstrained
 transform, and authored `Dirichlet` simplexes as `:simplex` blocks; all keep
@@ -618,7 +625,8 @@ function _brm_transport_validate(rk_names, stan, pairs, correlations, simplexes,
         _brm_transport_error(:unsupported_coverage,
               "brm_coordinate_transport: the two lowerings do not pair " *
               "completely, so no transport is returned.\n  " * join(lines, "\n  ") *
-              "\n  Covered: scalar parameters, response cutpoints and " *
+              "\n  Covered: scalar parameters, scalar `x ~ Horseshoe(...)` " *
+              "priors, response cutpoints and " *
               "thresholds, `Ordinal` per-threshold coefficients, authored " *
               "`Dirichlet` simplexes, whole-predictor R2D2 budgets and " *
               "their residual groups, ordinary-prior " *
@@ -633,7 +641,8 @@ function _brm_transport_validate(rk_names, stan, pairs, correlations, simplexes,
               "non-centered RK draws `<column>.z_mis` / `.z_free` through their " *
               "law's location and scale), and `car(...)` fields, also " *
               "lowered by their unit border separator (`car_units`). Other " *
-              "constructs (joint R2D2M2 and horseshoe priors, smooths, GP, hyper-predicted " *
+              "constructs (joint R2D2M2 priors, Horseshoe priors on population " *
+              "coefficients (`effect(mu, x) ~ Horseshoe(...)`), smooths, GP, hyper-predicted " *
               "HSGP without `by=`, AR, measurement error, multi-membership " *
               "groups, exact-total SB emissions) " *
               "are not paired yet.")
@@ -730,6 +739,12 @@ function _brm_transport_population_binding(d, predictor::Symbol)
     key = only(keys_)
     binding = bindings[key]
     kind = hasproperty(binding, :prior_scheme) ? binding.prior_scheme.kind : :ordinary
+    # SBBRMI samples every coefficient of such a block apart, so it has no one
+    # carrier to count below.
+    kind === :horseshoe && _brm_transport_error(:unsupported_coverage,
+        "brm_coordinate_transport: predictor `$predictor` has a Horseshoe prior on " *
+        "a population coefficient (`effect($predictor, x) ~ Horseshoe(...)`), which " *
+        "is not paired yet. A scalar parameter's own `x ~ Horseshoe(...)` is.")
     idxs = _brm_carrier_indices(d.outputs,
         o -> o.role === :population_effect && !isnothing(o.declaration) &&
              o.declaration.target === key && o.name !== key)
