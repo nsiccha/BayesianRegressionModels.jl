@@ -588,6 +588,27 @@ function _brm_declared_vector_length(target, value; prefix="BRM preparation")
     Int(value)
 end
 
+# A component's argument written as an expression (`z ~ effects(n_groups - 1)`)
+# reaches its body as an external value. Where such a value sizes a declaration
+# and holds only literals and data, the declaration takes the number, for every
+# reader on both backends. An extent the readers can compute stays as written,
+# and one holding a model value stays refused.
+_brm_extent_value(x) = _brm_data_value(x)
+_brm_extent_value(x::ExprColumn) = _brm_data_value(_brm_extent_value, x)
+function _brm_extent_value(x::NamedColumn)
+    backing = parent(x)
+    backing isa _BRMComponentInput ? _brm_extent_value(backing.value) : _brm_data_value(x)
+end
+_brm_declared_extent_argument(x) = x
+_brm_declared_extent_argument(x::AbstractColumn) =
+    isnothing(_brm_data_value(x)) ? something(_brm_extent_value(x), x) : x
+ExprColumn(marker::typeof(_brm_vector_prior), n, law) =
+    _brm_spelled_column(marker, (_brm_declared_extent_argument(n), law), (;), 0x00)
+ExprColumn(marker::_BRMMatrixMarker, m, n, law) = _brm_spelled_column(marker,
+    (_brm_declared_extent_argument(m), _brm_declared_extent_argument(n), law), (;), 0x00)
+ExprColumn(::Type{Dirichlet}, n, concentration) = _brm_spelled_column(Dirichlet,
+    (_brm_declared_extent_argument(n), concentration), (;), 0x00)
+
 # Julia broadcasting into a declared one-dimensional cell destination.
 @_brm_source function _brm_cell_vector_arg(value, n::Integer)
     if typeof(value) <: Number

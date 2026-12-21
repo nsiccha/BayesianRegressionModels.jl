@@ -834,6 +834,12 @@ program's under `brm_coordinate_transport`. Its replay set checks frozen and
 refit replays of the data the cell's component owns. The sets are independent
 and take a filter each, so they can run in parallel processes.
 
+`component_argument_lengths.jl` checks a component call's argument written as an
+expression over data (`z ~ effects(n_levels - 1)`) as the size of the
+component's declarations, at model scope and in a `@plate` cell, against the
+same kind of independent density and the compiled Stan program. A model value
+stays refused as a length.
+
 `component_direct_rows.jl` checks direct downstream reads of component cells
 with shared matrix inputs, including nested calls and a component result as
 the plate's only extent. It compares physical values, normalized densities,

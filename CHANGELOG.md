@@ -22,6 +22,11 @@ instead of failing at run time.
   with RKBRMI's. Before, a size from data stopped with "needs a nonnegative
   integer length" and a literal one with StanBlocks' "inferred cell size
   references local".
+- A component call's argument written as an expression over literals and data
+  sizes the component's vectors, matrices and Dirichlets, on both backends, in a
+  plate cell and outside one: `z ~ effects(n_groups - 1)`. Before, both stopped
+  with "needs a nonnegative integer length". A model value is still refused as
+  a length.
 - The data such a component needs, for example a declared length, is now a
   data field of the whole Stan program named
   `<plate>_<call>_component_<name>`, as for a component called outside a
