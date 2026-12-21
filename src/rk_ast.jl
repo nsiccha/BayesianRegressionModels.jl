@@ -531,6 +531,31 @@ function _rk_ast_horseshoe_block!(definitions, taken, local_scale, tau, ratio)
         Expr(:call, :*, raw, lambda, global_scale, ratio); doc)
 end
 
+# A scalar `name ~ Horseshoe(...)`, as StanBlocks' `_sb_horseshoe_scaled`: the
+# call's own global scale, local scale and standardized draw. Returns the call
+# and the block's names for them (`raw`, `lambda`, `tau`).
+function _rk_ast_scalar_horseshoe_block!(definitions, taken, local_scale, global_scale)
+    block = _rk_block_body()
+    local_scale isa Number ||
+        (local_scale = _rk_block_argument!(block, :local_scale, local_scale))
+    global_scale isa Number ||
+        (global_scale = _rk_block_argument!(block, :global_scale, global_scale))
+    raw, lambda, tau = _rk_block_local!(block, :raw), _rk_block_local!(block, :lambda),
+        _rk_block_local!(block, :tau)
+    push!(block.statements, Expr(:call, :~, raw, Expr(:call, :Normal, 0, 1)),
+        Expr(:call, :~, lambda, Expr(:call, :HalfCauchy, local_scale)),
+        Expr(:call, :~, tau, Expr(:call, :HalfCauchy, global_scale)))
+    doc = @_rk_definition_doc """
+        One horseshoe-shrunk scalar.
+
+        Draws a standardized `$raw ~ Normal(0, 1)`, a local scale
+        `$lambda ~ HalfCauchy($local_scale)` and its own global scale
+        `$tau ~ HalfCauchy($global_scale)`, and returns `$raw * $lambda * $tau`."""
+    call = _rk_ast_block_call!(definitions, taken, "brm_scalar_horseshoe", block,
+        Expr(:call, :*, raw, lambda, tau); doc)
+    call, (; raw, lambda, tau)
+end
+
 # A statistical block is one self-contained submodel, as in StanBlocks: it
 # allocates its parameters with their priors and returns its post-processed
 # value, so the caller writes one `lhs ~ block(...)` statement and the block's
@@ -1183,8 +1208,9 @@ function _rk_ast_response_dist(response::_RKLikelihoodSpec,
         # Single head (thin-layer decision, pair fam-lognormal): the
         # plan's `LogNormal(mu, sigma)` maps to
         # `LogNormal.(mu, sigma)` (Distributions `(mu, sigma)`
-        # order); sigma rides the scalar-only scale slot. No fused
-        # head: one spelling either way.
+        # order); sigma rides the scale slot (scalars inline bare, the
+        # `log(sigma)` submodel under `exp.`). No fused head: one
+        # spelling either way.
         _rk_ast_dotted(:LogNormal, predictor, leaf[:scale])
     elseif response.family === :categorical_logit && response.class_rows
         # A class block: row i holds observation i's K−1 non-reference logits,
@@ -1641,6 +1667,9 @@ function _rk_ast_sampled(parameter::_RKSampledParameter)
         "hyperparameter cannot take one")
     family === :LKJCovarianceFactor && error(
         "RK backend: covariance factors require explicit scale and LKJ statements")
+    family === :Horseshoe && error(
+        "RK backend: `$name ~ Horseshoe(…)` is a parameter's own block; a term's " *
+        "hyperparameter cannot take one")
     Expr(:call, :~, name, Expr(:call, family, parameter.args...))
 end
 
@@ -3125,6 +3154,15 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             _rk_coordinate_record!(coordinates, (; kind=:lkj_cholesky,
                 declaration=parameter.name,
                 K=something(parameter.dimension, first(parameter.args))))
+        elseif parameter.family === :Horseshoe
+            # A scalar Horseshoe is its own statistical block: its standardized
+            # draw and scales are `<name>.<local>`. Both scales are normalized
+            # halves on RK and unrestricted Cauchy densities on Stan.
+            call, locals = _rk_ast_scalar_horseshoe_block!(defs, taken, parameter.args...)
+            push!(stmts, Expr(:call, :~, parameter.name, call))
+            push!(scalar_statements, length(stmts))
+            _rk_coordinate_record!(coordinates, (; kind=:scalar_horseshoe,
+                declaration=parameter.name, locals, logdensity_offset=2log(2)))
         elseif _rk_is_family_by(parameter)
             # One declaration by the law each entry's code selects.
             before = length(stmts)

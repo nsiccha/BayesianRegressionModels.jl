@@ -286,8 +286,8 @@ end
 end
 
 @stestset "weights the reader route cannot align or lower are refused" begin
-    @test_throws "weights are analytic; RKBRMI admits frequency (`fweights`) and power (`weights`) weights" RKBRMI(
-        ValueWeights.scalar(ROWS, :analytic))
+    # Normal `aweights` are its precision (test/rk_coordinate_transport.jl).
+    @test RKBRMI(ValueWeights.scalar(ROWS, :analytic)) isa RKBRMI
     missing_rows = merge(ROWS, (; y=[0.15, missing, 0.2, 1.4, missing]))
     @test_throws "combines `mi()` with `weighted(...)`" RKBRMI(
         ValueWeights.missing_weighted(missing_rows))
@@ -442,12 +442,13 @@ const IMPLICIT = (
     end
 end
 
+# SBBRMI reads `aweights` as a Normal's precision only.
 @stestset "analytic weights on a leveled response are refused" begin
     analytic = quote
         u ~ Normal(0, 1)
         re = x .+ u
         relief .~ weighted.(Ordinal.(Cumulative(), LogitLink(), re, Ref(rcuts)), aweights(rw))
     end
-    @test_throws "weights are analytic; RKBRMI admits frequency" RKBRMI(
+    @test_throws "support only Normal observations" RKBRMI(
         leveled(analytic, merge(RELIEF, (; rw=[1, 1, 2, 2, 1, 3]))))
 end

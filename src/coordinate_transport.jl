@@ -687,6 +687,20 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         record.declaration, (), :identity))
 end
 
+# A scalar `name ~ Horseshoe(...)`: its standardized draw and its local and
+# global scales, the block's `name.raw`/`name.lambda`/`name.tau` on RK and the
+# SLIC call's `name_raw`/`name_lambda`/`name_tau` on Stan.
+function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
+        ::Val{:scalar_horseshoe}, record, rk, d, stan, stan_pos)
+    for (part, local_name) in Base.pairs(record.locals)
+        address = (; kind=:scalar_horseshoe, name=record.declaration, part)
+        rk_name = Symbol(record.declaration, ".", local_name)
+        push!(pairs, BRMCoordinatePair(address, rk_name,
+            _brm_stan_name(stan_pos, string(record.declaration, "_", part), address),
+            rk_name, (), :identity))
+    end
+end
+
 # A level correlation's factor (`Omega ~ LKJCholesky(K, eta)`): Stan's packed
 # `cholesky_factor_corr` coordinates, under the declaration's own name on both
 # sides, as one whole-factor correlation entry.

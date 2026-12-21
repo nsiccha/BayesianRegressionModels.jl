@@ -93,7 +93,10 @@ end
         @test std.(predictive_laws(prediction, collect(u)).y) ≈ sigma ./ sqrt.(rows.k)
     end
     @test_throws "strictly positive" RKBRMI(builder(merge(design, (; k=-design.k))))
-    @test_throws "weights are analytic" RKBRMI(builder(omit(flat, :z)))
+    # An observed response reads the same precision; its density is SBBRMI's
+    # (test/rk_coordinate_transport.jl, "Normal precision weights").
+    observed = RKBRMI(builder(omit(flat, :z)))
+    @test observed.plan.responses[1].weights isa BRM._RKPrecisionWeights
 end
 
 @testset "an omitted Normal keeps its fit status and reads the new precisions" begin
