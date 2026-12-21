@@ -2305,6 +2305,12 @@ fit is compared with NUTS too. Starts (prior medians, a packed point,
 `inits`) and their refusals are covered as well. It runs in the test
 environment above.
 
+`BRM_JAX_REQUIRE=1 julia --project=test test/run.jl nlme_svi_device_kernels nlme_svi_sparse_globals`
+checks the shared SVI equations in Julia and JIT-compiled JAX (set
+`RK_JAX_PYTHON` to an interpreter with JAX). The sparse window tests
+cover ordered visits, the zero entropy correction, the provider's site
+layout and exact continuation after a state transfer.
+
 `nlme_svi_default_centering.jl` checks the fresh learned-centering default
 against four-chain NUTS on public random-intercept toys with weak, strong and
 unbalanced groups, and checks centered slice combinations and factor starts.

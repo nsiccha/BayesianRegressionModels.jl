@@ -36,6 +36,13 @@ const BRM = BayesianRegressionModels
         :whitened_difference => ([2.0 9.0; 0.5 1.0], ε),
         :work_weight => ([1, 2], 3, [0.2, 0.3]),
         :global_gradient => (μ, ε, [0.3], exp.(ρ), [0.4, 0.9], B),
+        :site_visit => (0.0, 0.0, false, 1.0, 0.0, 1.5, 0.5, -12.0, 0.1, 0.25),
+        :site_visit => (1.5, -3.75, true, 1.0, 0.0, 1.5, 0.5, 40.0, 0.1, 0.25),
+        :site_visit => (0.3, 0.9, true, -0.5, 0.2, 0.8, -0.7, 4.0, 0.05, 0.5),
+        :site_gradient => (0.1, -0.7, 2.4, 0.3, -0.5, 0.4),
+        :site_loading_gradient => (0.4, 2.4, 0.3),
+        :site_loading_gradient => (ε, 2.4, μ),
+        :sparse_entropy => (),
         :narrow_geometry => (ρ, B),
         :narrow_geometry => (ρ, zeros(2, 0)),
         :narrow_geometry => ([0.0, log(1e-10)], B),
@@ -160,12 +167,18 @@ const BRM = BayesianRegressionModels
             println(io, """
                 import os, importlib, jax, numpy as np
                 jax.config.update("jax_enable_x64", True)
+                max_error = 0.0
                 def check(name, args, expected):
+                    global max_error
                     kernel = importlib.import_module(name)
                     actual = jax.tree.leaves(jax.jit(kernel.evaluate)(*args))
                     for value, ref in zip(actual, jax.tree.leaves(expected), strict=True):
                         np.testing.assert_equal(value.shape, np.shape(ref))
                         np.testing.assert_allclose(value, ref, atol=1e-12, rtol=1e-12)
+                        if np.issubdtype(value.dtype, np.floating):
+                            x, y = np.asarray(value), np.asarray(ref)
+                            finite = np.isfinite(x) & np.isfinite(y)
+                            max_error = max(max_error, np.max(np.abs(x[finite] - y[finite]), initial=0.0))
                         if os.environ.get("BRM_SVI_TEST_GPU") == "1":
                             assert value.device.platform == "gpu"
                 """)
@@ -191,6 +204,7 @@ const BRM = BayesianRegressionModels
                     println(io, "check(", repr(mod), ", ", _py(args), ", ", _py(expected), ")")
                 end
             end
+            println(io, "print('SVI JAX', jax.default_backend(), 'Float64 max absolute error', max_error)")
         end
         run_jax && @test success(pipeline(`$BRM_JAX_PYTHON $script`; stdout, stderr))
     end
