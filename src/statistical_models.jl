@@ -506,13 +506,6 @@ brm_completed_covariate(observed, missing, order) = begin
     return completed
 end
     ),
-    # One part of a non-centered completion's grouped-entry layout
-    # (`_brm_grouped_shares_layout`): data only, prepared once.
-    brm_grouped_shares_layout = :(
-function brm_grouped_shares_layout(ends, residuals, part)
-    return BayesianRegressionModels._brm_grouped_shares_layout(ends, residuals)[part]
-end
-    ),
     # A non-centered completion's grouped entries, one per entry: each reads
     # its group's coordinates through the shared index array `entry_coords`, so
     # a cell reading an entry reads its group's (reactivekernels-use §4i).
@@ -649,9 +642,6 @@ const _BRM_STATISTICAL_VALUE_DOCS = (
     brm_completed_covariate = @_rk_definition_doc("""
         A partly missing covariate with its missing entries filled in: `vcat(observed, missing)[order]`,
         so an observed row reads its observed value and a missing row its drawn entry."""),
-    brm_grouped_shares_layout = @_rk_definition_doc("""
-        Part `part` of the index layout of grouped missing entries whose groups end at `ends`
-        (data only, prepared once)."""),
     brm_grouped_shares_local = @_rk_definition_doc("""
         The grouped missing entries of an `mi(x)::shares(...)` covariate, one per entry.
 

@@ -62,7 +62,10 @@ sets per model:
   factor fit's data-free and data-bound replays;
 - grouped reads `x[rows[i]]` with `rows = groups(group => cells)`, with and
   without `order=`, over integer labels, and
-  `rw(t; order = 2, sum_to_zero = true)`.
+  `rw(t; order = 2, sum_to_zero = true)`;
+- the completions `mi(x) .~ …` and `mi(x)::shares(total, rows) .~ …`, with and
+  without a lower bound per row, in both completion modes. These need
+  ReactiveKernelsPPL 0.2.112 to bind captured functions in the entries.
 
 The checks:
 - One `want = :data` and one `want = :sampler` source serve every data set,

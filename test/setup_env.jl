@@ -820,7 +820,9 @@ const PINS = [
     # 0.2.100 recognizes captured laws and helpers on SMC resume. 0.2.101
     # resolves bound helpers while preparing data for JAX export.
     # 0.2.110 exposes the keyed generator's kernel and ordered ports.
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "312a049e986148e92549f7a191f43be61d84a936"),  # master
+    # 0.2.112 binds the functions a model captures in its C++ entries, instead
+    # of taking them as inputs (the completions in test/rk_cpp_cells.jl).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "6db7cdd1cb7ba4534edea68487014c3be93c80d6"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
