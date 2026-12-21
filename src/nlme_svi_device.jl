@@ -60,6 +60,30 @@ same test to the starting state and to every state it receives from
 `synchronize!(:state)`. It stops the fit with an error naming the factor,
 before saving a checkpoint from that state.
 
+For ordinary reader sites, `problem.sites.globals` indexes `problem.globals`.
+`sites.slot[p]` gives the inverse index or zero for a minibatch global.
+For entry `e` of unit `i`, use `p = problem.touched[i][sites.entries[i][e]]`.
+The layout is `nothing` without sites. Collapsed sites require the CPU.
+
+Upload `run.sites.precision[i][e]` and `pull[i][e]` (the natural parameter ν),
+`seen[i]`, and the two totals `precision_sum` and `pull_sum` indexed by slot.
+Visit units in batch order, including repeats. For each entry call
+`site_visit(precision, pull, seen, mean, log_scale, draw, epsilon,
+gradient_sum, site_step, site_scale)` with that global's parameters and
+draw, the reader's unweighted antithetic gradient sum including its own
+centering contribution, and both site controls from `iteration_controls`.
+Store the returned precision and pull and add the last two outputs to the
+totals. Mark the unit seen after all its entries, skipping empty units.
+On `synchronize!(:state)` copy all five buffers back into `run.sites`,
+including the accumulated totals with their original rounding. Transfer
+once per completed `step!` so a repeated sync cannot overwrite host changes.
+
+Skip the minibatch contributions for these globals. To the gradient from
+the global term and entropy apply `site_gradient(mean, log_scale,
+precision_sum, pull_sum, grad_mean, grad_log_scale)` and, on each loading
+row, `site_loading_gradient(loading, precision_sum, grad_loading)`. These
+return the updated gradients. `sparse_entropy()` adds zero to the ELBO.
+
 For the ELBO, `unit_entropy(root)` is the unit's entropy contribution and
 `global_logdet(log_scale, loading) / 2` is the globals' contribution, both
 up to constants. Polishing initializes a dense unit's covariance average with
@@ -135,7 +159,12 @@ end
 _brm_svi_laplace_device(device) = device === :cpu || throw(ArgumentError(
     "GaussianBlockLaplace supports device=:cpu; device=:gpu selects the minibatch SVI method"))
 
-function _brm_svi_device_problem(t)
+_brm_svi_device_sites(::Nothing) = nothing
+_brm_svi_device_sites(s::_BRMSVISites) = (; s.globals, s.slot, s.entries)
+_brm_svi_device_sites(::_BRMSVICollapsedSites) = throw(ArgumentError(
+    "brm_svi_fit: collapsed sparse globals require device=:cpu"))
+
+function _brm_svi_device_problem(t, sites=nothing)
     (; owner, factors) = t.ownership
     factor_buckets = _rk_svi_factor_buckets(owner, length(t.units), factors)
     selections = _rk_svi_device_selections(factors, factor_buckets)
@@ -144,7 +173,8 @@ function _brm_svi_device_problem(t)
     iteration_draws(run, c, phase, n; rng=run.rng) = _brm_svi_iteration_draws(t, run, c, phase, n; rng)
     (; backend=t.m.backend, partition, bound_data, factor_buckets, selections...,
         iteration_draws, iteration_controls=_brm_svi_iteration_controls,
-        kernels=_rk_svi_kernels(), global_clip=_BRM_SVI_GLOBAL_CLIP,
+        kernels=_rk_svi_kernels(), sites=_brm_svi_device_sites(sites),
+        global_clip=_BRM_SVI_GLOBAL_CLIP,
         unit_trust=_BRM_SVI_UNIT_TRUST, unit_mean_trust=_BRM_SVI_UNIT_MEAN_TRUST,
         coupling_trust=_BRM_SVI_COUPLING_TRUST,
         expected_layout=t.m.backend.model.layout, owner,
@@ -199,7 +229,7 @@ function _brm_svi_execute!(fit!, runner, target, run, controls)
         advanced = true
         nothing
     end
-    execution = runner(advance, _brm_svi_device_problem(target), run, controls)
+    execution = runner(advance, _brm_svi_device_problem(target, run.sites), run, controls)
     advanced || error("GPU fitting runtime returned before advancing the fit")
     _brm_gpu_execution(execution)
 end

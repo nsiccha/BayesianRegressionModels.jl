@@ -219,6 +219,25 @@ end
     @test all(isapprox(x.pull, y.pull; rtol=1e-6, atol=1e-6) for (x, y) in zip(a, b))
 end
 
+@stestset "ordered reader visits share a sum and contribute no extra entropy" begin
+    t = (; globals=[1, 2], units=1:4, touched=[[1, 2], [1, 2], [1], [1]])
+    sites = BRM._brm_svi_sites(t, 1, fill(0.25, 4))
+    q = (; μ=[0.0, 1.0], ρ=zeros(2), Β=zeros(2, 0))
+    # G=-6, ε=0.5. The first visit uses the bounded new precision 1.5
+    # for the correction. The second reader adds a site of precision 0.5.
+    # The repeat uses the previous 1.5 even though precision drops to 1.
+    terms = [(; gg=[99.0, x]) for x in (-12.0, -2.0, 40.0)]
+    BRM._brm_svi_update_sites!(sites, t, q, [0.0, 1.5], [0.0, 0.5],
+        [1, 2, 1], terms, 0.1, 0.25)
+    pull = 0.875 * (-6 + 1.5 * 0.5) + 0.125 * (20 + 1.5 * 0.5)
+    @test sites.precision == [[1.0], [0.5], Float64[], Float64[]]
+    @test sites.pull == [[pull + 1], [-0.25], Float64[], Float64[]]
+    @test sites.seen == [true, true, false, false]
+    @test sites.precision_sum == [1.5]
+    @test sites.pull_sum == [pull + 1 - 0.25]
+    @test BRM._brm_svi_sparse_entropy(sites, q) === 0.0
+end
+
 @stestset "a sparse global's gradient is its readers' sites" begin
     t = (; globals=[1, 2], units=[[3], [4]], touched=[[1], [1, 2]])
     sites = BRM._brm_svi_sites(t, 1, [0.5, 0.5])
@@ -321,6 +340,43 @@ end
     first_part = brm_svi_fit(m; opt..., rng=Xoshiro(7), stop_after=97, ndraws=0)
     state = brm_svi_optimizer_checkpoint(first_part)
     @test state.run.sites !== nothing && any(state.run.sites.seen)
+    target = BRM._brm_svi_target(m)
+    sites = state.run.sites
+    @test BRM._brm_svi_device_problem(target).sites === nothing
+    # Exercise the provider boundary without a GPU. Start with a checkpoint,
+    # upload the state, clear the host copy and publish it again before resume.
+    function runner(advance, problem, run, controls)
+        @test problem.sites == (; sites.globals, sites.slot, sites.entries)
+        for (i, entries) in enumerate(problem.sites.entries)
+            @test all(e -> problem.sites.slot[problem.touched[i][e]] > 0, entries)
+        end
+        device = deepcopy(run.sites)
+        for buffer in (run.sites.precision..., run.sites.pull..., run.sites.seen,
+                run.sites.precision_sum, run.sites.pull_sum)
+            fill!(buffer, 0)
+        end
+        pending = Ref(true)
+        function synchronize!(what)
+            what === :state && pending[] || return
+            for name in (:precision, :pull, :seen, :precision_sum, :pull_sum)
+                copyto!(getproperty(run.sites, name), getproperty(device, name))
+            end
+            pending[] = false
+        end
+        advance(identity, synchronize!)
+        (; device=:gpu, backend=:test, device_name="mock")
+    end
+    BRM._brm_svi_execute!(runner, target, state.run, nothing) do _, synchronize!
+        synchronize!(:histories)
+        @test !any(sites.seen)
+        synchronize!(:state)
+        @test any(sites.seen)
+        original = sites.pull_sum[1]
+        sites.pull_sum[1] = Inf
+        synchronize!(:state)
+        @test sites.pull_sum[1] === Inf
+        sites.pull_sum[1] = original
+    end
     rest = brm_svi_resume(m, state; ndraws=8)
     @test svi_same_result(rest, full)
     @test rest.diagnostics.sparse_globals == full.diagnostics.sparse_globals

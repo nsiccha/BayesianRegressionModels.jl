@@ -2,6 +2,10 @@
 # the same definitions to @kernel so a device method can compose their graphs.
 _svi_lower_cholesky(A) = cholesky(Symmetric(A, :L)).L
 
+const _BRM_SVI_SITE_PULL_STEP = 0.5
+const _BRM_SVI_SITE_SHRINK = 0.5
+const _BRM_SVI_SITE_GROW = 1.5
+
 const _BRM_SVI_KERNEL_DEFINITIONS = (
     global_draw=:(function _svi_global_draw(mean, log_scale, loading, epsilon, eta)
         result = mean .+ exp.(log_scale) .* epsilon .+ loading * eta
@@ -27,6 +31,41 @@ const _BRM_SVI_KERNEL_DEFINITIONS = (
         grad_scale = w .* epsilon .* scale .+ entropy_diagonal
         grad_loading = w * transpose(eta) .+ entropy_loading
         result = vcat(w, grad_scale, vec(grad_loading))
+        return result
+    end),
+    # One reader of one sparse global. The stored pull is the natural
+    # parameter ν. Damp the gradient at the mean, then convert back to ν.
+    site_visit=:(function _svi_site_visit(precision, pull, seen, mean, log_scale,
+            draw, epsilon, gradient_sum, site_step, site_scale)
+        gradient = gradient_sum / 2
+        scale = exp(log_scale)
+        inverse_variance = 1 / scale^2
+        baseline = seen ? pull - precision * mean : 0.0
+        curvature = -(gradient - baseline) * epsilon / scale
+        rate = seen ? site_step : 1.0
+        next_precision = clamp((1 - rate) * precision + rate * curvature,
+            max(precision - $(_BRM_SVI_SITE_SHRINK) * inverse_variance, 0.0),
+            precision + $(_BRM_SVI_SITE_GROW) * inverse_variance)
+        at_mean = gradient + (seen ? precision : next_precision) * (draw - mean)
+        weight = seen ? $(_BRM_SVI_SITE_PULL_STEP) * site_scale : 1.0
+        next_pull = (1 - weight) * baseline + weight * at_mean + next_precision * mean
+        result = (next_precision, next_pull, next_precision - precision, next_pull - pull)
+        return result
+    end),
+    site_gradient=:(function _svi_site_gradient(mean, log_scale, precision_sum, pull_sum,
+            grad_mean, grad_log_scale)
+        result = (grad_mean + (pull_sum - precision_sum * mean),
+            grad_log_scale - precision_sum * exp(2 * log_scale))
+        return result
+    end),
+    site_loading_gradient=:(function _svi_site_loading_gradient(loading, precision_sum, grad_loading)
+        result = grad_loading .- precision_sum .* loading
+        return result
+    end),
+    # Ordinary sites only change the gradient. global_logdet already
+    # accounts for the complete Gaussian entropy.
+    sparse_entropy=:(function _svi_sparse_entropy()
+        result = 0.0
         return result
     end),
     # The diagonal-plus-low-rank kernels below factor I + V'V, with

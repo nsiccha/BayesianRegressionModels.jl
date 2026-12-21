@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.115
+
+- SVI device runtimes can use the native reader-site update, gradient and
+  entropy kernels. The runner receives the sparse layout in `problem.sites`
+  and synchronizes the per-reader state and accumulated totals in `run.sites`.
+  GPU fitting with sites requires a runtime that implements these updates.
+
 ## 0.3.114
 
 - `cpp_entry` exports RKBRMI's completions, `mi(x) .~ …` and

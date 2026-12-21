@@ -500,7 +500,7 @@ end
 
 # The joint factor's entropy correction is half the log determinant of its
 # correlation matrix, unchanged when polishing averages the marginal log scales.
-_brm_svi_sparse_entropy(sites, q) = 0.0
+_brm_svi_sparse_entropy(sites, q) = _svi_sparse_entropy()
 function _brm_svi_sparse_entropy(sites::_BRMSVICollapsedSites, q)
     sites.solves == 0 && return 0.0
     F = _brm_svi_collapsed_cached_factor!(sites)
