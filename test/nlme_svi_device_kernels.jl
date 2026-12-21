@@ -28,6 +28,15 @@ const BRM = BayesianRegressionModels
     lambda, axis = prepare(kernels.curvature_axis)([1.0, 0.0], [-1.0, 1e-8])
     @test lambda ≈ 2.5e-17
     @test norm(axis) ≈ 1.0
+    # Bound the coefficients together, before mapping them to the mean.
+    # The original loadings need not be orthogonal or have unit norm.
+    columns = [2.0 2.0; -1.0 0.5]
+    project = prepare(kernels.global_mean_projection)
+    displace = prepare(kernels.global_mean_displacement)
+    @test project(columns, [1.0, 2.0]) == [0.0, 3.0]
+    @test displace(columns, [3.0, 4.0], 0.5) ≈ columns * [0.3, 0.4]
+    @test displace(B, [0.1], 0.5) ≈ B[:, 1] .* 0.1
+    @test displace(columns, zeros(2), 0.5) == zeros(2)
     cases = [
         :global_draw => (μ, ρ, B, ε, [0.3]),
         :global_draw => (μ, ρ, zeros(2, 0), ε, Float64[]),
@@ -71,6 +80,12 @@ const BRM = BayesianRegressionModels
         :centering_control => (0.25,),
         :centering_control => (-900.0,),
         :global_step_scale => (ρ, B, exp.(ρ), 0.5),
+        :global_mean_projection => (columns, [1.0, 2.0]),
+        :global_mean_projection => (zeros(2, 0), ε),
+        :global_mean_displacement => (columns, [3.0, 4.0], 0.5),
+        :global_mean_displacement => (B, [0.1], 0.5),
+        :global_mean_displacement => (columns, zeros(2), 0.5),
+        :global_mean_displacement => (zeros(2, 0), Float64[], 0.5),
         :batch_clip => ([4.0, 9.0], 10.0),
         :clip_gradient => ([-1e4, 5.0], [4.0, 0.0], 0.9, 2.0),
         :sd_shrink => ([9.0, 4.0, 1.0], [2.0, Inf, 0.0]),
@@ -119,6 +134,35 @@ const BRM = BayesianRegressionModels
         :coupling_step => (B, ε, [0.4], 1.4, 0.0, 0.25),
         :adam => (μ, [0.2, -0.1], [0.3, 0.9], ε, 0.9, 0.999, 0.19, 0.001999, 0.1),
     ]
+    @testset "global Adam grows once and clips the next projected gradient" begin
+        # Replay every input of the composed update through emitted JAX below.
+        function recorded(name, args...)
+            push!(cases, name => args)
+            prepare(kernels[name])(args...)
+        end
+        q = (; μ, ρ, Β=B)
+        x = BRM._brm_svi_global_vector(q)
+        opt = BRM._BRMSVIAdam(length(x), 0.05)
+        scale = recorded(:global_step_scale, ρ, B, exp.(ρ), 0.2)
+        m, v = zeros(7), zeros(7)
+        # A near cancellation on the first step makes the second projection
+        # large relative to its history, while both mean gradients stay small.
+        for (t, g) in enumerate(([1.0, 1.9], [1.0, -1.9]))
+            grad = vcat(g, zeros(4))
+            projected = vcat(grad .* scale, recorded(:global_mean_projection, B, g))
+            bounded = t == 1 ? projected :
+                recorded(:clip_gradient, projected, v, 1 - opt.β2^(t - 1), 2.0)
+            step, m, v = recorded(:adam, zeros(7), m, v, bounded,
+                opt.β1, opt.β2, 1 - opt.β1^t, 1 - opt.β2^t, opt.lr)
+            expected = x + scale .* step[1:6]
+            expected[1:2] .+= recorded(:global_mean_displacement, B, step[7:7], opt.lr)
+            BRM._brm_svi_polish_global_step!(opt, q, x, grad, opt.lr; clip=2.0, rank=0.2)
+            @test x ≈ expected
+            @test opt.m ≈ m
+            @test opt.v ≈ v
+            @test (opt.t, opt.clipped) == (t, t - 1)
+        end
+    end
     for loading in (zeros(2, 0), zeros(2, 2), B, [0.4 -0.3; 0.2 0.7])
         eta = fill(0.25, size(loading, 2))
         covariance = Diagonal(exp.(2 .* ρ)) + loading * loading'
