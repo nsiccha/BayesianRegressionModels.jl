@@ -164,7 +164,7 @@ _brm_grid_mi_column(brmi::BRMI, column::Symbol) =
     _brm_has_operation(brmi, column) && _brm_is_completion(_brm_operation(brmi, column))
 
 """
-    brm_prediction_grid(d::BRMDescriptor; focal, n=25, fixed=(;)) -> NamedTuple
+    brm_prediction_grid(d::Union{BRMDescriptor,RKBRMI}; focal, n=25, fixed=(;)) -> NamedTuple
 
 Build the evaluation grid conditional predictions are computed on: the
 `focal` predictor(s) varied, every other model column held at one typical
@@ -196,7 +196,7 @@ unseen categorical levels, unknown columns, and `missing` fills fail
 closed. Integer focals take integer values (auto grids round to the
 fitted integer set); joint and ragged responses have no v1 grid.
 """
-function brm_prediction_grid(d::BRMDescriptor; focal, n::Integer=25,
+function brm_prediction_grid(d::Union{BRMDescriptor,RKBRMI}; focal, n::Integer=25,
                              fixed=(;))
     n >= 2 || error("BRM prediction: `n` must be at least 2 (got $n).")
     pairs = _brm_grid_pairs(focal)
@@ -204,12 +204,13 @@ function brm_prediction_grid(d::BRMDescriptor; focal, n::Integer=25,
     names = [p.first for p in pairs]
     length(unique(names)) == length(names) || error(
         "BRM prediction: duplicate focal columns in `$names`.")
-    brmi = d.plan.parent
-    schema = Set{Symbol}(d.columns)
+    brmi = _brm_grid_source(d)
+    columns_used = _brm_grid_columns(d)
+    schema = Set{Symbol}(columns_used)
     for name in names
         name in schema || error(
             "BRM prediction: focal `$name` is not a model column. Model " *
-            "columns are $(Tuple(d.columns)).")
+            "columns are $(Tuple(columns_used)).")
     end
     scalar_responses = Symbol[]
     for outcome in outcomes(brmi)
@@ -218,7 +219,7 @@ function brm_prediction_grid(d::BRMDescriptor; focal, n::Integer=25,
             "conditional grid; condition one scalar outcome at a time.")
         push!(scalar_responses, outcome.response)
     end
-    gridded = Tuple(c for c in d.columns if !_brm_grid_mi_column(brmi, c))
+    gridded = Tuple(c for c in columns_used if !_brm_grid_mi_column(brmi, c))
     for name in names
         name in scalar_responses && error(
             "BRM prediction: response `$name` cannot be focal; condition on " *
@@ -231,7 +232,7 @@ function brm_prediction_grid(d::BRMDescriptor; focal, n::Integer=25,
     for name in keys(fixed_map)
         name in schema || error(
             "BRM prediction: `fixed=` column `$name` is not a model column. " *
-            "Model columns are $(Tuple(d.columns)).")
+            "Model columns are $(Tuple(columns_used)).")
         name in names && error(
             "BRM prediction: `fixed=` column `$name` is also focal.")
         name in gridded || error(
@@ -283,6 +284,14 @@ function brm_prediction_grid(d::BRMDescriptor; focal, n::Integer=25,
     end
     NamedTuple{gridded}(Tuple(last(c) for c in columns))
 end
+
+_brm_grid_source(d::BRMDescriptor) = d.plan.parent
+_brm_grid_source(rk::RKBRMI) = brm_source(rk)
+_brm_grid_columns(d::BRMDescriptor) = d.columns
+_brm_grid_columns(rk::RKBRMI) = brm_descriptor(rk).columns
+_brm_grid_lps(d::BRMDescriptor) = Tuple(o.logical for o in brm_outputs(d; role=:linear_predictor)
+    if !isnothing(o.logical))
+_brm_grid_lps(rk::RKBRMI) = Tuple(p.name for p in _rk_replay_predictors(rk.plan))
 
 # ---- outcome-anchored response means ----------------------------------------
 #
@@ -550,7 +559,7 @@ function _brm_evaluate_mean_arguments(measured, outcome, grid, n_grid,
 end
 
 """
-    brm_conditional_draws(d::BRMDescriptor, unc_draws::AbstractMatrix, grid;
+    brm_conditional_draws(d::Union{BRMDescriptor,RKBRMI}, unc_draws::AbstractMatrix, grid;
                           problem=nothing, target=:mean, logical=:auto,
                           response=:auto, scale=:response, seed=1,
                           focal=nothing) -> NamedTuple
@@ -561,7 +570,12 @@ equal-length vectors as built by [`brm_prediction_grid`](@ref).
 `unc_draws` holds unconstrained posterior draws as rows, in the fitted
 model's unconstrained order.
 
-The model is reprocessed onto the grid with frozen training constants
+For an `RKBRMI`, use one draw per row in RK layout order. BRM calls
+`reprocess(rk, grid)` with frozen training constants, then reads the graph
+for means or samples the predictive law with a seeded RNG. The returned
+descriptor describes the replay and `problem` is `nothing`.
+
+For a Stan descriptor the model is reprocessed with frozen training constants
 (`brm_execute(d, :reprocess, grid)`), so `zscale`/`factor`/spline/GP and
 other Julia-side transforms rebuild exactly as out-of-sample prediction
 requires, and unseen fitted levels fail loudly there — never silently.
@@ -599,7 +613,7 @@ Response means are outcome-anchored (see the module header): unmapped
 families, link-transformed observation LHSs, and entangled mean
 arguments fail closed naming the `:link` / `:predictive` alternative.
 """
-function brm_conditional_draws(d::BRMDescriptor, unc_draws::AbstractMatrix,
+function brm_conditional_draws(d::Union{BRMDescriptor,RKBRMI}, unc_draws::AbstractMatrix,
                                grid;
                                problem=nothing, target::Symbol=:mean,
                                logical::Union{Symbol,Nothing}=:auto,
@@ -616,54 +630,35 @@ function brm_conditional_draws(d::BRMDescriptor, unc_draws::AbstractMatrix,
         "BRM prediction requires at least one draw")
     n_grid = _brm_check_conditional_grid(grid)
     if target === :predictive
-        d2 = brm_execute(d, :reprocess, grid)
-        # Fail fast on response selection, before any compile, through the
-        # same rule `brm_predictive_draws` applies below.
-        keys_available = Tuple(last(_brm_predictive_responses(d2)))
-        selected = if response === :auto
-            length(keys_available) == 1 || error(
-                "BRM prediction: `response=:auto` needs exactly one " *
-                "predictive output; this model has $keys_available. Pass " *
-                "`response=` explicitly.")
-            only(keys_available)
-        else
-            response in keys_available || error(
-                "BRM prediction: no predictive output for response " *
-                "`$response`; available: $keys_available.")
-            response
-        end
-        prob = isnothing(problem) ? brm_execute(d2, :instantiate) : problem
-        predicted = brm_predictive_draws(d2, unc_draws; problem=prob, seed)
-        draws = Matrix(getproperty(predicted, selected))
+        d2, prob, draws, selected = _brm_grid_prediction(d, unc_draws, grid, problem, response, seed)
         size(draws, 2) == n_grid || throw(DimensionMismatch(
             "BRM prediction: predictive output `$selected` has " *
             "$(size(draws, 2)) elements for a $n_grid-row grid."))
         return (; grid, draws, target, logical=nothing, response=selected,
                   scale, focal, descriptor=d2, problem=prob)
     end
-    scalar = [o.response for o in outcomes(d.plan.parent)
+    brmi = _brm_grid_source(d)
+    scalar = [o.response for o in outcomes(brmi)
               if o.response isa Symbol]
     selected_response = if response === :auto
         length(scalar) == 1 || error(
             "BRM prediction: `response=:auto` needs exactly one scalar " *
             "outcome; this model has $(Tuple(scalar)). Pass `response=` " *
-            "explicitly." * _brm_hidden_hint(d.plan.parent))
+            "explicitly." * _brm_hidden_hint(brmi))
         only(scalar)
     else
         response in scalar || error(
             "BRM prediction: `$response` is not a scalar observed " *
             "response. Observed responses are $(Tuple(scalar))." *
-            _brm_hidden_hint(d.plan.parent))
+            _brm_hidden_hint(brmi))
         response
     end
-    lp_names = Tuple(
-        o.logical for o in brm_outputs(d; role=:linear_predictor)
-        if !isnothing(o.logical))
-    outcome = _brm_mean_outcome(d.plan.parent, selected_response, lp_names)
+    lp_names = _brm_grid_lps(d)
+    outcome = _brm_mean_outcome(brmi, selected_response, lp_names)
     mean_lps = Symbol[c.link_lp for c in outcome.args
                       if !isnothing(c) && c.role === :linear_predictor]
     unique!(mean_lps)
-    lps = [o.logical for o in brm_outputs(d; role=:linear_predictor)]
+    lps = lp_names
     # A data/parameter/constant-only mean has no LP to record: it still
     # computes, with `logical=nothing`. Anything else ambiguous errors.
     selected_logical::Union{Symbol,Nothing} = if logical !== :auto
@@ -711,35 +706,7 @@ function brm_conditional_draws(d::BRMDescriptor, unc_draws::AbstractMatrix,
     if scale === :response
         _brm_validate_mean_args(outcome, grid)
     end
-    for lp in needed
-        brm_output(d, lp; role=:linear_predictor)
-    end
-    for name in param_needs
-        brm_output(d, name)
-    end
-    d2 = brm_execute(d, :reprocess, grid)
-    prob = isnothing(problem) ? brm_execute(d2, :instantiate) : problem
-    # One `map` (one closure type): separate LP/parameter maps produce
-    # distinct closure types that `append!` cannot merge.
-    requests = vcat([(lp, true) for lp in needed],
-                    [(name, false) for name in param_needs])
-    selections = map(requests) do (key, is_lp)
-        (key, is_lp ? :linear_predictor : :parameter) =>
-            (names -> is_lp ? brm_output_coordinates(
-                d2, key, names; role=:linear_predictor) :
-                brm_output_coordinates(d2, key, names))
-    end
-    # A pure-population Gaussian linear predictor is fused to `normal_id_glm`
-    # and its carrier is re-emitted into `generated quantities`; read the GQ
-    # block when any needed carrier lives there (descriptor `kind`, no name
-    # parsing). See the note above `_brm_constrain_grid_lps`.
-    needs_gq = any(requests) do (key, is_lp)
-        o = is_lp ? brm_output(d2, key; role=:linear_predictor) :
-            brm_output(d2, key)
-        o.kind === :generated_quantity
-    end
-    measured = _brm_constrain_grid_lps(prob, unc_draws, selections;
-                                       include_gq=needs_gq, seed)
+    d2, prob, measured = _brm_grid_measure(d, unc_draws, grid, problem, needed, param_needs, seed)
     for lp in needed
         size(measured[lp], 2) == n_grid || throw(DimensionMismatch(
             "BRM prediction: linear predictor `$lp` has " *
@@ -773,6 +740,107 @@ function brm_conditional_draws(d::BRMDescriptor, unc_draws::AbstractMatrix,
     (; grid, draws, target, logical=selected_logical,
        response=selected_response, scale, focal, descriptor=d2,
        problem=prob)
+end
+
+function _brm_grid_response(keys_available, response)
+    if response === :auto
+        length(keys_available) == 1 || error(
+            "BRM prediction: `response=:auto` needs exactly one " *
+            "predictive output; this model has $keys_available. Pass " *
+            "`response=` explicitly.")
+        only(keys_available)
+    else
+        response in keys_available || error(
+            "BRM prediction: no predictive output for response " *
+            "`$response`; available: $keys_available.")
+        response
+    end
+end
+
+function _brm_grid_prediction(d::BRMDescriptor, unc_draws, grid, problem, response, seed)
+    d2 = brm_execute(d, :reprocess, grid)
+    selected = _brm_grid_response(Tuple(last(_brm_predictive_responses(d2))), response)
+    prob = isnothing(problem) ? brm_execute(d2, :instantiate) : problem
+    predicted = brm_predictive_draws(d2, unc_draws; problem=prob, seed)
+    draws = Matrix(getproperty(predicted, selected))
+    d2, prob, draws, selected
+end
+
+function _brm_grid_measure(d::BRMDescriptor, unc_draws, grid, problem, needed, param_needs, seed)
+    for lp in needed
+        brm_output(d, lp; role=:linear_predictor)
+    end
+    for name in param_needs
+        brm_output(d, name)
+    end
+    d2 = brm_execute(d, :reprocess, grid)
+    prob = isnothing(problem) ? brm_execute(d2, :instantiate) : problem
+    # One `map` (one closure type): separate LP/parameter maps produce
+    # distinct closure types that `append!` cannot merge.
+    requests = vcat([(lp, true) for lp in needed],
+                    [(name, false) for name in param_needs])
+    selections = map(requests) do (key, is_lp)
+        (key, is_lp ? :linear_predictor : :parameter) =>
+            (names -> is_lp ? brm_output_coordinates(
+                d2, key, names; role=:linear_predictor) :
+                brm_output_coordinates(d2, key, names))
+    end
+    # A pure-population Gaussian linear predictor is fused to `normal_id_glm`
+    # and its carrier is re-emitted into `generated quantities`; read the GQ
+    # block when any needed carrier lives there (descriptor `kind`, no name
+    # parsing). See the note above `_brm_constrain_grid_lps`.
+    needs_gq = any(requests) do (key, is_lp)
+        o = is_lp ? brm_output(d2, key; role=:linear_predictor) :
+            brm_output(d2, key)
+        o.kind === :generated_quantity
+    end
+    measured = _brm_constrain_grid_lps(prob, unc_draws, selections;
+                                       include_gq=needs_gq, seed)
+    d2, prob, measured
+end
+
+function _rk_grid_predictive end
+
+function _rk_grid_replay(rk, draws, grid, problem)
+    isnothing(problem) || throw(ArgumentError("BRM prediction: problem= is a Stan option. " *
+        "RK replays the fitted model on the supplied grid."))
+    size(draws, 2) == length(_rk_layout_coordinate_names(rk)) || throw(DimensionMismatch(
+        "BRM prediction: expected one column per unconstrained RK coordinate"))
+    replay = reprocess(rk, grid)
+    _rk_layout_coordinate_names(replay) == _rk_layout_coordinate_names(rk) ||
+        throw(ArgumentError("BRM prediction: grid changes the fitted RK coordinate layout"))
+    replay
+end
+
+function _brm_grid_prediction(rk::RKBRMI, unc_draws, grid, problem, response, seed)
+    replay = _rk_grid_replay(rk, unc_draws, grid, problem)
+    available, predict = _rk_grid_predictive(replay)
+    selected = _brm_grid_response(available, response)
+    rng = Xoshiro(seed)
+    draws = stack(eachrow(unc_draws); dims=1) do row
+        values = predict(Vector{Float64}(row), rng)[selected]
+        values isa AbstractVector{<:Real} || throw(ArgumentError(
+            "BRM prediction: expected one scalar per grid row for `$selected`"))
+        values
+    end
+    brm_descriptor(replay), nothing, draws, selected
+end
+
+function _brm_grid_measure(rk::RKBRMI, unc_draws, grid, problem, needed, param_needs, seed)
+    all(in(_brm_grid_lps(rk)), needed) || throw(ArgumentError(
+        "BRM prediction: expected a fitted RK predictor, got $(Tuple(needed))"))
+    replay = _rk_grid_replay(rk, unc_draws, grid, problem)
+    requests = (needed..., param_needs...)
+    measured = Dict{Symbol,Matrix{Float64}}()
+    if !isempty(requests)
+        values = rk_draw_values(replay, permutedims(unc_draws), requests)
+        for key in requests
+            column = values[key]
+            measured[key] = first(column) isa Real ? reshape(column, :, 1) :
+                stack(column; dims=1)
+        end
+    end
+    brm_descriptor(replay), nothing, measured
 end
 
 # ---- comparisons -----------------------------------------------------------
@@ -899,7 +967,7 @@ end
 # ---- slopes ----------------------------------------------------------------
 
 """
-    brm_slope_draws(d::BRMDescriptor, unc_draws::AbstractMatrix, grid;
+    brm_slope_draws(d::Union{BRMDescriptor,RKBRMI}, unc_draws::AbstractMatrix, grid;
                     wrt, eps=1e-4, logical=:auto, scale=:response,
                     focal=nothing) -> NamedTuple
 
@@ -922,7 +990,7 @@ scale, focal)`. `logical`/`response`/`scale` pass through to the
 underlying mean evaluation; `focal` is recorded verbatim as plot
 metadata.
 """
-function brm_slope_draws(d::BRMDescriptor, unc_draws::AbstractMatrix, grid;
+function brm_slope_draws(d::Union{BRMDescriptor,RKBRMI}, unc_draws::AbstractMatrix, grid;
                          wrt::Symbol, eps::Real=1e-4,
                          logical::Union{Symbol,Nothing}=:auto,
                          response::Union{Symbol,Nothing}=:auto,

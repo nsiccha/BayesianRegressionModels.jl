@@ -105,7 +105,7 @@ remain available as `segments` on the descriptor's predictive output.
 function brm_predictive_tree end
 
 """
-    brm_conditional_tree(descriptor, unconstrained_draws, grid; kwargs...)
+    brm_conditional_tree(model::Union{BRMDescriptor,RKBRMI}, unconstrained_draws, grid; kwargs...)
     brm_conditional_tree(result::NamedTuple)
 
 Label `brm_conditional_draws` on `:draw × :grid`, retaining its result metadata

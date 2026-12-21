@@ -1656,6 +1656,11 @@ function BRM._rk_reporting_queries(rk::BRM.RKBRMI)
     prepare_query(rk.model, plan, :prior), prepare_query(rk.model, plan, :likelihood)
 end
 
+function BRM._rk_grid_predictive(rk::BRM.RKBRMI)
+    plan = _rk_translated(rk)
+    keys(predictive_targets(rk.model, plan)), prepare_predictive(rk.model, plan)
+end
+
 # A backend's summed observation log density at an unconstrained point.
 function BRM._rk_likelihood_reader(rk::BRM.RKBRMI)
     query = prepare_query(rk.model, _rk_translated(rk), :likelihood)
