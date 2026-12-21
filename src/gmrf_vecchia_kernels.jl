@@ -2,6 +2,12 @@
 # own their scratch, of the padded bucket width. Use the same triangular
 # loops and subtraction order for both, including the variance calculation.
 const _BRM_VECCHIA_HELPERS = (
+    :(function _svi_field_distance(east, north, i, j)
+        return hypot(east[i] - east[j], north[i] - north[j])
+    end),
+    :(function _svi_field_gap(lag, i, j)
+        return abs(lag[i] - lag[j])
+    end),
     :(function _svi_field_back!(x, A, m)
         for row in 1:m
             i = m + 1 - row
@@ -12,6 +18,29 @@ const _BRM_VECCHIA_HELPERS = (
             x[i] = value / A[i, i]
         end
         return nothing
+    end),
+    # Pack the actual parents first, even when the spatial solve and
+    # channel vector are padded. The last slot always holds the SD.
+    :(function _svi_field_coefficients!(out, weights, sd, n, channel, c)
+        for j in 1:n
+            out[j] = weights[j]
+        end
+        for i in 1:(c - 1)
+            offset = (n + 1) * i
+            out[offset] = channel[i]
+            for j in 1:n
+                out[offset + j] = -channel[i] * weights[j]
+            end
+        end
+        out[length(out)] = sd * channel[c]
+        return nothing
+    end),
+    :(function _svi_field_row(weights, variance, count, L, c)
+        channel = copy(L[c, :])
+        _svi_field_back!(channel, L, c - 1)
+        out = zeros((length(weights) + 1) * size(L, 1))
+        _svi_field_coefficients!(out, weights, sqrt(variance), count, channel, c)
+        return out
     end),
     :(function _svi_field_forward!(x, A, m)
         variance = 1.0
@@ -76,6 +105,10 @@ end
 # Keep the native subtraction and accumulation order, including for a single
 # channel and for an empty parent list. Padding is never a real observation.
 const _BRM_VECCHIA_KERNEL_DEFINITIONS = (
+    sweep_row=:(function _svi_sweep_row(weights, variance, count, L, c)
+        result = _svi_field_row(weights, variance, count, L, c)
+        return result
+    end),
     field_system=:(function _svi_field_pattern_solve(matrix, cross)
         result = _svi_field_system(matrix, cross)
         return result

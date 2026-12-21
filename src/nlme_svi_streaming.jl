@@ -492,8 +492,6 @@ function _brm_svi_unit_prior!(gg, gz, prior::_BRMSVIStreamingPrior, t, i, g, z)
 end
 
 function _brm_svi_device_prior(t, prior::_BRMSVIStreamingPrior)
-    t.field_states === :units && throw(ArgumentError(
-        "brm_svi_fit: streaming with field_states=:units requires device=:cpu"))
     # A resumed optimizer may have moved away from its frozen prior.
     _brm_svi_require_device_geometry((; prior.global_factor..., prior.units.Λ), 0)
     h = prior.geometry

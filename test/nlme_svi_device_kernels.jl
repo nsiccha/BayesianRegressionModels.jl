@@ -38,7 +38,19 @@ const BRM = BayesianRegressionModels
     @test displace(columns, [3.0, 4.0], 0.5) ≈ columns * [0.3, 0.4]
     @test displace(B, [0.1], 0.5) ≈ B[:, 1] .* 0.1
     @test displace(columns, zeros(2), 0.5) == zeros(2)
+    # Independent triangular solve and parent order for a third channel.
+    # Three neighbor slots are available, only two are real.
+    L = [1.0 0.0 0.0; 0.6 0.8 0.0; 0.3 -0.5 sqrt(0.66)]
+    w = [0.2, -0.4]
+    a = L[1:2,1:2]' \ L[3,1:2]
+    expected_row = [w; a[1]; -a[1] .* w; a[2]; -a[2] .* w; 0.7 * L[3,3]]
+    native_row = BRM.brm_gmrf_conditional_factor([w; 0.7], BRM._brm_vecchia_channel_factor(L, 3))
+    @test native_row ≈ expected_row
+    packed = prepare(kernels.sweep_row)([w; 0.0], 0.49, 2, L, 3)
+    @test [packed[1:8]; packed[end]] ≈ expected_row
+    @test all(iszero, packed[9:end-1])
     cases = [
+        :sweep_row => ([w; 0.0], 0.49, 2, L, 3),
         :global_draw => (μ, ρ, B, ε, [0.3]),
         :global_draw => (μ, ρ, zeros(2, 0), ε, Float64[]),
         :antithetic_pair => (μ, ε),
@@ -53,6 +65,38 @@ const BRM = BayesianRegressionModels
         :site_loading_gradient => (0.4, 2.4, 0.3),
         :site_loading_gradient => (ε, 2.4, μ),
         :sparse_entropy => (),
+        :sweep_row => ([0.3, -0.5, 0.0], 0.7, 2, root, 2),
+        :sweep_row => (zeros(2), 1.0, 0, root, 1),
+        :sweep_row => (zeros(2), 1.0, 0, root, 2),
+        :sweep_row => ([0.2], 0.7, 1, [1.0;;], 1),
+        :sweep_correlation => (μ, ρ, ε, [true, true], 1, 2, 0.9, 0.2),
+        :sweep_correlation => (μ, ρ, ε, [true, true], 2, 2, 0.9, 0.2),
+        :sweep_correlation => ([1e-10, 0.0], zeros(2), zeros(2), [true, true], 2, 1, 0.9, 0.2),
+        :sweep_correlation => (μ, ρ, ε, [true, false], 2, 2, 0.9, 0.2),
+        :sweep_correlation => (μ, ρ, ε, [true, false], 1, 2, 0.9, 0.2),
+        :sweep_logsd => (0.7, [0.2, -0.3]),
+        :sweep_logsd => (1.0, Float64[]),
+        :sweep_map => (0.4, -0.3),
+        :sweep_map => (1.0, -0.3),
+        :sweep_location => (-0.3, 0.8, 1.7, true),
+        :sweep_location => (-0.3, 0.8, 1.7, false),
+        :sweep_value => (0.8, 0.6, -0.4, 1.1),
+        :sweep_value => (1.0, 0.0, 0.4, 4.1),
+        :sweep_parent => (-0.2, 0.6, 1.4, 0.8, 0.7, -0.1, true),
+        :sweep_parent => (-0.2, 0.6, 1.4, 0.8, 0.7, -0.1, false),
+        :sweep_hyper => (0.5, 0.3, -0.2, 0.8, 0.7, 0.6, 0.2, true),
+        :sweep_hyper => (0.5, 0.3, -0.2, 0.8, 0.7, 0.6, 0.2, false),
+        :sweep_hyper => (0.5, 0.3, -0.2, NaN, 0.7, 0.6, NaN, false),
+        :sweep_control => (0.3, 0.5, -0.2, 0.3, 0.6, 0.2, 0.0),
+        :sweep_control => (0.3, 0.5, -0.2, 0.3, 0.6, 0.2, 1.7),
+        :sweep_prior => (0.6, -0.3, 0.5, true),
+        :sweep_prior => (0.6, -0.3, 0.5, false),
+        :sweep_prior_gradient => (0.5, -0.1, 0.2, 0.3),
+        :sweep_slope => (-0.5, 0.3, true),
+        :sweep_slope => (-0.5, 0.3, false),
+        :sweep_objective => (-3.0, 2.5, true, true),
+        :sweep_objective => (-3.0, 2.5, false, true),
+        :sweep_objective => (-3.0, 2.5, false, false),
         :field_reader => (μ, ε),
         :field_length => (2.5, 0.0, 0.0, false),
         :field_length => (0.0, 1.5, -0.3, true),

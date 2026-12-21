@@ -591,7 +591,7 @@ function _brm_vecchia_solve!(work, f::_BRMGMRFFootprint, p, kappa, temporal_leng
         dspace[j, j] = 0.0
         for i in (j + 1):nu
             pi_ = f.geometry_position[geometry + i - 1]
-            x = kappa * hypot(f.east[pi_] - f.east[pj], f.north[pi_] - f.north[pj])
+            x = kappa * _svi_field_distance(f.east, f.north, pi_, pj)
             value = _brm_vecchia_matern(x)
             space[i, j] = space[j, i] = value
             if want_slopes
@@ -607,7 +607,7 @@ function _brm_vecchia_solve!(work, f::_BRMGMRFFootprint, p, kappa, temporal_leng
         timecor[j, j] = 1.0
         dtime[j, j] = 0.0
         for i in (j + 1):nl
-            gap = abs(f.lag[lags + i - 1] - f.lag[lags + j - 1])
+            gap = _svi_field_gap(f.lag, lags + i - 1, lags + j - 1)
             value, slope = _svi_field_time(gap, temporal_length)
             timecor[i, j] = timecor[j, i] = value
             want_slopes && (dtime[i, j] = dtime[j, i] = slope)
@@ -810,10 +810,9 @@ end
 # z[J] = L[J,J] \ r[J]. Return the coefficients of r[J] in the conditional
 # mean of r[c], followed by its residual scale. All states share this row.
 function _brm_vecchia_channel_factor(L, c)
-    J = 1:(c - 1)
-    lower = LowerTriangular(view(L, J, J))
-    weights = lower' \ view(L, c, J)
-    vcat(weights, L[c, c])
+    channel = L[c, 1:c]
+    _svi_field_back!(channel, L, c - 1)
+    channel
 end
 
 function _brm_vecchia_channel_pullback(L, c, factor, factor_bar)

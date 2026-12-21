@@ -488,6 +488,12 @@ end
     # The external neighbors are sampled first. All selected owners read
     # the same carried unit and the current unit, each drawn only once.
     neighbors = [(; owners=[0,2,3], sampler=S._brm_svi_alias_sampler([0.2,0.3,0.5]))]
+    # Force two raw draws of the same external owner, using an ordinary
+    # positive alias table. There is one visit with both draws' weight.
+    sampler = only(neighbors).sampler
+    seed = first(k for k in 1:100 if S._brm_svi_batch(Xoshiro(k), sampler, 2).indices == [2])
+    duplicate = S._brm_svi_neighbor_terms(Xoshiro(seed), only(neighbors), 1)
+    @test duplicate == [(; o=1, weight=1.0), (; o=2, weight=1 / sampler.probabilities[2])]
     saved = (; M=[0.5], family=:diagonal_lowrank, ρ=[log(0.5)], Β=fill(0.25,1,1),
         coupling=(; rows=[1], columns=[1], center=[1.0], W=fill(2.0,1,1)))
     sweep = (; neighbors, readers=fill([1,0,-1],4), authored=true,
@@ -495,6 +501,8 @@ end
         visits=[@NamedTuple{o::Int,weight::Float64}[]], neighbor_calls=[5],
         others=zeros(3), fields=(), draw=Ref(()))
     target = merge(t,(;field_sweep=sweep))
+    repeated = S._brm_svi_field_draws(Xoshiro(seed),target,q,[1])
+    @test repeated.visits == [duplicate] && repeated.owners == [0,1,2]
     oracle, rng = Xoshiro(73), Xoshiro(73)
     visits = S._brm_svi_neighbor_terms(oracle,only(neighbors),1)
     previous = saved.M + exp.(saved.ρ) .* randn(oracle,1) + saved.Β * randn(oracle,1)
