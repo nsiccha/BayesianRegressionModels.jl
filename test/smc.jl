@@ -167,6 +167,46 @@ end
     @test_throws "Forecasting steps after the fitted grid" brm_smc_update(update, later; stages=0)
 end
 
+# Outcomes arrive one table at a time, so the tables have unequal row counts and
+# the update's program is not the empty fit's (snag `prepare-the-firs-2a9a383d`).
+arriving_outcomes_model(d) = @brm d begin
+    u[1:2] .~ Normal.(0, 1)
+    b = A * u
+    xloc = xbase .+ b[1]
+    x .~ Normal.(xloc, 1)
+    zloc = zbase .+ b[2]
+    z .~ Normal.(zloc, 1)
+end
+
+@testset "BRM SMC update brings the first rows of empty tables" begin
+    arrived(m, n) = (; A=[1.0 0.0; 0.0 1.0], xbase=fill(0.1, m), x=[1.1, 0.4, 0.9][1:m],
+        zbase=fill(-0.2, n), z=[-0.7, 0.5][1:n])
+    empty_fit = brm_smc_fit(arriving_outcomes_model(arrived(0, 0)); rng=Xoshiro(61),
+        particles=512, options)
+    @test weighted_mean(empty_fit.state) ≈ zeros(2) atol=0.15
+    backend = AutoEnzyme(; mode=Enzyme.Reverse)
+    density(rk) = LogDensityProblems.logdensity_and_gradient(
+        rk_logdensity_problem(rk; ad_backend=backend), [0.3, -0.4])
+    fit = empty_fit
+    for (m, n) in ((1, 0), (3, 2))
+        fit = brm_smc_update(fit, arrived(m, n))
+        value, gradient = density(fit.backend)
+        fresh, slope = density(RKBRMI(arriving_outcomes_model(arrived(m, n))))
+        @test value ≈ fresh rtol=1e-12
+        @test gradient ≈ slope rtol=1e-10
+        # Conjugate: each effect sees its own table's rows.
+        d = arrived(m, n)
+        @test weighted_mean(fit.state) ≈
+            [sum(d.x .- 0.1) / (1 + m), sum(d.z .+ 0.2) / (1 + n)] atol=0.15
+        @test weighted_variance(fit.state) ≈ [1 / (1 + m), 1 / (1 + n)] atol=0.15
+    end
+    # A stored update resumes from the empty template.
+    partial = brm_smc_update(empty_fit, arrived(1, 0); stages=0)
+    resumed = brm_smc_resume(RKBRMI(arriving_outcomes_model(arrived(0, 0))),
+        roundtrip(brm_smc_checkpoint(partial)); data=arrived(1, 0))
+    @test brm_smc_fit(resumed).state.positions == brm_smc_fit(partial).state.positions
+end
+
 @testset "BRM SMC deterministic scan history" begin
     data = (; x=[1.0, 0.2, -0.3, 0.9], y=[0.7, 0.5, 0.2, 0.8])
     first_data = (; x=data.x[1:2], y=data.y[1:2])

@@ -801,11 +801,12 @@ Base.@nospecializeinfer function BRM._rk_fitted_build(emitted::BRM._RKEmittedPro
         # ReactiveKernels 0.2 declares a graph's data ports with the types of
         # the data it was built for and refuses other values there. A replay
         # that binds a column of another type (a resampled grouping's labels
-        # as strings, where the fit held a categorical column) builds its own
-        # graph of the shared program.
+        # as strings, where the fit held a categorical column), or whose row
+        # counts generate another program, builds its own graph of the shared
+        # program.
         model = _rk_same_input_types(_rk_bound_inputs(_rk_translated(previous)),
-            _rk_bound_inputs(bound)) ? previous.model :
-            build_kernel(bound; cache=program.builds)
+            _rk_bound_inputs(bound)) && _rk_plan_generates_program(bound, previous.model) ?
+            previous.model : build_kernel(bound; cache=program.builds)
         return previous.program, BRM._RKOnce(bound), model
     end
     program = _rk_fitted_program(emitted, declaration, revisions)
@@ -1301,6 +1302,20 @@ Base.@nospecializeinfer _rk_bound_layout(@nospecialize(backend::BRM.RKBRMI)) =
 # A forecast replay (`reprocess(...; resample_covariates)`) has coordinates of
 # its own, so it builds the kernel of its own binding.
 BRM._rk_rebuild_model(backend::BRM.RKBRMI) = build_kernel(_rk_translated(backend))
+# RKPPL's own comparison, the one every query preparation makes.
+Base.@nospecializeinfer BRM._rk_generates_program(@nospecialize(backend::BRM.RKBRMI),
+    @nospecialize(model)) = _rk_plan_generates_program(_rk_translated(backend), model)
+Base.@nospecializeinfer function _rk_plan_generates_program(@nospecialize(plan), @nospecialize(model))
+    try
+        ReactiveKernelsPPL._check_built_program(model, plan)
+    catch err
+        err isa ContractValidationError || rethrow()
+        # Another program, or a binding that generates none: building its
+        # kernel then raises RKPPL's own error.
+        return false
+    end
+    true
+end
 # Each packed coordinate's constrained lower bound under a `:floored`
 # transform (`lo + exp(u)`); `NaN` for other transforms or an unresolved bound.
 function BRM._rk_layout_coordinate_floors(backend::BRM.RKBRMI)
