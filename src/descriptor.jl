@@ -863,17 +863,22 @@ function _brm_call_parts(plan, stan)
     for ((path, member), fit) in _brm_call_fits(plan)
         trace = get!(() -> _brm_call_trace(stan, path), traces, path)
         isempty(trace.outputs) && continue
-        call_plan = _brm_plan_of(fit)
-        semantics = _brm_descriptor_semantics(call_plan.parent)
-        by_name = Dict(_brm_stan_name(d) => d for d in call_plan.declarations)
-        outputs = _brm_declaration_outputs(call_plan, trace, semantics, by_name)
-        outputs = _brm_ranef_components(outputs, call_plan, trace)
-        outputs = _brm_output_addresses(outputs, call_plan, trace)
-        outputs = _brm_cell_formula_output_addresses(outputs, call_plan, trace)
+        outputs = _brm_call_outputs(_brm_plan_of(fit), trace)
         prefix = string(join(path, "_"), "_")
         parts[(path, member)] = Dict(Symbol(prefix, o.name) => o for o in outputs)
     end
     parts
+end
+
+# A call's outputs in its own names, labelled by its own plan from the trace in
+# which the call ran.
+function _brm_call_outputs(call_plan, trace)
+    semantics = _brm_descriptor_semantics(call_plan.parent)
+    by_name = Dict(_brm_stan_name(d) => d for d in call_plan.declarations)
+    outputs = _brm_declaration_outputs(call_plan, trace, semantics, by_name)
+    outputs = _brm_ranef_components(outputs, call_plan, trace)
+    outputs = _brm_output_addresses(outputs, call_plan, trace)
+    _brm_cell_formula_output_addresses(outputs, call_plan, trace)
 end
 
 # An output a call owns, with the part its own plan gives it: its `component`
@@ -3065,10 +3070,21 @@ function _brm_member_fit(d::BRMDescriptor, submodel, caller::AbstractString)
     call, fits[findfirst(==(call.target), axis.keys)]
 end
 
-# The same member with the descriptor of its own SB fit.
+# The same member with the descriptor of its own SB fit. A member whose program
+# reads a value only the parent's call binds, such as a trajectory passed as an
+# argument or a `parentblock` margin's port, cannot be traced alone. Its outputs
+# then come from the parent's trace of the call, in the member's own names, as
+# `_brm_call_parts` labels them (todo `01dzucr`). They carry no published
+# `dims`, so a term's coordinate count is checked only where the term itself
+# fixes it, as for `hsgp`.
 function _brm_member_descriptor(d::BRMDescriptor, submodel, caller::AbstractString)
     call, fit = _brm_member_fit(d, submodel, caller)
-    call, brm_descriptor(fit)
+    plan = _brm_plan_of(fit)
+    any(formal -> !haskey(plan.data, formal), keys(call.inputs)) ||
+        return call, brm_descriptor(fit)
+    trace = _brm_call_trace(d.stan, call.native_path)
+    outputs = _brm_call_outputs(plan, trace)
+    call, BRMDescriptor(d.id, d.name, "", plan, trace, (), (), Tuple(outputs), (), (), ())
 end
 
 # The member's elements of a parent carrier, in element order: the carrier's
