@@ -17,25 +17,8 @@ const measured_model = @brm begin
     y .~ Normal.(readings, 1)
 end
 
-@brm function observed(record)
-    mu ~ 1 + record.x
-    effect(mu, :) ~ Normal(0, 1)
-    @observe s shared member begin
-        record.y[s] ~ Normal(shared .+ member[record.pick[s]], 1)
-    end
-    return mu
-end
-const observed_model = @brm begin
-    for record in records
-        readings[record.id] ~ observed(record)
-    end
-    @plate for s in eachindex(input)
-        shared[s] = 0.5 * input[s]
-        observe(readings, s, shared[s])
-    end
-end
-
-# The explicit spelling that replaces the deprecated `@observe` clause.
+# A member scores its readings against the parent's trajectory in its own
+# subject plate.
 @brm function explicit_observed(record, shared)
     mu ~ 1 + record.x
     effect(mu, :) ~ Normal(0, 1)
@@ -134,6 +117,5 @@ end
         end
         value
     end
-    @testset "legacy" check_replay(observed_model, train, (changed, reordered), oracle)
-    @testset "explicit" check_replay(explicit_observed_model, train, (changed, reordered), oracle)
+    check_replay(explicit_observed_model, train, (changed, reordered), oracle)
 end

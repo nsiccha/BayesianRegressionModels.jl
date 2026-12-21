@@ -7,36 +7,9 @@ module ComponentLengthScaleFloorTest
 # member), and native RK with compiled Stan on the whole model.
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
-@brm function guarded_clock(config)
-    if config.smooth
-        trend ~ 0 + hsgp(config.time; k=config.k, c=1.5)
-        length_scale(trend, hsgp(config.time)) ~ Uniform(length_scale_floor, config.span)
-        sd(trend, hsgp(config.time)) ~ Normal(0, config.amplitude)
-        curve = trend
-    else
-        curve = config.baseline
-    end
-    @observe s walk member begin
-        config.y[s] ~ Normal(walk .+ member[config.pick[s]], 1)
-    end
-    return curve
-end
 
-# The same smooth with its prior addresses outside any guard.
-@brm function plain_clock(config)
-    trend ~ 0 + hsgp(config.time; k=config.k, c=1.5)
-    length_scale(trend, hsgp(config.time)) ~
-        truncated(LogNormal(1, 1); lower=length_scale_floor, upper=config.span)
-    sd(trend, hsgp(config.time)) ~ Normal(0, config.amplitude)
-    @observe s walk member begin
-        config.y[s] ~ Normal(walk .+ member[config.pick[s]], 1)
-    end
-    return trend
-end
-
-# The explicit spelling that replaces the deprecated `@observe` clause: the
-# parent passes its trajectory and each member scores its readings in its own
-# subject plate.
+# The parent passes its trajectory and each member scores its readings in its
+# own subject plate.
 @brm function explicit_guarded_clock(config, walk)
     if config.smooth
         trend ~ 0 + hsgp(config.time; k=config.k, c=1.5)
@@ -52,6 +25,7 @@ end
     return curve
 end
 
+# The same smooth with its prior addresses outside any guard.
 @brm function explicit_plain_clock(config, walk)
     trend ~ 0 + hsgp(config.time; k=config.k, c=1.5)
     length_scale(trend, hsgp(config.time)) ~
@@ -63,15 +37,6 @@ end
     return trend
 end
 
-clocks(component) = brm(quote
-    for c in sensors
-        channels[c.id] ~ $component(c)
-    end
-    @plate for s in eachindex(input)
-        shared[s] = 0.5 * input[s]
-        observe(channels, s, shared[s])
-    end
-end; mod=@__MODULE__)
 explicit_clocks(component) = brm(quote
     @plate for s in eachindex(input)
         shared[s] = 0.5 * input[s]
@@ -80,11 +45,6 @@ explicit_clocks(component) = brm(quote
         channels[c.id] ~ $component(c, shared)
     end
 end; mod=@__MODULE__)
-# Each legacy member beside its explicit spelling.
-const SPELLINGS = Dict(:guarded_clock => :explicit_guarded_clock,
-    :plain_clock => :explicit_plain_clock)
-spellings(component) = (("legacy", clocks(component)),
-    ("explicit", explicit_clocks(getfield(@__MODULE__, SPELLINGS[nameof(component)]))))
 
 const one_guarded = @brm begin
     trend ~ 0 + hsgp(time; k=k, c=1.5)
@@ -112,13 +72,7 @@ const NATIVE = (; sd=:sigma, length_scale=:rho_iso, basis_weights=:beta_raw)
 # `smooth` lists the members with a smooth in key order: their position in
 # the RK variant's carriers.
 function check_members(component, single, sensors, smooth, variant, label)
-    for (spelling, builder) in spellings(component)
-        @testset "$spelling" begin
-            check_members(builder, single, sensors, smooth, variant, label * "-" * spelling)
-        end
-    end
-end
-function check_members(builder::BRMBuilder, single, sensors, smooth, variant, label)
+    builder = explicit_clocks(component)
     m = builder((; sensors, input))
     sb = SBBRMI(m; mod=@__MODULE__, total_groups=())
     desc = brm_descriptor(sb)
@@ -192,13 +146,13 @@ function check_members(builder::BRMBuilder, single, sensors, smooth, variant, la
 end
 
 @stestset "A guarded member's length_scale_floor is its own term's floor" begin
-    check_members(guarded_clock, one_guarded, [c, b, a], (a, c), 1, "member-floor-guarded")
+    check_members(explicit_guarded_clock, one_guarded, [c, b, a], (a, c), 1, "member-floor-guarded")
 end
 
 @stestset "A member upper bound must exceed its own HSGP floor" begin
     # Keep one valid member beside the invalid one, then reverse record order:
     # the diagnostic must identify the authored key, not the variant position.
-    for component in (guarded_clock, plain_clock), (spelling, builder) in spellings(component)
+    for builder in explicit_clocks.((explicit_guarded_clock, explicit_plain_clock))
         data = (; sensors=[c, a], input)
         sb = SBBRMI(builder(data); mod=@__MODULE__, total_groups=())
         floor = brm_length_scale_floor(brm_descriptor(sb), :trend;
@@ -233,23 +187,12 @@ end
 @stestset "An unguarded member addresses hsgp(config.time) and names its floor" begin
     e = (; id=:e, smooth=true, time=[1.0, 2.0, 8.0], k=3, span=40.0, amplitude=0.5,
         pick=[Int[], [1, 3]], y=[Float64[], [0.1, -0.2]])
-    check_members(plain_clock, one_plain, [c, e, a], (a, c, e), :all, "member-floor-plain")
+    check_members(explicit_plain_clock, one_plain, [c, e, a], (a, c, e), :all, "member-floor-plain")
 end
 
 # A member whose intercept is a margin of the parent's correlated block reads
 # a port only the parent's call binds, so its own program is never traced
 # alone; its floor is read without tracing it.
-@brm function margin_clock(config)
-    base ~ 1 + (1 | parentblock(:p) | config.unit)
-    trend ~ 0 + hsgp(config.time; k=config.k, c=1.5)
-    length_scale(trend, hsgp(config.time)) ~ Uniform(length_scale_floor, config.span)
-    @observe s walk member begin
-        config.y[s] ~ Normal(walk .+ member.base[config.unit_rows[s]] .+
-            member.curve[config.pick[s]], 1)
-    end
-    return (; base, curve=trend)
-end
-
 @brm function explicit_margin_clock(config, walk)
     base ~ 1 + (1 | parentblock(:p) | config.unit)
     trend ~ 0 + hsgp(config.time; k=config.k, c=1.5)
@@ -262,17 +205,6 @@ end
 end
 
 @stestset "A member beside a parent-block margin reads back its floor" begin
-    legacy = @brm begin
-        root ~ 0 + (1 | p | unit)
-        primary .~ Normal.(root, 1)
-        for c in sensors
-            channels[c.id] ~ margin_clock(c)
-        end
-        @plate for s in eachindex(input)
-            shared[s] = 0.5 * input[s]
-            observe(channels, s, shared[s])
-        end
-    end
     explicit = @brm begin
         root ~ 0 + (1 | p | unit)
         primary .~ Normal.(root, 1)
@@ -283,7 +215,7 @@ end
             channels[c.id] ~ explicit_margin_clock(c, shared)
         end
     end
-    @testset "$spelling" for (spelling, margined) in (("legacy", legacy), ("explicit", explicit))
+    let margined = explicit
     member(record) = (; record.id, record.time, record.k, record.span, unit=[1, 2],
         unit_rows=[fill(1, length(record.pick[1])), fill(2, length(record.pick[2]))],
         record.pick, record.y)
@@ -306,21 +238,6 @@ end
 end
 
 @stestset "length_scale_floor outside a member's length_scale prior is still refused" begin
-    @brm function misread(config)
-        shift ~ Normal(length_scale_floor, 1)
-        @observe s walk member begin
-            config.y[s] ~ Normal(walk .+ member, 1)
-        end
-        return shift
-    end
-    @brm function misplaced(config)
-        trend ~ 0 + hsgp(config.time; k=3, c=1.5)
-        sd(trend, hsgp(config.time)) ~ Uniform(length_scale_floor, 2.0)
-        @observe s walk member begin
-            config.y[s] ~ Normal(walk .+ member[config.pick[s]], 1)
-        end
-        return trend
-    end
     @brm function explicit_misread(config, walk)
         shift ~ Normal(length_scale_floor, 1)
         @plate for s in eachindex(config.y)
@@ -337,8 +254,6 @@ end
         return trend
     end
     for (builder, message) in (
-            (clocks(misread), "reads undeclared input `length_scale_floor`"),
-            (clocks(misplaced), "is only valid in its own `length_scale(...)` prior"),
             (explicit_clocks(explicit_misread), "reads undeclared input `length_scale_floor`"),
             (explicit_clocks(explicit_misplaced), "is only valid in its own `length_scale(...)` prior"))
         m = builder((; sensors=[a], input))

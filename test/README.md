@@ -754,17 +754,17 @@ adaptive centering's derived scales, replay, and the refusals.
 `component_collection_observations.jl` checks
 Gaussian, Student-t and censored readings of a shared subject trajectory,
 including readings indexed into each instrument's fitted curve.
-`component_observe_deprecation.jl` checks that an `@observe` clause and its
-`observe(collection, s, trajectory)` call each warn once, at their own line,
-with the explicit spelling, and that this spelling, exactly as the warning
-shows it, fits the same model without a warning (native RK and compiled Stan
-against a plain-Julia oracle, and each member's keyed locations). Until the
-clause is removed, every fixture that defines an `@observe` model also checks
-its explicit spelling, a trajectory argument and the member's own subject
-plate, against the same oracles: `component_collection_observations.jl`,
-`component_collection_groups.jl`, `component_collection_named_returns.jl`,
-`component_length_scale_floor.jl`, `component_member_ranef_observed.jl`,
-`rk_fitted_state_collections.jl` and `rk_jax_member_inputs.jl`.
+`component_observe_removed.jl` checks that an `@observe` clause and its
+`observe(collection, s, trajectory)` call are refused, each at its own line,
+with the explicit spelling, and that this spelling, exactly as the refusal
+shows it, fits the same model (native RK and compiled Stan against a
+plain-Julia oracle, and each member's keyed locations). The fixtures that used
+the clause check its explicit spelling, a trajectory argument and the member's
+own subject plate, against the oracles the clause was checked against:
+`component_collection_observations.jl`, `component_collection_groups.jl`,
+`component_collection_named_returns.jl`, `component_length_scale_floor.jl`,
+`component_member_ranef_observed.jl`, `rk_fitted_state_collections.jl` and
+`rk_jax_member_inputs.jl`.
 `component_member_readings.jl` checks the predictive draws and log densities of
 members that observe their own record field, selected by member key: ragged
 readings, subjects and members without readings, two declarations of one
@@ -813,7 +813,7 @@ with a hand-written density, an explicit model without components and compiled
 Stan. It needs StanBlocks 0.2.57 and MutatingFunctions 0.1.2. Two
 testsets return a curve that is the record's own data: ragged across members,
 beside a member whose curve is fitted (two plates), and with no guard. Their
-`@observe` clauses index two returned vectors and their records name a field
+members' plates index two returned vectors and their records name a field
 `subject_rows`, which needs generated names that never end in `__` (checked
 directly too). Replay on new curves binds them as a fresh build does. The RK
 test with observations inside the member queries a data-only return and a

@@ -361,41 +361,7 @@ end
 
 # One member written two ways: its intercept as a coefficient of the formula
 # that also holds its parent-block margin, and as a scalar beside an
-# intercept-free margin. Both return one value per site to the clause.
-@brm function centred_reading(entry)
-    base ~ 1 + (1 | parentblock(:p) | entry.site)
-    effect(base, Intercept) ~ Normal(entry.center, 0.7)
-    @observe s trajectory member begin
-        entry.y[s] ~ Normal(member[entry.rows[s]] .+ trajectory, 0.5)
-    end
-    return base
-end
-
-@brm function shifted_reading(entry)
-    centre ~ Normal(entry.center, 0.7)
-    margin ~ 0 + (1 | parentblock(:p) | entry.site)
-    base = centre .+ margin
-    @observe s trajectory member begin
-        entry.y[s] ~ Normal(member[entry.rows[s]] .+ trajectory, 0.5)
-    end
-    return base
-end
-
-observed_readings(component) = brm(quote
-    level ~ 1 + (1 | p | site)
-    effect(level, Intercept) ~ Normal(0.0, 1.0)
-    for entry in records
-        channels[entry.id] ~ $component(entry)
-    end
-    primary .~ Normal.(level, 1)
-    @plate for i in eachindex(level)
-        trajectory[i] = 0.5 * level[i]
-        observe(channels, i, trajectory[i])
-    end
-end; mod=@__MODULE__)
-
-# The same members in the explicit spelling that replaces the deprecated
-# `@observe` clause: each takes the parent's trajectory as an argument and
+# intercept-free margin. Each takes the parent's trajectory as an argument and
 # scores its readings in its own subject plate.
 @brm function explicit_centred_reading(entry, trajectory)
     base ~ 1 + (1 | parentblock(:p) | entry.site)
@@ -428,27 +394,15 @@ explicit_observed_readings(component) = brm(quote
     end
 end; mod=@__MODULE__)
 
-@stestset "An observation clause reads a member's intercept and parent-block margin" begin
+@stestset "A member's observation plate reads its intercept and parent-block margin" begin
     site = ["s1","s2","s3"]
     reading(id, center, counts, shift) = (; id, center, site,
         rows=[fill(i, n) for (i, n) in enumerate(counts)],
         y=[shift .+ 0.1 .* collect(1:n) for n in counts])
     records = [reading(:late, -0.4, [2,0,1], 0.3), reading(:early, 0.3, [1,2,2], -0.2)]
     input = (; site, records, primary=[0.1,-0.2,0.4])
-    legacy = check_member_twin(observed_readings(:centred_reading)(input),
-        observed_readings(:shifted_reading)(input), "parent-block-observed"; shared=15)
-    explicit = check_member_twin(explicit_observed_readings(:explicit_centred_reading)(input),
+    check_member_twin(explicit_observed_readings(:explicit_centred_reading)(input),
         explicit_observed_readings(:explicit_shifted_reading)(input),
-        "parent-block-observed-explicit"; shared=15)
-    # Both spellings give the same density at every coordinate.
-    names = BridgeStan.param_unc_names(legacy.stan)
-    @test BridgeStan.param_unc_names(explicit.stan) == names
-    n = length(names)
-    for u in (zeros(n), collect(range(-0.32, 0.41; length=n)), [0.3sin(i) for i in 1:n])
-        value, gradient = BridgeStan.log_density_gradient(legacy.stan, u; propto=false)
-        expected, reference = BridgeStan.log_density_gradient(explicit.stan, u; propto=false)
-        @test value ≈ expected
-        @test gradient ≈ reference
-    end
+        "parent-block-observed"; shared=15)
 end
 end

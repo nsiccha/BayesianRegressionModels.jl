@@ -4231,14 +4231,6 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     preproc = preproc_ctx isa _SBPreprocContext ? preproc_ctx.recorded : preproc_ctx
     _sb_prune_prepared_inputs!(data, preproc, stmts)
     _sb_prune_guard_inputs!(data, preproc, stmts)
-    for column in _brm_operation_values(brmi)
-        column isa NamedColumn && parent(column) isa DataColumn || continue
-        value = parent(parent(column))
-        value isa _BRMObservedMemberRows || continue
-        source = name(column)
-        key = _rk_ast_fresh_name(string(source, "_member_rows"), union(Set(keys(preproc)), keys(data)))
-        preproc[key] = PreprocEntry(:collection_observation, value.layout, source, true)
-    end
     _sb_drop_shadowed_data!(data, preproc, stmts)
     # Drop leaked non-Stan data (raw `CategoricalVector`/string predictor columns
     # collected as reprocess provenance). See `_sb_is_stan_data_value`. This also
@@ -5011,11 +5003,6 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
     #    record. Interactions wait until their raw/transformed operands exist.
     for (key, e) in sb.preproc
         e.kind in (:interaction, :submodel_hook, :cell_formulas, :collection_cells, :brm_component) && continue
-        if e.kind === :collection_observation
-            value = _brm_df_column(new_df, e.raw_ref)
-            new_preproc[key] = PreprocEntry(e.kind, value.layout, e.raw_ref, true)
-            continue
-        end
         _sb_reads_level_codes(e) && continue
         # A joint response's emission reads its rows through its own density,
         # which a values-free mark cannot stand in for.
