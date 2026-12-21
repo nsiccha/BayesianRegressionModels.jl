@@ -868,7 +868,7 @@ _brm_svi_unit_calls(q, i, c) =
 #   from 0.83 up to 2.3 (the data's is 0.1), and the fit settled where it explains the
 #   data as noise: ELBO -1,500 against +600, gain 0.24 against 1.17, reported
 #   converged by the ELBO-only stop on 5 of 6 seeds without coupling. So a step
-#   stands only where it raises the unit's objective at the draw (its expected log
+#   stands if it preserves or raises the objective at the draw (its expected log
 #   density plus its entropy, from the terms it is evaluated with anyway); otherwise
 #   the globals read the factor before it, at first the unit's own as at k = 0. On a
 #   unit Gaussian given the globals the orthogonal design's antithetic draws integrate
@@ -879,14 +879,6 @@ _brm_svi_unit_calls(q, i, c) =
 _brm_svi_unit_reoptimize(c) = get(c, :unit_reoptimize, 0)
 _brm_svi_reoptimize_newton(c) = get(c, :reoptimize_newton, false)
 
-# How far one re-optimization step may move a unit's precision along a direction
-# (a factor within [1/b, b]) and its mean (in sds of the factor before the step). A
-# quadratic unit's estimate is exact, and these bounds only guard a noisy estimate
-# on a non-quadratic one: a curvature read as zero, which would leave the factor
-# singular, or a Newton step from far off its optimum.
-const _BRM_SVI_REOPT_PRECISION_BOUND = 100.0
-const _BRM_SVI_REOPT_MEAN_TRUST = 4.0
-
 # The re-optimization step from a factor with root `U` (Λ = U Uᵀ) and the design's
 # terms there: whitened, the precision becomes U S₊ Uᵀ, the estimate's positive part
 # with each eigenvalue held within the bound, and the mean moves by the Newton step
@@ -894,16 +886,7 @@ const _BRM_SVI_REOPT_MEAN_TRUST = 4.0
 function _brm_svi_newton_factor(U, gz, S; positive=true)
     all(isfinite, S) || throw(ArgumentError(
         "brm_svi: non-finite gradient difference in a unit's curvature estimate"))
-    U = LowerTriangular(U)
-    Ŝ = Symmetric((S .+ S') ./ 2)
-    F = eigen(positive ? _brm_svi_positive_part(Ŝ) : Ŝ)
-    b = _BRM_SVI_REOPT_PRECISION_BOUND
-    f = clamp.(F.values, 1 / b, b)
-    R = qr(Matrix((U * F.vectors * Diagonal(sqrt.(f)))')).R
-    L = LowerTriangular(_svi_precision_root(R, 1.0))
-    Δ = L' \ (L \ gz)
-    Δ .*= _svi_mean_trust(U, Δ, _BRM_SVI_REOPT_MEAN_TRUST)
-    Matrix(L), Δ
+    _svi_newton_factor(U, gz, S, positive)
 end
 function _brm_svi_unit_step_newton!(q, i, gz, S; positive=true)
     isempty(q.M[i]) && return q
@@ -916,13 +899,13 @@ end
 
 # A unit's objective at the draw of the globals its terms `r` were read at: their
 # expected log density plus the entropy of the factor with root `U`, up to a constant.
-_brm_svi_unit_objective(r, U) = r.value + r.neighbor_value - sum(log, diag(LowerTriangular(U)))
+_brm_svi_unit_objective(r, U) = _svi_unit_objective(r.value, r.neighbor_value, U)
 
 # Unit i's re-optimized copy at the draw `g` and its terms there, which the globals
 # step on. `r` holds the unit's own terms, at its factor (root `q.U[i]`, mean
 # `zmean`), and gives the first step; each later step and the copy's terms take a
 # design of `designs`, so k steps cost the 2d evaluations of k designs beyond the
-# unit's own. A step stands only where it raises the unit's objective at `g` and its
+# unit's own. A step stands if it preserves or raises the objective at `g` and its
 # terms are finite; the first that does not ends the re-optimization at the factor
 # before it, the unit's own where it is the first. The unit's factor is not touched.
 # Returns the terms of the last factor that stood.
@@ -934,9 +917,8 @@ function _brm_svi_reoptimized_terms(t, q, i, g, r, designs, plan, work, touched,
         L, Δ = _brm_svi_newton_factor(U, r.gz, r.S; positive)
         c = _brm_svi_unit_design_terms(t, q, i, g, E, plan, work, touched, D;
             centering, frame, zmean=m .+ Δ, U=L, local_objective=true)
-        c.problem === nothing && all(isfinite, c.S) && all(isfinite, c.gz) || return r
         objective = _brm_svi_unit_objective(c, L)
-        objective >= best || return r
+        _svi_newton_accept(c.problem === nothing, c.S, c.gz, objective, best) || return r
         U, m, r, best = L, m .+ Δ, c, objective
     end
     r
@@ -2448,7 +2430,7 @@ The minibatch controls and per-subject factors below describe `laplace=nothing`.
   curvature estimate (each direction within a factor of 100 per step) and its mean
   to the optimum that puts it at (within four sds of the factor before the step), so
   on a unit Gaussian given the globals one step reaches the optimum. A step stands
-  only where it raises the unit's objective at that draw (expected log density plus
+  if it preserves or raises the objective at that draw (expected log density plus
   entropy); otherwise the globals read the factor before it, at first the unit's
   own, as at `k = 0`. On a unit Gaussian given the globals every step stands. The
   units' own factors, their coupling and their centering controls step as at

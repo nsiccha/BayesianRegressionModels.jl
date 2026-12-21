@@ -12,6 +12,12 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.120
+
+- SVI device runtimes can use the native Newton step and acceptance
+  test for re-optimizing dense unit copies. A tie keeps the proposed
+  step. Older checkpoints using in-place re-optimization resume on CPU.
+
 ## 0.3.119
 
 - SVI device runtimes receive the previous window's Gaussian factors,

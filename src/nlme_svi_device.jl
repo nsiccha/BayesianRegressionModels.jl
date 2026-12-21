@@ -149,6 +149,25 @@ Generate bounded chunks within a long window.
 It reads the saved polishing start and legacy defaults. `sd_bound` is the
 multiplier of the prior standard deviations.
 
+For `reoptimize > 0` and `reoptimize_newton=true`, use the extra designs
+in order for a copy of each eligible dense unit. Start with its own terms
+at the drawn globals and coupled mean. Skip a failed base evaluation.
+Use `unit_objective(value, neighbor_value, root)` for the initial and trial
+objectives (zero neighbor contribution without a sweep). Require finite
+curvature before calling `newton_factor(root, gradient, curvature, positive_part)`.
+It returns a new lower precision root and a mean displacement capped at four
+old standard deviations. Each directional precision changes by at most
+a factor of 100. Evaluate the next design at that root and shifted mean.
+
+Call `newton_accept(valid, trial_curvature, trial_gradient, objective, best)`
+with `valid` true only for a successful trial evaluation. Keep ties. Stop
+on the first rejection, retaining the last accepted terms or the originals.
+Only the global gradient and its centering contributions use the copy.
+Keep the original factor, local terms, coupling, control gradients and ELBO.
+Generate the complete design sequence even on early rejection. Legacy
+checkpoints with `reoptimize > 0` and `reoptimize_newton=false` use the
+in-place square-root update and require the CPU.
+
 `step!(n, phase)` advances exactly `n` numerical iterations in the given
 `:exploring`, `:settling` or `:polishing` phase. On return it updates
 `run.iteration` and appends one ELBO per iteration to `run.trace`.
@@ -248,6 +267,9 @@ function _brm_svi_require_device_geometry(q, iteration)
 end
 
 function _brm_svi_execute!(fit!, runner, target, run, controls)
+    if _brm_svi_unit_reoptimize(controls) > 0 && !_brm_svi_reoptimize_newton(controls)
+        throw(ArgumentError("brm_svi_resume: legacy unit re-optimization requires device=:cpu"))
+    end
     advanced = false
     function advance(step!, synchronize! = identity)
         advanced && error("GPU fitting runtime called advance more than once")

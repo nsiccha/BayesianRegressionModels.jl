@@ -87,6 +87,16 @@ const BRM = BayesianRegressionModels
         :design_curvature => ([0.6 -1.0; 0.4 2.0], [0.9 -0.4; 0.4 0.9]),
         :positive_curvature => ([1.0 -0.4; -0.4 1.0],),
         :positive_curvature => ([-1.0 0.7; 0.7 2.0],),
+        :newton_factor => (root, ε, [1.4 0.3; -0.5 0.4], true),
+        :newton_factor => ([1.0 8.0; 0.0 1.0], [100.0, -0.5], [-2.0 0.0; 0.0 200.0], false),
+        :newton_factor => (ones(1, 1), [0.0], zeros(1, 1), true),
+        :unit_objective => (-3.0, 0.2, root),
+        :newton_accept => (true, root, ε, 0.7, 0.7),
+        :newton_accept => (true, root, ε, 0.7, 0.8),
+        :newton_accept => (false, root, ε, 0.9, 0.7),
+        :newton_accept => (true, root, [Inf, 0.0], 0.9, 0.7),
+        :newton_accept => (true, [0.0 NaN; 0.0 0.0], ε, 0.9, 0.7),
+        :newton_accept => (true, root, ε, 0.9, 0.7),
         :orthogonal_gap => ([-0.5 0.3; 0.1 1.0], true),
         :orthogonal_gap => ([-0.5 0.3; 0.1 1.0], false),
         :pair_stack => ([1.0 0.0; 0.2 1.1], [1.0 0.2; 0.2 1.25],
@@ -207,8 +217,9 @@ const BRM = BayesianRegressionModels
                 expected = native(args...)
                 actual = prepare(kernels[name])(args...)
                 if name in (:global_entropy, :global_logdet, :unit_covariance, :dense_logsd, :factor_precision,
-                        :structured_precision, :structured_gradient, :structured_metric, :structured_trust, :structured_adam)
-                    # Native Julia and RK may use different Cholesky implementations.
+                        :newton_factor, :structured_precision, :structured_gradient, :structured_metric,
+                        :structured_trust, :structured_adam)
+                    # Native Julia and RK may use different matrix factorizations.
                     @test all(isapprox.(actual, expected; rtol=1e-12, atol=1e-12))
                 else
                     @test actual == expected

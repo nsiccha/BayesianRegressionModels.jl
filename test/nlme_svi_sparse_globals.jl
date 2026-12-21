@@ -366,7 +366,7 @@ end
         advance(identity, synchronize!)
         (; device=:gpu, backend=:test, device_name="mock")
     end
-    BRM._brm_svi_execute!(runner, target, state.run, nothing) do _, synchronize!
+    BRM._brm_svi_execute!(runner, target, state.run, state.controls) do _, synchronize!
         synchronize!(:histories)
         @test !any(sites.seen)
         synchronize!(:state)
