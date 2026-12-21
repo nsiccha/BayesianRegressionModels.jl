@@ -43,6 +43,13 @@ const BRM = BayesianRegressionModels
         :site_loading_gradient => (0.4, 2.4, 0.3),
         :site_loading_gradient => (ε, 2.4, μ),
         :sparse_entropy => (),
+        :streaming_dense => (ε, precision, root),
+        :gram_solve => (root, ε),
+        :streaming_dense => (Float64[], zeros(0, 0), zeros(0, 0)),
+        :streaming_unit => (ε, precision * ε, logdet(precision) / 2),
+        :streaming_global => (Float64[], Float64[], 0.0),
+        :carried_shift => (B, [0.8], [-0.5]),
+        :carried_gradient => (B, ε),
         :narrow_geometry => (ρ, B),
         :narrow_geometry => (ρ, zeros(2, 0)),
         :narrow_geometry => ([0.0, log(1e-10)], B),
@@ -123,6 +130,15 @@ const BRM = BayesianRegressionModels
         # Its mean block is a square root of the covariance, in native order.
         scale = exp.(ρ)
         V = loading ./ scale
+        lower = Matrix(cholesky(Symmetric(I + V' * V)).L)
+        weight = prepare(kernels.factor_precision)(scale, V, lower, ε)
+        @test weight ≈ covariance \ ε
+        value, grad = prepare(kernels.streaming_global)(ε, weight, logdet(covariance))
+        @test grad ≈ -(covariance \ ε)
+        @test value ≈ -(dot(ε, covariance \ ε) + logdet(2π * covariance)) / 2
+        unit = prepare(kernels.streaming_unit)(ε, weight, -logdet(covariance) / 2)
+        @test unit[1] ≈ value
+        @test unit[2] ≈ grad
         transform = Matrix(Diagonal(vcat(ones(4), 0.7 .* repeat(scale, length(eta)))))
         transform[1:2, 1:2] .= Diagonal(scale) * sqrt(Symmetric(I + V * V'))
         for count in (0, 3)
@@ -141,6 +157,8 @@ const BRM = BayesianRegressionModels
             @test actual[4:5] == (t, bound != g)
         end
         append!(cases, [
+            :factor_precision => (scale, V, lower, ε),
+            :streaming_global => (ε, weight, logdet(covariance)),
             :structured_offset => (ρ, loading, ε, eta),
             :structured_precision => (ρ, loading, μ),
             :structured_gradient => (ρ, loading, ε, μ, ε, eta),
@@ -188,7 +206,7 @@ const BRM = BayesianRegressionModels
                 native = getproperty(BRM, first(signature.args))
                 expected = native(args...)
                 actual = prepare(kernels[name])(args...)
-                if name in (:global_entropy, :global_logdet, :unit_covariance, :dense_logsd,
+                if name in (:global_entropy, :global_logdet, :unit_covariance, :dense_logsd, :factor_precision,
                         :structured_precision, :structured_gradient, :structured_metric, :structured_trust, :structured_adam)
                     # Native Julia and RK may use different Cholesky implementations.
                     @test all(isapprox.(actual, expected; rtol=1e-12, atol=1e-12))

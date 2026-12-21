@@ -110,6 +110,27 @@ indices with observations. Units outside this set can still own prior factors.
 The remaining fields carry the native centering, field and streaming plans
 and the prior projection. All problem fields are read-only.
 
+`problem.prior` is `nothing` on the first window. Otherwise the carried
+Gaussian replaces the global prior and each unit prior with `prior.carried[i]`.
+Their event buckets and selections are empty. Retain the observation
+likelihood for every unit and the authored events for each new unit.
+The carry is frozen over the window. Streaming with `field_states=:units`
+requires the CPU.
+
+For globals use `δ = g - prior.global_factor.μ` and `h = prior.geometry`.
+Pass `δ`, `factor_precision(h.s, h.V, h.lower, δ)` and `h.logdet_cov` to
+`streaming_global` for the normalized log density and global gradient.
+For a carried unit use `δ = z - prior.units.M[i]` in the old coordinates
+(use `prior.controls[i]` for centering transport, including its Jacobian).
+If `c = prior.coupling[i]` is present, subtract
+`carried_shift(c.W, g[c.columns], c.center)` on `δ[c.rows]`.
+`streaming_dense(δ, prior.units.Λ[i], prior.units.U[i])` returns the
+normalized log density and unit gradient. For a structured precision
+use its `factor.ρ` and `factor.Β` in
+`streaming_unit(δ, structured_precision(ρ, Β, δ), -global_logdet(ρ, Β)/2)`.
+Add `carried_gradient(c.W, gradient[c.rows])` on the coupled global columns
+before transporting the unit gradient back.
+
 `problem.iteration_draws(run, controls, phase, n; rng=run.rng)` draws `n`
 iterations in native order. Each contains `batch` (indices, weights and
 multiplicities), the global `epsilon` and `eta`, `field`, `units`,
@@ -164,16 +185,27 @@ _brm_svi_device_sites(s::_BRMSVISites) = (; s.globals, s.slot, s.entries)
 _brm_svi_device_sites(::_BRMSVICollapsedSites) = throw(ArgumentError(
     "brm_svi_fit: collapsed sparse globals require device=:cpu"))
 
+_brm_svi_device_prior(t, prior) = nothing
+
 function _brm_svi_device_problem(t, sites=nothing)
     (; owner, factors) = t.ownership
     factor_buckets = _rk_svi_factor_buckets(owner, length(t.units), factors)
+    prior = _brm_svi_device_prior(t, t.prior)
+    if prior !== nothing
+        # Fresh buckets of authored priors and Jacobians only. Observation
+        # factors belong to the partition, including for carried units.
+        empty!(first(factor_buckets))
+        for i in eachindex(prior.carried)
+            prior.carried[i] && empty!(factor_buckets[i + 1])
+        end
+    end
     selections = _rk_svi_device_selections(factors, factor_buckets)
     partition = t.partition.context
     bound_data = source -> _rk_jax_bound_data(partition.bound, source)
     iteration_draws(run, c, phase, n; rng=run.rng) = _brm_svi_iteration_draws(t, run, c, phase, n; rng)
     (; backend=t.m.backend, partition, bound_data, factor_buckets, selections...,
         iteration_draws, iteration_controls=_brm_svi_iteration_controls,
-        kernels=_rk_svi_kernels(), sites=_brm_svi_device_sites(sites),
+        kernels=_rk_svi_kernels(), sites=_brm_svi_device_sites(sites), prior,
         global_clip=_BRM_SVI_GLOBAL_CLIP,
         unit_trust=_BRM_SVI_UNIT_TRUST, unit_mean_trust=_BRM_SVI_UNIT_MEAN_TRUST,
         coupling_trust=_BRM_SVI_COUPLING_TRUST,

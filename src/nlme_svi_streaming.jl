@@ -461,21 +461,44 @@ function _brm_svi_initialize(t, previous::BRMSVIState, family;
     merge(_brm_svi_carried_touched(t, couplings), (; prior, field_geometry=t.fields, fields=nothing)), q
 end
 
+# Reuse the carried geometry throughout the window. Keep LAPACK's paired
+# solves on the prepared Cholesky for the same rounding as the original fit.
+_svi_gram_solve(K::Cholesky, rhs) = K \ rhs
+_brm_svi_carried_precision(h, x) = _svi_factor_precision(h.s, h.V, h.K, x)
+_brm_svi_carried_precision(h::_BRMSVIQRGeometry, x) = _brm_svi_global_precision(h, x)
+
 function _brm_svi_global_term(prior::_BRMSVIStreamingPrior, t, g)
     δ = g - prior.global_factor.μ
-    gradient = -_brm_svi_global_precision(prior.geometry, δ)
-    (dot(δ, gradient) - _brm_svi_global_logdet(prior.geometry) - length(g) * log(2π)) / 2,
-        gradient
+    h = prior.geometry
+    _svi_streaming_global(δ, _brm_svi_carried_precision(h, δ), _brm_svi_global_logdet(h))
+end
+
+_brm_svi_carried_unit(δ, Λ, U) = _svi_streaming_dense(δ, Λ, U)
+_brm_svi_carried_unit(δ, Λ::_BRMSVIUnitPrecision, U) =
+    _svi_streaming_unit(δ, Λ * δ, _brm_svi_unit_logdet_root(U))
+
+function _brm_svi_carried_term!(gg, units, i, g, z, carried)
+    δ = _brm_svi_carried_shift!(z - units.M[i], carried, g)
+    value, gradient = _brm_svi_carried_unit(δ, units.Λ[i], units.U[i])
+    _brm_svi_carried_gradient!(gg, carried, gradient)
+    value, gradient
 end
 
 function _brm_svi_unit_prior!(gg, gz, prior::_BRMSVIStreamingPrior, t, i, g, z)
     prior.carried[i] || return _brm_svi_unit_prior!(gg, gz, prior.authored, t, i, g, z)
-    carried = prior.coupling[i]
-    δ = _brm_svi_carried_shift!(z - prior.units.M[i], carried, g)
-    gradient = -(prior.units.Λ[i] * δ)
+    value, gradient = _brm_svi_carried_term!(gg, prior.units, i, g, z, prior.coupling[i])
     gz .+= gradient
-    _brm_svi_carried_gradient!(gg, carried, gradient)
-    dot(δ, gradient) / 2 + _brm_svi_unit_logdet_root(prior.units.U[i]) - length(z) * log(2π) / 2
+    value
+end
+
+function _brm_svi_device_prior(t, prior::_BRMSVIStreamingPrior)
+    t.field_states === :units && throw(ArgumentError(
+        "brm_svi_fit: streaming with field_states=:units requires device=:cpu"))
+    # A resumed optimizer may have moved away from its frozen prior.
+    _brm_svi_require_device_geometry((; prior.global_factor..., prior.units.Λ), 0)
+    h = prior.geometry
+    geometry = (; h.s, h.V, lower=Matrix(h.K.L), logdet_cov=_brm_svi_global_logdet(h))
+    (; prior.global_factor, geometry, prior.units, prior.carried, prior.controls, prior.coupling)
 end
 
 """
