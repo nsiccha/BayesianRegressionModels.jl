@@ -286,12 +286,169 @@ end
 end
 
 @stestset "weights the reader route cannot align or lower are refused" begin
-    @test_throws "weights are analytic; RKBRMI admits frequency (`fweights`) and power (`weights`) weights" RKBRMI(
-        ValueWeights.scalar(ROWS, :analytic))
+    # Normal `aweights` are its precision (test/rk_coordinate_transport.jl).
+    @test RKBRMI(ValueWeights.scalar(ROWS, :analytic)) isa RKBRMI
     missing_rows = merge(ROWS, (; y=[0.15, missing, 0.2, 1.4, missing]))
     @test_throws "combines `mi()` with `weighted(...)`" RKBRMI(
         ValueWeights.missing_weighted(missing_rows))
     # Weight values are checked as on every route.
     @test_throws "nonnegative integer-valued counts" RKBRMI(
         ValueWeights.scalar(merge(ROWS, (; n=[2, 1, -1, 3, 1])), :frequency))
+end
+
+# Leveled laws under `fweights`/`weights` on the reader route (snag
+# build-an-rkbrmi-b233ad49): each row's ordinal log probability times its
+# weight, the thresholds the model gives kept as given, zero weights included.
+# The oracles use the executable `Ordinal`; the families with implicit
+# thresholds or levels are checked against the same model on the rows repeated
+# `n` times, which has the same coordinates and the same level table.
+leveled(source, data) = brm(source; mod=ValueWeights)(data)
+
+const RELIEF_MODEL = quote
+    u ~ Normal(0, 1)
+    re = x .+ u
+    relief .~ weighted.(Ordinal.(Cumulative(), LogitLink(), re, Ref(rcuts)), fweights(rw))
+end
+const RELIEF = (; x=[0.1, -0.1, 0.2, -0.6, 0.9, 0.4], relief=[1, 2, 1, 3, 2, 3],
+    rcuts=[-1.0, 1.0], rw=[1, 1, 0, 2, 0, 3])
+
+relief_oracle(data) = u -> logpdf(Normal(), only(u)) + sum(data.rw[i] * logpdf(
+        BRM.Ordinal(BRM.Cumulative(), BRM.LogitLink(), data.x[i] + only(u), data.rcuts),
+        data.relief[i]) for i in eachindex(data.relief))
+
+@stestset "explicit ordinal thresholds under frequency weights" begin
+    brmi = leveled(RELIEF_MODEL, RELIEF)
+    backend, problem = consumer_problem(brmi)
+    @test coordinate_names(backend.model.layout) == [:u]
+    @test occursin("weighted.(Ordinal.(", string(rkppl_model(backend)))
+    for u in ([-0.4], [0.0], [0.7])
+        check_consumer_point(problem, u, relief_oracle(RELIEF))
+    end
+    # The same BRMI on SBBRMI, the reference implementation.
+    stan = consumer_stan(brmi, "rk-value-weighted-ordinal")
+    for u in ([-0.4], [0.7])
+        check_consumer_stan(problem, stan, [:u => "u"], backend, u)
+    end
+    # Before any row is reported every weight is zero: the prior alone.
+    pending = merge(RELIEF, (; rw=zeros(Int, 6)))
+    _, prior_only = consumer_problem(leveled(RELIEF_MODEL, pending))
+    for u in ([-0.4], [0.7])
+        check_consumer_point(prior_only, u, u -> logpdf(Normal(), only(u)))
+    end
+end
+
+@stestset "a fixed calendar reveals weighted ordinal rows by reprocess" begin
+    rk = RKBRMI(leveled(RELIEF_MODEL, merge(RELIEF, (; rw=zeros(Int, 6)))))
+    replay = reprocess(rk, RELIEF; freeze_constants=true)
+    @test rk_bound_data(replay).rw == RELIEF.rw
+    problem = rk_logdensity_problem(replay; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    for u in ([-0.4], [0.7])
+        check_consumer_point(problem, u, relief_oracle(RELIEF))
+    end
+    @test_throws "nonnegative integer-valued counts" reprocess(rk,
+        merge(RELIEF, (; rw=[1, 1, 0, -1, 0, 3])); freeze_constants=true)
+end
+
+const RANGE_MODEL = quote
+    c[1:3] .~ Normal.(0.0, 1.0)
+    b ~ Normal(0.0, 1.0)
+    eta = b .* x
+    lo .~ weighted.(coarsened.(Ordinal.(StoppingRatio(), ProbitLink(), eta, Ref(c), 0.7),
+        hi), weights(w))
+end
+const RANGES = (; x=[-0.8, 0.3, 1.2, -0.1, 0.6, 2.0], lo=[2, 1, 3, 2, 4, 1],
+    hi=[2, 3, 4, 2, 4, 2], w=[1.0, 0.5, 0.0, 2.5, 1.0, 0.25])
+
+# Which entry of `c` or `b` each coordinate is, read by restoring unit vectors.
+# Every prior here is unbounded, so the unconstrained point is the constrained one.
+function range_placement(rk, dim)
+    map(1:dim) do j
+        restored = rk_restore_draws(rk, reshape(Float64.(1:dim .== j), :, 1))
+        only([(key, i) for key in (:c, :b)
+            for i in findall(!iszero, vec(getproperty(restored, key)))])
+    end
+end
+
+function range_oracle(placement)
+    u -> begin
+        c, b = zeros(eltype(u), 3), zero(eltype(u))
+        for (j, (key, i)) in enumerate(placement)
+            key === :c ? (c[i] = u[j]) : (b = u[j])
+        end
+        sum(logpdf.(Normal(), c)) + logpdf(Normal(), b) + sum(RANGES.w[i] * log(sum(probs(
+            BRM.Ordinal(BRM.StoppingRatio(), BRM.ProbitLink(), b * RANGES.x[i], c;
+                discrimination=0.7))[RANGES.lo[i]:RANGES.hi[i]])) for i in eachindex(RANGES.lo))
+    end
+end
+
+@stestset "explicit ordinal ranges under power weights" begin
+    backend, problem = consumer_problem(leveled(RANGE_MODEL, RANGES))
+    oracle = range_oracle(range_placement(backend, 4))
+    for u in points(4)
+        check_consumer_point(problem, u, oracle)
+    end
+end
+
+const COUNTS = (; x=[-1.0, -0.3, 0.2, 0.7, 1.4, 0.5], y=[1, 2, 3, 2, 3, 1],
+    n=[2, 0, 1, 3, 1, 1])
+const REPEATED = let rows = reduce(vcat, [fill(i, k) for (i, k) in enumerate(COUNTS.n)])
+    (; x=COUNTS.x[rows], y=COUNTS.y[rows])
+end
+const IMPLICIT = (
+    ordinal=(quote
+        b ~ Normal(0, 1)
+        eta = b .* x
+        y .~ weighted.(Ordinal.(Cumulative(), LogitLink(), eta), fweights(n))
+    end, quote
+        b ~ Normal(0, 1)
+        eta = b .* x
+        y .~ Ordinal.(Cumulative(), LogitLink(), eta)
+    end),
+    ordered_logistic=(quote
+        b ~ Normal(0, 1)
+        eta = b .* x
+        y .~ weighted.(OrderedLogistic.(eta), fweights(n))
+    end, quote
+        b ~ Normal(0, 1)
+        eta = b .* x
+        y .~ OrderedLogistic.(eta)
+    end),
+    categorical=(quote
+        b ~ Normal(0, 1)
+        d ~ Normal(0, 1)
+        e2 = b .* x
+        e3 = d .* x
+        y .~ weighted.(CategoricalLogit.(e2, e3), fweights(n))
+    end, quote
+        b ~ Normal(0, 1)
+        d ~ Normal(0, 1)
+        e2 = b .* x
+        e3 = d .* x
+        y .~ CategoricalLogit.(e2, e3)
+    end))
+
+@stestset "implicit thresholds and levels under frequency weights equal repeated rows" begin
+    for (family, (weighted_source, repeated_source)) in pairs(IMPLICIT)
+        weighted_backend, weighted_problem = consumer_problem(leveled(weighted_source, COUNTS))
+        repeated_backend, repeated_problem = consumer_problem(leveled(repeated_source, REPEATED))
+        names = coordinate_names(weighted_backend.model.layout)
+        @test names == coordinate_names(repeated_backend.model.layout)
+        for u in points(length(names))
+            value, gradient = LogDensityProblems.logdensity_and_gradient(weighted_problem, u)
+            expected = LogDensityProblems.logdensity_and_gradient(repeated_problem, u)
+            @test value ≈ expected[1] atol=1e-11
+            @test gradient ≈ expected[2] atol=1e-10
+        end
+    end
+end
+
+# SBBRMI reads `aweights` as a Normal's precision only.
+@stestset "analytic weights on a leveled response are refused" begin
+    analytic = quote
+        u ~ Normal(0, 1)
+        re = x .+ u
+        relief .~ weighted.(Ordinal.(Cumulative(), LogitLink(), re, Ref(rcuts)), aweights(rw))
+    end
+    @test_throws "support only Normal observations" RKBRMI(
+        leveled(analytic, merge(RELIEF, (; rw=[1, 1, 2, 2, 1, 3]))))
 end

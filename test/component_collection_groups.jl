@@ -361,47 +361,48 @@ end
 
 # One member written two ways: its intercept as a coefficient of the formula
 # that also holds its parent-block margin, and as a scalar beside an
-# intercept-free margin. Both return one value per site to the clause.
-@brm function centred_reading(entry)
+# intercept-free margin. Each takes the parent's trajectory as an argument and
+# scores its readings in its own subject plate.
+@brm function explicit_centred_reading(entry, trajectory)
     base ~ 1 + (1 | parentblock(:p) | entry.site)
     effect(base, Intercept) ~ Normal(entry.center, 0.7)
-    @observe s trajectory member begin
-        entry.y[s] ~ Normal(member[entry.rows[s]] .+ trajectory, 0.5)
+    @plate for s in eachindex(entry.y)
+        entry.y[s] .~ Normal.(base[entry.rows[s]] .+ trajectory[s], 0.5)
     end
     return base
 end
 
-@brm function shifted_reading(entry)
+@brm function explicit_shifted_reading(entry, trajectory)
     centre ~ Normal(entry.center, 0.7)
     margin ~ 0 + (1 | parentblock(:p) | entry.site)
     base = centre .+ margin
-    @observe s trajectory member begin
-        entry.y[s] ~ Normal(member[entry.rows[s]] .+ trajectory, 0.5)
+    @plate for s in eachindex(entry.y)
+        entry.y[s] .~ Normal.(base[entry.rows[s]] .+ trajectory[s], 0.5)
     end
     return base
 end
 
-observed_readings(component) = brm(quote
+explicit_observed_readings(component) = brm(quote
     level ~ 1 + (1 | p | site)
     effect(level, Intercept) ~ Normal(0.0, 1.0)
-    for entry in records
-        channels[entry.id] ~ $component(entry)
-    end
     primary .~ Normal.(level, 1)
     @plate for i in eachindex(level)
         trajectory[i] = 0.5 * level[i]
-        observe(channels, i, trajectory[i])
+    end
+    for entry in records
+        channels[entry.id] ~ $component(entry, trajectory)
     end
 end; mod=@__MODULE__)
 
-@stestset "An observation clause reads a member's intercept and parent-block margin" begin
+@stestset "A member's observation plate reads its intercept and parent-block margin" begin
     site = ["s1","s2","s3"]
     reading(id, center, counts, shift) = (; id, center, site,
         rows=[fill(i, n) for (i, n) in enumerate(counts)],
         y=[shift .+ 0.1 .* collect(1:n) for n in counts])
     records = [reading(:late, -0.4, [2,0,1], 0.3), reading(:early, 0.3, [1,2,2], -0.2)]
     input = (; site, records, primary=[0.1,-0.2,0.4])
-    check_member_twin(observed_readings(:centred_reading)(input),
-        observed_readings(:shifted_reading)(input), "parent-block-observed"; shared=15)
+    check_member_twin(explicit_observed_readings(:explicit_centred_reading)(input),
+        explicit_observed_readings(:explicit_shifted_reading)(input),
+        "parent-block-observed"; shared=15)
 end
 end

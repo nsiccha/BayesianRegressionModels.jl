@@ -90,10 +90,74 @@ end
     end
 end
 
-@stestset "RKBRMI: a replay of the walk onto new rows is not built yet" begin
+# A frozen replay keeps the walk's fitted grid and path: each row reads the
+# walk at its own district and year (snag `reveal-one-more-b3409c1d`).
+walk_density(rk, u) = LogDensityProblems.logdensity(
+    rk_logdensity_problem(rk; ad_backend=NLME_AD), u)
+function walk_mu(rk, u)
+    bound = rk_bound_data(rk)
+    query = ReactiveKernels.prepare(rk.model.spec; have=(:unconstrained, keys(bound)...),
+        want=(:mu,), bound)
+    value = Base.invokelatest(query, u)
+    value isa Tuple ? only(value) : value
+end
+# The rows `idx` of a design, its matrices kept.
+walk_rows(df, idx) = map(v -> v isa AbstractVector ? v[idx] : v, df)
+
+@stestset "RKBRMI: a frozen replay reads the fitted walk" begin
+    for model in (walk_model, iid_model, correlated_model)
+        rk = RKBRMI(model())
+        names = BRM._rk_layout_coordinate_names(rk)
+        us = (zeros(length(names)), collect(range(-0.43, 0.51; length=length(names))))
+        # Onto the training rows: the fit's coordinates and density.
+        same = reprocess(rk, WALK_DF)
+        @test BRM._rk_bound_coordinate_names(same) == names
+        # New responses on the fitted calendar, as a cumulative update reveals
+        # them: the density of a fit to them, whose grid is the same.
+        changed = merge(WALK_DF, (; y=reverse(WALK_DF.y)))
+        update, fresh = reprocess(rk, changed), RKBRMI(model(changed))
+        @test BRM._rk_bound_coordinate_names(update) == names
+        for u in us
+            @test walk_density(same, u) == walk_density(rk, u)
+            @test walk_density(update, u) ≈ walk_density(fresh, u) rtol=1e-13
+        end
+        # Rows reordered, repeated and left out (`k6` and year 4 have none):
+        # each reads the fitted walk at its own cell.
+        idx = [5, 1, 1, 12, 3]
+        @test !("k6" in WALK_DF.kreis[idx]) && !(4 in WALK_DF.year[idx])
+        sub = reprocess(rk, walk_rows(WALK_DF, idx))
+        @test BRM._rk_bound_coordinate_names(sub) == names
+        @test walk_mu(sub, us[2]) ≈ walk_mu(rk, us[2])[idx] atol=1e-13 rtol=1e-13
+    end
+end
+
+@stestset "RKBRMI: a replay refuses rows off the fitted walk" begin
     rk = RKBRMI(walk_model())
-    # todo: frozen RK replay and forecasts of `cdar` (SBBRMI has both).
-    @test_broken (reprocess(rk, WALK_DF); true)
+    later = merge(WALK_DF, (; year=replace(WALK_DF.year, 4 => 5)))
+    @test_throws "Forecasting steps after the fitted grid is not built on RKBRMI" reprocess(rk, later)
+    inside = merge(WALK_DF, (; year=map(t -> t == 2 ? 2.5 : Float64(t), WALK_DF.year)))
+    @test_throws "inside or before the fitted grid" reprocess(rk, inside)
+    unseen = merge(WALK_DF, (; kreis=replace(WALK_DF.kreis, "k6" => "k7")))
+    @test_throws "group value \"k7\" of `kreis` is not on the fitted grid" reprocess(rk, unseen)
+    @test_throws "Redrawing a walk's levels is not built on RKBRMI" reprocess(rk, WALK_DF;
+        resample_groups=[:kreis])
+end
+
+@stestset "RKBRMI: a data-free replay reads the stored walk" begin
+    rk = RKBRMI(walk_model())
+    state = brm_fitted_state(rk)
+    @test state.fits[(:walk_grid, :year)] == 1:4
+    @test state.fits[(:walk_grid, :kreis)] == KREIS
+    changed = merge(WALK_DF, (; y=reverse(WALK_DF.y)))
+    free, replay = RKBRMI(walk_model(changed), state), reprocess(rk, changed)
+    @test BRM._rk_layout_coordinate_names(free) == state.coordinates
+    u = collect(range(-0.43, 0.51; length=length(state.coordinates)))
+    @test walk_density(free, u) == walk_density(replay, u)
+    idx = [5, 1, 1, 12, 3]
+    sub = RKBRMI(walk_model(walk_rows(changed, idx)), state)
+    @test walk_mu(sub, u) ≈ walk_mu(rk, u)[idx] atol=1e-13 rtol=1e-13
+    later = merge(changed, (; year=replace(WALK_DF.year, 4 => 5)))
+    @test_throws "Forecasting steps after the fitted grid" RKBRMI(walk_model(later), state)
 end
 
 @stestset "NLME view: a walk nested in the units holds each group's innovations" begin

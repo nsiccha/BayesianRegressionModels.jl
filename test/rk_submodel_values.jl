@@ -84,7 +84,7 @@ end
     collision = BRM._RKEmittedProgram(emitted.defs, emitted.main,
         [emitted.bindings; definition_name => PublicSourceExtension.native_location])
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    @test_throws "both bound and defined" ext._rk_emit_module(collision)
+    @test_throws "both bound and defined" ext._RKProgram(collision)
     artifact = BRM.emit_rk_artifact(brmi; case_id="original-native-source-hook")
     @test artifact.ast == emitted.main
     @test isequal(data, saved)

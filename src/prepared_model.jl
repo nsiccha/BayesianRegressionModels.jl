@@ -484,7 +484,7 @@ Base.@nospecializeinfer function _brm_prepare_predictor_geometry(
         @nospecialize(brmi::BRMI), context::_BRMBackendContext, predictor::Symbol;
         available_predictors=(predictor,), training=nothing,
         tolerant_default::Bool=false, matched_defaults=nothing,
-        population_columns=_brm_design_columns,
+        population_columns=_brm_design_columns, prior_sources=nothing,
         random_effect_columns=_brm_random_effect_columns,
         prepare_term=_brm_prepare_term,
         fallback_row_source=nothing)
@@ -540,7 +540,7 @@ Base.@nospecializeinfer function _brm_prepare_predictor_geometry(
         name, link_lhs_fn, _brm_lp_emitted_name(name, link_lhs_fn), design)
     priors = _brm_simple_population_effect_overrides(
         brmi, design; prefix="BRM preparation", available_predictors,
-        tolerant_default, matched_defaults)
+        tolerant_default, matched_defaults, prior_sources)
     isnothing(priors) && (priors = Any[nothing for _ in design.columns])
     defaults = zeros(Float64, length(priors)), ones(Float64, length(priors))
     component = _BRMPopulationComponent(

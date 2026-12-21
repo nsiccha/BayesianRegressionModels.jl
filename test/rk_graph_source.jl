@@ -126,8 +126,8 @@ end
         parsed = BRM._RKEmittedProgram(
             [Meta.parse(sprint(Base.show_unquoted, d)) for d in emitted.defs],
             Meta.parse(main), emitted.bindings)
-        a = getfield(ext._rk_emit_module(emitted), entry)
-        b = getfield(ext._rk_emit_module(parsed), entry)
+        a = ext._rk_definitions(emitted)[entry]
+        b = ext._rk_definitions(parsed)[entry]
         @test any(item -> first(item) === :scan, graph_source_inventory(a.graph))
         @test graph_source_inventory(b.graph) == graph_source_inventory(a.graph)
         @test isequal(prepare(a)(data.x[1], 0.2), cumsum(data.x[1]) .* 0.2)

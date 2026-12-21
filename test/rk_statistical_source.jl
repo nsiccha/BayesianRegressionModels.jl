@@ -101,7 +101,7 @@ function check_statistical_source(brmi, data; repeated=false, collision=false)
     # AD activity are patched.
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     reference = inline_blocks(emitted)
-    original = ext._rk_translated_plan(backend.plan)
+    original = BRM.rk_bound_plan(backend)
     inlined = ext._rk_translate_from_emitted(backend.plan, reference)
     baseline = Base.invokelatest(build_kernel, inlined)
     names = String.(coordinate_names(backend.model.layout))
@@ -340,7 +340,7 @@ end
 @stestset "component program matches an independent normalized density" begin
     model = last(CASES[1])()
     backend = RKBRMI(model)
-    bound = EXT._rk_translated_plan(backend.plan)
+    bound = BRM.rk_bound_plan(backend)
     layout = backend.model.layout
     names = coordinate_names(layout)
     @test Symbol("pop_mu.beta_pop.1") in names

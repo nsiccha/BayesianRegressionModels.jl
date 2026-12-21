@@ -3939,7 +3939,7 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
        s2z_groups=(), s2z_rho=nothing, s2z_coordinates=:contrasts, held_out=(),
        resample_covariates=(), _frozen_preproc=nothing, _marginal_id_targets=nothing,
        _s2z_generated=nothing, _source::BRMI=brmi, _component_output=nothing,
-       _member_cv_groups=nothing)
+       _member_cv_groups=nothing, _replay::Bool=false)
     # Every `name = constant(expr)` at its value before anything reads one:
     # replay restores the fitted value from its `:constant` record instead of
     # evaluating `expr` on the new data.
@@ -3978,6 +3978,7 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     data = Dict{Symbol,Any}()
     data[_SB_COMPONENT_NAMES_KEY] = Set{Symbol}(_brm_operation_names(brmi))
     isempty(fresh_covariates) || (data[_SB_FRESH_COVARIATES_KEY] = fresh_covariates)
+    _replay && (data[_SB_REPLAY_KEY] = true)
     # Side-channel: transform emitters record their fit-time constant + raw
     # reference here (via `_sb_record_preproc!`); popped before `SlicModel` below
     # so it never reaches Stan's data dict. See `PreprocEntry` / `reprocess`.
@@ -4060,7 +4061,7 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     isnothing(_s2z_generated) && (_s2z_generated = _sb_s2z_generated_predictors(
         prepared, s2z_selected) do
             SBBRMI(source_parent; mod, centered_groups, total_groups=(),
-                   resample_covariates, _frozen_preproc,
+                   resample_covariates, _frozen_preproc, _replay,
                    _marginal_id_targets=_SBMarginalProbe())
         end)
     s2z_plans = _sb_plan_s2zs(brmi,prepared,effect_overrides,s2z_selected,s2z_rho;
@@ -4224,19 +4225,12 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     pop!(data, _SB_HYPER_PLANS_KEY, ())
     pop!(data, _SB_THRESHOLD_LOCATED_KEY)
     pop!(data, _SB_FRESH_COVARIATES_KEY, nothing)
+    pop!(data, _SB_REPLAY_KEY, nothing)
     pop!(data, _SB_SKIPPED_ROWS_KEY)
     preproc_ctx = pop!(data, _SB_PREPROC_KEY, Dict{Symbol,PreprocEntry}())
     preproc = preproc_ctx isa _SBPreprocContext ? preproc_ctx.recorded : preproc_ctx
     _sb_prune_prepared_inputs!(data, preproc, stmts)
     _sb_prune_guard_inputs!(data, preproc, stmts)
-    for column in _brm_operation_values(brmi)
-        column isa NamedColumn && parent(column) isa DataColumn || continue
-        value = parent(parent(column))
-        value isa _BRMObservedMemberRows || continue
-        source = name(column)
-        key = _rk_ast_fresh_name(string(source, "_member_rows"), union(Set(keys(preproc)), keys(data)))
-        preproc[key] = PreprocEntry(:collection_observation, value.layout, source, true)
-    end
     _sb_drop_shadowed_data!(data, preproc, stmts)
     # Drop leaked non-Stan data (raw `CategoricalVector`/string predictor columns
     # collected as reprocess provenance). See `_sb_is_stan_data_value`. This also
@@ -4288,11 +4282,11 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
         build(; cv_groups, held_out, _marginal_id_targets) = SBBRMI(source_parent;
             mod, cv_groups, centered_groups, total_groups, s2z_groups, s2z_rho,
             s2z_coordinates, held_out, resample_covariates, _frozen_preproc,
-            _marginal_id_targets, _s2z_generated, _source, _member_cv_groups)
+            _marginal_id_targets, _s2z_generated, _source, _member_cv_groups, _replay)
         probe = isempty(cv_groups) && isnothing(_member_cv_groups) ? sb :
             SBBRMI(source_parent; mod, cv_groups=Set{Symbol}(), centered_groups,
                 total_groups, s2z_groups, s2z_rho, s2z_coordinates, held_out=(),
-                resample_covariates, _frozen_preproc,
+                resample_covariates, _frozen_preproc, _replay,
                 _marginal_id_targets=_SBMarginalProbe(), _s2z_generated, _source)
         inactive = _sb_marginal_id_probe(probe, marginal_candidates)
         isempty(inactive) ||
@@ -5009,11 +5003,6 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
     #    record. Interactions wait until their raw/transformed operands exist.
     for (key, e) in sb.preproc
         e.kind in (:interaction, :submodel_hook, :cell_formulas, :collection_cells, :brm_component) && continue
-        if e.kind === :collection_observation
-            value = _brm_df_column(new_df, e.raw_ref)
-            new_preproc[key] = PreprocEntry(e.kind, value.layout, e.raw_ref, true)
-            continue
-        end
         _sb_reads_level_codes(e) && continue
         # A joint response's emission reads its rows through its own density,
         # which a values-free mark cannot stand in for.

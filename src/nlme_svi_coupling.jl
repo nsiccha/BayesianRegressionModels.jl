@@ -476,14 +476,14 @@ end
 # The carried prior's mean shift on its rows at the globals g, M + W (g_C - μ_C).
 _brm_svi_carried_shift!(δ, ::Nothing, g) = δ
 function _brm_svi_carried_shift!(δ, carried, g)
-    view(δ, carried.rows) .-= carried.W * (g[carried.columns] .- carried.center)
+    view(δ, carried.rows) .-= _svi_carried_shift(carried.W, g[carried.columns], carried.center)
     δ
 end
 
 # Its gradient in the globals from the prior's gradient in the unit, -Λ δ = `gradient`.
 _brm_svi_carried_gradient!(gg, ::Nothing, gradient) = gg
 function _brm_svi_carried_gradient!(gg, carried, gradient)
-    view(gg, carried.columns) .-= carried.W' * gradient[carried.rows]
+    view(gg, carried.columns) .+= _svi_carried_gradient(carried.W, gradient[carried.rows])
     gg
 end
 

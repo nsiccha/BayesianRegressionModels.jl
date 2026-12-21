@@ -570,8 +570,8 @@ flatten_definitions() = (defs = Any[]; BRM._rk_flatten_cells!(defs, Set{Symbol}(
     end
     @test isequal(data, saved)
 
-    # Evaluation cost is linear in the number of subjects: four times the
-    # subjects allocate about four times as much, value and gradient alike.
+    # Quadrupling the number of subjects must keep allocation growth below
+    # sixfold. A call that allocates nothing must stay allocation-free.
     sized(groups) = (; t=[collect(range(0.5, 2.0; length=5)) for _ in 1:groups],
         dose=collect(range(1.0, 2.0; length=groups)), y=[fill(0.4, 5) for _ in 1:groups])
     allocations = map((100, 400)) do groups
@@ -584,8 +584,9 @@ flatten_definitions() = (defs = Any[]; BRM._rk_flatten_cells!(defs, Set{Symbol}(
             @allocated(LogDensityProblems.logdensity_and_gradient(p, u)))
     end
     println("CELL_ALLOCATIONS=", allocations); flush(stdout)
-    @test first(allocations[2]) < 6 * first(allocations[1])
-    @test last(allocations[2]) < 6 * last(allocations[1])
+    for (bytes100, bytes400) in zip(allocations...)
+        @test iszero(bytes100) ? iszero(bytes400) : bytes400 < 6 * bytes100
+    end
 
     # One plate writes every value the program reads from a cell, so the cell
     # runs once per subject however many values that is; its locals keep their
@@ -757,7 +758,6 @@ end
     observed = (reader="y[i] .~ Normal.(loc_cells[i], sigma)",
         arithmetic="y[i] .~ Normal.(y_cell_argument_y_1[i], sigma)",
         cell="y[i] .~ Normal.(loc_argument_y_1[i], sigma)")
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     structure(program) = [(e.kind, e.depth) for e in recipe_inventory(program)
         if e.kind !== :ordinary]
     for (label, brmi) in pairs(models)
@@ -788,7 +788,7 @@ end
         end
         # The prepared density keeps the group plate with its observation
         # plate inside, one retained body whatever the number of subjects.
-        translated = ext._rk_translated_plan(backend.plan)
+        translated = BRM.rk_bound_plan(backend)
         sampler = prepare_sampler(backend.model, translated, zeros(2);
             backend=AutoEnzyme(; mode=Enzyme.Reverse))
         @test (:plate, 1) in structure(sampler.kernel)

@@ -99,8 +99,8 @@ end
 # Implemented by the ReactiveKernels Enzyme extension: an LKJ factor and its Jacobian.
 function _rk_svi_lkj_value_jacobian end
 
-_brm_svi_field_length_value(h, g) = h.transform === :known ? (h.known, 0.0) :
-    (x = exp(g[h.place]); (h.floor + x, x))
+_brm_svi_field_length_value(h, g) = _svi_field_length(h.known, h.floor,
+    h.place == 0 ? 0.0 : g[h.place], h.place != 0)
 
 # Everything of one field that a step reads from the global draw.
 function _brm_svi_field_law(field, g)
@@ -199,6 +199,13 @@ function _brm_svi_field_draws(rng, t::NamedTuple, q, batch)
     (; readers=indices, noise=[_brm_svi_unit_noise(rng, q.U[i]) for i in indices])
 end
 
+function _brm_svi_field_reader(q, i, normal, ε, η)
+    coupling = ε === nothing ? nothing : _brm_svi_coupling(q)
+    ζ = coupling === nothing ? nothing : _brm_svi_coupling_noise(coupling, i, ε, η)
+    _svi_field_reader(_brm_svi_coupled_mean(coupling, q, i, ζ),
+        _brm_svi_unit_offset(q, i, normal))
+end
+
 function _brm_svi_apply_field_draws!(t, q, g, batch, draws::NamedTuple, ε, η)
     if get(t, :field_sweep, nothing) !== nothing
         return _brm_svi_sweep_prepare!(t, q, g, batch, draws, ε, η)
@@ -210,10 +217,7 @@ function _brm_svi_apply_field_draws!(t, q, g, batch, draws::NamedTuple, ε, η)
     end
     for (u, normal) in zip(draws.readers, draws.noise)
         # Under linear coupling, at the unit's mean for this draw of the globals.
-        coupling = ε === nothing ? nothing : _brm_svi_coupling(q)
-        ζ = coupling === nothing ? nothing : _brm_svi_coupling_noise(coupling, u, ε, η)
-        state.others[t.units[u]] .= _brm_svi_coupled_mean(coupling, q, u, ζ) .+
-            _brm_svi_unit_offset(q, u, normal)
+        state.others[t.units[u]] .= _brm_svi_field_reader(q, u, normal, ε, η)
     end
     nothing
 end
@@ -244,7 +248,7 @@ function _brm_svi_field_piece!(gg, gz, field, i, z, others, work)
     field.spatial.place > 0 && (gg[field.spatial.place] += part.spatial_length * law.dspatial)
     field.temporal.place > 0 && (gg[field.temporal.place] += part.temporal_length * law.dtemporal)
     if law.jacobian !== nothing
-        pulled = law.jacobian' * vec(part.L)
+        pulled = _svi_field_law_gradient(law.jacobian, part.L)
         for (a, p) in enumerate(field.factor.places)
             gg[p] += pulled[a]
         end

@@ -58,8 +58,7 @@ function _rk_ast_hsgp_hyper!(block, options, hyper, prior, floor, G, coefficient
         sd = _rk_block_local!(block, string(stem, "_sd"))
         z = _rk_block_local!(block, string(stem, "_z"))
         push!(block.statements, Expr(:call, :~, sd, coefficients.priors[hyper]))
-        push!(block.statements, Expr(:call, :.~, Expr(:ref, z, Expr(:call, :(:), 1, G)),
-            _rk_ast_dotted(:Normal, 0, 1)))
+        push!(block.statements, _rk_ast_standard_normal(z, Expr(:call, :(:), 1, G)))
         push!(parts, Expr(:call, :.*, sd, z))
         ranef = (; scale=sd, z)
     end
@@ -169,7 +168,7 @@ function _rk_ast_hsgp_grouped(definitions, statements, term, inputs, floors, ext
     weights = grouped ? (Expr(:call, :(:), 1,
                               _rk_ast_hsgp_weight_rows!(block, level_cor, options, G)),
                          extent) : (extent,)
-    standardized = Expr(:call, :.~, Expr(:ref, z, weights...), _rk_ast_dotted(:Normal, 0, 1))
+    standardized = _rk_ast_standard_normal(z, weights...)
     law = laws !== nothing && level_cor === nothing && !_rk_legacy_smooth()
     law || push!(block.statements, standardized)
     weights_value, multigroup = _rk_ast_hsgp_level_weights!(block, z, level_cor, options)

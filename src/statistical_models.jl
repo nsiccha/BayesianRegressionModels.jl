@@ -2,8 +2,8 @@
 # e005f231c1feb93e4eb1c636f238ccb02fc1cb9e; input SHA256:
 # fa87d6cb5ede8b258a413ed61dbb5afd298cf6bf51e105159353ff466c0c8f0c.
 # PK-specific bodies belong to a downstream package.
-# The RK extension installs these compiler-independent syntax trees as
-# ordinary @rkppl submodels. Shared preparation serves BRM's backends.
+# The RK extension constructs submodel values from these syntax trees on
+# first use. Shared preparation serves BRM's backends.
 const _BRM_STATISTICAL_MODELS = (
     ordered_logistic = :(
 ordered_logistic(eta, K) = begin
@@ -203,6 +203,8 @@ end
 
 Return a BRM-owned statistical submodel by name, or the captured RKPPL source
 of an existing RK backend. Load ReactiveKernels and ReactiveKernelsPPL first.
+The first lookup of a catalogue name constructs that submodel. Later lookups
+return the same value. Treat its syntax as read-only.
 
 Available names: `:varying_coefs`, `:varying_coefs_correlated`,
 `:varying_coefs_centered`, `:varying_coefs_centered_correlated`,
@@ -241,8 +243,8 @@ field sizes are read from the graph the model prepares); the same statements
 over `car_graph`'s fields bound as data give the same densities and translate,
 and they also take `car_graph`'s `nodes`.
 
-The backend overload captures its retained emitted declarations in the same
-module as their submodels, callable bindings and kernel definitions. It is
+The backend overload captures its retained emitted declarations with
+their submodels, callable bindings and kernel definitions. It is
 cached once per emitted program and shared by replays that share that program.
 Treat the returned model and its source as read-only.
 
@@ -504,13 +506,6 @@ brm_completed_covariate(observed, missing, order) = begin
     return completed
 end
     ),
-    # One part of a non-centered completion's grouped-entry layout
-    # (`_brm_grouped_shares_layout`): data only, prepared once.
-    brm_grouped_shares_layout = :(
-function brm_grouped_shares_layout(ends, residuals, part)
-    return BayesianRegressionModels._brm_grouped_shares_layout(ends, residuals)[part]
-end
-    ),
     # A non-centered completion's grouped entries, one per entry: each reads
     # its group's coordinates through the shared index array `entry_coords`, so
     # a cell reading an entry reads its group's (reactivekernels-use §4i).
@@ -647,9 +642,6 @@ const _BRM_STATISTICAL_VALUE_DOCS = (
     brm_completed_covariate = @_rk_definition_doc("""
         A partly missing covariate with its missing entries filled in: `vcat(observed, missing)[order]`,
         so an observed row reads its observed value and a missing row its drawn entry."""),
-    brm_grouped_shares_layout = @_rk_definition_doc("""
-        Part `part` of the index layout of grouped missing entries whose groups end at `ends`
-        (data only, prepared once)."""),
     brm_grouped_shares_local = @_rk_definition_doc("""
         The grouped missing entries of an `mi(x)::shares(...)` covariate, one per entry.
 

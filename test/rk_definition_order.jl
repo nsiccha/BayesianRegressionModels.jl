@@ -7,7 +7,8 @@
 # so a block that reads a sampled value reads it from below. The definition
 # moves up to its reader (`BRM._rk_define_before_use`); the reader does not
 # move down behind the blocks that follow it. The coordinate orders pinned
-# here are those of BRM 0.3.14, which stated such a block above its scalar.
+# here follow BRM 0.3.14, which stated such a block above its scalar, apart
+# from the former independent scale of a whole-predictor R2D2 group.
 # Two orders cannot stay, each of a definition a smooth term reads: a scalar
 # its prior reads comes before the term's hyperparameters, which 0.3.14 stated
 # first, and the correlation factor of `hsgp(x; by=g, cor=Omega)`, whose
@@ -127,15 +128,17 @@ end
 @stestset "an R2D2 term below its allocation keeps the coordinates' order" begin
     rk = check_rk_source_roundtrip(RKBRMI(DO.shrunk(DO.DATA)))
     @test string.(coordinate_names(rk.model.layout)) == [
-        "sigma"; "r2d2_mu_R2"; "r2d2_mu_phi.1"; "r2d2_mu_phi.2"; "b_subject.tau.1";
+        "sigma"; "r2d2_mu_R2"; "r2d2_mu_phi.1"; "r2d2_mu_phi.2";
         ["b_subject.z.$i.1" for i in 1:6]; "mu_gs.1"; "mu_gs.2";
         "pop_mu.beta_pop.1"; "pop_mu.beta_pop.2"]
     statements = program_statements(rk)
     allocation = position_of(statements, "r2d2_mu_phi ~ Dirichlet(")
     @test 0 < allocation < position_of(statements, "mu_gs[1:gs_n] .~ Normal.(")
     @test allocation < position_of(statements, "pop_mu ~ brm_population_effects(")
-    # The block reads neither and stays above them.
-    @test position_of(statements, "b_subject ~ brm_group_effects(") < allocation
+    # The residual scale reads R2, independently of the population shares.
+    @test 0 < position_of(statements, "r2d2_mu_R2 ~ ") <
+        position_of(statements, "b_subject_tau = ") <
+        position_of(statements, "b_subject ~ brm_scaled_group_effects(") < allocation
 end
 
 @stestset "a correlation factor moves above its grouped HSGP alone" begin

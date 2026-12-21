@@ -48,8 +48,8 @@ const member_slopes = @brm begin
     y .~ Normal.(curves, 1)
 end
 
-# The budget sets the slope's prior, so only the intercept has a population
-# record: the member's location reads one of its two design columns.
+# The budget sets the slope's prior. Each member's intercept location
+# includes the slope times that unit's mean of x.
 @brm function r2d2_member(config)
     base ~ 1 + config.x + (1 | q | config.unit)
     sd(:, q) ~ r2d2(include=:population)
@@ -125,6 +125,28 @@ const member_corr_zero_loc = @brm begin
     end
     y .~ Normal.(curves, 1)
 end
+
+# A member's `|q|` block over predictors on different row sets, joined by the
+# labels of `unit` and `unit_b` (snag rk-centering-cel-c3d0e188): the native
+# rows centre each term on its intercept alone, `b`'s slope projected nowhere.
+@brm function joined_member(config)
+    a ~ 1 + (1 | q | config.unit)
+    b ~ 1 + config.x + (1 | q | config.unit_b)
+    return sum(a) + sum(b)
+end
+
+const member_joined = @brm begin
+    for e in records
+        curves[e.id] ~ joined_member(e)
+    end
+    y .~ Normal.(curves, 1)
+end
+
+# `unit_b` names fewer labels than `unit` in the first record and one it never
+# names in the second.
+const records_joined = [
+    (; id=:a, unit=["u1", "u2", "u3", "u1"], unit_b=["u2", "u3", "u3"], x=[-0.5, 0.4, 1.1]),
+    (; id=:b, unit=["v1", "v2", "v1"], unit_b=["v2", "v3"], x=[0.7, -1.2])]
 
 @brm function ungrouped_trend(config)
     population ~ 0 + hsgp(config.time; k=config.k, c=1.5)
@@ -318,11 +340,18 @@ end
     rows_known = adaptive_centering_cells(rk_known)
     @test length(rows_known.cells) == 5
 
+    # Case 4b: a joined block, levels [3, 3] over each record's joint labels.
+    rk_joined = RKBRMI(member_joined((; records=records_joined, y=[0.1, -0.2])))
+    rows_joined = adaptive_centering_cells(rk_joined)
+    @test [b.n_levels for b in rows_joined.blocks] == [3, 3]
+    @test all(c -> c.location.coefficient != 0 && isempty(c.location.terms), rows_joined.cells)
+
     cases = Tuple[
         ("shift", rk_shift, rows_shift, 1),
         ("correlated slope", rk_slope, rows_slope, 2),
         ("student-t", rk_student, rows_student, 1),
-        ("known scale", rk_known, rows_known, 1)]
+        ("known scale", rk_known, rows_known, 1),
+        ("joined", rk_joined, rows_joined, 2)]
 
     # Case 5: each member shares one R2D2 budget across its random intercept
     # and population slope. Check the records even before plate lowering.
@@ -334,6 +363,7 @@ end
     members = component(true).member_adaptive
     @test length(members) == 2
     @test all(m -> count(r -> r.kind === :r2d2_ranef, m.coordinates) == 1, members)
+    @test all(m -> count(r -> r.kind === :population, m.coordinates) == 2, members)
     # ReactiveKernelsPPL first lowered Dirichlet draws inside a plate in 0.1.419.
     if pkgversion(ReactiveKernelsPPL) >= v"0.1.419"
         rk = RKBRMI(model)
@@ -355,11 +385,25 @@ end
                 c.block == i || continue
                 @test c.name == "curves_member_all.b_q_config_unit.z.$i.$(c.level_index).1"
                 @test names[c.location.coefficient] == "curves_member_all.pop_base.beta_pop.$i.1"
-                @test isempty(c.location.terms)
             end
         end
-        fewer = [(; r..., unit=r.unit[1:2], x=r.x[1:2]) for r in records_slope]
-        @test adaptive_centering_cells(reprocess(rk, (; records=fewer, y=[0.2, -0.1]))) == rows
+        # A replay omits u2, retains its sampled coordinate, and recomputes
+        # the projections from the remaining observations.
+        fewer = [(; r..., unit=r.unit[[1, end]], x=r.x[[1, end]]) for r in records_slope]
+        replay = adaptive_centering_cells(reprocess(rk, (; records=fewer, y=[0.2, -0.1])))
+        @test replay.blocks == rows.blocks
+        @test [c.name for c in replay.cells] == [c.name for c in rows.cells]
+        for (plan, data) in ((rows, records_slope), (replay, fewer)), c in plan.cells
+            r = data[c.block]
+            x = r.x[r.unit .== c.level]
+            if isempty(x) || iszero(sum(x))
+                @test isempty(c.location.terms)
+            else
+                t = only(c.location.terms)
+                @test names[t.coordinate] == "curves_member_all.pop_base.beta_pop.$(c.block).2"
+                @test t.weight ≈ sum(x) / length(x)
+            end
+        end
         push!(cases, ("r2d2", rk, rows, 1))
     else
         @test_broken (RKBRMI(model); true)
@@ -380,7 +424,13 @@ end
             @test d.mixing !== nothing
         elseif label == "known scale"
             @test chart.cells[key].log_scale ≈ log(0.5)
+        elseif label == "joined"
+            # Each term reads its own column's level index into the joint table.
+            @test d.level_indices == (Symbol("curves_member_all.config_unit_level"),
+                                      Symbol("curves_member_all.config_unit_b_level"))
+            @test d.level_index === nothing
         end
+        label == "joined" || @test d.level_indices == ntuple(_ -> d.level_index, d.n_terms)
 
         # Verify native chart endpoints, WarmupHMC `_centering_cells`, roundtrips,
         # and log-density against `adaptive_centering_cells` and the plain model.
@@ -709,6 +759,7 @@ end
                 ("known_sd", RKBRMI(member_known_sd((; records=records_shift, y=[0.1, -0.2])))),
                 ("bounded_sd", RKBRMI(member_bounded_sd((; records=records_shift, y=[0.1, -0.2])))),
                 ("corr_zero_loc", RKBRMI(member_corr_zero_loc((; records=records_slope, y=[0.2, -0.1])))),
+                ("joined", RKBRMI(member_joined((; records=records_joined, y=[0.1, -0.2])))),
                 ("ungrouped_hsgp", RKBRMI(ungrouped_trends((; records=records_hsgp, y=[0.3, -0.2])))),
                 ("grouped_hsgp", RKBRMI(simple_grouped_trends((; records=records_hsgp, y=[0.3, -0.2])))),
                 ("combined_trends", RKBRMI(trends((; records=records_hsgp, y=[0.3, -0.2])))),

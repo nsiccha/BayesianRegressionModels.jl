@@ -25,16 +25,10 @@ for file in _RUN_FILES
 end
 empty!(ARGS)
 
-# A fresh module per file, with the `include` and `eval` a `module` block defines.
-# `Main` binds it by name, as a `module` block would: `Serialization` writes a type
-# the file defines as `Main.TestFileN.T` and reads it back through that name.
-function _run_module(name)
-    mod = Module(name)
-    setglobal!(mod, :include, path -> Base.include(mod, path))
-    setglobal!(mod, :eval, x -> Core.eval(mod, x))
-    Core.eval(Main, Expr(:const, Expr(:(=), name, mod)))
-    mod
-end
+# A module block defines include and eval even on Julia versions that reject
+# setglobal! for undeclared names. Serialization resolves the file's types
+# through the binding in Main (for example, Main.TestFile1.T).
+_run_module(name) = Core.eval(Main, :(module $name end))
 
 const _RUN_RESULTS = Tuple{String,Float64,Any}[]
 for (i, file) in enumerate(_RUN_FILES)

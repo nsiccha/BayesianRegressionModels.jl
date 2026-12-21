@@ -95,8 +95,7 @@ end
             SBBRMI(brmi; mod=PublicModeledRandomSlope, total_groups=()),
             BridgeStan.param_unc_names(stan.model))
         @test Dict(p.rk => p.stan for p in transport.pairs) == Dict(mapping)
-        ext = Base.get_extension(BRM,:BayesianRegressionModelsReactiveKernelsExt)
-        bound = ext._rk_translated_plan(backend.plan)
+        bound = BRM.rk_bound_plan(backend)
         pointwise = prepare_query(backend.model,bound,:pointwise)
         graph = ReactiveKernels.kernel_graph(backend.model.spec)
         println("VALUE_GRAPH_KINDS=", unique(entry.kind for entry in recipe_inventory(graph))); flush(stdout)

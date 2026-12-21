@@ -1,52 +1,53 @@
 module CollectionObservationsTest
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsDistributionKernels
-@brm function reading(config)
+
+# The parent passes its trajectory as an argument and each member scores its
+# readings in its own subject plate, its family chosen by an ordinary guard.
+@brm function explicit_reading(config, trajectory)
     shift ~ Normal(0, config.scale)
     if config.robust
-        @observe s trajectory member begin
-            config.y[s] ~ student_t(5, trajectory .+ member, 1)
+        @plate for s in eachindex(config.y)
+            config.y[s] .~ student_t.(5, trajectory[s] .+ shift, 1)
         end
     else
-        @observe s trajectory member begin
-            config.y[s] ~ Normal(trajectory .+ member, 1)
+        @plate for s in eachindex(config.y)
+            config.y[s] .~ Normal.(trajectory[s] .+ shift, 1)
         end
     end
     return shift
 end
 
-@brm function sensor_range(setting)
+@brm function explicit_sensor_range(setting, shared)
     intercept ~ Normal(0, 1)
     residual ~ Exponential(1)
     if setting.limited
-        @observe s trajectory sensor begin
-            setting.y[s] ~ censored(Normal(trajectory .+ sensor.location, sensor.scale);
-                lower=setting.limit[s])
+        @plate for s in eachindex(setting.y)
+            setting.y[s] .~ censored.(Normal.(shared[s] .+ intercept, residual),
+                setting.limit[s], nothing)
         end
     else
-        @observe s trajectory sensor begin
-            setting.y[s] ~ Normal(trajectory .+ sensor.location, sensor.scale)
+        @plate for s in eachindex(setting.y)
+            setting.y[s] .~ Normal.(shared[s] .+ intercept, residual)
         end
     end
     return (; location=intercept, scale=residual)
 end
 
-const ranged = @brm begin
-    for config in settings
-        sensors[config.id] ~ sensor_range(config)
-    end
+const explicit_ranged = @brm begin
     @plate for s in eachindex(input)
         shared[s] = 0.5 * input[s]
-        observe(sensors, s, shared[s])
+    end
+    for config in settings
+        sensors[config.id] ~ explicit_sensor_range(config, shared)
     end
 end
-const model = @brm begin
-    for item in records
-        channels[item.id] ~ reading(item)
-    end
+const explicit_model = @brm begin
     @plate for s in eachindex(input)
         trajectory[s] = 0.5 * input[s]
-        observe(channels, s, trajectory[s])
+    end
+    for item in records
+        channels[item.id] ~ explicit_reading(item, trajectory)
     end
 end
 const records=[(id=:b,robust=false,scale=.7,y=[[0.1],[0.2, 0.3]]),
@@ -54,21 +55,20 @@ const records=[(id=:b,robust=false,scale=.7,y=[[0.1],[0.2, 0.3]]),
                (id=:a,robust=false,scale=.5,y=[[0.4,0.3],[0.5]])]
 const df = (; records, input=[1.,2.])
 
-@brm function vector_reading(config)
+@brm function explicit_vector_reading(config, walk)
     gain ~ Normal(0,1)
     curve = gain .* config.x
-    @observe s walk member begin
-        config.y[s] ~ Normal(walk .+ member[config.pick[s]], 1)
+    @plate for s in eachindex(config.y)
+        config.y[s] .~ Normal.(walk[s] .+ curve[config.pick[s]], 1)
     end
     return curve
 end
-const vector_model = @brm begin
-    for c in sensors
-        channels[c.id] ~ vector_reading(c)
-    end
+const explicit_vector_model = @brm begin
     @plate for s in eachindex(input)
         shared[s] = 0.5 * input[s]
-        observe(channels, s, shared[s])
+    end
+    for c in sensors
+        channels[c.id] ~ explicit_vector_reading(c, shared)
     end
 end
 
@@ -76,7 +76,8 @@ end
     sensors = [(;id=:b,x=[2.,3.],pick=[[1],[2]],y=[[.3],[.2]]),
                (;id=:a,x=[4.,7.,8.],pick=[[2,3],Int[]],y=[[.6,.8],Float64[]])]
     input = [3.,1.]
-    m = vector_model((;sensors,input))
+    let builder = explicit_vector_model
+    m = builder((;sensors,input))
     _, problem = consumer_problem(m)
     stan = consumer_stan(m, "vector-member-observations"; mod=@__MODULE__)
     function oracle(u)
@@ -94,27 +95,27 @@ end
         @test svalue ≈ value
         @test sgrad ≈ grad
     end
+    end
 end
 
-@brm function sensor_clock(config)
+@brm function explicit_sensor_clock(config, walk)
     if config.smooth
         trend ~ 0 + hsgp(config.time; k=config.k, c=1.5)
         curve = trend
     else
         curve = config.baseline
     end
-    @observe s walk member begin
-        config.y[s] ~ Normal(walk .+ member[config.pick[s]], 1)
+    @plate for s in eachindex(config.y)
+        config.y[s] .~ Normal.(walk[s] .+ curve[config.pick[s]], 1)
     end
     return curve
 end
-const clocks = @brm begin
-    for c in sensors
-        channels[c.id] ~ sensor_clock(c)
-    end
+const explicit_clocks = @brm begin
     @plate for s in eachindex(input)
         shared[s] = 0.5 * input[s]
-        observe(channels, s, shared[s])
+    end
+    for c in sensors
+        channels[c.id] ~ explicit_sensor_clock(c, shared)
     end
 end
 const one_clock = @brm begin
@@ -127,7 +128,8 @@ end
     a = (;id=:a,smooth=true,time=[.1,.35,.75],k=3,pick=[[2,3],Int[]],y=[[.6,.8],Float64[]])
     b = (;id=:b,smooth=false,baseline=[.25,.13],pick=[Int[],[2]],y=[Float64[],[.7]])
     c = (;id=:c,smooth=true,time=[-1.,0.,1.,1.3],k=4,pick=[[1],[2]],y=[[.3],[.2]])
-    m = clocks((;sensors=[c,b,a],input))
+    let builder = explicit_clocks
+    m = builder((;sensors=[c,b,a],input))
     sb = SBBRMI(m; mod=@__MODULE__, total_groups=())
     desc = brm_descriptor(sb)
     stan = consumer_stan(m, "observed-member-clocks"; mod=@__MODULE__).model
@@ -170,28 +172,51 @@ end
         end
         @test value ≈ expected
     end
+    end
 end
 
+# The law of each record's readings at subject `s`, given its shift.
+family_law(record, s, shift) = (loc = 0.5 * df.input[s] + shift;
+    record.robust ? LocationScale(loc, 1.0, TDist(5)) : Normal(loc, 1.0))
+
 @stestset "Mixed observation families read one trajectory per subject" begin
-    @test brm_columns(model) == (:input, :records)
-    m = model(df)
+    let builder = explicit_model
+    @test brm_columns(builder) == (:input, :records)
+    m = builder(df)
     _, problem = consumer_problem(m)
     sb = SBBRMI(m; mod=@__MODULE__, total_groups=())
-    for fit in (sb, reprocess(sb, (; df..., records=reverse(records))))
+    for design in (df, (; df..., records=reverse(records)))
+        fit = design === df ? sb : reprocess(sb, design)
         desc = brm_descriptor(fit)
-        for (key, expected, n) in ((:a, [1,2,4], 6), (:b, [3,5,6], 6), (:c, [1], 1))
-            output = brm_output(desc, :y; submodel=(:channels,key), role=:posterior_predictive)
-            axis = [string(output.name, ".", i) for i in 1:n]
-            @test brm_output_coordinates(output, axis) == expected
+        # A member's own plate holds its readings in subject order, and
+        # its log densities are one per subject, at its fitted shift.
+        stan = StanBlocks.stan_instantiate(fit; path=joinpath(mkpath(joinpath(tempdir(),
+            "brm-rk-consumer")), "observation-families-$(design === df).stan")).model
+        unames = BridgeStan.param_unc_names(stan)
+        names = BridgeStan.param_names(stan; include_tp=true, include_gq=true)
+        u = [-0.35, 0.12, 0.28]
+        x = BridgeStan.param_constrain(stan, u; include_tp=true, include_gq=true,
+            rng=BridgeStan.StanRNG(stan, 7))
+        drawn = Int[]
+        for record in design.records
+            submodel = (:channels, record.id)
+            shift = u[only(brm_output_coordinates(desc, :shift, unames; submodel))]
+            predictive = brm_output_coordinates(desc, :y, names; submodel,
+                role=:posterior_predictive)
+            @test length(predictive) == sum(length, record.y)
+            append!(drawn, predictive)
+            @test x[brm_output_coordinates(desc, :y, names; submodel, role=:pointwise_loglik)] ≈
+                [sum(y -> logpdf(family_law(record, s, shift), y), record.y[s]; init=0.0)
+                 for s in eachindex(record.y)]
         end
+        @test allunique(drawn)
     end
     stan = consumer_stan(m, "repeated-observation-families"; mod=@__MODULE__)
     # The Gaussian members are ordered a,b and the Student-t member is c.
     function oracle(u)
         value = sum(logpdf.(Normal.(0, [0.5, 0.7, 0.9]), u))
         for (i, record) in enumerate(records[[3, 1, 2]]), s in eachindex(df.input)
-            loc = 0.5 * df.input[s] + u[i]
-            law = record.robust ? LocationScale(loc, 1.0, TDist(5)) : Normal(loc, 1.0)
+            law = family_law(record, s, u[i])
             value += sum(x -> logpdf(law, x), record.y[s]; init=0.0)
         end
         value
@@ -203,13 +228,15 @@ end
         @test stan_value ≈ value
         @test stan_gradient ≈ gradient
     end
+    end
 end
 
 @stestset "Censored sensor rows use their fitted scale and shared trajectory" begin
     settings = [(id=:a, limited=false, y=[[0.3], [0.2,0.1]]),
                 (id=:b, limited=true, y=[[0.2,0.6], Float64[]],
                  limit=[[0.2,0.2], Float64[]])]
-    m = ranged((; settings, input=[1.,2.]))
+    let builder = explicit_ranged
+    m = builder((; settings, input=[1.,2.]))
     sb = SBBRMI(m; mod=@__MODULE__, total_groups=())
     stan = consumer_stan(m, "repeated-censored-sensors"; mod=@__MODULE__)
     rk, problem = consumer_problem(m)
@@ -248,6 +275,7 @@ end
         svalue, sgrad = BridgeStan.log_density_gradient(stan.model, u[perm]; propto=false)
         @test value ≈ svalue
         @test grad[perm] ≈ sgrad
+    end
     end
 end
 end

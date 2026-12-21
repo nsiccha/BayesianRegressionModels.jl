@@ -165,9 +165,11 @@ end
 # Only a `focus` owner's term pulls back to the hyperparameters: through the
 # whole row of each of its outputs, and through the scale alone of a state it
 # reads as a parent. Every other row is read for its values.
-function _brm_svi_sweep_draw(f, q, g, owners; derivatives=true, focus=owners)
+_brm_svi_sweep_key(f, k) = (f.layout.pattern[k], f.layout.channel[k])
+
+function _brm_svi_sweep_requests(f, owners; derivatives=true, focus=owners)
     needed = sort!(unique!(reduce(vcat, (f.inputs[o+1] for o in owners); init=Int[])))
-    key(k) = (f.layout.pattern[k], f.layout.channel[k])
+    key(k) = _brm_svi_sweep_key(f, k)
     whole, scaled = Set{Tuple{Int,Int}}(), Set{Tuple{Int,Int}}()
     if derivatives
         for o in focus
@@ -175,11 +177,17 @@ function _brm_svi_sweep_draw(f, q, g, owners; derivatives=true, focus=owners)
             union!(scaled, (key(k) for k in f.inputs[o+1]))
         end
     end
+    (; needed, whole, scaled)
+end
+
+function _brm_svi_sweep_draw(f, q, g, owners; derivatives=true, focus=owners)
+    (; needed, whole, scaled) = _brm_svi_sweep_requests(f, owners; derivatives, focus)
     hyper = g[f.places]
     matrices = Dict{Tuple{Int,Int},Matrix{Float64}}()
     Dict(k => begin
-        J = get!(matrices, key(k)) do
-            f.reader.coefficients(hyper, k, key(k) in scaled; scale_only=!(key(k) in whole))
+        key = _brm_svi_sweep_key(f, k)
+        J = get!(matrices, key) do
+            f.reader.coefficients(hyper, k, key in scaled; scale_only=!(key in whole))
         end
         c = if f.cell[k] > 0
             _brm_svi_control(q.centering.x[f.owner[k]][f.cell[k]])
@@ -188,20 +196,21 @@ function _brm_svi_sweep_draw(f, q, g, owners; derivatives=true, focus=owners)
         else
             1.0
         end
-        D = exp((1-c) * J[end,1])
-        _BRMSVIFieldRow(J, c, D, 1-c*D)
+        D, H, _ = _svi_sweep_map(c, J[end,1])
+        _BRMSVIFieldRow(J, c, D, H)
     end for k in needed)
 end
 
 function _brm_svi_sweep_value(f, rows, k, raw)
     row = rows[k]
     u = raw(k)
-    row.H == 0 && return row.D * u
     loc = 0.0
-    for (a, j) in enumerate(f.parents[k])
-        loc += row.J[a,1] * rows[j].D * raw(j)
+    if row.H != 0
+        for (a, j) in enumerate(f.parents[k])
+            loc += _svi_sweep_location(row.J[a,1], rows[j].D, raw(j), true)
+        end
     end
-    row.D * u + row.H * loc
+    _svi_sweep_value(row.D, row.H, u, loc)
 end
 
 # The scalar output's contribution to an owner's control and factor gradients.
@@ -218,7 +227,7 @@ function _brm_svi_sweep_reverse!(gg, gu, gc, f, rows, k, raw, focus, share, ybar
                 slope = f.retained[j].slope
                 if slope !== nothing
                     for (a, col) in enumerate(slope.columns)
-                        gg[col] += du * slope.weights[a]
+                        gg[col] += _svi_sweep_slope(slope.weights[a], du, true)
                     end
                 end
             end
@@ -232,21 +241,19 @@ function _brm_svi_sweep_reverse!(gg, gu, gc, f, rows, k, raw, focus, share, ybar
     loc = 0.0
     for (a, j) in enumerate(f.parents[k])
         parent = rows[j]
-        x = parent.D * raw(j)
         w = J[a,1]
+        x, xb, du, dc = _svi_sweep_parent(ybar, H, w, parent.D, raw(j), parent.J[end,1], true)
         loc += w * x
-        xb = ybar * H * w
-        add!(j, xb * parent.D, -xb * x * parent.J[end,1])
+        add!(j, du, dc)
         if share
             for (h, p) in enumerate(f.places)
-                gg[p] += ybar * H * x * J[a,h+1] +
-                    xb * x * (1-parent.c) * parent.J[end,h+1]
+                gg[p] += _svi_sweep_hyper(ybar, H, x, J[a,h+1], xb, parent.c,
+                    parent.J[end,h+1], share)
             end
         end
     end
-    residual = D * (raw(k) - c * loc)
-    logbar = (1-c) * (ybar * residual + jac)
-    add!(k, 0.0, -ybar * loc * D - J[end,1] * (ybar * residual + jac))
+    dc, logbar = _svi_sweep_control(ybar, raw(k), loc, c, D, J[end,1], jac)
+    add!(k, 0.0, dc)
     if share
         for (h, p) in enumerate(f.places)
             gg[p] += logbar * J[end,h+1]
@@ -274,7 +281,6 @@ function _brm_svi_sweep_prepare!(t, q, g, batch, draws, noise, η)
     s = t.field_sweep
     s.neighbor_calls[batch] .= 0
     s.visits[batch] = draws.visits
-    coupling = _brm_svi_coupling(q)
     for (i, normal) in zip(draws.readers, draws.noise)
         if i < 0
             source = s.absent.sources[-i]
@@ -284,9 +290,7 @@ function _brm_svi_sweep_prepare!(t, q, g, batch, draws, noise, η)
             end
             continue
         end
-        ζ = coupling === nothing ? nothing : _brm_svi_coupling_noise(coupling, i, noise, η)
-        s.others[t.units[i]] .= _brm_svi_coupled_mean(coupling, q, i, ζ) .+
-            _brm_svi_unit_offset(q, i, normal)
+        s.others[t.units[i]] .= _brm_svi_field_reader(q, i, normal, noise, η)
     end
     focus = s.authored ? [0; batch] : batch
     s.draw[] = map(f -> _brm_svi_sweep_draw(f, q, g, draws.owners; focus), s.fields)
@@ -300,11 +304,8 @@ function _brm_svi_sweep_prior!(gy, gg, f, rows, mine, y, share)
     for k in mine
         J = rows[k].J
         μ = sum((J[a,1] * y[j] for (a,j) in enumerate(f.parents[k])); init=0.0)
-        ℓ = J[end,1]
-        residual = y[k] - μ
-        μbar = residual * exp(-2ℓ)
-        ℓbar = residual * μbar - 1
-        value -= (log(2π) + 2ℓ + residual * μbar) / 2
+        density, μbar, ℓbar = _svi_sweep_prior(y[k], μ, J[end,1], true)
+        value += density
         gy[k] -= μbar
         for (a,j) in enumerate(f.parents[k])
             gy[j] += μbar * J[a,1]
@@ -312,7 +313,7 @@ function _brm_svi_sweep_prior!(gy, gg, f, rows, mine, y, share)
         if share
             for (h,p) in enumerate(f.places)
                 dμ = sum((J[a,h+1] * y[j] for (a,j) in enumerate(f.parents[k])); init=0.0)
-                gg[p] += μbar * dμ + ℓbar * J[end,h+1]
+                gg[p] += _svi_sweep_prior_gradient(μbar, dμ, ℓbar, J[end,h+1])
             end
         end
     end
@@ -326,7 +327,7 @@ function _brm_svi_absent_probe(value, retained, k, probe)
     source = get(retained, k, nothing)
     (source === nothing || source.slope === nothing) && return value
     slot = _brm_sorted_slot(source.slope.columns, probe.position)
-    slot == 0 ? value : value + source.slope.weights[slot] * probe.shift
+    slot == 0 ? value : value + _svi_sweep_slope(source.slope.weights[slot], probe.shift, true)
 end
 
 # A selected owner's term contributes value and global gradients once. The
@@ -384,10 +385,11 @@ function _brm_svi_sweep_term!(gg, gu, centering, frame, t, q, focus, g, u, plan;
                     t.prior.units, o, g, before, t.prior.controls[o];
                     gg, carried=t.prior.coupling[o])
             end
+            own, neighbor = _svi_sweep_objective(v, weight, share, true)
             if share
-                value += v + first(ordinary)
+                value += own + first(ordinary)
             elseif neighbor_value !== nothing
-                neighbor_value[] += weight * v
+                neighbor_value[] += neighbor
             end
         end
         for (f, rows, section) in zip(s.fields, draw, sections)
@@ -401,15 +403,16 @@ function _brm_svi_sweep_term!(gg, gu, centering, frame, t, q, focus, g, u, plan;
             end
             if s.authored
                 v = _brm_svi_sweep_prior!(gy, gg, f, rows, mine, section.y, share)
+                own, neighbor = _svi_sweep_objective(v, weight, share, true)
                 if share
-                    value += v
+                    value += own
                 elseif neighbor_value !== nothing
-                    neighbor_value[] += weight * v
+                    neighbor_value[] += neighbor
                 end
             end
             for k in f.outputs[o+1]
                 jac = Int(s.authored && f.owner[k] == o && o > 0)
-                share && jac == 1 && (value += (1-rows[k].c)*rows[k].J[end,1])
+                share && jac == 1 && (value += last(_svi_sweep_map(rows[k].c, rows[k].J[end,1])))
                 _brm_svi_sweep_reverse!(gg, gu, gc, f, rows, k, section.raw,
                     focus, share, weight * gy[k], weight * jac)
             end

@@ -1,8 +1,8 @@
 # Producer/consumer worker for smc_generated_law_recovery.jl.
 #
-# A gmrf field's law is a binding of the RK program's fresh generated module
-# (`##RKEmittedModels#N`), so its raw prior expression names a module that a
-# fresh process does not have. Checkpoints and tuning identities must not.
+# The gmrf field used to name a process-local module (`##RKEmittedModels#N`)
+# in its prior expression. Neither the raw law nor a checkpoint should now
+# need a module created by the producer.
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test
 include("smc_tuning_lifecycle_fixture.jl")
@@ -28,19 +28,21 @@ stop_at(boundary) = (s, b) -> b === boundary
 mode, directory = ARGS
 checkpoint_dir = joinpath(directory, "checkpoint")
 if mode == "write"
-    @testset "generated-module law: producer" begin
+    @testset "program-local law: producer" begin
         rk = model()
         laws = [e.sampling for e in rk.model.layout.entries if e.sampling !== nothing]
         @test !isempty(laws)
-        # Positive control: the raw law expression is what a fresh process
-        # cannot read back (the consumer asserts the UndefVarError).
-        serialize(joinpath(directory, "raw-law.jls"), first(laws).rhs)
+        # Save the raw law independently of checkpoint normalization. Each
+        # build owns its captures, so compare the programs through BRM's
+        # identity statements, which include the prior and its bindings.
+        program = BayesianRegressionModels._rk_identity_statements(rk)
+        serialize(joinpath(directory, "raw-law.jls"), (; law=first(laws).rhs, program))
         schedule = F.tune((rk,), settings(rk))
         @test schedule isa SMCTuningSchedule
         partial = F.tune((rk,), settings(rk); checkpoint_dir, callback=stop_at(:init))
         @test partial isa SMCTuningPartial
         @test partial.progress.retained_draws == 0
-        # A rebuilt model owns another generated module; it is the same target.
+        # A separately built model has the same target.
         rebuilt = model()
         next = F.tune((rebuilt,), settings(rebuilt); resume=partial,
             callback=stop_at(:window))
@@ -51,11 +53,13 @@ if mode == "write"
         serialize(joinpath(directory, "saved.jls"), (; partial, next, schedule))
     end
 elseif mode == "read"
-    @testset "generated-module law: fresh-process consumer" begin
-        # Read everything before this process has built any model module.
+    @testset "program-local law: fresh-process consumer" begin
+        # Read both files before this process has built any model.
         saved = deserialize(joinpath(directory, "saved.jls"))
-        @test_throws UndefVarError deserialize(joinpath(directory, "raw-law.jls"))
+        raw = deserialize(joinpath(directory, "raw-law.jls"))
+        @test raw.law isa Expr
         rk = model()
+        @test raw.program == BayesianRegressionModels._rk_identity_statements(rk)
         before = F.roundtrip(saved.partial)
         next = F.tune((rk,), settings(rk); rng=Xoshiro(999), resume=saved.partial,
             callback=stop_at(:window))

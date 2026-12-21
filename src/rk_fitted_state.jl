@@ -1362,7 +1362,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
             for name in fieldnames(BRMFittedState))...)
     end
     _rk_check_replay_priors(emitted, plan, state.scalars, new_data; prefix)
-    _rk_check_replay_terms(plan; prefix)
+    _rk_check_replay_terms(plan, groups; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
     _rk_check_member_replay_groups(template, records, state.fitted.values, new_data, groups; prefix)
     plan, emitted, state
@@ -1502,7 +1502,10 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
             closest = _rk_closer_program(closest, nearer)
             recognised === nothing ? nothing : (recognised, older_plan, older)
         end
-        older === nothing || return _rk_current_smooth_state(older..., plan, emitted,
+        # Recognition has already updated the program in the returned state.
+        # Its fitted values still belong to the original constant spelling.
+        older === nothing || return _rk_current_smooth_state(older..., plan,
+            _rk_constants_as_stored(state.program, emitted, plan),
             _rk_replay_statements(emitted, plan); prefix)
     end
     # Refuse by the spelling the saved program shares the most statements with.
@@ -1625,9 +1628,14 @@ end
 # response reads. A stored `@plate` statement that is not one of `current` is
 # read as the `@plate` of `current` it is without such statements
 # (`_rk_plate_less_unfitted`).
+#
+# The unfitted predictors `current` states take numbers of the generated inputs
+# they share with the fitted ones, so a stored statement may read its own input
+# under another number (`_rk_stored_input_numbers`).
 function _rk_program_less_unfitted(stored, current, emitted, plan, roles)
     # A cell that alone lost statements leaves as many lines.
     length(stored) <= length(current) || return false
+    stored = _rk_stored_input_numbers(stored, current)
     completions = _rk_value_completions(plan)
     whole = issubset(stored, current)
     lines = Set{String}(current)
@@ -1704,6 +1712,87 @@ function _rk_program_less_unfitted(stored, current, emitted, plan, roles)
     end
     next > length(stored)
 end
+
+# The program `stored` with the generated inputs its statements read under the
+# numbers `current` gives them.
+#
+# The planner numbers the inputs it generates for each predictor of a factor
+# (`x_levels`, `x_levels_2`, `x_n`, `x_n_2`: `_rk_mint_generated!`), and an index
+# several predictors share reads the last one's. A program stored without its
+# unfitted predictors therefore numbers a fitted statement's inputs otherwise. A
+# generated input is a constant the program holds beside its statements
+# (`input: name = value`), so a statement that reads another input of the same
+# value is the same statement. Each stored statement `current` lacks is replaced
+# by the one of `current` it equals up to such inputs. The input lines are then
+# those the statements read: an input no statement reads says nothing about the
+# fit, and its number may name another value in `current`. Every other line, and
+# a program no statement of which is replaced, stays as it is.
+function _rk_stored_input_numbers(stored, current)
+    fitted, replay = _rk_program_inputs(stored), _rk_program_inputs(current)
+    (isempty(fitted) || isempty(replay)) && return stored
+    unmatched(lines, others, inputs) = Pair{String,Any}[line => parsed
+        for (line, parsed) in ((line, _rk_input_reader(line, inputs))
+            for line in lines if !(line in others)) if parsed !== nothing]
+    candidates = unmatched(current, Set{String}(stored), replay)
+    isempty(candidates) && return stored
+    renumbered = Dict{String,String}()
+    for (line, parsed) in unmatched(stored, Set{String}(current), fitted)
+        k = findfirst(c -> _rk_equal_up_to_inputs(parsed, last(c), fitted, replay), candidates)
+        k === nothing || (renumbered[line] = first(candidates[k]))
+    end
+    isempty(renumbered) && return stored
+    program, inputs = String[], Set{Tuple{Symbol,String}}()
+    for line in stored
+        startswith(line, "input: ") && continue
+        written = get(renumbered, line, line)
+        push!(program, written)
+        values = written === line ? fitted : replay
+        for name in _rk_line_names(written)
+            haskey(values, name) && push!(inputs, (name, values[name]))
+        end
+    end
+    # Where the input lines stood, in the order `_rk_generated_statements` gives.
+    place = count(line -> !startswith(line, "input: "),
+        @view stored[1:findfirst(startswith("input: "), stored)])
+    splice!(program, place+1:place,
+        String["input: $name = $value" for (name, value) in sort!(collect(inputs))])
+    program
+end
+
+# The generated inputs of a program's lines, each with the text of its value.
+function _rk_program_inputs(lines)
+    inputs = Dict{Symbol,String}()
+    for line in lines
+        m = match(r"^input: (\S+) = (.*)$"s, line)
+        m === nothing || (inputs[Symbol(m[1])] = m[2])
+    end
+    inputs
+end
+
+# The names a program line spells.
+_rk_line_names(line) = Set{Symbol}(Symbol(m.match) for m in eachmatch(r"[\p{L}_][\w!]*", line))
+
+# The parsed statement or overlay statement `line` is when it reads one of
+# `inputs`, or `nothing`. A definition reads its arguments alone.
+function _rk_input_reader(line, inputs)
+    kind = startswith(line, "statement: ") ? "statement: " :
+        startswith(line, "overlay: ") ? "overlay: " : return nothing
+    any(name -> haskey(inputs, name), _rk_line_names(line)) || return nothing
+    parsed = Meta.parse(chopprefix(line, kind); raise=false)
+    _rk_ast_has_error(parsed) ? nothing : Expr(:tuple, kind, parsed)
+end
+
+# Whether the stored expression `a` is `b` of the current program, where a name
+# in `fitted`, the stored inputs, may be any name of `replay`, the current ones,
+# that holds the same value.
+_rk_equal_up_to_inputs(a, b, _fitted, _replay) = typeof(a) === typeof(b) && isequal(a, b)
+function _rk_equal_up_to_inputs(a::Symbol, b::Symbol, fitted, replay)
+    haskey(fitted, a) || return a === b && !haskey(replay, b)
+    fitted[a] == get(replay, b, nothing)
+end
+_rk_equal_up_to_inputs(a::Expr, b::Expr, fitted, replay) = a.head === b.head &&
+    length(a.args) == length(b.args) &&
+    all(_rk_equal_up_to_inputs(x, y, fitted, replay) for (x, y) in zip(a.args, b.args))
 
 # Whether the stored program line `line` is the `@plate` `statement` without
 # some of its cell statements, the others kept whole and in order. A statement

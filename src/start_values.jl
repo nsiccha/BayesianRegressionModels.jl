@@ -164,14 +164,16 @@ function brm_start end
 function _brm_start_targets(brmi::BRMI, inits::NamedTuple)
     targets = NamedTuple[]
     for (key, value) in pairs(inits)
-        margins = ranefcoefnames(brmi, key)
+        margins = _sb_ranefcoefnames(_sb_collect_id_buckets(brmi), key;
+            margin=_sb_ranef_design_margin)
         if !isnothing(margins)
             isnothing(popcoefnames(brmi, key)) || error(
                 "brm_start: `$key` names both an `|ID|` random-effect block and a " *
                 "linear predictor; the address is ambiguous")
-            push!(targets, _brm_start_ranef_target(key,
+            target = _brm_start_ranef_target(key,
                 Tuple{Symbol,Symbol}[(m.predictor, m.coefficient) for m in margins],
-                value))
+                value)
+            push!(targets, (; target..., margin_keys=_brm_ranef_margin_key.(margins)))
         elseif value isa NamedTuple
             for (coefficient, v) in pairs(value)
                 push!(targets, _brm_start_population_target(key, coefficient, v))
@@ -422,18 +424,10 @@ end
 _brm_start_block_cor(id, margins, C) = error(
     "brm_start: `|$id|.cor` must be a correlation matrix, got $(repr(C))")
 
-# The block's margins `ms` as positions in the target's `ranefcoefnames` order.
-function _brm_start_margin_positions(t, ms)
-    map(collect(ms)) do m
-        # RK stores address pairs; Stan's named records also carry category metadata.
-        predictor, coefficient = m
-        j = findall(==((predictor, coefficient)), t.margins)
-        length(j) == 1 || error(
-            "brm_start: internal: margin $m of `|$(t.id)|` occurs $(length(j)) " *
-            "times among $(Tuple(t.margins))")
-        only(j)
-    end
-end
+# Match the fitted design even when only some margins are sampled. Exact
+# totals and sum-to-zero blocks address the public coefficient labels directly.
+_brm_start_margin_positions(t, keys) =
+    _brm_ranef_positions(keys, t.margin_keys, "brm_start: block `|$(t.id)|`")
 
 _brm_start_lower_factor(C) = Matrix{Float64}(cholesky(Symmetric(C)).L)
 
@@ -605,18 +599,24 @@ function _brm_rk_check_distinct(writes)
     end
 end
 
-function _brm_rk_start_writes!(writes, ::Val{:population}, t, records, values)
+# Shared by starts and term_draws, including individual categorical labels.
+function _brm_rk_population_targets(records, predictor, coefficient)
     found = Tuple{Symbol,Tuple}[]
     for r in records
-        if r.kind === :population && r.predictor === t.predictor &&
-                r.coefficient === t.coefficient
+        if r.kind === :population && r.predictor === predictor &&
+                r.coefficient === coefficient
             push!(found, (r.declaration, get(r, :index, ())))
-        elseif r.kind === :population_block && r.predictor === t.predictor
-            for i in findall(==(t.coefficient), collect(r.labels))
+        elseif r.kind === :population_block && r.predictor === predictor
+            for i in findall(==(coefficient), collect(r.labels))
                 push!(found, (r.declaration, (i,)))
             end
         end
     end
+    found
+end
+
+function _brm_rk_start_writes!(writes, ::Val{:population}, t, records, values)
+    found = _brm_rk_population_targets(records, t.predictor, t.coefficient)
     length(found) == 1 || _brm_start_unknown_population(t, records, length(found))
     push!(writes, (first(only(found)), last(only(found)), t.value))
 end
@@ -748,7 +748,7 @@ end
 # strata; `_rk_ast_stratified_group_component!`). `sd` and `cor` set every
 # stratum, `stratum => value` pairs the listed ones.
 function _brm_rk_ranef_writes!(writes, ::Val{:stratified_ranef}, t, r, values)
-    P = _brm_start_margin_positions(t, r.margins)
+    P = _brm_start_margin_positions(t, r.margin_keys)
     for (s, sd) in _brm_start_stratum_values(t, "sd", t.sd, t.stratum_sd, r.strata),
             (k, j) in enumerate(P)
         push!(writes, isnothing(r.scales) ? (r.scale, (s, k), sd[j]) :
@@ -763,7 +763,7 @@ end
 
 function _brm_rk_ranef_writes!(writes, ::Val{:ranef}, t, r, values)
     _brm_start_check_unstratified(t)
-    P = _brm_start_margin_positions(t, r.margins)
+    P = _brm_start_margin_positions(t, r.margin_keys)
     known = get(r, :known_scales, nothing)
     if !isnothing(t.sd)
         # A known-value block names only its sampled scales; an address agrees
@@ -788,7 +788,7 @@ end
 function _brm_rk_effect_rows(rk, t, r)
     levels = _rk_ranef_record_levels(rk, r)
     (; rows=_brm_start_level_positions(t.id, t.effects.levels, levels),
-       P=_brm_start_margin_positions(t, r.margins))
+       P=_brm_start_margin_positions(t, r.margin_keys))
 end
 
 # The standardized draws of an RK block whose given levels have the given
@@ -1008,7 +1008,7 @@ function _brm_sb_start_writes!(writes, deferred, ::Val{:ranef}, t, d, names, tot
     block.generated && error(
         "brm_start: `|$(t.id)|` block `$(block.binding)` is drawn in generated " *
         "quantities and has no sampled coordinates")
-    P = _brm_start_margin_positions(t, margins)
+    P = _brm_start_margin_positions(t, _brm_ranef_margin_key.(margins))
     # The effects are the block's draws under its scales and correlation as
     # written, solved for once the point holds them.
     isnothing(t.effects) || push!(deferred.blocks, (; t, block, P))
@@ -1175,7 +1175,8 @@ end
 # other than the identity has no coordinate.
 function _brm_sb_start_total_scales!(writes, deferred, t, scales, names)
     _brm_start_check_unstratified(t)
-    P = _brm_start_margin_positions(t, [s.margin for s in scales])
+    P = _brm_ranef_positions([s.margin for s in scales], t.margins,
+        "brm_start: block `|$(t.id)|`")
     length(P) == length(t.margins) || error(
         "brm_start: internal: $(length(P)) of the $(length(t.margins)) margins " *
         "of `|$(t.id)|` are in exact total-coefficient or sum-to-zero blocks")

@@ -552,11 +552,18 @@ function _rk_ast_hsgp_periodic_basis_graph!(definitions, term, taken)
         [:axis, _rk_hsgp_mask_formals(term)..., :modes, :settings], body; kernel=true, doc)
 end
 
-# The existing periodic validity-floor bisection as a data-only scan. Keep
-# its arithmetic and iteration count identical to `_brm_hsgp_periodic_rho_lower`.
-function _rk_ast_hsgp_periodic_floor!(definitions, statements, term, taken, bindings)
+const _RK_HSGP_PERIODIC_FLOOR_DOC = @_rk_definition_doc """
+    The periodic length-scale floor: the scale where the last harmonic's
+    spectral amplitude is 1/100 of the first. A single harmonic has floor zero."""
+
+# The periodic validity-floor bisection as a data-only scan. Keeps the
+# arithmetic and iteration count of `_brm_hsgp_periodic_rho_lower`, while
+# letting callers preserve their formal argument, prefix and result name for
+# saved-program compatibility.
+function _rk_ast_hsgp_periodic_floor_body(bindings, taken; prefix=(), result::Symbol=:floor)
     bessel = _rk_value_callee!(bindings, SpecialFunctions.besselix, taken)
-    body = quote
+    body = Expr(:block, prefix...)
+    append!(body.args, Base.remove_linenums!(quote
         K = modes[1]
         target = $(_BRM_HSGP_WEIGHT_THRESHOLD^-2)
         low_ratio = $bessel(K, 1e-12) / $bessel(1, 1e-12) - target
@@ -573,14 +580,18 @@ function _rk_ast_hsgp_periodic_floor!(definitions, statements, term, taken, bind
             next_hi = below ? hi : mid
             ((next_lo, next_hi), (next_lo + next_hi) / 2)
         end
-        floor = checked_K > 1 ? 1 / sqrt(exp(bounds[end])) : 0.0
-        return floor
-    end
-    doc = @_rk_definition_doc """
-        The periodic length-scale floor: the scale where the last harmonic's
-        spectral amplitude is 1/100 of the first. A single harmonic has floor zero."""
+        $result = checked_K > 1 ? 1 / sqrt(exp(bounds[end])) : 0.0
+        return $result
+    end).args)
+    body
+end
+
+# The existing periodic validity-floor bisection as a data-only scan. Keep
+# its arithmetic and iteration count identical to `_brm_hsgp_periodic_rho_lower`.
+function _rk_ast_hsgp_periodic_floor!(definitions, statements, term, taken, bindings)
+    body = _rk_ast_hsgp_periodic_floor_body(bindings, taken; result=:floor)
     entry = _rk_ast_shared_definition!(definitions, taken, "brm_hsgp_periodic_floor_graph",
-        [:modes], body; kernel=true, doc)
+        [:modes], body; kernel=true, doc=_RK_HSGP_PERIODIC_FLOOR_DOC)
     name = _rk_ast_fresh_name(string(term.options.id, "_rho_floor"), taken)
     push!(statements, :($name = $entry($(term.options.modes))))
     name

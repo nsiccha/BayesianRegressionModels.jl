@@ -37,11 +37,40 @@ using LinearAlgebra, Serialization, WarmupHMC
     t0 = BRM._brm_svi_target(m)
     t, warm = BRM._brm_svi_initialize(t0, state, state.q.family;
         start=nothing, inits=nothing, global_scale=0.1, unit_scale=1.0)
+    original = BRM._brm_svi_device_problem(t0)
+    problem = BRM._brm_svi_device_problem(t)
+    @test original.prior === nothing
+    @test !isempty(first(original.factor_buckets))
+    @test isempty(first(problem.factor_buckets))
+    @test isempty(factor_coordinates(problem.global_factors))
+    @test problem.observation_units == original.observation_units
+    @test problem.partition === original.partition
+    @test problem.prior.units === t.prior.units
+    @test problem.prior.coupling === t.prior.coupling
+    @test problem.prior.controls === t.prior.controls
+    @test problem.prior.global_factor === t.prior.global_factor
+    @test problem.field_geometry === nothing && problem.field_sweep === nothing
     g = fill(0.9, length(t.globals))
     value, grad = BRM._brm_svi_global_term(t, g)
+    h = problem.prior.geometry
+    δ = g - problem.prior.global_factor.μ
+    weight = ReactiveKernels.prepare(problem.kernels.factor_precision)(h.s, h.V, h.lower, δ)
+    density, gradient = ReactiveKernels.prepare(problem.kernels.streaming_global)(δ, weight, h.logdet_cov)
+    @test density ≈ value
+    @test gradient ≈ grad
     @test value ≈ sum(logpdf.(Normal(0.6, 0.4), g))
     @test grad ≈ -(g .- 0.6) ./ 0.4^2
     for (i, label) in enumerate(m.view.levels)
+        @test problem.prior.carried[i] == (label != "new")
+        @test !isempty(original.factor_buckets[i + 1])
+        selected = factor_coordinates(problem.unit_factors[i])
+        if label == "new"
+            @test problem.factor_buckets[i + 1] == original.factor_buckets[i + 1]
+            @test selected == factor_coordinates(original.unit_factors[i])
+        else
+            @test isempty(problem.factor_buckets[i + 1])
+            @test isempty(selected)
+        end
         z = [0.7]
         gg0, gz0 = zeros(length(g)), zeros(1)
         gg, gz = similar(gg0), similar(gz0)
@@ -62,6 +91,22 @@ using LinearAlgebra, Serialization, WarmupHMC
         SVI_STREAM_QUICK...)
     @test_throws "family and rank" brm_svi_fit(state, svi_stream_model(next_data);
         family=LowRankGlobal(1), SVI_STREAM_QUICK...)
+end
+
+@stestset "streaming SVI carried coupling scatters both score components" begin
+    W = [0.3 -0.5; 1.2 0.7]
+    c = (; rows=[2, 1], columns=[3, 1], W, center=[0.6, -0.1])
+    g, z = [0.2, 0.4, -0.5], [0.7, 0.2]
+    Λ = [2.4 -0.7; -0.7 1.2]
+    units = (; M=[[0.1, 0.3]], Λ=[Λ], U=[Matrix(cholesky(Λ).L)])
+    gg = [1.0, -0.2, -0.6]
+    before = copy(gg)
+    value, gz = BRM._brm_svi_carried_term!(gg, units, 1, g, z, c)
+    A = [W[2,2] 0.0 W[2,1]; W[1,2] 0.0 W[1,1]]
+    μ = only(units.M) + A * (g - [-0.1, 0.0, 0.6])
+    @test value ≈ logpdf(MvNormal(μ, Symmetric(inv(Λ))), z)
+    @test gz ≈ Λ * (μ - z)
+    @test gg ≈ before - A' * gz
 end
 
 @stestset "streaming SVI freezes preprocessing and refuses refitting it" begin

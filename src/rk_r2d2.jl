@@ -86,6 +86,42 @@ function _rk_ast_r2d2m2_population!(definitions, statements, taken, predictors, 
     end
 end
 
+# A whole-predictor allocation leaves exactly one residual scale per
+# predictor. Match SBBRMI's all-or-nothing rule for shared blocks and
+# never discard an explicitly stated group law in favour of that scale.
+function _rk_check_residual_buckets(buckets, priors)
+    allocated = Set(p.predictor for p in priors)
+    for bucket in buckets
+        targets = [m.predictor for m in bucket.margins]
+        any(in(allocated), targets) || continue
+        owner = "RK backend: group `$(bucket.group)` under whole-predictor `r2d2`"
+        all(in(allocated), targets) || error(
+            "$owner requires all-or-nothing allocation. Give each predictor " *
+            "in the shared block its own `effect(..., :) ~ r2d2(...)` or none.")
+        allunique(targets) && (bucket.id !== nothing ||
+            only(bucket.margins).coefficient === :Intercept) || error(
+            "$owner requires a single residual margin per predictor " *
+            "(an intercept for a plain group). Splitting the residual " *
+            "variance across slopes needs another allocation.")
+        any(!isnothing, bucket.sd_priors) && error(
+            "$owner derives its scales. Drop the direct `sd(...)` statement.")
+        isnothing(bucket.dist) && isnothing(bucket.known_cor) &&
+            isnothing(bucket.level_cor) && isnothing(bucket.completes) || error(
+            "$owner requires a Gaussian block with independent levels and " *
+            "no fixed correlation or completion.")
+    end
+end
+
+function _rk_ast_residual_scales!(statements, bucket, tau, r2d2s)
+    specs = map(bucket.margins) do margin
+        p = r2d2s[margin.predictor]
+        (; reference=p.tau, r2=p.r2)
+    end
+    scales = [:($(s.reference) * sqrt(1.0 - $(s.r2))) for s in specs]
+    push!(statements, Expr(:(=), tau, Expr(:vect, scales...)))
+    Tuple(specs)
+end
+
 # Budget names follow SBBRMI's `<draws>_r2d2_<group>_R2` / `_phi` spelling;
 # `tau` names the derived scale vector the group component receives. Returns
 # each margin's scale as adaptive centring reads it: `(; reference, r2, phi,

@@ -85,7 +85,7 @@ end
 # without `z`, `b`'s margin of block `p` is its completion, and the cell's `q`,
 # `shifted` and `z` statements are generated. `half` reads only fitted values.
 cell_pair(d) = @brm d begin
-    a ~ 1 + (1 | p | subject)
+    a ~ 1 + factor(site) + (1 | p | subject)
     b ~ 1 + (1 | p | subject)
     sigma ~ Exponential(1)
     @plate for i in eachindex(a)
@@ -94,9 +94,27 @@ cell_pair(d) = @brm d begin
         q = b[i] .+ half[i]
         shifted[i] = q
         z[i] .~ Normal.(q, sigma)
-        level[i] = m
+        level[i] = (m .- sigma) .+ 0.5
         y[i] .~ Normal.(level[i], sigma)
     end
+end
+# One factor in three predictors, each read by its own response. Every predictor
+# has its own numbered inputs for the factor's levels and coefficient count:
+# `b`'s count is 3 where those of `a` and `c` are 2.
+coded(d) = @brm d begin
+    a ~ 1 + g
+    b ~ 0 + g
+    c ~ 1 + g
+    y .~ Normal.(a, 0.4)
+    z .~ Normal.(b, 0.4)
+    w .~ Normal.(c, 0.4)
+end
+# `coded` without what only `z` reads.
+coded_without_z(d) = @brm d begin
+    a ~ 1 + g
+    c ~ 1 + g
+    y .~ Normal.(a, 0.4)
+    w .~ Normal.(c, 0.4)
 end
 end
 const UM = UnreadModels
@@ -264,7 +282,8 @@ end
 # downstream PKPD consumer's stored fit). A state stored then is this fit's: the
 # cell's other statements are this cell's, whole and in order.
 @stestset "a state stored with its cell less the unfitted statements is the same fit" begin
-    data = (; subject=[1, 2, 3, 4], t=[[0.0, 1.0], [0.5], [1.5, 2.0, 2.5], [3.0]],
+    data = (; subject=[1, 2, 3, 4], site=[1, 2, 1, 2],
+        t=[[0.0, 1.0], [0.5], [1.5, 2.0, 2.5], [3.0]],
         y=[[0.1, 1.2], [0.4], [1.6, 2.2, 2.4], [3.1]])
     fit = RKBRMI(UM.cell_pair(data))
     state = brm_fitted_state(fit)
@@ -313,12 +332,96 @@ end
     @test brm_fitted_state(restored).program == state.program
     U = draws(fit)
     @test rk_draw_values(restored, U, (:a, :level)) == rk_draw_values(fit, U, (:a, :level))
+    # A 0.2 fit also used binary arithmetic kernels. The omitted completion
+    # shifts the plate, and z's missing writes shorten its body. The replay
+    # must translate the retained expression without restoring any missing
+    # statement until the roles have proved it unfitted.
+    kernel(op) = "definition: " * BRM._rk_program_text(Expr(:macrocall,
+        BRM._RK_STAN_KERNEL_MACRO, LineNumberNode(0), BRM._RK_STAN_BINARY_KERNELS[op]))
+    call = "stan_add(stan_sub(m, sigma), 0.5)"
+    legacy(lines) = vcat(kernel(:+), kernel(:-),
+        [replace(line, "(m .- sigma) .+ 0.5" => call) for line in lines])
+    old = legacy(earlier)
+    @test any(line -> occursin(call, line), old)
+    @test BRM._rk_stored_explicit_program(old, BRM._rk_retained_program(fit)) == earlier
+    replay(lines) = RKBRMI(UM.cell_pair(data), BRM._rk_with_fitted_program(state, lines))
+    from_old = replay(old)
+    @test coordinate_names(from_old.model.layout) == state.coordinates
+    @test brm_fitted_state(from_old).program == state.program
+    @test isequal(rk_bound_data(from_old), rk_bound_data(restored))
+    @test rk_draw_values(from_old, U, (:a, :level)) == rk_draw_values(fit, U, (:a, :level))
+    for preset in (:prior, :likelihood)
+        actual = prepare_query(from_old.model, rk_bound_plan(from_old), preset)
+        expected = prepare_query(fit.model, rk_bound_plan(fit), preset)
+        for u in eachcol(U)
+            @test Base.invokelatest(actual, u) == Base.invokelatest(expected, u)
+        end
+    end
+    # Only exact, used helpers and the same fitted expressions are allowed.
+    for edit in ("stan_sub(m, sigma)" => "stan_sub(sigma, m)",
+                 "stan_sub(m, sigma)" => "stan_add(m, sigma)",
+                 call => "(m .- sigma) .+ 0.5",
+                 "x .+ y" => "x .- y", call => call * " # edited")
+        altered = [replace(line, edit) for line in old]
+        @test altered != old
+        @test_throws "program" replay(altered)
+    end
+    different = [replace(line, r"^input: site_n = .*" => "input: site_n = 99") for line in old]
+    @test different != old
+    @test_throws "program" replay(different)
     # A cell without a fitted statement, or with another one, is not this fit's.
     without_y = stored_program(s -> any(n -> occursin("_argument_y", string(n)), writes(s)))
     @test without_y != earlier
+    @test_throws "program" replay(legacy(without_y))
     @test_throws "program" RKBRMI(UM.cell_pair(data), BRM._rk_with_fitted_program(state, without_y))
     invented = [is_plate(line) ? replace(line, r"\n\s*end\)?$" => "\n        extra[i] = 1\n    end)") :
         line for line in earlier]
     @test invented != earlier
     @test_throws "program" RKBRMI(UM.cell_pair(data), BRM._rk_with_fitted_program(state, invented))
+end
+
+# A program stored without its unfitted statements also lacks the inputs the
+# planner numbers for them, so a fitted statement's own input has another number
+# there (a downstream PKPD consumer's stored fit). An input is its value: the
+# state is this fit's when each statement reads the values it read.
+@stestset "a state stored before an unfitted predictor took input numbers is the same fit" begin
+    data = (; g=["u", "v", "w", "u", "v", "w"], y=[0.1, 1.2, 0.4, 0.2, 1.1, 0.6],
+        w=[0.3, -0.2, 0.9, 0.1, -0.4, 1.0])
+    fit = RKBRMI(UM.coded(data))
+    state = brm_fitted_state(fit)
+    @test :z in Set{Symbol}(authored_roles(rk_bound_plan(fit)).generated)
+    # The program of the model that states no unfitted predictor.
+    earlier = brm_fitted_state(RKBRMI(UM.coded_without_z(data))).program
+    reading(program, name) = only(filter(line -> startswith(line, "statement: ") &&
+        occursin(Regex("\\b$name\\b"), line), program))
+    # `c`'s count and the shared index's levels moved by one number, and the
+    # count's earlier number now holds `b`'s.
+    @test reading(state.program, "g_n_3") == replace(reading(earlier, "g_n_2"), "g_n_2" => "g_n_3")
+    @test reading(state.program, "g_levels_3") ==
+        replace(reading(earlier, "g_levels_2"), "g_levels_2" => "g_levels_3")
+    @test "input: g_n_2 = 2" in earlier && "input: g_n_2 = 3" in state.program
+    restored = RKBRMI(UM.coded(data), BRM._rk_with_fitted_program(state, earlier))
+    @test coordinate_names(restored.model.layout) == state.coordinates
+    @test brm_fitted_state(restored).program == state.program
+    same_density(restored, fit)
+    U = draws(fit)
+    @test rk_draw_values(restored, U, (:a, :c)) == rk_draw_values(fit, U, (:a, :c))
+    # The replay reads new rows as a replay of the fit does.
+    other = (; g=["w", "u"], y=[0.0, 0.1], w=[0.2, 0.3])
+    @test rk_draw_values(RKBRMI(UM.coded(other), BRM._rk_with_fitted_program(state, earlier)),
+        U, (:a, :c)) == rk_draw_values(reprocess(fit, other), U, (:a, :c))
+    # A statement whose input held another value is not this fit's, whatever its
+    # number: another count, another level, another order of the levels.
+    function refused(change)
+        changed = map(line -> replace(line, change), earlier)
+        @test changed != earlier
+        @test_throws "program" RKBRMI(UM.coded(data), BRM._rk_with_fitted_program(state, changed))
+    end
+    refused("input: g_n_2 = 2" => "input: g_n_2 = 3")
+    levels = only(filter(startswith("input: g_levels_2 = "), earlier))
+    refused(levels => replace(levels, "\"v\"" => "\"x\""))
+    refused(levels => replace(levels, "\"v\"" => "\"w\"", "\"w\"" => "\"v\""))
+    # Nor is one that differs in more than an input's number.
+    count = reading(earlier, "g_n_2")
+    refused(count => replace(count, "Normal" => "Cauchy"))
 end

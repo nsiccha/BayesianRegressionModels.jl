@@ -276,8 +276,9 @@ end
 end
 
 @stestset "brm_nlme_joint_map on component blocks: a checked full Stan start" begin
-    brmi = ComponentBlocks.component(CB_DATA)
-    sb = SBBRMI(brmi; mod=ComponentBlocks, total_groups=())
+    # The map takes both backends of one `BRMI`. Two builds of a model with
+    # components differ: each call holds its own constants (BRM 0.3.34).
+    sb = SBBRMI(parent(CB_RK); mod=ComponentBlocks, total_groups=())
     mkpath(joinpath(tempdir(), "brm-nlme-component-blocks"))
     map = brm_nlme_joint_map(CB_RK, sb; CB_OPTIONS...,
         path=joinpath(tempdir(), "brm-nlme-component-blocks", "component-blocks.stan"))

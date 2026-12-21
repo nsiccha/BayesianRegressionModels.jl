@@ -16,6 +16,7 @@
 # Run: julia --startup-file=no --project=test test/rk_mi_bound_types.jl
 
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+include(joinpath(@__DIR__, "rk_program_text.jl"))
 
 untyped_columns(bound) = [k for (k, v) in pairs(bound)
     if v isa AbstractArray && !isconcretetype(eltype(v))]
@@ -146,7 +147,7 @@ end
         y .~ Normal.(mu, sigma)
     end
     rk = RKBRMI(builder((; x=X, xm=Union{Missing,Float64}[complete...], y=Y)))
-    @test string(rk.model.program) == string(RKBRMI(builder((; x=X, xm=gapped, y=Y))).model.program)
+    @test rk_program_text(rk.model) == rk_program_text(RKBRMI(builder((; x=X, xm=gapped, y=Y))).model)
     rt = RKBRMI(twin)
     @test coordinate_names(rk.model.layout) == coordinate_names(rt.model.layout)
     p = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))

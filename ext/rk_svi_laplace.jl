@@ -19,7 +19,7 @@ function BRM._rk_svi_laplace_ad(m::BRM.BRMNLMEModel)
     full=BRM.rk_logdensity_problem(backend;ad_backend=reverse)
     likelihood=prepare_query_ad(prepare_ad,backend.model,plan,:likelihood,reverse,m.unit)
     observations=prepare_query(backend.model,plan,:observations)
-    example=Base.invokelatest(observations,m.unit)
+    example=observations(m.unit)
     seed=_rk_svi_laplace_zero(example)
     sizes=NamedTuple{keys(example)}(map(keys(example)) do name
         [v isa AbstractArray ? length(v) : 1 for v in backend.plan.columns[name]]

@@ -59,14 +59,14 @@ end
         oracle(u) = let p=parts(u); p.prior+p.likelihood+p.jacobian end
         emitted = BRM._rk_emit_ast(backend.plan)
         ext = Base.get_extension(BRM,:BayesianRegressionModelsReactiveKernelsExt)
-        mod = ext._rk_emit_module(emitted)
-        covariance = getfield(mod,:brm_gp_exp_quad_cov)
+        definitions = ext._rk_definitions(emitted)
+        covariance = definitions.brm_gp_exp_quad_cov
         rho = iso ? .8 : [.6+.5j/length(columns) for j in eachindex(columns)]
         expected = multiaxis_gp_covariance(axes,1.2,rho,.03)
-        @test Base.invokelatest(covariance,axes...,1.2,rho,.03) ≈ expected atol=2e-15 rtol=2e-15
+        @test covariance(axes...,1.2,rho,.03) ≈ expected atol=2e-15 rtol=2e-15
         # The emitted graph reads raw axes and works at a new row count.
         new_axes = ([.1,-.6,.8,.3],[.2,.4,-.1,.7],[-.3,.8,.2,-.4])[1:length(columns)]
-        @test Base.invokelatest(covariance,new_axes...,1.2,rho,.03) ≈
+        @test covariance(new_axes...,1.2,rho,.03) ≈
             multiaxis_gp_covariance(new_axes,1.2,rho,.03) atol=2e-15 rtol=2e-15
         inventory = recipe_inventory(kernel_graph(backend.model.spec))
         @test any(e->e.kind===:plate,inventory)
@@ -82,8 +82,8 @@ end
             check_consumer_point(problem,u,oracle)
             check_consumer_stan(problem,stan,mapping,backend,u)
             p = parts(u)
-            @test Base.invokelatest(queries[:prior],u) ≈ p.prior
-            @test Base.invokelatest(queries[:likelihood],u) ≈ p.likelihood
+            @test queries[:prior](u) ≈ p.prior
+            @test queries[:likelihood](u) ≈ p.likelihood
         end
         @test isequal(data,before)
     end
@@ -116,7 +116,7 @@ multiaxis_gp_reader(f,x;scale=1.) = scale .* f .+ x
         pointwise = prepare_query(backend.model,rk_bound_plan(backend),:pointwise)
         for u in (zeros(3),[.2,-.3,.1])
             check_consumer_point(problem,u,oracle)
-            result = Base.invokelatest(pointwise,u)
+            result = pointwise(u)
             f = L*u
             @test result.y ≈ logpdf.(Normal.(f.+data.x,1.),data.y)
             @test result.y2 ≈ logpdf.(Normal.(-.5f.+data.w,1.),data.y2)

@@ -36,6 +36,13 @@ const BUILDERS = (
         blocks = adaptive_centering_blocks(model, names)
         walks = BRM._adaptive_cell_walks(model, names)
         frame = BRM._adaptive_cdar_fixed_frame(model, names, paths, blocks; walks)
+        desc = backend === :sb ? adaptive_centering_frame(model, names) :
+            adaptive_centering_frame(model; fields=true)
+        @test only(desc.fixed.paths).effects == only(paths).effects
+        @test length(desc.chains) == 6
+        @test desc.stages == (case == 1 ? (:chains, :fixed) :
+            case == 2 ? (:pairs, :chains, :fixed) : (:chains, :pairs, :fixed))
+        @test isempty(desc.cells) == (case == 1)
         @test length(frame.paths) == 1
         @test length(frame.commons) == (case == 1 ? 0 : 1)
         @test sum(b.ranef.n_terms for b in frame.commons; init=0) ==
@@ -99,6 +106,10 @@ end
     frame = BRM._adaptive_cdar_fixed_frame(rk, layout, paths, blocks)
     @test only(frame.commons).ranef.group == :g
     @test only(frame.locations).common_blocks == [1]
+    desc = adaptive_centering_frame(rk; fields=true)
+    @test only(desc.fixed.commons).group == :g
+    @test count(c -> c.level isa Tuple && first(c.level) === :contrast, desc.cells) == 1
+    @test length(desc.cells) == 6
     rows = adaptive_centering_cells(rk; fields=true, cdar_coordinates=:innovations)
     @test count(c -> c.family === :ranef, rows.cells) == 7
     @test count(c -> c.family === :cdar, rows.cells) == 3

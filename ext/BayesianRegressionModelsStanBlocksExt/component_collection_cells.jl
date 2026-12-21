@@ -25,8 +25,13 @@ function _sb_collection_cell!(body, data, axis, names, params, scope)
     # `resample_groups` names the record field it groups by, so the levels'
     # effects are drawn in generated quantities (`_sb_reprocess_resample`).
     cv = _sb_member_cv_ports(axis, get(data, _SB_MEMBER_CV_KEY, nothing))
+    # The members of a variant share their declarations, so they share the names
+    # their arguments go by.
+    formals = component.inputs
     fits = SBBRMI[BayesianRegressionModels._brm_collection_member_context(axis, i) do
-        SBBRMI(_brm_component_instance(component, rhs); mod=component.scope,
+        instance, formals = _brm_separate_component_inputs(component,
+            _brm_component_instance(component, rhs))
+        SBBRMI(instance; mod=component.scope,
             total_groups=(), _component_output=_brm_component_results(component),
             cv_groups=cv, _frozen_preproc=isnothing(record) ? nothing : record.fits[i].preproc)
     end for (i, rhs) in enumerate(calls)]
@@ -39,14 +44,14 @@ function _sb_collection_cell!(body, data, axis, names, params, scope)
     # (`curve = entry.no_curve`) is resolved into a data field of each member,
     # which only that return reads.
     result = _sb_component_return(component)
-    reads = _rk_source_symbols!(Set{Symbol}(), Expr(:block, model.model.args..., result))
+    reads = _sb_component_reads(first(fits), Expr(:block, model.model.args..., result))
     args = _brm_component_arguments(component, rhs)
     arguments = Any[Expr(:kw, formal, _sb_scalar_expr(arg, data))
-        for (formal, arg) in zip(component.inputs, args) if formal in reads]
+        for (formal, arg) in zip(formals, args) if formal in reads]
     prepared = Dict{Symbol,Symbol}()
     taken = union(Set{Symbol}(keys(data)), Set(params), Set(names))
     for inner in sort!(collect(intersect(keys(first(fits).data), reads)))
-        inner in component.inputs && continue
+        inner in formals && continue
         outer = _rk_ast_fresh_name(string(lhs, "_", inner), taken)
         data[outer] = [fit.data[inner] for fit in fits]
         push!(names, outer)
@@ -54,7 +59,7 @@ function _sb_collection_cell!(body, data, axis, names, params, scope)
         push!(arguments, Expr(:kw, inner, outer))
         prepared[inner] = outer
     end
-    formal_inputs = Dict(formal => inputs[name(arg)] for (formal, arg) in zip(component.inputs, args)
+    formal_inputs = Dict(formal => inputs[name(arg)] for (formal, arg) in zip(formals, args)
         if arg isa NamedColumn && haskey(inputs, name(arg)))
     key = _rk_ast_fresh_name(string(lhs, "_cell_fits"), taken)
     _sb_record_preproc!(data, key, PreprocEntry(:collection_cells,

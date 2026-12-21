@@ -718,6 +718,10 @@ end
         @test absent(bound.k)
         @test same_inputs(rk_design_binder(free)(design), bound)
         @test Tuple(i.name for i in brm_descriptor(prediction).inputs) == keys(bound)
+        # A replay without the response lists it too, bound without a value.
+        replay = reprocess(rk, design)
+        @test absent(rk_bound_data(replay).k)
+        @test Tuple(i.name for i in brm_descriptor(replay).inputs) == keys(rk_bound_data(replay))
     end
     # A design is refused where `reprocess` refuses its weights or outcomes.
     for (build, bad, message) in (

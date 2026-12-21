@@ -385,7 +385,7 @@ const MODELS = [
 noncentred_build(backend) = let emitted = BRM._rk_emit_ast(backend.plan; laws=nothing)
     @test isempty(emitted.laws)
     translated = EXT._rk_translate_from_emitted(backend.plan, emitted)
-    (; translated, model=Base.invokelatest(build_kernel, translated))
+    (; translated, model=build_kernel(translated))
 end
 
 function exact_against_noncentred(backend)
@@ -396,8 +396,8 @@ function exact_against_noncentred(backend)
     rng = Xoshiro(7)
     us = [0.4 .* randn(rng, length(names)) for _ in 1:5]
     for u in us, preset in (:sampler, :prior, :likelihood)
-        a = Base.invokelatest(prepare_query(backend.model, target, preset), u)
-        b = Base.invokelatest(prepare_query(reference.model, reference.translated, preset), u)
+        a = prepare_query(backend.model, target, preset)(u)
+        b = prepare_query(reference.model, reference.translated, preset)(u)
         @test isequal(a, b)
     end
     qa = prepare_sampler(backend.model, target, first(us); backend=AD)

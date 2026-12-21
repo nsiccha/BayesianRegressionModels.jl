@@ -34,9 +34,10 @@ using DifferentiationInterface: AutoEnzyme
 import CategoricalArrays as CA
 const BRM = BayesianRegressionModels
 include(joinpath(@__DIR__, "testset_filter.jl"))
+include(joinpath(@__DIR__, "rk_program_text.jl"))
 
 emitted_program(rk) = BRM._rk_program_statements(BRM._rk_emit_ast(rk.plan))
-lowered_program(rk) = string(rk.model.program)
+lowered_program(rk) = rk_program_text(rk.model)
 kernel_text(rk) = replace(string(ReactiveKernelsPPL.kernel_expr(rk_bound_plan(rk),
     rk.model.layout)), r"##\w+#\d+" => "##gen")
 

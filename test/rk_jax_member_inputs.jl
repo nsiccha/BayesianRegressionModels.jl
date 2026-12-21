@@ -12,30 +12,28 @@ function calibrate(grid)
     result
 end
 
-# One member returns a data vector, the other a fitted vector. The parent
-# reads both fields through the same observation.
-@brm function sensor(record)
+# One member returns a data vector, the other a fitted vector. Each reads both
+# fields beside the parent's level in its own plate.
+@brm function explicit_sensor(record, level)
     bias ~ Normal(0.0, 1.0)
     if record.adjust
         pattern = record.grid .+ bias
     else
         pattern = calibrate(record.grid)
     end
-    @observe i level member begin
-        record.y[i] ~ Normal(member.pattern[record.take[i]] .+ member.bias .+ level, 1.0)
+    @plate for i in eachindex(record.y)
+        record.y[i] .~ Normal.(pattern[record.take[i]] .+ bias .+ level[i], 1.0)
     end
     return (; bias, pattern)
 end
-
 # The timestamp survives on raw columns but can disappear from a scoped
 # Python input. Replacing the dot alone cannot recover the correspondence.
-const sensors = @brm begin
-    for record in records
-        optical_20250101120000_channels[record.id] ~ sensor(record)
-    end
+const explicit_sensors = @brm begin
     @plate for i in eachindex(x)
         level[i] = 0.5 * x[i]
-        observe(optical_20250101120000_channels, i, level[i])
+    end
+    for record in records
+        optical_20250101120000_channels[record.id] ~ explicit_sensor(record, level)
     end
 end
 
@@ -54,8 +52,8 @@ const panels = @brm begin
 end
 
 # RK's exporters read a package's array struct as the tuple of its fields. BRM
-# plans a record table's cell axis, its parent-block codes and its observed
-# rows with such structs, and a program binds their numbers alone.
+# plans a record table's cell axis and its parent-block codes with such
+# structs, and a program binds their numbers alone.
 @testset "record models bind plain vectors on fit and replay" begin
     brm_struct(v) = parentmodule(typeof(v)) === BayesianRegressionModels
     planned(rk) = Set(nameof(typeof(v)) for v in values(rk.plan.columns) if brm_struct(v))
@@ -65,7 +63,7 @@ end
     grouped = (; site=["x", "y"], primary=[0.1, -0.1], y=[0.4, 0.2],
         records=[(; id=:b, site=["y", "y", "x"]), (; id=:a, site=["x", "y"])])
     for (model, data, structs) in (
-            (sensors, observed, (:_BRMCollectionAxis, :_BRMObservedMemberRows)),
+            (explicit_sensors, observed, (:_BRMCollectionAxis,)),
             (panels, grouped, (:_BRMCollectionAxis, :_BRMMemberCodes)))
         fit = RKBRMI(model(data))
         # Positive control: the plan holds the structs the binding must not.
@@ -87,7 +85,8 @@ end
     plain = (; id=:a, adjust=false, grid=[.7, -.1], take=[[1, 2], [2]], y=[[.1, .2], [.6]])
     adjusted = (; id=:b, adjust=true, grid=[.8, .2, .4], take=[[2], [1, 3]], y=[[.7], [-.2, .9]])
     changed = (; plain..., grid=[-.2, .9])
-    fit = RKBRMI(sensors((; records=[plain, adjusted], x=[1.0, 2.0])))
+    let model = explicit_sensors
+    fit = RKBRMI(model((; records=[plain, adjusted], x=[1.0, 2.0])))
     source = jax_source(fit.model, rk_bound_plan(fit))
     replay = reprocess(fit, (; records=[adjusted, changed], x=[1.0, 2.0]))
     bindings = (fit, replay)
@@ -125,5 +124,6 @@ end
                 @test p["grad"] ≈ grad atol=1e-10
             end
         end
+    end
     end
 end

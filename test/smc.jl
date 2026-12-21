@@ -137,6 +137,36 @@ end
     @test occursin(r"level|group|subject", sprint(showerror, error))
 end
 
+# Evidence revealed in order on a known `cdar` calendar: every day and person is
+# in the first fit, and an update turns day 2's interval rating into its exact
+# value. The walk keeps its fitted days (snag `reveal-one-more-b3409c1d`).
+walk_rating_model(d) = @brm d begin
+    latent ~ 0 + cdar(day; by=id)
+    sd(latent, cdar(day)) = 0.6
+    ar(latent, cdar(day)) = 0.7
+    y .~ coarsened.(Ordinal.(Cumulative(), LogitLink(), latent, Ref(cuts)), hi)
+end
+
+@testset "BRM SMC update reveals a rating on a fixed walk calendar" begin
+    first_data = (; day=collect(1.0:4.0), id=fill("A", 4), y=[1, 1, 1, 1],
+        hi=[1, 3, 3, 3], cuts=[-0.8, 0.6])
+    revealed = merge(first_data, (; y=[1, 2, 1, 1], hi=[1, 2, 3, 3]))
+    fit = brm_smc_fit(walk_rating_model(first_data); rng=Xoshiro(23), particles=128, options)
+    update = brm_smc_fit(brm_smc_update(fit, revealed; stages=0))
+    @test update.state.temperature == 1
+    @test sum(update.state.weights) ≈ 1
+    backend = AutoEnzyme(; mode=Enzyme.Reverse)
+    u = fill(0.3, size(update.state.positions, 1))
+    density(rk) = LogDensityProblems.logdensity(rk_logdensity_problem(rk; ad_backend=backend), u)
+    # The same calendar, so a fit to the revealed data has the update's target.
+    @test density(update.backend) ≈ density(RKBRMI(walk_rating_model(revealed))) rtol=1e-12
+    @test !isapprox(density(update.backend), density(fit.backend); atol=1e-6)
+    # A day the first fit did not have is refused, not appended.
+    later = (; day=collect(1.0:5.0), id=fill("A", 5), y=[1, 2, 1, 1, 1],
+        hi=[1, 2, 3, 3, 3], cuts=[-0.8, 0.6])
+    @test_throws "Forecasting steps after the fitted grid" brm_smc_update(update, later; stages=0)
+end
+
 @testset "BRM SMC deterministic scan history" begin
     data = (; x=[1.0, 0.2, -0.3, 0.9], y=[0.7, 0.5, 0.2, 0.8])
     first_data = (; x=data.x[1:2], y=data.y[1:2])

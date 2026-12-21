@@ -239,6 +239,14 @@ end
     @test stable(svi_shift_with(1.0)) == stable(svi_shift_with(1.0))
     @test stable(svi_shift_with(1.0)) != stable(svi_shift_with(2.0))
     @test stable(svi_shift_with(1.0)) != stable(svi_shift_with(1))
+    # A closure type alone has no instance to query. Both methods count,
+    # including the one whose body changes while the capture stays fixed.
+    overloaded = :(let c = 1; f(x) = x + c; f(x, y) = x + y + c; f; end)
+    changed = :(let c = 1; f(x) = x + c; f(x, y) = x - y + c; f; end)
+    closure = eval(overloaded)
+    @test !Base.issingletontype(typeof(closure))
+    @test stable(typeof(closure)) == stable(typeof(eval(overloaded)))
+    @test stable(typeof(closure)) != stable(typeof(eval(changed)))
     # Nested generated functions, keyword and optional arguments, recursion.
     for (same, other) in ((:(x -> map(y -> y + 1, x)), :(x -> map(y -> y + 2, x))),
             (:((x; s=1) -> x + s), :((x; s=2) -> x + s)),
@@ -269,6 +277,23 @@ end
         stable(Core.eval(driver_a, :(x -> Base.exp.(x) .+ 1)))
     @test stable(eval(:(x -> Base.Math.exp.(x) .+ 1))) ==
         stable(Core.eval(driver_a, :(x -> Base.Math.exp.(x) .+ 1)))
+    # On Julia 1.11, resolving an import while comparing the first function
+    # can change how Julia lowers the next one. Include jumps to a read,
+    # a backward jump and an exception handler so the targets must move too.
+    for expr in (:(x -> exp.(x) .+ 1), :(x -> Base.Math.exp.(x) .+ 1),
+            :(x -> x < 0 ? sin(x) : exp(x)),
+            :(x -> begin while x > 0; x -= 1; end; x; end),
+            :(x -> try exp(x) catch; sin(x) end))
+        driver = Module(:SviLookupOrder)
+        first_def, second_def = Core.eval(driver, expr), Core.eval(driver, expr)
+        identity_before = stable(first_def)
+        @test identity_before == stable(second_def)
+        @test identity_before == stable(Core.eval(driver, expr))
+    end
+    resolved = Module(:SviResolved)
+    getglobal(resolved, :exp)
+    @test stable(a) == stable(Core.eval(resolved, :(x -> exp.(x) .+ 1)))
+    @test stable(a) != stable(Core.eval(resolved, :(x -> exp.(x) .+ 2)))
     shared_holder = Module(:SviSharedHolder)
     Core.eval(shared_holder, :(module Shared; export helper; helper(x) = x + 1; end))
     Core.eval(shared_holder, :(module UserA; using ..Shared; f = x -> helper(x); end))

@@ -12,7 +12,7 @@ function _brm_rk_start_scopes!(scopes, source, records, values, path=())
         local_values = getproperty(values, record.target)
         locals = filter(r -> _rk_record_in_layout(r, keys(local_values)), metadata.coordinates)
         scopes[address] = (; source=metadata.source, call,
-            definition=metadata.definition, constants=(;), records=locals,
+            definition=metadata.definition, metadata.formals, constants=(;), records=locals,
             plan=metadata.plan)
         _brm_rk_start_scopes!(scopes, metadata.source, locals, local_values, address)
     end
@@ -25,7 +25,7 @@ function _brm_sb_start_scopes!(scopes, sb, path=())
         replay = entry.const_
         address = (path..., replay.target)
         scopes[address] = (; source=parent(replay.fitted), call=replay.rhs,
-            definition=replay.component, constants=replay.fitted.data,
+            definition=replay.component, formals=replay.inputs, constants=replay.fitted.data,
             fitted=replay.fitted)
         _brm_sb_start_scopes!(scopes, replay.fitted, address)
     end
@@ -135,7 +135,7 @@ function _brm_component_start_envs(source, inits, scopes, starts; constants=(;),
                 scope = scopes[path]
                 enclosing = environment(Base.front(path))
                 inputs = Dict(input => (() -> _brm_start_law(argument, enclosing.value))
-                    for (input, argument) in zip(scope.definition.inputs,
+                    for (input, argument) in zip(scope.formals,
                         _brm_component_arguments(scope.definition, scope.call)))
                 local_source, local_inits, fitted = scope.source, get(starts, path, (;)), scope.constants
             end
@@ -159,6 +159,8 @@ const _RK_SCOPED_RECORD_FIELDS = (:declaration, :scale, :scales, :z, :L, :mixing
     :level_correlation, :beta_declaration)
 _brm_rk_scoped_name(path, name::Symbol) = _brm_component_start_name(path, name)
 _brm_rk_scoped_name(path, ::Nothing) = nothing
+# An `hsgp` record says whether its levels are correlated, not by what.
+_brm_rk_scoped_name(path, flag::Bool) = flag
 _brm_rk_scoped_name(path, names::Tuple) = map(n -> _brm_rk_scoped_name(path, n), names)
 function _brm_rk_scoped_record(path, r)
     fields = Tuple(f for f in (_RK_SCOPED_RECORD_FIELDS..., :mixing_shape) if haskey(r, f))
@@ -226,7 +228,7 @@ function _brm_rk_start_components!(writes, effects, rk, records, values, inits,
             x = _brm_start_median(law, local_spelling; lower, upper, lenient)
             x === nothing || push!(writes, (d, i, x))
         end
-        _brm_rk_start_prior_records!(add, scoped[path], values; scalars=false)
+        _brm_rk_start_prior_records!(add, scope.plan, scoped[path], values; scalars=false)
     end
     _brm_start_prior_requested(base) ? environment(()) : nothing
 end
@@ -279,7 +281,7 @@ function _brm_sb_component_input_placeholders(scope, path, model, parent_d)
     enclosing = length(path) > 1 ? _brm_sb_component_prefix(Base.front(path)) : ""
     dims = Dict(o.name => o.dims for o in parent_d.stan.outputs)
     placeholders = Dict{Symbol,Any}()
-    for (input, argument) in zip(scope.definition.inputs,
+    for (input, argument) in zip(scope.formals,
             _brm_component_arguments(scope.definition, scope.call))
         haskey(model.data, input) && continue
         shape = argument isa NamedColumn ?

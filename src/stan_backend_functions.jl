@@ -16,10 +16,7 @@ function _brm_sb_start_block_effects end
 function _brm_sb_start_check_shares end
 function _brm_sb_start_effects_at end
 function _brm_submodel_bound_names end
-function _brmd_assignment_equation end
 function _brmd_call_component end
-function _brmd_components end
-function _brmd_coordinate_math end
 function _brmd_covariance_factor_binding end
 function _brmd_priors end
 function _brmd_submodel_priors! end
@@ -222,7 +219,6 @@ function brm_plate_axis_entry end
 function brm_plate_cell end
 function brm_plate_cells end
 function brm_plate_flat end
-function brm_plate_row_pairs end
 function brm_plate_sum end
 function brm_r2d2_scale end
 function brm_rows_matrix end

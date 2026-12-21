@@ -62,7 +62,6 @@
 # carries the coordinate's own curvature, not its coupling to other globals, so
 # a sparse coordinate's rows of Β follow its prior and the sites' diagonal.
 
-const _BRM_SVI_SITE_PULL_STEP = 0.5
 # A site's precision step when the units take their whole step (`unit_curvature =
 # :orthogonal`). A site's curvature still comes from the one global draw ε, so it
 # keeps the step it had with BRM 0.2.240's default `unit_step`. Handing it the
@@ -70,10 +69,6 @@ const _BRM_SVI_SITE_PULL_STEP = 0.5
 const _BRM_SVI_SITE_STEP = 0.1
 _brm_svi_site_step(c) =
     _brm_svi_unit_curvature_mode(c) === :orthogonal ? _BRM_SVI_SITE_STEP : c.unit_step
-# The largest relative change of a sparse coordinate's precision in one visit:
-# down to ½, up to 1 + 1.5 = 2.5 times, as for a unit's factor.
-const _BRM_SVI_SITE_SHRINK = 0.5
-const _BRM_SVI_SITE_GROW = 1.5
 
 # The run's reader sites. `globals` are positions in `t.globals`, `slot[p]` the
 # position of global p among them (0 for a global stepped by the minibatch
@@ -140,25 +135,14 @@ function _brm_svi_update_sites!(sites::_BRMSVISites, t, q, g, ε, batch, terms, 
         isempty(entries) && continue
         touched = _brm_svi_unit_touched(t, i)
         seen = sites.seen[i]
-        bλ, bν = seen ? (β, _BRM_SVI_SITE_PULL_STEP * scale) : (1.0, 1.0)
         λs, νs = sites.precision[i], sites.pull[i]
         for (e, entry) in enumerate(entries)
             p = touched[entry]
-            G = term.gg[entry] / 2
-            μ, s = q.μ[p], exp(q.ρ[p])
-            Λ = 1 / s^2
-            λ, ν = λs[e], νs[e]
-            pull = seen ? ν - λ * μ : 0.0
-            curvature = -(G - pull) * ε[p] / s
-            λ′ = clamp((1 - bλ) * λ + bλ * curvature,
-                max(λ - _BRM_SVI_SITE_SHRINK * Λ, 0.0), λ + _BRM_SVI_SITE_GROW * Λ)
-            at_mean = G + (seen ? λ : λ′) * (g[p] - μ)
-            pull′ = (1 - bν) * pull + bν * at_mean
-            ν′ = pull′ + λ′ * μ
+            λs[e], νs[e], Δλ, Δν = _svi_site_visit(λs[e], νs[e], seen, q.μ[p], q.ρ[p],
+                g[p], ε[p], term.gg[entry], β, scale)
             slot = sites.slot[p]
-            sites.precision_sum[slot] += λ′ - λ
-            sites.pull_sum[slot] += ν′ - ν
-            λs[e], νs[e] = λ′, ν′
+            sites.precision_sum[slot] += Δλ
+            sites.pull_sum[slot] += Δν
         end
         sites.seen[i] = true
     end
@@ -172,10 +156,11 @@ function _brm_svi_add_site_gradient!(grad, sites::_BRMSVISites, q)
     D, r = length(q.μ), size(q.Β, 2)
     for (slot, p) in enumerate(sites.globals)
         λ = sites.precision_sum[slot]
-        grad[p] += sites.pull_sum[slot] - λ * q.μ[p]
-        grad[D+p] -= λ * exp(2q.ρ[p])
+        grad[p], grad[D+p] = _svi_site_gradient(q.μ[p], q.ρ[p], λ, sites.pull_sum[slot],
+            grad[p], grad[D+p])
         for c in 1:r
-            grad[2D+(c-1)*D+p] -= λ * q.Β[p, c]
+            j = 2D + (c-1)*D + p
+            grad[j] = _svi_site_loading_gradient(q.Β[p, c], λ, grad[j])
         end
     end
     grad

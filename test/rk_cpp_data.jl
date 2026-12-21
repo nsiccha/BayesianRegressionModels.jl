@@ -197,7 +197,7 @@ end
     outputs_block = match(r"typedef struct toy_data_outputs \{([^}]*)\}", hdr).captures[1]
     for out_name in ("rk_b_length", "rk_f_boundary_fit", "rk_f_kernel_fit", "rk_f_kernels",
                      "rk_f_modes_fit", "rk_f_period_fit", "rk_week_fit", "rk_x_fit",
-                     "rk_f_modes", "rk_rw_w_week_rows", "rk_week_fit_levels")
+                     "rk_f_modes", "rk_f_PHI", "rk_rw_w_week_rows", "rk_week_fit_levels")
         @test occursin(out_name, outputs_block)
     end
 
@@ -265,6 +265,8 @@ static int run_case(int64_t code, int64_t m, int64_t n,
     std::vector<int64_t> b_week_fit(q.rk_week_fit.length);
     std::vector<double> b_x_fit(q.rk_x_fit.length);
     std::vector<int64_t> b_f_modes(q.rk_f_modes.length);
+    // The HSGP basis matrix, prepared once per data set since RKPPL 0.2.61.
+    std::vector<double> b_PHI(q.rk_f_PHI.rows * q.rk_f_PHI.cols);
     std::vector<double> b_spec_scale(q.rk_f_spectral_scale.length);
     std::vector<double> b_spectrum(q.rk_f_spectrum.length);
     std::vector<toy_data_outputs_rk_rw_w_week_rows_element> b_rows_desc(q.rk_rw_w_week_rows.length);
@@ -281,6 +283,7 @@ static int run_case(int64_t code, int64_t m, int64_t n,
     d.rk_week_fit = {b_week_fit.data(), (int64_t)b_week_fit.size(), 0};
     d.rk_x_fit = {b_x_fit.data(), (int64_t)b_x_fit.size(), 0};
     d.rk_f_modes = {b_f_modes.data(), (int64_t)b_f_modes.size(), 0};
+    d.rk_f_PHI = {b_PHI.data(), (int64_t)b_PHI.size(), 0, 0};
     d.rk_f_spectral_scale = {b_spec_scale.data(), (int64_t)b_spec_scale.size(), 0};
     d.rk_f_spectrum = {b_spectrum.data(), (int64_t)b_spectrum.size(), 0};
     d.rk_rw_w_week_rows.data = b_rows_desc.data();
@@ -318,6 +321,7 @@ static int run_case(int64_t code, int64_t m, int64_t n,
     sin.rk_f_modes = {b_f_modes.data(), d.rk_f_modes.length};
     sin.rk_f_rho_iso = d.rk_f_rho_iso;
     sin.rk_f_sigma = d.rk_f_sigma;
+    sin.rk_f_PHI = {b_PHI.data(), d.rk_f_PHI.rows, d.rk_f_PHI.cols};
     sin.rk_f_spectral_scale = {b_spec_scale.data(), d.rk_f_spectral_scale.length};
     sin.rk_f_spectrum = {b_spectrum.data(), d.rk_f_spectrum.length};
     sin.rk_f_weights = d.rk_f_weights;

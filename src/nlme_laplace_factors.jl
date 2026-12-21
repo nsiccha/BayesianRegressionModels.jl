@@ -127,8 +127,8 @@ function _brm_spl_factor_indices(s, maps, layout)
     merge(s, (; sel))
 end
 
-# Each reduction can have a different generated callable type. Enter its
-# current world once, then specialize this whole batch on both callables:
+# Each reduction can have a different generated callable type. Specialize
+# this whole batch on both callables:
 # dispatching through q.terms in the inner loop erases their types and also
 # makes the selection/record construction allocate dynamically per summand.
 function _brm_spl_prepare_reduction(value::V, footprint::F, q, j, u0, ncells,
@@ -184,10 +184,10 @@ function _brm_spl_prepare_factors(backend, name, u0, ncells, integrated, populat
     function prepare(context)
         reductions = map(eachindex(q.terms)) do j
             term = q.terms[j]
-            Base.invokelatest(_brm_spl_prepare_reduction, term.value, term.footprint,
+            _brm_spl_prepare_reduction(term.value, term.footprint,
                 q, j, u0, ncells, zof, pof, maps, layout, context)
         end
-        cells = Base.invokelatest(_brm_spl_prepare_factor_cells, q.outer.footprint,
+        cells = _brm_spl_prepare_factor_cells(q.outer.footprint,
             reductions, u0, ncells, zof, pof, maps, layout, q.cached, context)
         (; q, cells)
     end
@@ -412,9 +412,9 @@ function _brm_spl_accumulate_contraction!(batch, u, c, state, blocks, SB, BSB)
 end
 
 function _brm_spl_factor_values(prepared, u, cell; context=u)
-    sums = Float64[sum(t -> Base.invokelatest(prepared.q.terms[j].value, context, cell.i, t.t),
+    sums = Float64[sum(t -> prepared.q.terms[j].value(context, cell.i, t.t),
         terms; init=0.0) for (j, terms) in enumerate(cell.terms)]
-    value = Base.invokelatest(prepared.q.outer.value, context, sums, cell.i)
+    value = prepared.q.outer.value(context, sums, cell.i)
     (; value, sums)
 end
 

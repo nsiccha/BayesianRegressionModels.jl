@@ -361,29 +361,30 @@ For prediction on new time grids, keep the data-bound backend and call
 requires fitted summaries at model scope, so these per-member smooths need
 the original fitted backend for replay.
 
-An observation clause lets each member use a trajectory computed in a
-parent plate. Here each sensor supplies its readings as one vector per
-subject, in the order of `input`. An empty vector represents a subject
-with no readings from that sensor.
+A member can score its readings against a trajectory computed in a parent
+plate. Pass the trajectory to the component as an ordinary argument and
+observe the readings in the member's own subject plate. Here each sensor
+supplies its readings as one vector per subject, in the order of `input`. An
+empty vector represents a subject with no readings from that sensor.
 
 ```@eval
 Main.BRMDocsComparisons.comparison(
     Main.BRMDocsComparisons.example_module(:ObservedComponentGuide), raw"""
-@brm function instrument(setting)
+@brm function instrument(setting, trajectory)
     bias ~ Normal(0, setting.scale)
-    @observe s trajectory member begin
-        setting.y[s] ~ Normal(trajectory .+ member, 1)
+    @plate for s in eachindex(setting.y)
+        loc[s] = trajectory[s] .+ bias
+        setting.y[s] .~ Normal.(loc[s], 1)
     end
-    return bias
+    return (; bias, loc)
 end
 
 experiment = @brm begin
-    for setting in instruments
-        meters[setting.id] ~ instrument(setting)
-    end
     @plate for s in eachindex(input)
         trajectory[s] = 0.5 * input[s]
-        observe(meters, s, trajectory[s])
+    end
+    for setting in instruments
+        meters[setting.id] ~ instrument(setting, trajectory)
     end
 end
 
@@ -399,13 +400,12 @@ model = Main.BRMDocsComparisons.example_module(:ObservedComponentGuide).model
 [call.path for call in brm_components(model)]
 ```
 
-`member` receives the component's return value for each observed row.
-If the component returns a vector on its own time grid,
-`member[setting.read_index[s]]` selects one grid position per reading.
-For a named return such as `(; curve, scale)`, use
-`member.curve[setting.read_index[s]]` and `member.scale`.
-The clause can sit inside a declaration guard, so different members can
-use different likelihoods in the same subject plate. A grouped intercept
+The member reads its own values in the plate. If it computes a vector on
+its own time grid, `curve[setting.read_index[s]]` selects one grid position
+per reading. Put the plate under an ordinary `if setting.robust` guard to
+give different members different likelihoods. Returning `loc` lets
+`rk_draw_values(rk, U, (:loc,); submodel=(:meters, :left))` read each
+member's fitted location for every subject. A grouped intercept
 `(1 | p | setting.site)` belongs to that member. Use
 `(1 | parentblock(:p) | setting.site)` to put its margin in the parent's
 `p` correlation block. The site labels match rows across members and the
@@ -414,6 +414,13 @@ member's formula can carry its own terms beside that margin, as in
 `shift ~ 1 + (1 | parentblock(:p) | setting.site)`, and
 `effect(shift, Intercept) ~ Normal(0, 1)` then sets that member's intercept
 prior.
+
+!!! note "Removed: `@observe` clauses"
+    The older `@observe s trajectory member begin … end` clause, with
+    `observe(meters, s, trajectory[s])` in the parent's plate, hid that
+    subject loop behind four positional names. BRM 0.3.113 deprecated it and
+    BRM 0.3.118 refuses it, showing this rewrite: `member` becomes the
+    component's own value and `trajectory` its argument.
 
 The member can also set the between-site SD prior of its own margin. Here each
 meter's site effects are measured against its own residual `scale`:
@@ -458,15 +465,33 @@ parent gives no block-wide R2D2 prior, the same address takes a full
 `sd(shift, parentblock(:p)) = setting.sd`. A direct law or known value cannot
 read a parameter of the member, because the parent samples the SD first.
 
-For RK prediction, select these groupings by the authored field name:
-`rk_design_binder(fit; resample_groups=[:site])` includes both the parent's
-site effects and member margins joined through `parentblock(:p)`. A member's
-own grouping, including `hsgp(...; by=setting.group)`, can be selected with
-`:group`. `binder.level_inputs` names the values to supply as HAVE inputs;
-zeros give RE=0 and `rk_new_population_effects(binder, design, U; seed)` draws
-new effects at the fitted draws in `U`. Member inputs use an outer
-members × draws array of per-member arrays, so their level counts can differ.
-Frozen fitted states support the same replay.
+For RK prediction, select groupings by the authored field name.
+`rk_design_binder(fit; resample_groups=[:site])` selects the parent's
+site effects and member margins joined through `parentblock(:p)`. Select a
+member's own grouping, including `hsgp(...; by=setting.group)`, with
+`:group`. The inputs in `binder.level_inputs` take zeros for a prediction
+without group effects. To draw effects for new levels, use
+`rk_new_population_effects(binder, design, U; seed=42)`, where the columns
+of `U` are posterior draws of the fit.
+
+RKPPL uses the population law at each fitted draw. A member input has
+one array per member and draw, in fitted member order. Changing one
+member's level count leaves every other member's draws unchanged.
+If each member shares an R2D2 budget across its random intercept and
+population slope, the new intercepts use that member's fitted scale.
+A saved fit supports the same group draws.
+
+To pair predictions across designs with the same ordered levels, reuse
+the effects or keep the seed and original draw positions fixed. For example,
+to reproduce the effects for columns 3 and 1 in that order, call
+`rk_new_population_effects(binder, design, U[:, [3, 1]]; seed=42, draw_positions=[3, 1])`.
+RKPPL's keyed `prepare_generated` query draws Gaussian innovations using
+ReactiveKernels' counter-based random numbers. Each record member has its own
+key, so changing another member's level count leaves these draws unchanged.
+The switch changes the values for a given seed once, preserving their law.
+Rebuild paired predictions together after upgrading, or save the effect arrays
+for exact replay. Student-t blocks and draws conditional on readings keep
+their previous streams.
 
 Named returns remain available as RK graph ports even when no parent
 expression consumes them. For example, `return (; curve, scale)` from
@@ -493,9 +518,102 @@ effects from `brm_ranef_draws(descriptor, draws, names; id=:p)`.
 
 Use `merge(structure_a, structure_b, priors_a, priors_b)` for fragments that
 share one namespace. Put structure first and priors last within each scope;
-moving a cell-local prior outside the plate changes the model. A retained
+moving a cell-local prior outside the plate changes the model. A name has one
+declaration, so two fragments that declare the same name are refused, as two
+statements of one block are, with both statements in the message. A retained
 builder can bind new data; `reprocess(backend, new_data)` instead preserves
 the fit's preprocessing. These are different operations.
 
 The [Warfarin example](warfarin.md) combines group predictors, nonlinear
 time courses and observations on several axes.
+
+## Drawing new subjects in a compiled reader
+
+The fit below has three groups. To draw a correlated intercept and slope for
+five new groups, keep the fit's packed draw and change only the count. The
+query generates standard normals and applies the scales and correlation of
+that draw. Its output has one matrix per block, even with just one block.
+
+```@eval
+Main.BRMDocsComparisons.comparison(
+    Main.BRMDocsComparisons.example_module(:NewGroupsGuide), raw"""
+using BayesianRegressionModels, Distributions
+
+builder = @brm begin
+    mu ~ 1 + x + (1 + x | q | g)
+    y .~ Normal.(mu, 1)
+end
+model = builder((; g=[1, 2, 1, 3], x=[0.1, 0.3, 0.5, 0.7], y=[0.1, 0.2, 0.3, 0.4]))
+""", :model; title="Correlated intercepts and slopes for three groups", require_stan=true)
+```
+
+Build the reader from this model. The same compiled function draws effects
+for one group and for five groups.
+
+```@example new_groups
+using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+model = Main.BRMDocsComparisons.example_module(:NewGroupsGuide).model # hide
+fit = RKBRMI(model)
+binder = rk_design_binder(fit; resample_groups=:g)
+q = rk_new_population_query(binder, (; g=[4, 4]))
+draw = prepare(entry_kernel(q))
+streams = rk_new_population_keys(binder, 19)
+u = fill(0.35, length(coordinate_names(fit.model.layout)))
+data = entry_data(q)
+one_group = draw(u, data, streams, Int64(9))
+five = merge(data, (; counts=(; b_q_g=5)))
+effects = draw(u, five, streams, Int64(9))
+expected = rk_new_population_effects(binder, (; g=collect(4:8)),
+    reshape(u, :, 1); seed=19, draw_positions=[9])
+@assert effects.b_q_g ≈ expected.b_q_g[:, :, 1]
+entry = cpp_entry(q; name=:new_groups)
+wasm = cpp_wasm_bindings(entry)
+(q.sites, size(one_group.b_q_g), size(effects.b_q_g))
+```
+
+In the host language, pass the fitted vector, the data record, the record
+of keys and the absolute draw position in that order. Blocks using the same
+grouping share a count. Each has a separate site in `q.sites`, which gives its
+grouping columns, count field and output name. Results follow
+`binder.level_inputs` order. Row order is the binder's level order.
+
+Change only `data.counts` between designs. Keep `data.widths` fixed at
+the fit's number of terms or basis functions per matrix. Grouped curves
+also return a vector for each scalar effect on a curve parameter.
+The fitted transformation can
+still need runtime inputs to locate parameters in `u`. In this example,
+`data.fitted.g_fit_levels` holds the three original levels even when
+requesting five new ones. Inspect the fitted inputs before distributing a
+reader, as they can include labels from the fit.
+
+For each site, join the seed in decimal, each column name in order and the
+full site name with one zero byte between fields and none at the end.
+Hash the UTF-8 bytes with SHA-256. Read bytes 1 through 8 in big-endian
+order. For `19`, `g`, `b_q_g.z` this gives `0x8b2e64f90b1374e8`. Pass the
+bits unchanged as a signed 64-bit integer. Do the same for the positive
+position, so `2^64 - 1` travels as `-1`. Preserve all 64 bits in JavaScript
+with `BigInt`. For example, compute the key once outside the draw loop.
+
+```js
+async function siteKey(seed, columns, site) {
+    const text = [seed.toString(), ...columns, site].join("\0");
+    const bytes = new TextEncoder().encode(text);
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return new DataView(digest).getBigInt64(0, false);
+}
+const streams = { "b_q_g.z": await siteKey(19n, ["g"], "b_q_g.z") };
+const position = BigInt.asIntN(64, (1n << 64n) - 1n);
+```
+
+In the generated JavaScript binding, `new_groups({unconstrained: u, data,
+streams, position}).b_q_g` has fields `rows`, `cols` and `data`. The last
+holds the matrix entries in column-major order.
+
+RKPPL consumes the normals in column-major order, so changing
+the number of levels can change the draws in later columns. To pair designs,
+keep the ordered levels, seed and positions fixed. Compile C++ with
+`-ffp-contract=off` for agreement with Julia.
+
+This query draws whole Gaussian blocks. Use `rk_new_population_effects`
+for Student-t mixing weights, retained margins, groups conditioned
+on readings and record members with individual level tables.

@@ -1193,11 +1193,8 @@ function _brm_svi_transported_prior!(gy, adjoint, plan::_BRMSVICenteringPlan, fr
     end
     # A coupled checkpoint's mean on its coupled (packed-frame) rows follows the
     # globals (src/nlme_svi_coupling.jl).
-    δ = _brm_svi_carried_shift!(u - units.M[i], carried, g)
-    ū = -(units.Λ[i] * δ)
-    carried === nothing || _brm_svi_carried_gradient!(gg, carried, ū)
-    value = dot(δ, ū) / 2 + _brm_svi_unit_logdet_root(units.U[i]) - length(u) * log(2π) / 2 +
-        logjac
+    density, ū = _brm_svi_carried_term!(gg, units, i, g, u, carried)
+    value = density + logjac
     # u = y off the cells; each cell's u reads its own y and, in a block, the
     # earlier cells' y through its location.
     gy .+= ū

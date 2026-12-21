@@ -174,16 +174,7 @@ end
 function brm_gmrf_conditional_factor(pattern, channel)
     n = length(pattern)
     result = similar(pattern, n * length(channel))
-    for j in 1:n-1
-        result[j] = pattern[j]
-    end
-    for c in 1:length(channel)-1
-        result[n*c] = channel[c]
-        for j in 1:n-1
-            result[n*c+j] = -channel[c] * pattern[j]
-        end
-    end
-    result[end] = last(pattern) * last(channel)
+    _svi_field_coefficients!(result, pattern, last(pattern), n - 1, channel, length(channel))
     result
 end
 

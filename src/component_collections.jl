@@ -57,6 +57,7 @@ function _brm_collection_loop(statement, scope)
 end
 
 function _brm_collection_builder(source, scope)
+    _brm_refuse_observe(source; calls=true)
     statements = Any[Meta.isexpr(st, :for) ? _brm_collection_loop(st, scope) : st
         for st in _brm_source_statements!(Any[], source)]
     loops = filter(st -> st isa _BRMCollectionLoop, statements)
@@ -65,7 +66,7 @@ function _brm_collection_builder(source, scope)
     # Give the ordinary data-free inventory one representative call. It then
     # sees reads of parent declarations, including forward references.
     inventory = map(statements) do st
-        st isa _BRMCollectionLoop || return _brm_observation_inventory(st, loops)
+        st isa _BRMCollectionLoop || return st
         arguments = Any[arg === st.item ? st.source : arg for arg in st.arguments]
         Expr(:call, :~, st.target, Expr(:call, st.component, arguments...))
     end
@@ -175,13 +176,13 @@ function _brm_variant_component(loop, selected, value, ports)
     _brm_component(source, original.scope), fields
 end
 
-function _brm_collection_variant!(out, frame, observers, builder, occupied, loop, records, keys,
+function _brm_collection_variant!(out, frame, builder, occupied, loop, records, keys,
         positions, selected, value, variant, df, group_sources, public_names)
     name = loop.target
     fresh(parts...) = _rk_ast_fresh_name(string(parts...), occupied)
     axis_name = fresh(name, "_axis_", variant)
     fields_prefix = string(name, "_", variant, "_")
-    declarations = filter(st -> !_brm_is_observer(st), selected)
+    declarations = selected
     index = fresh("brm_entry")
     parent_groups = Dict{Symbol,Symbol}()
     declarations, ports, shared, budgets = _brm_parent_margins!(out, frame, occupied, loop,
@@ -204,10 +205,6 @@ function _brm_collection_variant!(out, frame, observers, builder, occupied, loop
         [fresh(name, "_result_", variant, "_", field) for field in Base.keys(returned)]
     member_results = isnothing(returned) ? only(results) :
         NamedTuple{Base.keys(returned)}(Tuple(results))
-    for st in selected
-        _brm_is_observer(st) || continue
-        push!(observers, (; loop, records, positions, keys=keys[positions], result=member_results, variant, observer=st))
-    end
     # Keep the selected branch's original record-field spelling in doc paths.
     documentation = _brm_source_documentation(Expr(:block, selected...))
     frame[axis_name] = _BRMCollectionAxis(builder, name, keys[positions], positions, (last(results), member),
@@ -222,7 +219,7 @@ function _brm_collection_variant!(out, frame, observers, builder, occupied, loop
     member_results
 end
 
-function _brm_lower_collection!(out, frame, observers, fields, builder, occupied, loop, df, group_sources)
+function _brm_lower_collection!(out, frame, fields, builder, occupied, loop, df, group_sources)
     records = getproperty(df, loop.source)
     records isa Union{AbstractVector,Tuple} ||
         throw(ArgumentError("@brm: `$(loop.source)` must be a vector or tuple of records"))
@@ -279,7 +276,7 @@ function _brm_lower_collection!(out, frame, observers, fields, builder, occupied
         # therefore never exchanges two fitted parameters.
         positions = groups[group]
         sort!(positions; by=i -> (keys[i] isa Symbol, keys[i]))
-        push!(results, _brm_collection_variant!(out, frame, observers, builder, occupied, loop, records, keys,
+        push!(results, _brm_collection_variant!(out, frame, builder, occupied, loop, records, keys,
             positions, selected_bodies[group], value, variant, df, group_sources, public_names))
         append!(order, positions)
     end
@@ -304,22 +301,14 @@ end
 function _brm_collection_design(builder, df; group_sources=nothing)
     statements, columns = Any[], Dict{Symbol,Any}()
     occupied = copy(builder.occupied)
-    observers = Dict{Symbol,Vector{NamedTuple}}()
     fields = Dict{Tuple{Symbol,Symbol},Symbol}()
     for st in builder.statements
         if st isa _BRMCollectionLoop
-            observers[st.target] = NamedTuple[]
-            _brm_lower_collection!(statements, columns, observers[st.target], fields, builder, occupied, st, df, group_sources)
+            _brm_lower_collection!(statements, columns, fields, builder, occupied, st, df, group_sources)
         else
             push!(statements, st)
         end
     end
-    expanded = Any[]
-    for st in statements
-        plate = _brm_expand_observers(st, observers, columns, occupied, expanded)
-        push!(expanded, plate)
-    end
-    statements = expanded
     isempty(fields) || (statements = map(st -> _brm_read_collection_fields(st, fields), statements))
     Expr(:block, statements...), columns
 end

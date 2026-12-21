@@ -2,7 +2,113 @@
 # the same definitions to @kernel so a device method can compose their graphs.
 _svi_lower_cholesky(A) = cholesky(Symmetric(A, :L)).L
 
-const _BRM_SVI_KERNEL_DEFINITIONS = (
+# The RK extension supplies ReactiveKernelsPPL's transform.
+function _svi_lkj_constrain end
+
+const _BRM_SVI_SITE_PULL_STEP = 0.5
+const _BRM_SVI_SITE_SHRINK = 0.5
+const _BRM_SVI_SITE_GROW = 1.5
+
+# Limit each Newton step relative to the old factor, in precision along
+# any direction and in standard deviations of the mean displacement.
+const _BRM_SVI_REOPT_PRECISION_BOUND = 100.0
+const _BRM_SVI_REOPT_MEAN_TRUST = 4.0
+
+const _BRM_SVI_STEP_KERNEL_DEFINITIONS = (
+    # Push explicit length tangents into the solve. Differentiating x K₁(x)
+    # as a product loses accuracy where the two large terms cancel.
+    sweep_correlation=:(function _svi_sweep_correlation(east, north, lag, mask, i, j, spatial, temporal)
+        distance = _svi_field_distance(east, north, i, j)
+        gap = _svi_field_gap(lag, i, j)
+        active = mask[i] && mask[j]
+        k = _svi_field_kappa(spatial)
+        x = k[1] * distance
+        space = _brm_vecchia_matern(x)
+        slope = distance * _brm_vecchia_matern_slope(x) * k[2]
+        time = _svi_field_time(gap, temporal)
+        cor = _svi_field_correlation(space, time[1], active, i == j)
+        partials = _svi_field_slope(1.0, space, slope, time[1], time[2], active)
+        result = (cor, partials[1], partials[2])
+        return result
+    end),
+    # A conditional row ends in its standard deviation. Its variational
+    # map and derivatives use log SD, including for a scale-only parent.
+    sweep_logsd=:(function _svi_sweep_logsd(sd, partials)
+        result = (log(sd), partials ./ sd)
+        return result
+    end),
+    sweep_map=:(function _svi_sweep_map(c, logsd)
+        logD = (1 - c) * logsd
+        D = exp(logD)
+        result = (D, 1 - c * D, logD)
+        return result
+    end),
+    sweep_location=:(function _svi_sweep_location(coefficient, multiplier, raw, active)
+        result = active ? coefficient * multiplier * raw : 0.0
+        return result
+    end),
+    sweep_value=:(function _svi_sweep_value(D, H, raw, location)
+        result = H == 0 ? D * raw : D * raw + H * location
+        return result
+    end),
+    sweep_parent=:(function _svi_sweep_parent(ybar, H, weight, D, raw, logsd, active)
+        x = active ? D * raw : 0.0
+        xb = active ? ybar * H * weight : 0.0
+        result = (x, xb, active ? xb * D : 0.0, active ? -xb * x * logsd : 0.0)
+        return result
+    end),
+    sweep_hyper=:(function _svi_sweep_hyper(ybar, H, x, dw, xb, c, dlogsd, share)
+        result = share ? ybar * H * x * dw + xb * x * (1 - c) * dlogsd : 0.0
+        return result
+    end),
+    sweep_control=:(function _svi_sweep_control(ybar, raw, location, c, D, logsd, jac)
+        residual = D * (raw - c * location)
+        bar = ybar * residual + jac
+        result = (-ybar * location * D - logsd * bar, (1 - c) * bar)
+        return result
+    end),
+    sweep_prior=:(function _svi_sweep_prior(value, location, logsd, active)
+        r = active ? value - location : 0.0
+        ell = active ? logsd : 0.0
+        score = r * exp(-2 * ell)
+        square = r * score
+        density = active ? -($(log(2pi)) + 2 * ell + square) / 2 : 0.0
+        result = (density, score, active ? square - 1 : 0.0)
+        return result
+    end),
+    sweep_prior_gradient=:(function _svi_sweep_prior_gradient(score, dmean, scale_bar, dlogsd)
+        result = score * dmean + scale_bar * dlogsd
+        return result
+    end),
+    # A saved reader contributes its slope both to the probe shift and to
+    # the global adjoint. A missing column contributes zero in either case.
+    sweep_slope=:(function _svi_sweep_slope(slope, delta, active)
+        result = active ? slope * delta : 0.0
+        return result
+    end),
+    sweep_objective=:(function _svi_sweep_objective(value, weight, share, active)
+        own = (active && share) ? value : 0.0
+        neighbor = (active && !share) ? weight * value : 0.0
+        result = (own, neighbor)
+        return result
+    end),
+    field_reader=:(function _svi_field_reader(mean, offset)
+        result = mean .+ offset
+        return result
+    end),
+    field_length=:(function _svi_field_length(known, floor, coordinate, sampled)
+        x = exp(sampled ? coordinate : 0.0)
+        result = sampled ? (floor + x, x) : (known, 0.0)
+        return result
+    end),
+    field_lkj=:(function _svi_field_lkj(segment, channels)
+        result = _svi_lkj_constrain(segment, length(channels))
+        return result
+    end),
+    field_law_gradient=:(function _svi_field_law_gradient(jacobian, gradient)
+        result = transpose(jacobian) * vec(gradient)
+        return result
+    end),
     global_draw=:(function _svi_global_draw(mean, log_scale, loading, epsilon, eta)
         result = mean .+ exp.(log_scale) .* epsilon .+ loading * eta
         return result
@@ -27,6 +133,41 @@ const _BRM_SVI_KERNEL_DEFINITIONS = (
         grad_scale = w .* epsilon .* scale .+ entropy_diagonal
         grad_loading = w * transpose(eta) .+ entropy_loading
         result = vcat(w, grad_scale, vec(grad_loading))
+        return result
+    end),
+    # One reader of one sparse global. The stored pull is the natural
+    # parameter ν. Damp the gradient at the mean, then convert back to ν.
+    site_visit=:(function _svi_site_visit(precision, pull, seen, mean, log_scale,
+            draw, epsilon, gradient_sum, site_step, site_scale)
+        gradient = gradient_sum / 2
+        scale = exp(log_scale)
+        inverse_variance = 1 / scale^2
+        baseline = seen ? pull - precision * mean : 0.0
+        curvature = -(gradient - baseline) * epsilon / scale
+        rate = seen ? site_step : 1.0
+        next_precision = clamp((1 - rate) * precision + rate * curvature,
+            max(precision - $(_BRM_SVI_SITE_SHRINK) * inverse_variance, 0.0),
+            precision + $(_BRM_SVI_SITE_GROW) * inverse_variance)
+        at_mean = gradient + (seen ? precision : next_precision) * (draw - mean)
+        weight = seen ? $(_BRM_SVI_SITE_PULL_STEP) * site_scale : 1.0
+        next_pull = (1 - weight) * baseline + weight * at_mean + next_precision * mean
+        result = (next_precision, next_pull, next_precision - precision, next_pull - pull)
+        return result
+    end),
+    site_gradient=:(function _svi_site_gradient(mean, log_scale, precision_sum, pull_sum,
+            grad_mean, grad_log_scale)
+        result = (grad_mean + (pull_sum - precision_sum * mean),
+            grad_log_scale - precision_sum * exp(2 * log_scale))
+        return result
+    end),
+    site_loading_gradient=:(function _svi_site_loading_gradient(loading, precision_sum, grad_loading)
+        result = grad_loading .- precision_sum .* loading
+        return result
+    end),
+    # Ordinary sites only change the gradient. global_logdet already
+    # accounts for the complete Gaussian entropy.
+    sparse_entropy=:(function _svi_sparse_entropy()
+        result = 0.0
         return result
     end),
     # The diagonal-plus-low-rank kernels below factor I + V'V, with
@@ -115,6 +256,18 @@ const _BRM_SVI_KERNEL_DEFINITIONS = (
         result = vcat(mean_scale, ones(length(log_scale)), loading_scale)
         return result
     end),
+    # The shared columns of the global mean's rectangular root. Project
+    # before clipping and Adam, then bound the joint step in coefficient space.
+    global_mean_projection=:(function _svi_global_mean_projection(loading, mean_gradient)
+        result = transpose(loading) * mean_gradient
+        return result
+    end),
+    global_mean_displacement=:(function _svi_global_mean_displacement(loading, coefficients, rate)
+        distance = norm(coefficients)
+        bounded = distance > rate ? coefficients .* (rate / distance) : coefficients
+        result = loading * bounded
+        return result
+    end),
     batch_clip=:(function _svi_batch_clip(weights, multiplier)
         result = multiplier * sqrt(maximum(weights))
         return result
@@ -178,6 +331,30 @@ const _BRM_SVI_KERNEL_DEFINITIONS = (
             vectors = factor.vectors
             Matrix(Symmetric(vectors * Diagonal(max.(factor.values, 0.0)) * transpose(vectors)))
         end
+        return result
+    end),
+    newton_factor=:(function _svi_newton_factor(root, gradient, curvature, positive)
+        old = LowerTriangular(root)
+        symmetric = (curvature .+ transpose(curvature)) ./ 2
+        estimate = positive ? _svi_positive_curvature(symmetric) : symmetric
+        factor = eigen(Symmetric(estimate))
+        bound = $(_BRM_SVI_REOPT_PRECISION_BOUND)
+        values = clamp.(factor.values, 1 / bound, bound)
+        stack = Matrix(transpose(old * factor.vectors * Diagonal(sqrt.(values))))
+        next_root = LowerTriangular(_svi_precision_root(qr(stack).R, 1.0))
+        delta = transpose(next_root) \ (next_root \ gradient)
+        weight = _svi_mean_trust(old, delta, $(_BRM_SVI_REOPT_MEAN_TRUST))
+        result = (Matrix(next_root), delta .* weight)
+        return result
+    end),
+    unit_objective=:(function _svi_unit_objective(value, neighbor_value, root)
+        # Preserve the native mapped reduction. Summing a materialized
+        # vector of logs can change the last bit and break an objective tie.
+        result = value + neighbor_value - sum(log, diag(root))
+        return result
+    end),
+    newton_accept=:(function _svi_newton_accept(valid, curvature, gradient, objective, best)
+        result = valid & all(isfinite.(curvature)) & all(isfinite.(gradient)) & (objective >= best)
         return result
     end),
     orthogonal_gap=:(function _svi_orthogonal_gap(curvature, positive)
@@ -261,6 +438,23 @@ const _BRM_SVI_KERNEL_DEFINITIONS = (
         result = exp.(log_scale) .* epsilon .+ loading * eta
         return result
     end),
+    gram_solve=:(function _svi_gram_solve(lower, rhs)
+        root = LowerTriangular(lower)
+        result = transpose(root) \ (root \ rhs)
+        return result
+    end),
+    # Apply the prepared covariance inverse without forming a dense covariance.
+    # A carried factor reuses the Cholesky from the preceding window.
+    factor_precision=:(function _svi_factor_precision(scale, V, lower, x)
+        y = x ./ scale
+        result = if size(V, 2) == 0
+            y ./ scale
+        else
+            z = _svi_gram_solve(lower, transpose(V) * y)
+            (y .- V * z) ./ scale
+        end
+        return result
+    end),
     structured_precision=:(function _svi_structured_precision(log_scale, loading, x)
         scale = exp.(log_scale)
         y = x ./ scale
@@ -272,6 +466,30 @@ const _BRM_SVI_KERNEL_DEFINITIONS = (
             z = transpose(lower) \ (lower \ (transpose(V) * y))
             (y .- V * z) ./ scale
         end
+        return result
+    end),
+    streaming_global=:(function _svi_streaming_global(delta, precision_delta, logdet_cov)
+        gradient = -precision_delta
+        value = (dot(delta, gradient) - logdet_cov - length(delta) * $(log(2π))) / 2
+        result = (value, gradient)
+        return result
+    end),
+    carried_shift=:(function _svi_carried_shift(weights, globals, center)
+        result = weights * (globals .- center)
+        return result
+    end),
+    carried_gradient=:(function _svi_carried_gradient(weights, gradient)
+        result = -(transpose(weights) * gradient)
+        return result
+    end),
+    streaming_unit=:(function _svi_streaming_unit(delta, precision_delta, logdet_root)
+        gradient = -precision_delta
+        value = dot(delta, gradient) / 2 + logdet_root - length(delta) * $(log(2π)) / 2
+        result = (value, gradient)
+        return result
+    end),
+    streaming_dense=:(function _svi_streaming_dense(delta, precision, root)
+        result = _svi_streaming_unit(delta, precision * delta, -_svi_unit_entropy(root))
         return result
     end),
     structured_gradient=:(function _svi_structured_gradient(log_scale, loading, mean_gradient, difference, epsilon, eta)
@@ -371,6 +589,9 @@ const _BRM_SVI_KERNEL_DEFINITIONS = (
     end),
 )
 
-for definition in _BRM_SVI_KERNEL_DEFINITIONS
+for definition in _BRM_SVI_STEP_KERNEL_DEFINITIONS
     Core.eval(@__MODULE__, deepcopy(definition))
 end
+
+const _BRM_SVI_KERNEL_DEFINITIONS = merge(_BRM_VECCHIA_KERNEL_DEFINITIONS,
+    _BRM_SVI_STEP_KERNEL_DEFINITIONS)

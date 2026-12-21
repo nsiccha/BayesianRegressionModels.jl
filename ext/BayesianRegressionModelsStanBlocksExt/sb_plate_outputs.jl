@@ -106,18 +106,4 @@ StanBlocks.@deffun begin
         NestedRaggedVector(append_row(a.mem, b.mem),
             append_array(a.ends, brm_shifted_ends(b.ends, brm_ends_total(a.ends))),
             append_array(a.groups, brm_shifted_ends(b.groups, size(a.ends))))
-    brm_plate_row_pairs(x::matrix[k, n], members::int[m], rows::int[m])::vector[m] = begin
-        rv = rep_vector(0.0, m)
-        for i in 1:m
-            rv[i] = x[rows[i], members[i]]
-        end
-        rv
-    end
-    brm_plate_row_pairs(x::RaggedVector, members::int[m], rows::int[m])::vector[m] = begin
-        rv = rep_vector(0.0, m)
-        for i in 1:m
-            rv[i] = x[members[i]][rows[i]]
-        end
-        rv
-    end
 end

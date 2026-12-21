@@ -192,14 +192,15 @@ end
     slack = total - _brm_lower_sum(lo, n)
     isfinite(slack) && (n == 1 ? slack >= 0 : slack > 0)
 end
-function _brm_lower_grouped_valid(ends, residuals, lo)
-    start = 1
+# No early return: a recorded source takes none inside a loop.
+@_brm_source function _brm_lower_grouped_valid(ends, residuals, lo)
+    start, valid = 1, true
     for (k, stop) in enumerate(ends)
-        _brm_lower_shares_valid(residuals[k], _brm_lower_slice(lo, start:stop),
-            stop-start+1) || return false
+        valid = valid && _brm_lower_shares_valid(residuals[k],
+            _brm_lower_slice(lo, start:stop), stop-start+1)
         start = stop + 1
     end
-    true
+    valid
 end
 @_brm_source function _brm_shares_values(y::AbstractVector, total::Real, lo)
     n = length(y) + 1

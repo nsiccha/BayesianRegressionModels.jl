@@ -2,7 +2,7 @@
 # derivative on its factor, including observations and conditionals owned by
 # other units. Independently map a joint point through the RK conditional
 # ports and differentiate the resulting full density.
-function check_centered_field(m, rk)
+function check_centered_field(m, rk; check_export=false)
     t0 = BRM._brm_svi_target(m; field_states=:units, separator=:none)
     q0 = BRM._brm_svi_params(t0, m.unit[t0.globals], MeanFieldGlobal();
         global_scale=0.1, unit_scale=0.2)
@@ -19,6 +19,17 @@ function check_centered_field(m, rk)
         Symbol(record.declaration, ".", record.locals.conditional_scale))
     read = BRM._rk_value_reader(rk, ports)
     field = only(t.field_sweep.fields)
+    problem = BRM._brm_svi_device_problem(t)
+    device = only(problem.field_sweep.fields)
+    @test problem.field_sweep.authored
+    @test device.owner == field.owner && device.cell == field.cell
+    @test device.places == field.places
+    reader = device.reader
+    @test device.places[reader.factor.places] == field.field.factor.places
+    for name in (:spatial, :temporal)
+        h = reader[name]
+        @test (h.place == 0 ? 0 : device.places[h.place]) == field.field[name].place
+    end
     function reference(u)
         g = u[t.globals]
         frame = BRM._brm_svi_centering_frame(plan, t, g)
@@ -41,6 +52,7 @@ function check_centered_field(m, rk)
         first(sampler_value_and_gradient!(sampler, similar(y), y)) + jac
     end
     g = point[t.globals]
+    check_export && check_exported_rows(field, device, g[device.places])
     frame = BRM._brm_svi_centering_frame(plan, t, g)
     s = t.field_sweep
     s.others .= point
@@ -50,7 +62,26 @@ function check_centered_field(m, rk)
         g, Float64[], t.plan))
     gradient = zero(point)
     parent_rows = value_rows = 0
+    packet = BRM._brm_svi_field_draws(Xoshiro(91), t, q, collect(eachindex(t.units)))
     for (i, block) in enumerate(t.units)
+        visits = packet.visits[i]
+        n = length(visits)
+        padded = problem.field_sweep.visits(packet, i; terms=n+2)
+        @test padded.owner[padded.active] == getproperty.(visits, :o)
+        @test padded.weight[padded.active] == getproperty.(visits, :weight)
+        @test all(iszero, padded.weight[.!padded.active])
+        @test_throws DimensionMismatch problem.field_sweep.visits(packet, i; terms=n-1)
+        # Reuse the same visits on both signs and count actual evaluations.
+        s.visits[i] = visits
+        before = s.neighbor_calls[i]
+        for sign in (-1, 1)
+            extra = Ref(0.0)
+            result = BRM._brm_svi_sweep_term!(zero(g), zero(point[block]), plan, frame,
+                t, q, i, g, sign .* point[block], t.plan; neighbor_value=extra)
+            @test isfinite(first(result)) && isfinite(extra[])
+        end
+        @test s.neighbor_calls[i] - before == 2 * count(v -> v.o > 0 && v.o != i, visits)
+        s.visits[i] = similar(visits, 0)
         gi, gu = zero(g), zero(point[block])
         v, gc, adj = BRM._brm_svi_centered_unit_term!(gi, gu, plan, frame, t, q, i, g, point[block])
         @test all(iszero, gi[setdiff(eachindex(g), t.touched[i])])
@@ -59,7 +90,37 @@ function check_centered_field(m, rk)
         # a row the owner reads as a parent, and none of a row only others read.
         visited = [visit.o for visit in BRM._brm_svi_sweep_visits(s, i)]
         prepared = map(f -> BRM._brm_svi_sweep_draw(f, q, g, visited; focus=(i,)), s.fields)
-        for (k, row) in only(prepared)
+        rows = only(prepared)
+        required = length(rows)
+        descriptor = device.bucket(visited, (i,); rows=required + 1)
+        @test descriptor.ids[descriptor.active] == sort!(collect(keys(rows)))
+        @test !descriptor.active[end] && !any(descriptor.parent_mask[:,end])
+        @test !descriptor.full[end] && !descriptor.scale_only[end]
+        @test_throws DimensionMismatch device.bucket(visited, (i,); rows=required - 1)
+        for r in findall(descriptor.active)
+            k = descriptor.ids[r]
+            J = rows[k].J
+            @test rows[descriptor.ids[descriptor.row[r]]].J === J
+            @test (descriptor.full[r] || descriptor.scale_only[r]) == (size(J,2) > 1)
+            descriptor.full[r] && @test all(isfinite, J)
+            descriptor.scale_only[r] && @test all(isnan, J[1:end-1,2:end])
+            if any(descriptor.parent_mask[:,r])
+                @test descriptor.ids[descriptor.parent[descriptor.parent_mask[:,r],r]] == field.parents[k]
+            end
+            selected = reader.row(descriptor.ids[descriptor.row[r]]; parents=field.field.f.max_items+1)
+            n = (selected.count + 1) * selected.c
+            @test n == size(J, 1)
+            if isempty(device.places)
+                @test selected.geometry === nothing
+                @test J[:,1] == [selected.values[1:n-1]; selected.values[end]]
+                @test all(iszero, selected.values[n:end-1])
+            else
+                @test selected.values === nothing
+                @test count(selected.geometry.active) == selected.count + 1
+                @test !selected.geometry.active[end]
+            end
+        end
+        for (k, row) in rows
             size(row.J, 2) == 1 && (value_rows += 1)
             size(row.J, 2) > 1 && any(isnan, row.J) && (parent_rows += 1)
         end
@@ -164,6 +225,23 @@ function check_field_window(first_fit, new_fit)
     end
     plan = t.centering
     f = only(t.field_sweep.fields)
+    problem = BRM._brm_svi_device_problem(t)
+    @test problem.fields === nothing && problem.field_geometry !== nothing
+    @test !problem.field_sweep.authored && isempty(first(problem.factor_buckets))
+    @test all(i -> !problem.prior.carried[i] || isempty(problem.factor_buckets[i+1]), eachindex(t.units))
+    @test problem.observation_units == t.plan.labels
+    device = only(problem.field_sweep.fields)
+    @test device.retained == f.retained
+    if !isempty(f.retained)
+        packet = BRM._brm_svi_field_draws(Xoshiro(718), t, q, collect(eachindex(t.units)))
+        @test allunique(packet.readers) && issorted(packet.readers)
+        for (k, retained) in f.retained
+            @test device.slot[k] == 0 && device.owner[k] == 0
+            source = problem.field_sweep.absent.sources[retained.source]
+            @test any(pair -> first(pair) == device.positions[k], source.entries)
+            any(xs -> k in xs, device.inputs[2:end]) && @test -retained.source in packet.readers
+        end
+    end
     for k in eachindex(f.owner)
         i = f.owner[k]
         i == 0 && continue

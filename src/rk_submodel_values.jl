@@ -11,18 +11,17 @@ Append ordinary `@rkppl` submodel definitions and/or ordinary Julia function
 definitions, then ordinary main statements producing `target`. A submodel is
 an assignment definition, written bare (`name(args...) = begin ... end`) or
 with its macro (`ReactiveKernelsPPL.@rkppl name(args...) = begin ... end`);
-both spellings emit the bare assignment, which evaluation applies `@rkppl` to.
+both spellings emit the bare assignment used to construct the submodel.
 Explicit `ReactiveKernels.@kernel` graph definitions keep their macro. `data`
 holds preparation-only inputs, and `bindings` holds exact callable identities.
 All declarations, priors and observations must be visible
 in this source; the extension never receives a lowered PPL plan or derivative.
 An emitted entry owns its callable name: bind its existing leaf functions under
 separate names, or bind an existing entry without defining it again. The
-source is evaluated in the build's own module with only the names
-`_rk_observation_source!` lists, so a function any of it calls is bound the
-same way; an `@rkppl` body and main statements also read RKPPL's vocabulary by
-name. Defining
-and binding the same name is rejected before any definitions are evaluated.
+source sees the program's bindings and the imports listed by
+`_rk_observation_source!`. An `@rkppl` body and main statements also read
+RKPPL's vocabulary by name. BRM rejects a name that is both defined and
+bound before constructing any of the definitions.
 Hook calls sharing a helper may each append it: an equal definition (source
 locations aside) under one name is emitted once, while different definitions
 under one name are rejected.
@@ -30,6 +29,10 @@ Extend this method with `import BayesianRegressionModels: _rk_submodel_rhs!`.
 Model-specific downstream mathematics stays in the downstream extension.
 """
 _rk_submodel_rhs!(definitions, statements, data, bindings, target, f, rhs) = nothing
+
+# The labels `brm_descriptor(::RKBRMI)` gives a component's own inputs, by the
+# name the calling program binds each under (`_rk_component_input_labels`).
+const _RKComponentLabels = Dict{Symbol,@NamedTuple{transform::Union{Nothing,Symbol}, derived::Bool}}
 
 struct _RKPreparedSubmodelAssignment
     name::Symbol
@@ -39,6 +42,7 @@ struct _RKPreparedSubmodelAssignment
     bindings::Vector{Pair{Symbol,Any}}
     globals::Vector{Symbol}
     fit_inputs::Dict{Symbol,Symbol}
+    labels::_RKComponentLabels
     observed::Tuple{Vararg{Symbol}}
     component::Any
     # A component's helper definitions stated as their law, with its overlay
@@ -76,6 +80,8 @@ function _rk_prepare_submodel_values(program; collection_cell=false)
             statements, columns, bindings, globals,
             claimed isa NamedTuple ? get(claimed, :fit_inputs, Dict{Symbol,Symbol}()) :
                 Dict{Symbol,Symbol}(),
+            claimed isa NamedTuple ? get(claimed, :labels, _RKComponentLabels()) :
+                _RKComponentLabels(),
             claimed isa NamedTuple ? get(claimed, :observed, ()) : (),
             claimed isa NamedTuple ? get(claimed, :component, nothing) : nothing,
             _rk_canonical_component_law(claimed isa NamedTuple ? get(claimed, :law, nothing) : nothing)))

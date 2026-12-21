@@ -697,9 +697,12 @@ end
 # The wrapper's exactness contract at `x` for a model whose cells are those of
 # `ordered`, in pair order: the default controls give the compiled density, and
 # under other controls the map is the independent per-block map, with its
-# density identity, gradient, inverse and candidate-scoring frame.
+# density identity, gradient, inverse and candidate-scoring frame. The reference
+# maps random-effect blocks only, so population coefficients keep their emitted
+# frame (`population = false`; their cells are checked in
+# `test/adaptive_population_centering.jl`).
 function check_ranef_wrapper(sb, problem, x, ordered)
-    wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); population=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     @test first.(ir.pairs) == reduce(vcat, [vec(b.effects) for b in ordered])
 

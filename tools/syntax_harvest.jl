@@ -34,17 +34,14 @@ Base.showerror(io::IO, ::HarvestStop) = print(io, "harvest: backend construction
 end
 
 # Where each `@brm` block the files write has its statements, and which of those
-# statements the syntax pass read in a finished model.
+# statements the syntax pass read in a finished model. The pass names them to
+# `_brm_julia_values_reads` before it reads them; the pass itself stays BRM's.
 const WRITTEN = Dict{Tuple{String,Int},Set{Tuple{String,Int}}}()
 const BUILT = Set{Tuple{String,Int}}()
 source_file(file) = isfile(string(file)) ? realpath(string(file)) : string(file)
-@eval BRM Base.@nospecializeinfer function _brm_julia_values(@nospecialize(brmi::BRMI);
-        locations=(), final::Bool=false)
+@eval BRM function _brm_julia_values_reads(@nospecialize(locations))
     for (_, file, line) in locations
         isnothing(file) || push!($BUILT, ($source_file(file), line))
-    end
-    task_local_storage(_BRM_BINDING_SYNTAX, !final) do
-        _brm_check_julia_values(brmi, locations, final)
     end
 end
 is_brm(x) = x === Symbol("@brm") || Meta.isexpr(x, :., 2) && x.args[2] == QuoteNode(Symbol("@brm"))

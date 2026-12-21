@@ -589,7 +589,7 @@ function _brm_declared_vector_length(target, value; prefix="BRM preparation")
 end
 
 # Julia broadcasting into a declared one-dimensional cell destination.
-@_brm_traceable function _brm_cell_vector_arg(value, n::Integer)
+@_brm_source function _brm_cell_vector_arg(value, n::Integer)
     if typeof(value) <: Number
         result = fill(value, n)
     elseif typeof(value) <: AbstractVector && length(value) == n

@@ -1,6 +1,6 @@
 # Ordinary model values beside regression formulas. Regression geometry and
 # priors use the same planner/emitter as the GLM route; calls cross as values,
-# with their exact callable captured in the build's private module.
+# with their exact callable captured in the program's local bindings.
 const _RK_LEGACY_COLLECTION_REPLAY = gensym(:legacy_collection_replay)
 _rk_legacy_collection_replay() =
     get(task_local_storage(), _RK_LEGACY_COLLECTION_REPLAY, false)::Bool
@@ -237,7 +237,7 @@ _rk_bucket_eta(bucket) = something(bucket.eta_input, bucket.lkj_eta)
 function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindings;
         level_indices, level_sources=Dict{Symbol,Symbol}(), predictors=(),
         population_priors=Dict(), coordinates=nothing, columns=(;), collection_cell=false,
-        laws=nothing, completed=nothing)
+        laws=nothing, completed=nothing, r2d2s=Dict())
     grouping = bucket.grouping
     K = length(bucket.margins)
     group = first(grouping.columns)
@@ -316,25 +316,29 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
         _rk_coordinate_record!(coordinates, (; kind=:stratified_ranef,
             group, by=grouping.by, id=bucket.id, bucket_kind=bucket.kind,
             margins=Tuple((m.predictor, m.coefficient) for m in bucket.margins),
+            margin_keys=Tuple(_brm_ranef_margin_key(m) for m in bucket.margins),
             scale=Symbol(draws, ".tau"),
             scales=all(isequal(first(priors)), priors) ? nothing :
                 Tuple(Symbol(draws, ".tau_", k) for k in 1:K),
             z=Symbol(draws, ".z"), L=K == 1 ? nothing : Symbol(draws, ".L"),
             scale_priors=Tuple(priors)))
-    elseif bucket.decomposition !== nothing
-        # Shared R2D2M2 budgets derive the scales in the main block; the
-        # component still owns its correlation factor and draws.
+    elseif bucket.decomposition !== nothing || haskey(r2d2s, first(bucket.margins).predictor)
+        # Both allocations supply scales to the same group component. The
+        # component still owns its correlation factor and standardized draws.
         tau = _rk_ast_fresh_name(string(draws, "_tau"), taken)
-        r2d2 = _rk_ast_ranef_r2d2!(definitions, stmts, bucket, tau, bindings, taken,
-            predictors, population_priors; stem_base=draws)
+        residual = bucket.decomposition === nothing
+        r2d2 = residual ? _rk_ast_residual_scales!(stmts, bucket, tau, r2d2s) :
+            _rk_ast_ranef_r2d2!(definitions, stmts, bucket, tau, bindings, taken,
+                predictors, population_priors; stem_base=draws)
         _rk_ast_group_component!(definitions, stmts, taken, draws, levels_of, K,
             _rk_bucket_eta(bucket), (); scale_value=tau, fitted_levels,
             laws)
-        # Read by adaptive centring alone (`_RK_ADAPTIVE_RECORD_KINDS`): each
-        # margin's derived scale (`_rk_ast_ranef_r2d2!`).
+        # Both supply centring scales. Whole-predictor budgets also pair
+        # their draws and factor by fitted level and semantic margin.
         _rk_coordinate_record!(coordinates, merge((; kind=:r2d2_ranef,
             group=grouping.form === :plain ? bucket.group : Tuple(grouping.columns),
             form=grouping.form, columns=Tuple(grouping.columns), id=bucket.id,
+            residual, margin_keys=Tuple(_brm_ranef_margin_key(m) for m in bucket.margins),
             margins=Tuple((m.predictor, m.coefficient) for m in bucket.margins),
             z=Symbol(draws, ".z"), L=K == 1 ? nothing : Symbol(draws, ".L"), r2d2),
             _rk_joins_columns(grouping) ? (; joint_columns=grouping.columns) : (;)))
@@ -371,6 +375,7 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
                 group=grouping.form === :plain ? bucket.group : Tuple(grouping.columns),
                 id=bucket.id, bucket_kind=bucket.kind,
                 margins=Tuple((m.predictor, m.coefficient) for m in bucket.margins),
+                margin_keys=Tuple(_brm_ranef_margin_key(m) for m in bucket.margins),
                 scale=Symbol(draws, ".tau"),
                 scales=known ?
                     Tuple(p isa Real ? nothing : Symbol(draws, ".tau_", k)
@@ -1150,6 +1155,7 @@ Base.@nospecializeinfer function _rk_predictor_components(@nospecialize(brmi::BR
         push!(r2d2_vectors, r2d2.phi)
     end
     _brm_validate_population_effect_defaults(brmi, matched_defaults)
+    isempty(r2d2_priors) || _rk_check_residual_buckets(buckets, r2d2_priors)
     for predictor in predictors, term in predictor.terms
         source = haskey(term.options, :zero_source) ? term.options.zero_source :
             term.kind in (:monotonic, :monotonic_summand) ? term.options.source : nothing
@@ -1169,6 +1175,13 @@ Base.@nospecializeinfer function _rk_value_leveled_responses(@nospecialize(obser
     records = Dict{Symbol,Any}()
     for observation in observations
         rhs, lhs = observation.rhs, observation.lhs
+        # `weighted(law, fweights(n) | weights(w))` scales each row's log density
+        # of the law, which is prepared as the unweighted law would be (snag
+        # build-an-rkbrmi-b233ad49); `_rk_value_leveled_law` re-wraps it, and
+        # `_brm_observation_weight_plan` below checks the wrapper's syntax.
+        weighted_rhs = rhs isa ExprColumn && getf(rhs) === weighted &&
+            !isempty(getargs(rhs)) ? rhs : nothing
+        weighted_rhs === nothing || (rhs = first(getargs(weighted_rhs)))
         # `coarsened(Ordinal(...); upper)` codes its response as its base does.
         range_plan = rhs isa ExprColumn && getf(rhs) === coarsened ?
             _brm_response_modifier_plan(rhs; prefix="RK backend") : nothing
@@ -1185,10 +1198,19 @@ Base.@nospecializeinfer function _rk_value_leveled_responses(@nospecialize(obser
             _rk_value_coarsened_explicit_upper(observation.key, range_plan, prepared,
                 raw, data) :
             _rk_value_coarsened_upper(observation.key, range_plan, prepared, raw, data)
-        records[observation.key] = (; raw, head=getf(rhs), prepared, upper, explicit)
+        weight = weighted_rhs === nothing ? nothing : (; rhs=weighted_rhs,
+            plan=_brm_observation_weight_plan(weighted_rhs, observation.key, raw;
+                prefix="RK backend"))
+        records[observation.key] = (; raw, head=getf(rhs), prepared, upper, explicit, weight)
     end
     records
 end
+
+# A leveled response's prepared law, inside its `weighted(...)` wrapper when it
+# has one: `_rk_value_observation_weight` then observes the prepared law and
+# binds the checked weight column, exactly as for any other weighted response.
+_rk_value_leveled_law(entry) = entry.weight === nothing ? entry.prepared.distribution :
+    ExprColumn(weighted, entry.prepared.distribution, last(getargs(entry.weight.rhs)))
 
 # Coarsened evidence over an explicit-threshold `Ordinal` (snag
 # ordinal-explicit-149b4a5f): both ends are category codes, the explicit form's
@@ -1280,10 +1302,11 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
     implicit = Pair{Symbol,Any}[parameter for entry in values(leveled)
         for parameter in entry.prepared.parameters]
     prepared = _brm_prepare_model(brmi; program, additional_parameters=implicit,
-        observation_overrides=Dict(key => (; distribution=entry.prepared.distribution,
+        observation_overrides=Dict(key => (; distribution=_rk_value_leveled_law(entry),
             response=_rk_value_response(entry),
             modifier=entry.upper === nothing ? nothing : entry.upper.modifier,
-            weight=nothing, missing_response=nothing) for (key, entry) in leveled))
+            weight=entry.weight === nothing ? nothing : entry.weight.plan,
+            missing_response=nothing) for (key, entry) in leveled))
     implicit_names = Set{Symbol}(first.(implicit))
     clashes = intersect(implicit_names,
         union(Set(op.name for op in program.operations), keys(context.data)))
@@ -1372,10 +1395,12 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
             "RK backend: response `$(original.name)` combines `mi()` with " *
             "`weighted(...)`; the reader route weights only fully observed responses")
         o = _rk_prepare_missing_value!(value_columns, taken, original, completions, derived, context)
+        # Analytic weights fold into the law, so ask before they do.
+        weighted_rows = o.weight !== nothing
         o = _rk_value_observation_weight(value_columns, o, o.weight)
         layout = isempty(kernels) ? (; values=o.response, lengths=nothing) :
             _rk_observed_layout(o.response)
-        o.weight === nothing || layout.lengths === nothing || error(
+        !weighted_rows || layout.lengths === nothing || error(
             "RK backend: response `$(o.name)` holds one array per subject; " *
             "`weighted(...)` takes one weight per row of a flat response")
         cells = isempty(kernels) ? nothing :
@@ -1458,7 +1483,7 @@ _rk_value_callee!(bindings, ::Union{_BRMRowScale,typeof(_brm_dotted_product)}, t
 function _rk_value_callee!(bindings, callable, taken)
     # Surface-owned heads use the same canonical names as the GLM emitter.
     # Distribution constructors also need an exact binding: a family outside
-    # RKPPL's built-in vocabulary is resolved in the emitted module.
+    # RKPPL's built-in vocabulary is resolved in the program's scope.
     if callable in _RK_ASSIGNMENT_CALLABLES
         return nameof(callable)
     end
@@ -1743,15 +1768,18 @@ end
 # regression route does (`_rk_plan_response_spec`): the base family is
 # observed, and the checked weight column binds unchanged under its own name,
 # so a replay design rebinds it like any other data input. Analytic weights
-# change a Normal's scale rather than its density's power; neither RK route
-# lowers them at formula level yet.
+# (`aweights(k)`) change a Normal's scale rather than its density's power: the
+# row's law is `Normal(m, s ./ sqrt.(k))`, as SBBRMI and an in-cell
+# `aweights` read it (`_brm_cell_typed_weight`), with the weight column a
+# row-aligned data input of that law.
 _rk_value_observation_weight(columns, observation, ::Nothing) = observation
 _rk_value_observation_weight(columns, observation, ::_BRMPreparedRef) = observation
 function _rk_value_observation_weight(columns, observation,
         weight::_BRMObservationWeightPlan)
-    weight.kind in (:frequency, :power) || error(
+    weight.kind in (:frequency, :power, :analytic) || error(
         "RK backend: response `$(observation.name)` weights are $(weight.kind); " *
-        "RKBRMI admits frequency (`fweights`) and power (`weights`) weights")
+        "RKBRMI admits frequency (`fweights`), power (`weights`) and Normal " *
+        "precision (`aweights`) weights")
     law = observation.distribution
     law isa _BRMPreparedExpr && law.callable === weighted || error(
         "RK backend: internal: weighted response `$(observation.name)` has no " *
@@ -1761,9 +1789,31 @@ function _rk_value_observation_weight(columns, observation,
         "RK backend: internal: weight column `$(weight.source)` of response " *
         "`$(observation.name)` is bound to other values")
     columns[weight.source] = weight.column
+    weight.kind === :analytic && return _BRMPreparedObservation(observation.name,
+        observation.lhs, _rk_value_precision_law(observation.name, first(law.args),
+            _BRMPreparedRef(weight.source, :observation)),
+        observation.response, observation.modifier, nothing,
+        observation.missing_response)
     _BRMPreparedObservation(observation.name, observation.lhs, first(law.args),
         observation.response, observation.modifier,
         _BRMPreparedRef(weight.source, :whole), observation.missing_response)
+end
+
+# `Normal(m, s)` under `aweights(k)`: `Normal(m, s ./ sqrt.(k))`, with the
+# constructor defaults (`m = 0`, `s = 1`) for omitted arguments.
+function _rk_value_precision_law(name::Symbol, base, weight::_BRMPreparedRef)
+    normal = base isa _BRMPreparedExpr && (base.callable === Normal ||
+        base.callable isa _BRMBroadcastCall && base.callable.f === Normal)
+    normal || error(
+        "RK backend: response `$name` analytic weights `aweights(...)` support " *
+        "only Normal observations, as SBBRMI's do")
+    isempty(base.kwargs) && length(base.args) <= 2 || error(
+        "RK backend: response `$name` `Normal` takes at most a location and a " *
+        "scale under `aweights(...)`")
+    location = length(base.args) >= 1 ? base.args[1] : 0.0
+    scale = length(base.args) == 2 ? base.args[2] : 1.0
+    precision = _BRMPreparedExpr(/, (scale, _BRMPreparedExpr(sqrt, (weight,), (;))), (;))
+    _BRMPreparedExpr(base.callable, (location, precision), (;))
 end
 
 # An in-cell `weighted(family, weight, args...)` observation keeps RKPPL's
@@ -1852,7 +1902,7 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
     _rk_offset_scalar_reductions!(defs, stmts, bindings, taken, plan, cells)
     for completion in plan.completions
         parts = _rk_emit_missing_value!(defs, stmts, bindings, taken, completion;
-            laws=laws === nothing ? nothing : program_laws)
+            collection_cell, laws=laws === nothing ? nothing : program_laws)
         # `declaration` holds the completion's sampled coordinates: the missing
         # values, or their standardized draws when non-centered; with group
         # totals, the free entries and the grouped entries' shares. A part that

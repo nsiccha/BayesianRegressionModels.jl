@@ -1,4 +1,5 @@
-using Test, Serialization, Statistics
+using Test, Serialization, Statistics, Random
+using CategoricalArrays: categorical
 using BayesianRegressionModels, Distributions, ReactiveKernelsPPL
 import ReactiveKernels as RK
 
@@ -272,6 +273,8 @@ end
         collection_design.records[2]]))
     empty_effects = rk_new_population_effects(binder, empty_member, U; seed=17)
     member_port = only(name for (name, input) in pairs(binder.level_inputs) if haskey(input, :member))
+    @test_throws string(member_port) rk_new_population_query(binder, collection_design)
+    @test_throws "per record member" rk_new_population_keys(binder, 17)
     @test all(x -> size(x) == (0, 1), empty_effects[member_port][1, :])
     @test empty_effects[member_port][2, :] == effects[member_port][2, :]
     empty_locations = read_locations(fit, binder, empty_member, U, empty_effects)
@@ -280,6 +283,14 @@ end
     # A reprocessed binding owns its resized layout; the fitted build keeps
     # its original layout. Metadata must report each one's member shapes.
     member_z = Symbol(member_port, ".z")
+    # At zero coordinates the positive scale is one. Check each member's
+    # actual stream, including the one following the empty member.
+    ext = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsReactiveKernelsExt)
+    site_key = ext._rk_population_key(17, binder.level_inputs[member_port].columns, member_z)
+    for (i, n) in enumerate((3, 2)), d in axes(U, 2)
+        key = reinterpret(Int64, ext._rk_population_key(site_key, (i,), :member))
+        @test vec(effects[member_port][i, d]) ≈ RK.random_normals(RK.random_fold(key, d), 0, n)
+    end
     shapes(layout) = only(p.element_shapes for p in parameter_metadata(layout)
         if Symbol(join(p.path, ".")) === member_z)
     replay = reprocess(fit, collection_design; resample_groups=[:subject, :reading_group])
@@ -314,6 +325,97 @@ end
     check_rk_source_roundtrip(fit; want=(:sensors_loc,))
 end
 
+@brm function replay_two_groups(entry)
+    location ~ 0 + (1 | entry.g)
+    extra ~ 0 + (1 | entry.h)
+    @plate for i in eachindex(entry.y)
+        entry.y[i] ~ Normal(location[i], 1)
+    end
+    return (; location, extra)
+end
+const paired_groups = @brm begin
+    control ~ Normal(0, 1)
+    for entry in records
+        readings[entry.id] ~ replay_two_groups(entry)
+    end
+end
+
+@stestset "A record draws new levels only for its fitted group" begin
+    entry(id, g, h) = (; id, g, h, y=zeros(length(g)))
+    train = (; control=0., records=[entry(:a, [1, 2], [1, 1]), entry(:b, [1], [1])])
+    design = (; control=0., records=[entry(:b, [8, 7], [9, 9]), entry(:a, [11], [7])])
+    fit = RKBRMI(paired_groups(train))
+    U = randn(Xoshiro(12), fit.model.layout.total, 3) ./ 3
+    draw(binder) = rk_new_population_effects(binder, design, U; seed=27)
+    # Only location enters the likelihood. The return also exposes
+    # extra, whose group has no coordinates in the fitted draw.
+    expected = draw(rk_design_binder(fit; resample_groups=:g))
+    block = only(keys(expected))
+    # The design lists b first. Effects still use the fitted order a, b.
+    @test size.(expected[block][:, 1]) == [(1, 1), (2, 1)]
+    for rk in (fit, RKBRMI(paired_groups(train), brm_fitted_state(fit)))
+        roles = authored_roles(rk_bound_plan(rk))
+        @test Symbol(block, ".z") in roles.fitted
+        @test :readings_extra in roles.generated
+        hidden = rk_design_binder(rk; resample_groups=:h)
+        @test isempty(hidden.level_inputs)
+        @test draw(hidden) == (;)
+        both = rk_design_binder(rk; resample_groups=(:g, :h))
+        @test keys(both.level_inputs) == keys(expected)
+        @test draw(both) == expected
+        @test isempty(both.classes)
+    end
+end
+
+@brm function replay_budget(config)
+    base ~ 1 + config.x + (1 | q | config.unit)
+    sd(:, q) ~ r2d2(include=:population)
+    return sum(base)
+end
+const budget_collection = @brm begin
+    for entry in records
+        curves[entry.id] ~ replay_budget(entry)
+    end
+    y .~ Normal.(curves, 1)
+end
+
+@stestset "New record levels retain each member's fitted R2D2 scale" begin
+    train = (; y=[0.2, -0.1], records=[
+        (; id=:a, unit=[1, 2, 1, 2], x=[-1., 0., 1., 0.5]),
+        (; id=:b, unit=[3, 4, 5, 4], x=[-0.8, 0.4, 1.2, -0.4])])
+    design = (; records=[(; id=:b, unit=[6, 7, 6], x=[-0.6, 0.3, 1.]),
+                         (; id=:a, unit=[8, 8], x=[0.7, 0.8])])
+    fit = RKBRMI(budget_collection(train))
+    binder = rk_design_binder(fit; resample_groups=:unit)
+    block = only(keys(binder.level_inputs))
+    @test Symbol(block, ".z") in authored_roles(rk_bound_plan(fit)).fitted
+
+    # Hold the innovations fixed. Columns two and three double the
+    # reference scale of a and b respectively, in fitted order.
+    names = string.(coordinate_names(fit.model.layout))
+    U = zeros(fit.model.layout.total, 3)
+    for i in 1:2
+        row = only(findall(==(string(block, "_r2d2_1_ref_1.", i)), names))
+        U[row, i + 1] = log(2)
+    end
+    draw(reader, data) = rk_new_population_effects(
+        reader, data, U; seed=27, draw_positions=[1, 1, 1])[block]
+    effects = draw(binder, design)
+    @test size(effects) == (2, 3)
+    @test size.(effects[:, 1]) == [(1, 1), (2, 1)]
+    for i in 1:2
+        @test !iszero(effects[i, 1])
+        @test effects[i, i + 1] ≈ 2 .* effects[i, 1]
+        @test effects[i, 4 - i] == effects[i, 1]
+    end
+    io = IOBuffer()
+    serialize(io, brm_fitted_state(fit))
+    saved = RKBRMI(budget_collection(train), deserialize(seekstart(io)))
+    reopened = rk_design_binder(saved; resample_groups=:unit)
+    @test draw(reopened, design) == effects
+    @test draw(reopened, (; records=reverse(design.records))) == effects
+end
+
 @brm function replay_curve(entry)
     value ~ 0 + hsgp(entry.x; by=entry.g, k=3, c=2.0, extrapolate=:clamp)
     return sum(value)
@@ -336,7 +438,7 @@ end
     binder = rk_design_binder(fit; resample_groups=[:g])
     @test all(v -> v.kind === :hsgp_weights, values(binder.level_inputs))
     @test !isempty(binder.level_inputs)
-    U = zeros(fit.model.layout.total, 3)
+    U = randn(Xoshiro(47), fit.model.layout.total, 3) ./ 3
     effects = rk_new_population_effects(binder, design, U; seed=11)
     bound = binder(design)
     query = RK.vectorize(RK.prepare(fit.model.spec;
@@ -372,17 +474,31 @@ end
     subset = (; y=zeros(2), records=[
         (; id=:a, x=[0.5], g=[2]), (; id=:b, x=[0.5], g=[1])])
     saved = RKBRMI(curve_collection(subset), deserialize(io))
-    saved_binder = rk_design_binder(saved; resample_groups=[:g])
-    @test rk_new_population_effects(saved_binder, design, U; seed=11) == effects
-    saved_bound = saved_binder(design)
-    saved_query = RK.vectorize(RK.prepare(saved.model.spec;
-        have=(:unconstrained, keys(effects)..., keys(saved_bound)...), want=:curves, bound=saved_bound);
-        batched=(:unconstrained, keys(effects)...))
-    saved_random = Base.invokelatest(saved_query, U, values(effects)...)
-    @test (saved_random isa Tuple ? only(saved_random) : saved_random) == random
-    opened = RKBRMI(curve_collection(design), brm_fitted_state(fit); resample_groups=[:g])
-    @test rk_new_population_effects(rk_design_binder(opened; resample_groups=[:g]),
-        design, U; seed=11) == effects
+    state = brm_fitted_state(fit)
+    opened = RKBRMI(curve_collection(design), state; resample_groups=:g)
+    @test opened.model.layout.total != fit.model.layout.total
+    # Both of these designs still have three levels in total. Reading the
+    # fit at the wrong member sizes would silently shift the coordinates.
+    swapped = (; y=zeros(2), records=[
+        (; id=:a, x=[0.6, 0.1], g=[7, 7]), design.records[2]])
+    vacant = (; y=zeros(2), records=[
+        empty_member.records[1], (; id=:b, x=[0.1, 0.3, 0.7], g=[4, 5, 6])])
+    same_size = map((swapped, vacant)) do data
+        reopened = RKBRMI(curve_collection(data), state; resample_groups=:g)
+        @test reopened.model.layout.total == fit.model.layout.total
+        reopened
+    end
+    for backend in (saved, opened, same_size...)
+        replay = rk_design_binder(backend; resample_groups=:g)
+        @test replay.levels.values == binder.levels.values
+        @test rk_new_population_effects(replay, design, U; seed=11) == effects
+        inputs = replay(design)
+        read = RK.vectorize(RK.prepare(backend.model.spec;
+            have=(:unconstrained, keys(effects)..., keys(inputs)...), want=:curves,
+            bound=inputs); batched=(:unconstrained, keys(effects)...))
+        predicted = Base.invokelatest(read, U, values(effects)...)
+        @test (predicted isa Tuple ? only(predicted) : predicted) == random
+    end
     check_rk_source_roundtrip(fit; want=(:curves,))
 end
 
@@ -434,4 +550,73 @@ end
         design, U[:, positions]; seed=127, draw_positions=positions) ==
         map(x -> x[:, positions], effects)
     check_rk_source_roundtrip(fit; want=(:heavy_loc,))
+end
+
+@stestset "Each Student-t member has separate normal and mixing streams" begin
+    train = (; y=0.0, records=[(; id=:a, g=[1, 2], nu=5.0, y=zeros(2)),
+                               (; id=:b, g=[1], nu=20.0, y=zeros(1))])
+    design = (; y=0.0, records=[(; id=:a, g=[7], nu=5.0, y=zeros(1)),
+                                (; id=:b, g=[8, 9], nu=20.0, y=zeros(2))])
+    fit = RKBRMI(heavy_collection(train))
+    binder = rk_design_binder(fit; resample_groups=:g)
+    U = zeros(fit.model.layout.total, 3)
+    block = only(keys(binder.level_inputs))
+    columns = binder.level_inputs[block].columns
+    ext = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsReactiveKernelsExt)
+    function stream(name, member, position)
+        site = ext._rk_population_key(127, columns, Symbol(block, ".", name))
+        key = ext._rk_population_key(site, (member,), :member)
+        Xoshiro(UInt128(key) << 64 | UInt128(position))
+    end
+    value = rk_new_population_effects(binder, design, U; seed=127)[block]
+    @test size(value) == (2, 3)
+    for (i, record) in pairs(design.records), d in axes(U, 2)
+        z, w = stream(:z, i, d), stream(:w, i, d)
+        law = InverseGamma(record.nu / 2, record.nu / 2)
+        expected = [sqrt(rand(w, law)) * rand(z, Normal()) for _ in record.g]
+        @test vec(value[i, d]) ≈ expected
+    end
+    without_first = merge(design.records[1], (; g=Int[], y=Float64[]))
+    smaller = merge(design, (; records=[without_first, design.records[2]]))
+    changed = rk_new_population_effects(binder, smaller, U; seed=127)[block]
+    @test all(isempty, changed[1, :])
+    @test changed[2, :] == value[2, :]
+end
+
+@stestset "A cached member draw keeps its original categorical levels" begin
+    train = (; y=0.0, records=[
+        (; id=:a, g=categorical([1, 2]), nu=5.0, y=zeros(2)),
+        (; id=:b, g=categorical([1]), nu=20.0, y=zeros(1))])
+    design = (; y=0.0, records=[
+        (; id=:a, g=categorical([7]), nu=5.0, y=zeros(1)),
+        (; id=:b, g=categorical([8, 9]), nu=20.0, y=zeros(2))])
+    fit = RKBRMI(heavy_collection(train))
+    binder = rk_design_binder(fit; resample_groups=:g)
+    U = zeros(fit.model.layout.total, 3)
+    draw(data) = only(values(rk_new_population_effects(binder, data, U; seed=127)))
+    original = deepcopy(design)
+    before = draw(design)
+    @test size.(before[:, 1]) == [(1, 1), (2, 1)]
+    design.records[1].g[1] = 10
+    @test draw(original) == before
+    after = draw(design)
+    @test size.(after[:, 1]) == [(2, 1), (2, 1)]
+    @test after[2, :] == before[2, :]
+end
+
+@stestset "A record field outside the grouping keeps its fitted prior value" begin
+    train = (; y=0.0, records=[(; id=:a, g=[1, 2], nu=5.0, y=zeros(2)),
+                               (; id=:b, g=[1], nu=20.0, y=zeros(1))])
+    design = (; y=0.0, records=[(; id=:a, g=[7], nu=5.0, y=zeros(1)),
+                                (; id=:b, g=[8, 9], nu=20.0, y=zeros(2))])
+    fit = RKBRMI(heavy_collection(train))
+    U = zeros(fit.model.layout.total, 3)
+    reference = rk_design_binder(fit; resample_groups=:g)
+    expected = rk_new_population_effects(reference, design, U; seed=127)
+    # A field selector can name more than one port. Only the group input
+    # should reach the generator, even on the first call for these sizes.
+    selected = rk_design_binder(fit; resample_groups=(:g, :nu))
+    other = merge(design, (; records=[merge(r, (; nu=10.0)) for r in design.records]))
+    @test rk_new_population_effects(selected, other, U; seed=127) == expected
+    @test rk_new_population_effects(selected, design, U; seed=127) == expected
 end

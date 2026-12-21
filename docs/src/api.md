@@ -76,6 +76,7 @@ S2ZEffectBlock
 SBBRMI
 adaptive_centering_blocks
 adaptive_centering_cells
+adaptive_centering_frame
 adaptive_centering_controls
 adaptive_centering_problem
 brm_check_coordinate_transport
@@ -134,6 +135,7 @@ brm_svi_fit
 brm_svi_optimizer_checkpoint
 brm_svi_resume
 rk_logdensity_problem
+rk_sampler_query
 s2z_effect_blocks
 select_ranef_centeredness
 select_s2z_centeredness
@@ -315,6 +317,8 @@ rk_centering_cells
 rk_design_binder
 rk_model
 rk_new_population_effects
+rk_new_population_keys
+rk_new_population_query
 rkppl_model
 rkppl_overlay
 rkppl_source

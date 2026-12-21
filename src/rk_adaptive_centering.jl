@@ -312,8 +312,8 @@ function _rk_check_adaptive_blocks(out)
     out
 end
 
-# An R2D2-scaled block (`sd(...) ~ r2d2(...)`, `:r2d2_ranef`) in derived-scale
-# form, as `_adaptive_r2d2_block` reads the SBBRMI emission. Margin `k`'s scale
+# A whole-predictor budget leaves `tau_bsv * sqrt(1 - R2)` for the
+# residual group margin. Under `sd(...) ~ r2d2(...)`, margin `k`'s scale
 # is `reference * sqrt(phi[entry] * R2 / (1 - R2))` (`brm_r2d2m2_scale`, unit
 # variance), so its log is linear in log-atoms of RK coordinates:
 # `log(reference)` (a constant, a data scalar, or a sampled positive scale's
@@ -360,8 +360,8 @@ function _rk_adaptive_r2d2_block(rk, record, levels, effects, pos, transforms,
             r2 = coordinate(spec.r2, "R2")
             bounds[r2] == (0.0, 1.0) || _rk_adaptive_refuse(record, "samples its " *
                 "`R2` under the RK transform `$(repr(transforms[r2]))`, not on (0, 1).")
-            push!(unit, (0.5, -0.5, r2))
-            if spec.n > 1
+            push!(unit, record.residual ? (0.0, 0.5, r2) : (0.5, -0.5, r2))
+            if !record.residual && spec.n > 1
                 phi = [coordinate(Symbol(spec.phi, ".", i), "share") for i in 1:spec.n - 1]
                 all(i -> transforms[i] === :simplex, phi) || _rk_adaptive_refuse(record,
                     "samples its shares `$(spec.phi)` under a transform other than " *
@@ -528,9 +528,9 @@ end
 # `(predictor, coefficient)`: RK's `:population` records whose coordinate the
 # layout keeps under the identity transform (a bounded coefficient's coordinate
 # is not its value).
-function _rk_adaptive_population(rk, pos, transforms)
+function _rk_adaptive_population(rk, pos, transforms; records=_rk_coordinate_records(rk))
     out = Dict{Tuple{Symbol,Symbol},Int}()
-    for r in _rk_adaptive_inventory(rk)
+    for r in records
         r.kind === :population || continue
         index = get(r, :index, ())
         name = isempty(index) ? String(r.declaration) :
@@ -585,13 +585,16 @@ end
 
 function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks)
     isempty(blocks) && return out
-    population = _rk_adaptive_population(rk, pos, transforms)
+    # Random-effect locations also use unpaired R2D2 coefficients. The car
+    # and cdar callers keep the ordinary inventory.
+    records = _rk_adaptive_inventory(rk)
+    population = _rk_adaptive_population(rk, pos, transforms; records)
     margins = _rk_adaptive_scope_margins((rk,))
     rows = _rk_adaptive_group_rows(rk, blocks)
     nested = _rk_adaptive_nested_bindings(rows, margins)
     coefficient(predictor, label) = get(population, (predictor, label), 0)
     projector = _AdaptiveProjector(rk.parent, walks, coefficient,
-        predictor -> _rk_adaptive_categorical_columns(rk, predictor, pos, transforms))
+        predictor -> _rk_adaptive_categorical_columns(rk, predictor, pos, transforms; records))
     for block in blocks
         out[block] = _adaptive_block_locations(block, blocks, margins, rows, nested,
                                                projector, coefficient)
@@ -604,9 +607,10 @@ end
 # into the `:population_block` record's `level_values`, and each level's
 # coefficient position (0 for a level without one, a treatment-coded reference,
 # or one the layout does not sample unbounded).
-function _rk_adaptive_categorical_columns(rk, predictor, pos, transforms)
+function _rk_adaptive_categorical_columns(rk, predictor, pos, transforms;
+                                          records=_rk_coordinate_records(rk))
     out = _AdaptiveCategoricalColumns[]
-    for r in _rk_adaptive_inventory(rk)
+    for r in records
         r.kind === :population_block && r.predictor === predictor || continue
         column = get(rk.plan.columns, get(r, :column, nothing), nothing)
         column isa AbstractVector || continue

@@ -27,8 +27,7 @@ const DATA = (; x=[-.6, -.1, .4, .9], y=[.2, -.3, .5, .1])
             logpdf(Laplace(-.2, .6), b) + log(p.tau) +
             sum(logpdf.(Normal.(a .+ b .* DATA.x, p.tau), DATA.y))
     end
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    bound = ext._rk_translated_plan(backend.plan)
+    bound = BRM.rk_bound_plan(backend)
     query = prepare_sampler(backend.model, bound, zeros(3);
         backend=AutoEnzyme(; mode=Enzyme.Reverse))
     for u in (zeros(3), fill(.13, 3), collect(range(-.3, .25; length=3)))

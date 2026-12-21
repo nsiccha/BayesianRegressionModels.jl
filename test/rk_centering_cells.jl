@@ -229,6 +229,21 @@ end
 
 # ---- native ------------------------------------------------------------------
 
+@stestset "coverage includes coordinates that were never cell candidates" begin
+    data = (; y=zeros(12), g=repeat(1:3, 4), n=12)
+    rk = RKBRMI(@brm data begin
+        mu ~ 1 + (1 | g)
+        z[1:n] .~ Normal.(0.0, 1.0)
+        y .~ Normal.(mu .+ z, 1.0)
+    end)
+    c = rk_centering_cells(rk)
+    @test isempty(c.skipped)
+    @test length(only(values(c.design)).effects) == 3
+    # The intercept, group scale and one latent per observation are outside.
+    @test length(ReactiveKernelsPPL.coordinate_names(rk.model.layout)) == 17
+    @test c.coverage == (total=17, in_cells=3, outside_cells=14)
+end
+
 @stestset "the fixture's cells, design and native endpoints" begin
     rk = RKBRMI(centering_model(centering_data()))
     plain = jax_source(rk.model, rk_bound_plan(rk)).text
@@ -240,6 +255,8 @@ end
     @test BRM._brm_rk_binding_identity(rk, "brm-test") == identity_before
     @test keys(c.cells) == (Symbol("b_g.z"), Symbol("hsgp_t.beta_raw"))
     @test isempty(c.skipped)
+    total = length(ReactiveKernelsPPL.coordinate_names(rk.model.layout))
+    @test c.coverage == (; total, in_cells=8 + 4, outside_cells=total - 12)
     @test sort!(reduce(vcat, [d.rows for d in values(c.design)])) == 1:length(rows.cells)
     @test c.cells[Symbol("b_g.z")].target == 0.0
     @test c.cells[Symbol("hsgp_t.beta_raw")].location == 0.0
@@ -247,8 +264,8 @@ end
     @test c.cells[Symbol("hsgp_t.beta_raw")].coupled === true
     @test !haskey(c.cells[Symbol("b_g.z")], :coupled)
     d = c.design[Symbol("b_g.z")]
-    @test (d.family, d.grouping, d.level_index, d.levels, d.column) ==
-          (:ranef, :g, :g_level, :g_fit_levels, nothing)
+    @test (d.family, d.grouping, d.level_index, d.levels, d.column, d.level_indices) ==
+          (:ranef, :g, :g_level, :g_fit_levels, nothing, (:g_level,))
     h = c.design[Symbol("hsgp_t.beta_raw")]
     @test (h.family, h.term, h.axes, h.basis, h.spectral_scale) ==
           (:hsgp, :hsgp_t, (:t,), :hsgp_t_basis, Symbol("hsgp_t.spectral_scale"))
@@ -313,6 +330,9 @@ end
     # grouped HSGP term are covered.
     @test !isempty(c.skipped)
     @test all(s -> occursin("containing grouping", s.reason), c.skipped)
+    total = length(ReactiveKernelsPPL.coordinate_names(rk.model.layout))
+    in_cells = length(unique(rows.cells[id].effect for id in covered))
+    @test c.coverage == (; total, in_cells, outside_cells=total - in_cells)
     @test any(d -> d.family === :ranef && d.grouping === :f, values(c.design))
     g = [d for d in values(c.design) if d.family === :ranef && d.grouping === :g]
     @test length(g) == 1 && only(g).column === :x
@@ -327,6 +347,8 @@ end
     end)
     c = rk_centering_cells(none; hsgp_levels=true)
     @test c.cells === nothing && c.model === none.model
+    total = length(ReactiveKernelsPPL.coordinate_names(none.model.layout))
+    @test c.coverage == (; total, in_cells=0, outside_cells=total)
     @test length(c.skipped) == length(adaptive_centering_cells(none; hsgp_levels=true).cells) > 0
     @test all(s -> occursin("level cells", s.reason), c.skipped)
     @test jax_source(c.model, c.plan; cells=c.cells).text ==
@@ -672,6 +694,128 @@ end
     end
 end
 
+# A single declaration also fits a one-week series with no scale and no innovations.
+ReactiveKernels.@traceable function walk_scale_at(scales, index, fallback)
+    index > 0 ? scales[index] : fallback
+end
+const optional_walk = @brm begin
+    scales[1:count_sd] .~ restricted.(Normal.(0.0, prior_sd), 0.0, Inf)
+    width = walk_scale_at(scales, count_sd, 1.0)
+    mu ~ 0 + rw(week)
+    sd(mu, rw(week)) = width
+    y .~ Normal.(mu, 1.0)
+end
+
+@stestset "assigned walk scale follows the shared draw" begin
+    data = (; week=collect(1:18), y=zeros(18), count_sd=1, prior_sd=0.5)
+    rk = RKBRMI(optional_walk(data))
+    source = rkppl_source(rk)
+    names = ReactiveKernelsPPL.coordinate_names(rk.model.layout)
+    c = rk_centering_cells(rk; hsgp=false)
+    @test rkppl_source(rk) == source
+    @test ReactiveKernelsPPL.coordinate_names(c.model.layout) == names
+    @test isempty(adaptive_centering_cells(rk).cells)
+    @test isempty(c.skipped)
+    @test c.coverage == (total=18, in_cells=17, outside_cells=1)
+    key, d = only(pairs(c.design))
+    @test d.family === :rw && d.order == 1 && d.time === :week
+    @test d.steps == data.week
+    @test length(d.rows) == 17 && all(isnothing, d.rows)
+    @test names[d.effects] == [Symbol(key, ".", i) for i in 1:17]
+    @test c.cells[key].coupled && c.cells[key].location == c.cells[key].target == 0
+    scale = only(findall(==(Symbol("scales.1")), names))
+    prog = ReactiveKernelsPPL._chart_program(c.model, c.plan, c.cells)
+    query(want) = ReactiveKernelsPPL._chart_query(prog, c.plan, want)
+    endpoints = query(prog.wants.endpoints)
+    to_model = query(prog.wants.to_model)
+    from_model = query(prog.wants.from_model)
+    density = query(prog.wants.log_density)
+    plain = prepare_query(rk.model, rk_bound_plan(rk), :sampler)
+    points = [collect(range(-0.2, 0.3; length=length(names))) for _ in 1:2]
+    for (u, sd) in zip(points, (0.25, 1.5))
+        u[scale] = log(sd)
+        chart = NamedTuple{(key,)}((1.0,))
+        @test Base.invokelatest(endpoints, u, chart)[key][:log_scale] ≈ log(sd)
+        q = Base.invokelatest(from_model, u, chart)
+        @test q[scale] == u[scale]
+        @test q[d.effects] ≈ sd .* u[d.effects]
+        @test Base.invokelatest(to_model, q, chart) ≈ u
+        @test Base.invokelatest(density, q, chart) ≈
+            Base.invokelatest(plain, u) - length(d.effects) * log(sd)
+    end
+    if brm_jax_require_python()
+        src = jax_source(c.model, c.plan; cells=c.cells)
+        original = jax_source(rk.model, rk_bound_plan(rk))
+        @test rk_bound_data(rk, src) == rk_bound_data(rk, original)
+        out = brm_jax_charted_run(src.text, original.text, rk_bound_data(rk, src),
+            points, [Dict(String(key) => 0.4)])
+        for (u, result) in zip(points, out["points"])
+            @test result["at_target"] ≈ result["plain"]
+            @test result["endpoints"][String(key)]["log_scale"] ≈ u[scale]
+            mapped = only(result["charts"])
+            @test mapped["q"][d.effects] ≈ u[d.effects] .* exp(0.4 * u[scale])
+            @test mapped["to_model"] ≈ u
+            @test mapped["jit"] ≈ result["plain"] - 0.4 * length(d.effects) * u[scale]
+            @test mapped["ad_directional"] ≈ mapped["directional"] rtol=1e-6 atol=1e-6
+        end
+    end
+end
+
+@stestset "assigned walk scale with no innovations" begin
+    rk = RKBRMI(optional_walk((; week=[1, 1], y=zeros(2), count_sd=0, prior_sd=0.5)))
+    c = rk_centering_cells(rk)
+    @test c.cells === nothing && isempty(c.design) && isempty(c.skipped)
+    @test c.model === rk.model && c.plan === rk_bound_plan(rk)
+    @test c.coverage == (total=0, in_cells=0, outside_cells=0)
+
+    data = (; week=collect(1:5), y=zeros(5))
+    intrinsic = RKBRMI(@brm data begin
+        a ~ Normal(0, 1)
+        mu ~ 0 + rw(week; sum_to_zero=true)
+        sd(mu, rw(week)) = exp(a)
+        y .~ Normal.(mu, 1.0)
+    end)
+    c = rk_centering_cells(intrinsic)
+    @test c.cells === nothing && isempty(c.design) && isempty(c.skipped)
+    @test c.coverage.outside_cells == c.coverage.total > 0
+end
+
+@stestset "assigned walk scale beside native rows" begin
+    data = (; week=collect(1:5), y=zeros(5), g=[1, 2, 1, 2, 1])
+    rk = RKBRMI(@brm data begin
+        a ~ Normal(0, 1)
+        u ~ 0 + (1 | g)
+        mu ~ 0 + rw(week; order=2)
+        sd(mu, rw(week)) = exp(a)
+        y .~ Normal.(mu .+ u, 1.0)
+    end)
+    c = rk_centering_cells(rk)
+    @test isempty(c.skipped)
+    @test only(d.rows for d in c.design if d.family === :ranef) == [1, 2]
+    key, d = only(kv for kv in pairs(c.design) if last(kv).family === :rw)
+    @test d.order == 2 && length(d.effects) == 4 && all(isnothing, d.rows)
+    x = zeros(rk.model.layout.total)
+    x[only(findall(==(:a), ReactiveKernelsPPL.coordinate_names(rk.model.layout)))] = -0.7
+    scale = prepare_query(c.model, c.plan, (c.cells[key].log_scale,))
+    @test Base.invokelatest(scale, x) ≈ -0.7
+
+    # This scale's derivative vanishes at zero but it still reads the group effects.
+    dependent = RKBRMI(@brm data begin
+        u ~ 0 + (1 | g)
+        a = exp(sum(u)^2)
+        mu ~ 0 + rw(week)
+        sd(mu, rw(week)) = a
+        y .~ Normal.(mu, 1.0)
+    end)
+    rejected = rk_centering_cells(dependent)
+    @test only(values(rejected.design)).family === :ranef
+    names = String.(ReactiveKernelsPPL.coordinate_names(dependent.model.layout))
+    @test length(rejected.skipped) == 4
+    @test [s.effect for s in rejected.skipped] == findall(contains("rw_mu_week.z."), names)
+    @test all(s -> s.family === :rw && s.cell === s.block === nothing &&
+        occursin("charted effect", s.reason), rejected.skipped)
+end
+
 # Correlated, Student-t and derived-scale blocks on toy data: a shared `|p|`
 # block across two and three predictors (each term centred on its predictor's
 # population summands), one centred on 0 with both terms on one predictor,
@@ -727,8 +871,7 @@ function block_centering_models(data)
             y .~ Normal.(a + b, sigma)
         end),
         # The two predictors share X but the budget gives each slope a
-        # different prior scale. Only the intercept in each beta_pop vector
-        # has a population record. Budgeted contrasts are unpaired too.
+        # different prior scale. The rows use both slopes and the contrasts.
         r2d2joint=RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + t + factor(h) + (1 | p | g)
@@ -746,7 +889,7 @@ function block_centering_models(data)
             y .~ Normal.(a + b, sigma)
         end),
         # The budget over a matrix column's coefficients: the design's width
-        # comes from the layout, and again only the intercepts are located.
+        # comes from the layout.
         r2d2matrix=RKBRMI(@brm matrix_data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + M + (1 | p | g)
@@ -802,7 +945,11 @@ end
 function check_block_centering_models(models)
     python = brm_jax_require_python()
     @testset "$label" for (label, rk) in pairs(models)
-        rows = adaptive_centering_cells(rk)
+        # The bridge charts the rows without population cells, which the
+        # native wrapper adds for the R2D2 coefficients below.
+        rows = adaptive_centering_cells(rk; population=false)
+        label in (:r2d2joint, :r2d2population, :r2d2matrix) &&
+            @test any(r -> r.family === :pop, adaptive_centering_cells(rk).cells)
         before = rkppl_source(rk)
         identity_before = BRM._brm_rk_binding_identity(rk, "block-test")
         c = rk_centering_cells(rk)
@@ -841,10 +988,17 @@ function check_block_centering_models(models)
             @test !occursin("brm_joint_population_effects(", before)
             @test all(r -> r.location.coefficient != 0, rows.cells)
             label === :r2d2matrix && @test occursin(r"size\(\w+, 2\)", before)
-            if label in (:r2d2joint, :r2d2matrix)
-                @test all(r -> isempty(r.location.terms), rows.cells)
-            else
-                @test any(r -> !isempty(r.location.terms), rows.cells)
+            @test all(r -> !isempty(r.location.terms), rows.cells)
+            if label === :r2d2joint
+                # Each predictor projects x and t, plus its own factor levels.
+                cells = adaptive_centering_cells(rk).cells
+                for p in (:a, :b)
+                    projected = Set(t.coordinate for r in rows.cells for t in r.location.terms
+                                    if r.margin.predictor === p)
+                    budgeted = Set(c.effect for c in cells if c.family === :pop && c.binding === p)
+                    @test length(budgeted) == 4
+                    @test projected == budgeted
+                end
             end
         end
         label in (:student1,) && @test terms == [1]
@@ -946,6 +1100,98 @@ end
 
 @stestset "correlated, Student-t and derived-scale blocks" begin
     check_block_centering_models(block_centering_models(centering_data(; seed=11)))
+end
+
+# One `|p|` block over predictors on different row sets, each reading its
+# levels through its own grouping column with the same labels: one block over
+# the columns' joint labels (snag rk-centering-cel-c3d0e188). Before, the chart
+# skipped every cell ("its terms read different level indices"). `b_g` names
+# fewer labels than `a_g` and `c_g`, and `b` has no intercept. The native rows
+# project nothing on a joined block's levels, so every term is centred on its
+# matched coefficient at every level: the intercept, the slope of `(1 + x | …)`,
+# or 0 for `b`.
+function joined_centering_data(; seed=7)
+    rng = Xoshiro(seed)
+    labels = string.("p", 1:6)
+    na, nb, nc = 30, 18, 24
+    (; a_g=rand(rng, labels, na), b_g=rand(rng, labels[1:4], nb), c_g=rand(rng, labels, nc),
+       xa=randn(rng, na), xb=randn(rng, nb), xc=randn(rng, nc),
+       ya=Int.(rand(rng, na) .< 0.5), yb=randn(rng, nb), yc=randn(rng, nc))
+end
+
+function joined_centering_models(data)
+    (
+        joined=RKBRMI(@brm data begin
+            sb ~ Exponential(1.0)
+            sc ~ Exponential(1.0)
+            a ~ 1 + xa + (1 | p | a_g)
+            b ~ 0 + xb + (1 | p | b_g)
+            c ~ 1 + xc + (1 | p | c_g)
+            cor(:, p) ~ LKJCholesky(3, 4.0)
+            ya .~ BernoulliLogit.(a)
+            yb .~ Normal.(b, sb)
+            yc .~ Normal.(c, sc)
+        end),
+        joined_slopes=RKBRMI(@brm data begin
+            sb ~ Exponential(1.0)
+            a ~ 1 + xa + (1 + xa | p | a_g)
+            b ~ 1 + xb + (1 | p | b_g)
+            ya .~ BernoulliLogit.(a)
+            yb .~ Normal.(b, sb)
+        end),
+        joined_student=RKBRMI(@brm data begin
+            sb ~ Exponential(1.0)
+            a ~ 1 + xa + (1 | p | a_g)
+            b ~ 1 + xb + (1 | p | b_g)
+            ranef(:, p) ~ TDist(4.0)
+            ya .~ BernoulliLogit.(a)
+            yb .~ Normal.(b, sb)
+        end),
+        joined_r2d2=RKBRMI(@brm data begin
+            sb ~ Exponential(1.0)
+            sc ~ Exponential(1.0)
+            a ~ 1 + xa + (1 | p | a_g)
+            b ~ 1 + xb + (1 | p | b_g)
+            c ~ 1 + xc + (1 | p | c_g)
+            effect(a, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+            effect(b, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+            effect(c, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+            ya .~ BernoulliLogit.(a)
+            yb .~ Normal.(b, sb)
+            yc .~ Normal.(c, sc)
+        end),
+    )
+end
+
+@stestset "a shared block over predictors on different row sets" begin
+    data = joined_centering_data()
+    models = joined_centering_models(data)
+    for (label, rk) in pairs(models)
+        # The rows the bridge charts: without the population cells the native
+        # wrapper adds for `joined_r2d2`'s R2D2 slopes.
+        rows = adaptive_centering_cells(rk; population=false)
+        c = rk_centering_cells(rk)
+        @test c.cells !== nothing
+        c.cells === nothing && continue
+        d = only(values(c.design))
+        # Each term reads its own predictor's level index into the joint table.
+        group_of = (; a=:a_g, b=:b_g, c=:c_g)
+        @test d.level_indices ==
+              Tuple(Symbol(group_of[m.predictor], "_level") for m in d.margins)
+        @test d.level_index === nothing
+        # A whole-predictor budget leaves each population intercept outside
+        # the allocation. Only `b` of `joined` lacks a matching intercept.
+        @test all(r -> isempty(r.location.terms), rows.cells)
+        centred_on_zero = label === :joined ? [:b] : Symbol[]
+        if label === :joined_r2d2
+            names = String.(BRM._rk_layout_coordinate_names(rk))
+            @test all(r -> names[r.location.coefficient] ==
+                      "pop_$(r.margin.predictor).beta_pop.1", rows.cells)
+        end
+        @test sort!(unique([r.margin.predictor for r in rows.cells
+                            if r.location.coefficient == 0])) == centred_on_zero
+    end
+    check_block_centering_models(models)
 end
 
 # Grouped HSGP terms (`hsgp(t; by = h)`) on toy data. A term's levels share its

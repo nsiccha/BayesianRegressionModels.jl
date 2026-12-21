@@ -84,67 +84,7 @@ pk(d) = @brm d begin
         y[i] ~ normal(conc[i], sigma)
     end
 end
-smooth(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x; k=5)
-    y .~ Normal.(mu, sigma)
-end
-smooth_rows(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x; k=5, rows=keep)
-    y .~ Normal.(mu, sigma)
-end
-smooth_2d(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x, z; k=(3, 3))
-    y .~ Normal.(mu, sigma)
-end
-smooth_orthogonal(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + hsgp(x; k=5, orthogonal_to=:linear)
-    y .~ Normal.(mu, sigma)
-end
-smooth_orthogonal_domain(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + hsgp(x; k=5, domain=(0.0, 7.0), orthogonal_to=:linear)
-    y .~ Normal.(mu, sigma)
-end
-smooth_2d_centered(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x, z; k=(3, 3), orthogonal_to=:intercept)
-    y .~ Normal.(mu, sigma)
-end
-smooth_rows_centered(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x; k=5, rows=keep, orthogonal_to=:intercept)
-    y .~ Normal.(mu, sigma)
-end
-# `by=`: each level's projection is fitted on that level's rows.
-smooth_grouped_centered(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x, z; k=(3, 3), by=gs, orthogonal_to=:intercept)
-    y .~ Normal.(mu, sigma)
-end
-smooth_grouped_linear(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + hsgp(x; k=5, by=gs, orthogonal_to=:linear)
-    y .~ Normal.(mu, sigma)
-end
-smooth_clamped(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x; k=5, extrapolate=:clamp)
-    y .~ Normal.(mu, sigma)
-end
-thin_plate(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + s(x)
-    y .~ Normal.(mu, sigma)
-end
-tensor(d) = @brm d begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + t2(x, z)
-    y .~ Normal.(mu, sigma)
-end
+include(joinpath(@__DIR__, "rk_smooth_replay_models.jl"))
 completed(d) = @brm d begin
     sigma ~ Exponential(1)
     mi(xm) .~ LogNormal.(0.5, 0.6)
@@ -361,18 +301,7 @@ function reads_of(keep)
         obs_limit=READS.obs_limit[rows], y=READS.y[rows])
 end
 
-# An authored value of `rk`'s graph on its own bound data.
-function graph_value(rk, want, u)
-    bound = rk_bound_data(rk)
-    query = ReactiveKernels.prepare(rk.model.spec;
-        have=(:unconstrained, keys(bound)...), want=(want,), bound)
-    value = Base.invokelatest(query, u)
-    value isa Tuple ? only(value) : value
-end
-
-point(rk) = collect(range(-0.6, 0.8; length=rk.model.layout.total))
-density(rk, u) = LogDensityProblems.logdensity(
-    rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
+include(joinpath(@__DIR__, "rk_replay_support.jl"))
 
 # A backend whose `y` was omitted has no density: RK refuses every query that
 # reads `y`, naming it.
@@ -528,6 +457,35 @@ end
         # RKPPL 0.1.204, "unconstrained length 9 ≠ 5" from 0.1.205.
         @test_throws r"length \d+ ≠ (layout total )?\d+" density(
             reprocess(rk, design; resample_groups=[:subject]), u)
+    end
+end
+
+@stestset "resample_groups: generated effects feed a design without responses" begin
+    rk = RKBRMI(RM.pk(PK))
+    u = point(rk)
+    U = reshape(u, :, 1)
+    binder = rk_design_binder(rk; resample_groups=:subject)
+    rows = [4, 2]
+    labels = (; subject=["n2", "n1"])
+    draws = rk_new_population_effects(binder, labels, U; seed=19)
+    effects = draws.b_p_subject[:, :, 1]
+    @test size(effects) == (2, 1)
+    # Keep the fitted covariate contribution and replace the old subjects'
+    # intercepts. Rows visit the new levels in reverse order.
+    fitted = graph_value(rk, :b_p_subject, u)
+    log_CL = graph_value(rk, :log_CL, u)[rows] .- fitted[rows, 1] .+ effects[[2, 1], 1]
+    design = merge(without(rows_of(PK, rows), :y), labels)
+    changed = merge(design, (; dose=[50.0, 75.0], t=[[0.1, 0.2, 3.0], [0.5]]))
+    for schedule in (design, changed)
+        @test rk_new_population_effects(binder, schedule, U; seed=19) == draws
+        bound = binder(schedule)
+        query = ReactiveKernels.prepare(rk.model.spec;
+            have=(:unconstrained, :b_p_subject, keys(bound)...), want=(:conc,), bound)
+        value = Base.invokelatest(query, u, effects)
+        actual = value isa Tuple ? only(value) : value
+        expected = reduce(vcat, [dose .* exp.(-exp(level) .* t)
+            for (dose, level, t) in zip(schedule.dose, log_CL, schedule.t)])
+        @test actual ≈ expected atol=1e-12 rtol=1e-12
     end
 end
 
@@ -721,7 +679,7 @@ end
 end
 
 @stestset "a replay binds the fit's translated program" begin
-    # Translation (emission, definition module, lowering) is per program and
+    # Translation (emission, definitions, lowering) is per program and
     # binding per data (snag `rk-bound-data-re-ddd101cb`): a replay shares the
     # fit's program and binds only its own data, once, for every query.
     ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
@@ -734,7 +692,7 @@ end
                 (without(merge(rows_of(PK, [2]), (; subject=["new"])), :y), [:subject]))
             replay = reprocess(rk, design; resample_groups=groups)
             @test replay.program === rk.program
-            @test ext._rk_program(replay).mod === ext._rk_program(rk).mod
+            @test ext._rk_program(replay) === ext._rk_program(rk)
             bound = rk_bound_data(replay)
             columns = fresh(replay)
             # An omitted response binds as RKPPL's absent stand-in, whose
@@ -773,7 +731,27 @@ end
     u = point(rk)
     replay = reprocess(rk, rows_of(PK, [4, 1]))
     @test replay.program !== rk.program
-    @test isequal(Dict(pairs(rk_bound_data(replay))), fresh(replay))
+    # A fresh translation supplies the data columns. The graph also takes
+    # the helper captured by this replay, which changes on every emission.
+    bound, columns = rk_bound_data(replay), fresh(replay)
+    inputs = ReactiveKernelsPPL.bound_inputs(rk_bound_plan(replay))
+    @test isequal(Dict(pairs(bound)), merge(Dict{Symbol,Any}(pairs(inputs)), columns))
+    helper = ext._rk_program(replay).definitions.fresh_leaf
+    @test helper !== ext._rk_program(rk).definitions.fresh_leaf
+    @test any(name -> bound[name] === helper, setdiff(keys(bound), keys(columns)))
     @test graph_value(replay, :conc, u) ≈
         pk_reads(graph_value(rk, :conc, u), [4, 1]) atol=1e-12 rtol=1e-12
+end
+
+@stestset "shared smooth fixtures keep module scope and direct first-use evaluation" begin
+    @test parentmodule(RM.smooth) === ReprocessModels
+    function first_use_reprocess(build, train, idx)
+        rk = RKBRMI(build(train))
+        u = point(rk)
+        full = graph_value(rk, :mu, u)
+        replay = reprocess(rk, rows_of(train, idx))
+        full[idx], graph_value(replay, :mu, u)
+    end
+    expected_mu, replay_mu = first_use_reprocess(RM.smooth, TRAIN, 2:5)
+    @test replay_mu ≈ expected_mu atol=1e-12 rtol=1e-12
 end

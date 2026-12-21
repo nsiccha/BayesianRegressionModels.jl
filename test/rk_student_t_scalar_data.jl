@@ -130,8 +130,7 @@ end
                 (data = merge(data, (; y=[-0.5, 0.0, 0.5])))
             brmi = builder(data)
             backend = RKBRMI(brmi)
-            translated = Base.get_extension(BRM,
-                :BayesianRegressionModelsReactiveKernelsExt)._rk_translated_plan(backend.plan)
+            translated = BRM.rk_bound_plan(backend)
             pointwise = prepare_query(backend.model, translated, :pointwise)
             likelihood = prepare_query(backend.model, translated, :likelihood)
             problem = rk_logdensity_problem(backend;

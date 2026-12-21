@@ -18,8 +18,7 @@ function runtime_constant_cut(rk, want; bound=(;))
     have = Tuple(unique((keys(inputs)..., keys(bound)...)))
     cut = ReactiveKernels.prepare(rk.model.spec; have, want, bound,
         type_stability=:error, type_stability_level=:all)
-    call(values=inputs) = Base.invokelatest(cut,
-        (values[key] for key in keys(inputs) if !haskey(bound, key))...)
+    call(values=inputs) = cut((values[key] for key in keys(inputs) if !haskey(bound, key))...)
     call
 end
 

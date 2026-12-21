@@ -32,7 +32,7 @@
 # Where each piece sits at the head of a term's fitted basis.
 const _RK_HSGP_BASIS_SLOTS = (modes=1, center=2, width=3)
 
-# A graph's name from the words that say what it is. The emission module
+# A graph's name from the words that say what it is. The program
 # imports some of BRM's own helpers by name (`_RK_SOURCE_IMPORTS`), which a
 # definition cannot take.
 function _rk_hsgp_name(parts...)
@@ -745,31 +745,10 @@ function _rk_ast_hsgp_rho_floor!(definitions, statements, term, taken, v, basis,
     if v.periodic || v.cyclic
         # The periodic validity-floor bisection as a data-only scan, with the
         # arithmetic and iteration count of `_brm_hsgp_periodic_rho_lower`.
-        bessel = _rk_value_callee!(bindings, SpecialFunctions.besselix, taken)
-        body = Base.remove_linenums!(quote
-            modes = basis[1]
-            K = modes[1]
-            target = $(_BRM_HSGP_WEIGHT_THRESHOLD^-2)
-            low_ratio = $bessel(K, 1e-12) / $bessel(1, 1e-12) - target
-            high_ratio = $bessel(K, 1e7) / $bessel(1, 1e7) - target
-            valid = K <= 1 || (low_ratio < 0 && high_ratio > 0)
-            checked_K = valid ? K : error("hsgp: internal periodic validity-floor bracket failed")
-            bounds = ReactiveKernels.scan(1:200; init=(log(1e-12), log(1e7))) do bracket, step
-                lo = bracket[1]
-                hi = bracket[2]
-                mid = (lo + hi) / 2
-                a = exp(mid)
-                below = $bessel(checked_K, a) / $bessel(1, a) - target < 0
-                next_lo = below ? mid : lo
-                next_hi = below ? hi : mid
-                ((next_lo, next_hi), (next_lo + next_hi) / 2)
-            end
-            rho_floor = checked_K > 1 ? 1 / sqrt(exp(bounds[end])) : 0.0
-            return rho_floor
-        end)
-        doc = @_rk_definition_doc """
-            The periodic length-scale floor: the scale where the last harmonic's
-            spectral amplitude is 1/100 of the first. A single harmonic has floor zero."""
+        body = _rk_ast_hsgp_periodic_floor_body(bindings, taken;
+            prefix=(:(modes = basis[$(_RK_HSGP_BASIS_SLOTS.modes)]),),
+            result=:rho_floor)
+        doc = _RK_HSGP_PERIODIC_FLOOR_DOC
         name = "brm_hsgp_periodic_rho_floor"
         if v.cyclic
             # The floor of the selected kernel: the periodic one above, or the

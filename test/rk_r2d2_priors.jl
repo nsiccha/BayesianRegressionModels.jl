@@ -192,7 +192,7 @@ end
             value+components(u).jac
         end
         ext = Base.get_extension(BRM,:BayesianRegressionModelsReactiveKernelsExt)
-        translated = ext._rk_translated_plan(backend.plan)
+        translated = BRM.rk_bound_plan(backend)
         prior = prepare_query(backend.model,translated,:prior)
         jacobian = prepare_query(backend.model,translated,:log_jacobian)
         pointwise = prepare_query(backend.model,translated,:pointwise)

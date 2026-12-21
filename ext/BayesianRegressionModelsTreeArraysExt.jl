@@ -295,7 +295,10 @@ end
 BRM.brm_ranef_tree(d::BRMDescriptor, draws::AbstractMatrix, names; kwargs...) =
     brm_ranef_tree(BRM._brm_ranef_views(d, draws, names; kwargs...))
 
-BRM.brm_ranef_tree(d::BRMDescriptor, chains::AbstractVector{<:AbstractMatrix}, names; kwargs...) =
+BRM.brm_ranef_tree(rk::RKBRMI, draws::AbstractMatrix, names; kwargs...) =
+    brm_ranef_tree(brm_ranef_draws(rk, draws, names; kwargs...))
+
+BRM.brm_ranef_tree(d::Union{BRMDescriptor,RKBRMI}, chains::AbstractVector{<:AbstractMatrix}, names; kwargs...) =
     _chains(C -> brm_ranef_tree(d, C, names; kwargs...), chains)
 
 function BRM.brm_predictive_tree(d::BRMDescriptor, predicted::NamedTuple)
@@ -338,10 +341,10 @@ function BRM.brm_conditional_tree(result::NamedTuple)
     (; result..., draws=TreeData(result.draws, :draw => axes(result.draws, 1), :grid => labels))
 end
 
-BRM.brm_conditional_tree(d::BRMDescriptor, draws::AbstractMatrix, grid; kwargs...) =
+BRM.brm_conditional_tree(d::Union{BRMDescriptor,RKBRMI}, draws::AbstractMatrix, grid; kwargs...) =
     brm_conditional_tree(brm_conditional_draws(d, draws, grid; kwargs...))
 
-function BRM.brm_conditional_tree(d::BRMDescriptor,
+function BRM.brm_conditional_tree(d::Union{BRMDescriptor,RKBRMI},
         chains::AbstractVector{<:AbstractMatrix}, grid; seed::Integer=1, kwargs...)
     isempty(chains) && throw(ArgumentError("brm_conditional_tree: no chains"))
     next_seed = seed

@@ -2,13 +2,33 @@
 # arithmetic comes only from the public RKPPL distribution graph hook.
 _rk_density_argument(argument, index) = :($argument isa Real ? $argument : $argument[$index])
 
+# A failed parameter check in the native graph rejects just this proposal.
+# In particular a DomainError raised while *computing* the argument must
+# still propagate, so do not catch errors around the density evaluation.
+struct _NegativeBinomial2Failure <: ReactiveKernels.NumericalFailure
+    parameter::Symbol
+    value::Float64
+end
+function Base.showerror(io::IO, err::_NegativeBinomial2Failure)
+    print(io, "NegativeBinomial2: ", err.parameter, " must be finite and positive, got ", err.value)
+end
+
+ReactiveKernels.@traceable _valid_nb2_parameter(x) = isfinite(x) && x > zero(x)
+function _rk_nb2_mu(mu)
+    _valid_nb2_parameter(mu) || throw(_NegativeBinomial2Failure(:mu, mu))
+    mu
+end
+function _rk_nb2_phi(phi)
+    _valid_nb2_parameter(phi) || throw(_NegativeBinomial2Failure(:phi, phi))
+    phi
+end
+
 # BRM owns this constructor; RK owns the mean/dispersion count-law graph.
 function ReactiveKernelsPPL.sampling_distribution_graph(::Type{<:BRM.NegativeBinomial2}, args::Tuple)
     length(args) == 2 || return nothing
-    mu = Expr(:call, GlobalRef(BRM, :_negative_binomial2_check_mu), args[1])
-    phi = Expr(:call, GlobalRef(BRM, :_negative_binomial2_check_phi), args[2])
-    Expr(:call, GlobalRef(DistributionKernelSources, :negative_binomial2),
-        :(Float64($mu)), :(Float64($phi)))
+    mu = Expr(:call, GlobalRef(@__MODULE__, :_rk_nb2_mu), Expr(:call, :Float64, args[1]))
+    phi = Expr(:call, GlobalRef(@__MODULE__, :_rk_nb2_phi), Expr(:call, :Float64, args[2]))
+    Expr(:call, GlobalRef(DistributionKernelSources, :negative_binomial2), mu, phi)
 end
 
 function _rk_density_score(F, arguments::Tuple, value)
@@ -46,32 +66,41 @@ function _rk_density_sum(F, arguments::Tuple, value)
     end
 end
 
-function _rk_density_definition(entry, inputs, body)
+module _RKDensityScope
+import ReactiveKernels
+end
+
+function _rk_density_assignment(entry, inputs, body)
     statements = Meta.isexpr(body, :block) ?
         filter(x -> !(x isa LineNumberNode), body.args) : Any[body]
     statements[end] = Expr(:return, last(statements))
-    Expr(:macrocall, Symbol("@kernel"), LineNumberNode(0),
-        Expr(:(=), Expr(:call, entry, inputs...), Expr(:block, statements...)))
+    Expr(:(=), Expr(:call, entry, inputs...), Expr(:block, statements...))
 end
+_rk_density_definition(entry, inputs, body) = Expr(:macrocall, Symbol("@kernel"),
+    LineNumberNode(0), _rk_density_assignment(entry, inputs, body))
 
-function _rk_density_spec(inputs, body; valid=nothing)
+function _rk_density_spec(inputs, body; valid=nothing, bindings=(;))
     body === nothing && return nothing
-    # The public hook reconstructs this local spec on printed-source replay.
-    # Nothing is registered globally, and no argument AST is evaluated here.
-    mod = _rk_new_module()
-    Core.eval(mod, :(const ReactiveKernels = $ReactiveKernels))
-    Core.eval(mod, :(using .ReactiveKernels: @kernel))
-    if valid === nothing
-        return Core.eval(mod, _rk_density_definition(:brm_owned_density, inputs, body))
+    # Keep the density behind the validity check as a child. An invalid
+    # input must never reach the score or its derivative.
+    if valid !== nothing
+        child = _rk_density_assignment(:brm_owned_valid_density, inputs, body)
+        brm_owned_valid_density = KernelSpec(child; mod=_RKDensityScope, bindings)
+        bindings = (; bindings..., brm_owned_valid_density)
+        call = Expr(:call, :brm_owned_valid_density, inputs...)
+        body = :($valid ? $call : -Inf)
     end
-    Core.eval(mod, _rk_density_definition(:brm_owned_valid_density, inputs, body))
-    call = Expr(:call, :brm_owned_valid_density, inputs...)
-    Core.eval(mod, _rk_density_definition(:brm_owned_density, inputs, :($valid ? $call : -Inf)))
+    KernelSpec(_rk_density_assignment(:brm_owned_density, inputs, body);
+        mod=_RKDensityScope, bindings)
 end
 
-# Probability on (lower, upper], including one-sided and unbounded limits.
-# Use the public law endpoints and the better-conditioned tail subtraction.
+# Probability on (lower, upper], including one-sided and unbounded limits
+# (`nothing`: the side has no bound). Use the public law endpoints and the
+# better-conditioned tail subtraction.
 function _rk_family_by_logmass(object, lower, upper)
+    lower === nothing && upper === nothing && return 0.0
+    lower === nothing && return :($upper == Inf ? 0.0 : $object.logcdf($upper))
+    upper === nothing && return :($lower == -Inf ? 0.0 : $object.logccdf($lower))
     sub = GlobalRef(BRM.LogExpFunctions, :logsubexp)
     :($lower == -Inf ? ($upper == Inf ? 0.0 : $object.logcdf($upper)) :
       $upper == Inf ? $object.logccdf($lower) :
@@ -124,19 +153,56 @@ function ReactiveKernelsPPL.sampling_distribution_graph(
     _rk_density_spec((:value, ports...), body)
 end
 
-function _rk_family_by_response_score(law, value)
+# The score of one law of a response, under the response's bounds (`nothing`
+# where a side has none), or `nothing` where the graph endpoints do not give it.
+# The bounds' score equals `logpdf` of Distributions' `truncated` and `censored`
+# law and its `logdiffcdf`, whose reverse gradient is NaN where a bound meets
+# the end of the law's support (0 or Inf for a Gamma).
+function _rk_family_by_response_score(law, value, kind, lower, upper)
     # Nested constructor graphs are left to their owning public mapping.
     any(arg -> arg isa NamedTuple, law.arguments) && return nothing
     object = ReactiveKernelsPPL.sampling_distribution_graph(law.constructor, law.arguments)
     object isa Expr || return nothing
-    :($object.logpdf($value))
+    density = :($object.logpdf($value))
+    kind === nothing && return density
+    # The tails leave out an atom at the lower bound, which a truncated
+    # discrete law counts: those keep the native constructors.
+    law.constructor isa Type && law.constructor <: BRM.ContinuousUnivariateDistribution &&
+        _rk_graph_has_log_tails(object) || return nothing
+    if kind === :truncated
+        score = :($density - $(_rk_family_by_logmass(object, lower, upper)))
+        upper === nothing || (score = :($value <= $upper ? $score : -Inf))
+        lower === nothing || (score = :($lower <= $value ? $score : -Inf))
+        return score
+    elseif kind === :censored
+        score = density
+        upper === nothing || (score = :($value < $upper ? $score :
+            $value == $upper ? $object.logccdf($upper) : -Inf))
+        lower === nothing || (score = :($lower < $value ? $score :
+            $lower == $value ? $object.logcdf($lower) : -Inf))
+        lower === nothing || upper === nothing ||
+            (score = :($lower == $value == $upper ? 0.0 : $score))
+        return score
+    elseif kind === :interval_censored && upper !== nothing
+        # The response is the interval's lower end: the mass on (value, upper].
+        return :($value < $upper ? $(_rk_family_by_logmass(object, value, upper)) : -Inf)
+    end
+    nothing
+end
+
+function _rk_graph_has_log_tails(object)
+    head = first(object.args)
+    head isa GlobalRef || return false
+    law = getfield(head.mod, head.name)
+    applicable(ReactiveKernels.kernel_endpoint_names, law) &&
+        issubset((:logcdf, :logccdf), ReactiveKernels.kernel_endpoint_names(law))
 end
 
 function BRM._rk_family_by_response_source!(defs, bindings, entry, ports, laws::Tuple,
         kind, weight)
-    kind === nothing || return nothing
+    lower, upper = (port in ports ? port : nothing for port in (:lower, :upper))
     terms = map(laws) do law
-        score = _rk_family_by_response_score(law, :value)
+        score = _rk_family_by_response_score(law, :value, kind, lower, upper)
         score === nothing ? nothing : weight === nothing ? score : :($weight * $score)
     end
     any(isnothing, terms) && return nothing

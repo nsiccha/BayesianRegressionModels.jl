@@ -139,7 +139,7 @@ function _sb_preproc_dependencies!(edges, key, e)
     elseif kind === :coarsened_upper
         bind(key, (ref, c.lower))
     elseif kind === :brm_component
-        inputs = Dict(zip(c.component.inputs, _brm_component_arguments(c.component, c.rhs)))
+        inputs = Dict(zip(c.inputs, _brm_component_arguments(c.component, c.rhs)))
         _sb_lift_derived!(edges, c.fitted.model.derived, c.columns, inputs)
     elseif kind === :collection_cells
         _sb_lift_derived!(edges, first(c.fits).model.derived, c.prepared, c.inputs)

@@ -19,6 +19,7 @@
 # Run: julia --startup-file=no --project=test test/rk_data_law_arguments.jl [testset substring ...]
 
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+include(joinpath(@__DIR__, "rk_program_text.jl"))
 using Random
 
 function law_data(; seed=5)
@@ -126,7 +127,7 @@ end
 
 law_probes(n) = (zeros(n), collect(range(-0.3, 0.4; length=n)), fill(0.2, n))
 law_likelihood(backend) = prepare_query(backend.model,
-    Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)._rk_translated_plan(backend.plan),
+    BRM.rk_bound_plan(backend),
     :likelihood)
 
 # The reporter's shape: a model-scope `gmrf` field read by a Normal response
@@ -278,7 +279,7 @@ end
             ea, eb = BRM._rk_emit_ast(a.plan), BRM._rk_emit_ast(b.plan)
             @test ea.main == eb.main
             @test ea.defs == eb.defs
-            @test string(a.model.program) == string(b.model.program)
+            @test rk_program_text(a.model) == rk_program_text(b.model)
             @test coordinate_names(a.model.layout) == coordinate_names(b.model.layout)
             # No emitted statement spells the value.
             value isa Real && @test !occursin(string(value), sprint(Base.show_unquoted, ea.main))

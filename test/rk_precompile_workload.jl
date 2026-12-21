@@ -9,12 +9,11 @@
 # precompilation. RK translation evaluated a program's definitions into an
 # anonymous `Module()` and resolved a cell's callee and family names with
 # `Core.eval(scope, …)`, so `RKBRMI(brmi)` failed in any downstream precompile
-# workload. Three throwaway packages are built in a temporary environment
-# layered on this one: `RKImageModels` defines public synthetic models;
-# `RKImageConsumer` depends on it and translates them while its own image is
-# generated, up to `build_kernel`; `RKImageWorkload` builds a whole `RKBRMI`
-# there, which needs ReactiveKernels 276428589 (snag
-# `rkppl-build-kern-4607ff90`), and a fresh process reads it.
+# workload. Four temporary packages exercise this. `RKImageModels` defines
+# synthetic models. `RKImageConsumer` translates them during precompilation,
+# and `RKImageIndirect` reaches BRM through the other two. `RKImageWorkload`
+# builds a whole `RKBRMI` in the image. A fresh process then opens two fits
+# and checks which construction instructions they share.
 #
 # Run: julia --startup-file=no --project=test test/rk_precompile_workload.jl
 
@@ -128,7 +127,7 @@ function concentrations(rk)
     query = ReactiveKernels.prepare(rk.model.spec;
         have=(:unconstrained, keys(bound)...), want=(:conc,), bound)
     u = collect(range(-0.6, 0.8; length=rk.model.layout.total))
-    Base.invokelatest(query, u)
+    query(u)
 end
 end
 """
@@ -143,6 +142,7 @@ const INDIRECT_SOURCE = """
 module RKImageIndirect
 import RKImageConsumer, RKImageModels
 const TRANSLATED = RKImageConsumer.translated(RKImageModels.native)
+const WAS_PRECOMPILED = ccall(:jl_generating_output, Cint, ()) != 0
 end
 """
 
@@ -209,7 +209,11 @@ end
 # absolute, so the copy resolves exactly what that one does.
 function copy_environment(env, project=Base.active_project())
     source = dirname(project)
-    cp(project, joinpath(env, "Project.toml"))
+    # Use the manifest's developed paths, as in setup_env.jl. With URL sources
+    # Julia 1.12 can resolve a nested package to the repository root instead.
+    config = TOML.parsefile(project)
+    delete!(config, "sources")
+    open(io -> TOML.print(io, config), joinpath(env, "Project.toml"), "w")
     manifest = TOML.parsefile(joinpath(source, "Manifest.toml"))
     for entries in values(manifest["deps"]), entry in entries
         haskey(entry, "path") && (entry["path"] = abspath(source, entry["path"]))
@@ -280,18 +284,17 @@ mktempdir() do root
             const C = RKImageConsumer
             const EXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
             @test C.WAS_PRECOMPILED
-            for (owner, name, t) in ((C, :provided, C.TRANSLATED.provided),
-                    (C, :native, C.TRANSLATED.native),
-                    (RKImageIndirect, :native, RKImageIndirect.TRANSLATED))
-                # The definitions live in a module of the image that
-                # translated them ...
-                @test parentmodule(t.program.mod) === owner
-                # ... and run after loading: the image's program binds and
-                # computes what a run-time translation does.
+            @test RKImageIndirect.WAS_PRECOMPILED
+            for (name, t) in ((:provided, C.TRANSLATED.provided),
+                    (:native, C.TRANSLATED.native), (:native, RKImageIndirect.TRANSLATED))
+                # Bind the actual program serialized in each package image.
+                # The runtime translation must build its own program and
+                # compute the same result.
+                loaded = C.bound_backend(t)
+                @test EXT._rk_program(loaded) === t.program
                 fresh = C.fit(name)
-                # At run time a translation's module stays anonymous.
-                @test parentmodule(EXT._rk_program(fresh).mod) === Main
-                @test C.concentrations(C.bound_backend(t)) == C.concentrations(fresh)
+                @test EXT._rk_program(fresh) !== t.program
+                @test C.concentrations(loaded) == C.concentrations(fresh)
             end
             println("CONCENTRATIONS=", repr(C.concentrations(C.fit(:provided))))
             """)
@@ -326,8 +329,6 @@ mktempdir() do root
             only(built.captures) == only(declared.captures)
     end
 
-    # Needs ReactiveKernels 276428589 (snag `rkppl-build-kern-4607ff90`): RKPPL's
-    # `build_kernel` evaluates into a child module of the package being built.
     @testset "a whole RKBRMI built while an image is generated" begin
         ok, log = run_julia(env, "using Pkg; Pkg.precompile(\"RKImageWorkload\")")
         ok || println(log)
@@ -341,7 +342,7 @@ mktempdir() do root
                 query = ReactiveKernels.prepare(rk.model.spec;
                     have=(:unconstrained, keys(bound)...), want=(:conc,), bound)
                 u = collect(range(-0.6, 0.8; length=rk.model.layout.total))
-                Base.invokelatest(query, u)
+                query(u)
             end
             fresh = RKBRMI(RKImageModels.provided(RKImageModels.PK))
             @test concentrations(RKImageWorkload.RK) == concentrations(fresh)

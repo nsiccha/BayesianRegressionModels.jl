@@ -64,8 +64,8 @@ independent chains; a fit receipt must report any omitted chains.
 
 Inspect `adaptive_centering_blocks` and `adaptive_centering_controls` to
 relate controls to model quantities. `adaptive_centering_cells(model)` lists
-every random-effect cell as plain data, in the wrapper's cell order: what it is
-centred on (population coefficient, factor levels, containing cells), the
+every cell as plain data, in the wrapper's cell order: what a random-effect
+cell is centred on (population coefficient, factor levels, containing cells), the
 earlier terms it conditions on, and each block's scales, correlation and
 mixing. Its docstring states the map those rows define, so code outside BRM
 can rebuild the wrapper's exact map and Jacobian, for example in another
@@ -81,9 +81,20 @@ the intercept and common group effect. WarmupHMC adapts each state between
 that level and its standardized innovation. At the innovation endpoint
 the map works with deviations from the baseline directly, preserving
 innovations too small to change the baseline in floating-point arithmetic.
-This frame has no plain-data cells: `adaptive_centering_cells` refuses a
-model with `cdar` walks unless both it and the wrapper receive
-`cdar_coordinates = :innovations`, the per-innovation cells.
+
+To reconstruct this map, use `adaptive_centering_frame(rk; fields=true)`
+or `adaptive_centering_frame(sb, unc_names)`. Its `cells` list the pair
+controls, followed in control order by the states in `chains`. Each state
+gives its starting regression weight `phi` and centering fraction `c`.
+Follow `stages` for the order of computation. For example, a walk whose
+baseline includes an `rw` contribution must read the transformed increments
+before mapping its states. The `fixed` data describe the projected baselines,
+scale shifts and rotations into common effects and contrasts. The
+[`adaptive_centering_frame`](@ref) docstring gives the equations.
+
+For per-innovation cells only, pass `cdar_coordinates = :innovations` to
+both `adaptive_centering_cells` and the wrapper. The two-table function
+raises for active level walks.
 
 When a shared walk's innovations are small compared with the noise in the
 data, default warm-up can fail: some chains stay in coordinates that mix
@@ -128,7 +139,18 @@ end)((; time=collect(range(-1, 1; length=9)),
 ```
 
 Stan's adaptive wrapper supports ordinary Gaussian and R2D2 blocks, supported
-HSGP weights, CAR and S2Z cells. Grouped HSGP weights can use correlated
+HSGP weights, CAR and S2Z cells, and population coefficients whose prior scale
+is a parameter. Each such coefficient is one cell, centred on its prior
+location at its prior scale: an R2D2 coefficient (whole-predictor, or under a
+joint `include` budget), a `Normal(m, s)` coefficient whose `s` is sampled (or
+a product, quotient or power of sampled positives), and a Horseshoe
+coefficient. Numeric slopes, factor levels and categorical contrasts are all
+covered. A coefficient with a constant or data scale has no cell, and nor
+does the R2D2 coefficient of a model-valued column such as a gathered latent
+field, whose scale divides by that column's variance per draw, or a predictor
+whose coefficients' prior families differ (a bounded prior beside `Normal`
+ones); a warning names those.
+`population = false` keeps every population coefficient in its emitted frame. Grouped HSGP weights can use correlated
 levels and group-specific scales; their conditional ordering is fixed by
 the fitted levels. `ranef_order=:learned` applies to supported ordinary
 correlated blocks. Bounds that depend on other sampled parameters are
@@ -136,7 +158,9 @@ outside the HSGP adaptive-scale surface. Extremely small spectral scales
 use a smooth numerical floor; controls observed only on that floor stay
 noncentered.
 
-RK's wrapper currently covers ordinary Gaussian effects with sampled scales.
+RK's wrapper currently covers ordinary Gaussian effects with sampled scales,
+and R2D2 and Horseshoe population coefficients as cells. RK accepts only a
+literal or data scale in `Normal(m, s)`, so it has no shared-scale cells.
 Bounded or Student-t blocks, known level covariance and stratified group
 blocks have narrower support. Unsupported field cells pass through in
 their original frame. Check the prepared block inventory before assuming

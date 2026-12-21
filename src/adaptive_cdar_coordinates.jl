@@ -44,15 +44,13 @@ function _adaptive_cdar_level_terms(model, names, blocks)
     out
 end
 
+function _rk_cdar_fitted_rows end
 function _adaptive_cdar_level_terms(rk::RKBRMI, names, blocks)
     records = Dict(r.declaration => r for r in _rk_coordinate_records(rk) if r.kind === :cdar)
     out = _CDARLevelTerm[]
     for block in blocks
         r = records[block.term]
-        groups = Dict(_brm_transport_level(v) => i for (i, v) in enumerate(r.levels))
-        steps = Dict(_brm_transport_level(v) => i for (i, v) in enumerate(r.steps))
-        g = [get(groups, _brm_transport_level(v), 0) for v in rk.plan.columns[r.group]]
-        t = [get(steps, _brm_transport_level(v), 0) for v in rk.plan.columns[r.step]]
+        g, t = _rk_cdar_fitted_rows(rk, r.rows)
         push!(out, _adaptive_cdar_level_term(block, r.group, g, t))
     end
     out
@@ -112,7 +110,7 @@ function _adaptive_cdar_group_means(groups, P, numeric, categorical, walks)
     _AdaptiveProjectedEntries([Symbol("#cdar_level")], factors, increments)
 end
 
-function _adaptive_cdar_projected_location(brmi, context, term::_CDARLevelTerm,
+function _adaptive_cdar_projection_inputs(brmi, context, term::_CDARLevelTerm,
         walks, coordinate, categorical)
     n = length(term.row_groups)
     # The walk's grouping column is on the predictor's rows, which sizes an
@@ -132,22 +130,22 @@ function _adaptive_cdar_projected_location(brmi, context, term::_CDARLevelTerm,
         "of the walk `$(term.block.term)`. Pass `cdar_coordinates = :innovations` " *
         "to adapt the walk's innovations as cells instead."))
     ws = filter(w -> w.predictor === term.block.logical && length(w.time_idx) == n, walks)
-    _adaptive_cdar_group_means(term.row_groups, term.block.n_groups, numeric, cats, ws)
+    (; groups=term.row_groups, n_groups=term.block.n_groups, numeric, categorical=cats, walks=ws)
 end
 
-function _adaptive_cdar_locations(model, names, terms; walks=_AdaptiveWalkTerm[])
+function _adaptive_cdar_columns(model, names, terms, walks)
     d = model isa BRMDescriptor ? model : brm_descriptor(model)
     context = _brm_backend_context(d.plan.parent)
-    [_adaptive_cdar_projected_location(d.plan.parent, context, term, walks,
+    [_adaptive_cdar_projection_inputs(d.plan.parent, context, term, walks,
         label -> _adaptive_population_coordinate(d, term.block.logical, label, names),
         _adaptive_categorical_columns(d, term.block.logical, names)) for term in terms]
 end
 
-function _adaptive_cdar_locations(rk::RKBRMI, names, terms; walks=_AdaptiveWalkTerm[])
+function _adaptive_cdar_columns(rk::RKBRMI, names, terms, walks)
     (; pos, transforms) = _rk_adaptive_layout(rk, names)
     population = _rk_adaptive_population(rk, pos, transforms)
     context = _brm_backend_context(rk.parent)
-    [_adaptive_cdar_projected_location(rk.parent, context, term, walks,
+    [_adaptive_cdar_projection_inputs(rk.parent, context, term, walks,
         label -> get(population, (term.block.logical, label), 0),
         _rk_adaptive_categorical_columns(rk, term.block.logical, pos, transforms))
         for term in terms]
@@ -473,6 +471,23 @@ function _adaptive_cdar_projection_weights(projection)
     columns, transpose(sparse(rows, groups, values, length(columns), P))
 end
 
+# A fixed spatial factor couples observed groups. The independent temporal
+# chains see its inverse applied to both parts of the offset.
+function _adaptive_cdar_spatial_weights(weights, n_common, factor)
+    common = ones(size(weights, 1), n_common)
+    isnothing(factor) && return weights, common
+    L = LowerTriangular(factor)
+    L \ Matrix(weights), L \ common
+end
+
+function _adaptive_cdar_project(model, inputs)
+    (; groups, n_groups, numeric, categorical, walks, n_common, factor) = inputs
+    projection = _adaptive_cdar_group_means(groups, n_groups, numeric, categorical, walks)
+    columns, weights = _adaptive_cdar_projection_weights(projection)
+    projected, common = _adaptive_cdar_spatial_weights(weights, n_common, factor)
+    columns, projected, common
+end
+
 # Resolve one fixed frame from the same metadata used by the existing cell
 # wrapper. Common coordinates are chosen structurally: an intercept margin of
 # a predictor that owns a path. No fitted draws or observation-count cutoff
@@ -480,7 +495,7 @@ end
 function _adaptive_cdar_fixed_frame(model, names, paths, blocks;
         walks=_AdaptiveWalkTerm[])
     terms = _adaptive_cdar_level_terms(model, names, paths)
-    projections = _adaptive_cdar_locations(model, names, terms; walks)
+    columns = _adaptive_cdar_columns(model, names, terms, walks)
     # RK cdar paths come from the main program. A record member can use the
     # same predictor name, but its intercept contributes to a different mean.
     margins = model isa RKBRMI ? _rk_adaptive_scope_margins((model,)) :
@@ -489,9 +504,7 @@ function _adaptive_cdar_fixed_frame(model, names, paths, blocks;
     commons = Tuple(b for b in blocks if any(m -> m.predictor in predictors &&
         m.coefficient === :Intercept, get(margins, b.ranef.binding, ())))
     locations = _CDARFixedLocation[]
-    for (term, projection) in zip(terms, projections)
-        P = term.block.n_groups
-        keys_, weights = _adaptive_cdar_projection_weights(projection)
+    for (term, inputs) in zip(terms, columns)
         common_blocks, common_terms = Int[], Int[]
         for (bi, block) in enumerate(commons), (k, m) in
                 enumerate(margins[block.ranef.binding])
@@ -499,22 +512,16 @@ function _adaptive_cdar_fixed_frame(model, names, paths, blocks;
             push!(common_blocks, bi)
             push!(common_terms, k)
         end
-        common_weights = ones(P, length(common_blocks))
-        # A fixed spatial factor couples observed groups, but the independent
-        # temporal chains see its inverse applied to the level's offset.
-        if !isnothing(term.block.factor)
-            L = LowerTriangular(term.block.factor)
-            weights = L \ Matrix(weights)
-            common_weights = L \ common_weights
-        end
+        keys_, weights, common_weights = _adaptive_cdar_project(model,
+            (; inputs..., n_common=length(common_blocks), factor=term.block.factor))
         push!(locations, _CDARFixedLocation(first.(keys_), last.(keys_), weights,
             common_blocks, common_terms, common_weights))
     end
     _CDARFixedFrame(paths, commons, locations)
 end
 
-# Plain, independently owned data identifying the fixed definition in a
-# checkpoint. The numerical map reads no fitted rows; only their resolved
+# Independently owned data for the public frame and the fixed definition
+# in a checkpoint. The numerical map reads no fitted rows, only their resolved
 # projection weights belong here. Derived-scale atoms include their bounds,
 # simplex coordinates and coefficients through the existing cell description.
 function _adaptive_cdar_frame_definition(frame::_CDARFixedFrame)
@@ -632,4 +639,85 @@ function _adaptive_cdar_check_chain_dependencies(frame::_CDARFixedFrame, pair_in
         join(conflicts, ", ") * ". The chain accessor contract requires untouched " *
         "coordinates; these contributions need an ordered adaptive dependency map."))
     nothing
+end
+
+# The native wrapper and public description use the same path order and starts.
+_adaptive_cdar_state_count(frame) =
+    sum(b.n_groups * b.n_steps for b in frame.paths; init=0)
+_adaptive_cdar_pairs_first(frame, indices) =
+    !isdisjoint(_adaptive_cdar_chain_dependencies(frame), indices)
+
+function _adaptive_cdar_chains(frame::_CDARFixedFrame, pair_indices=Int[];
+        centeredness=nothing)
+    _adaptive_cdar_check_chain_dependencies(frame, pair_indices)
+    count = _adaptive_cdar_state_count(frame)
+    isnothing(centeredness) || length(centeredness) == count ||
+        throw(DimensionMismatch("one centeredness value is required per cdar state"))
+    first_control = 1
+    map([(b, p) for (b, block) in enumerate(frame.paths)
+                          for p in 1:block.n_groups]) do (b, p)
+        block = frame.paths[b]
+        states = block.effects[p:block.n_groups:end]
+        c = isnothing(centeredness) ? ones(block.n_steps) :
+            centeredness[first_control:(first_control + block.n_steps - 1)]
+        phi = isnothing(centeredness) ? zeros(block.n_steps) : 1 .- c
+        first_control += block.n_steps
+        (; path=b, group=p, states, phi, c)
+    end
+end
+
+# Pair controls precede all chain controls, even when the chains run first.
+function _adaptive_cdar_controls(centeredness, npairs, nstates)
+    (isnothing(centeredness) || centeredness === :midpoint) && return nothing, nothing
+    controls = if centeredness isa Real
+        fill(Float64(centeredness), npairs + nstates)
+    elseif centeredness isa AbstractVector{<:Real}
+        collect(Float64, centeredness)
+    else
+        throw(ArgumentError("centeredness must be a real in [0, 1], a vector, " *
+                            "or :midpoint"))
+    end
+    if length(controls) != npairs + nstates
+        iszero(nstates) && throw(DimensionMismatch(
+            "expected one centering value per adaptive cell ($npairs total)"))
+        throw(DimensionMismatch(
+            "cdar level coordinates need $npairs pair controls and $nstates state controls; " *
+            "common coordinates are untouched"))
+    end
+    all(c -> isfinite(c) && 0 <= c <= 1, controls) || throw(ArgumentError(
+        "centeredness values must be finite and in [0, 1]"))
+    controls[1:npairs], controls[(npairs + 1):end]
+end
+
+# Keep the existing cell machinery for every unaffected block. For a common
+# block, the fixed map owns the original rotation and compiled centering;
+# native pairs operate on its standardized contrasts. Their population
+# intercept lies entirely in the untouched common direction.
+function _adaptive_cdar_pair_blocks(ordinary, derived, locations, frame)
+    replacements = IdDict(b => _adaptive_cdar_contrast_block(b) for b in frame.commons)
+    converted = IdDict{Any,Any}()
+    out_ordinary = AdaptiveCenteringBlock[]
+    out_derived = R2D2AdaptiveCenteringBlock[]
+    for (input, output) in ((ordinary, out_ordinary), (derived, out_derived))
+        for b in input
+            replacement = get(replacements, b, b)
+            isnothing(replacement) && continue
+            push!(output, replacement)
+            if !haskey(replacements, b) && haskey(locations, b)
+                loc = locations[b]
+                # Existing scalar container reads should remain within the
+                # unaffected family. Intercept descendants on this predictor
+                # have their own common rotation, and joint parents already
+                # obey the existing projection eligibility rules.
+                if loc isa _AdaptiveRanefLocations && !isnothing(loc.containers)
+                    any(c -> haskey(replacements, first(c)),
+                        Iterators.flatten(loc.containers)) && throw(ArgumentError(
+                        "a retained adaptive location reads a rotated cdar common block; " *
+                        "its container projection must be expressed in the new frame"))
+                end
+                converted[b] = loc
+            end
+        end
+    end
+    out_ordinary, out_derived, converted
 end

@@ -73,11 +73,33 @@ end
     @test length(a.operations) < length(b.operations)
     @test typeof(a) === typeof(b)
     @test typeof(a.operations) === typeof(b.operations)
+    @test typeof(a.order) === typeof(b.order)
     d1 = BRM._brm_prepare_predictor_geometry(narrow, a.context, :mu).design
     d2 = BRM._brm_prepare_predictor_geometry(wide, b.context, :mu).design
     @test typeof(d1) === typeof(d2)
     @test d1.matrix == ones(3, 1)
     @test d2.matrix == hcat(ones(3), data.x)
+end
+
+@testset "wide programs propagate the response axis back through assignments" begin
+    data = (; y=[0.1, 0.2])
+    model = @brm data begin
+        mu ~ 1
+        shifted = mu .+ 0.25
+        doubled = 2 .* shifted
+        y .~ Normal.(doubled, 1)
+    end
+    # Pad the operation list without generating a huge formula. At this width
+    # Julia 1.10 overflows inferring reverse(::NTuple{1518,Symbol}).
+    entries = BRM._brm_operation_entries(model)
+    for i in length(entries)+1:1518
+        key = Symbol(:input_, i)
+        push!(entries, key => BRM.NamedColumn(key, BRM.DataColumn(data.y)))
+    end
+    program = BRM._brm_prepare_program(BRMI((; entries...)))
+    @test program.order isa Vector{Symbol}
+    @test length(program.order) == 1518
+    @test program.context.target_obs[:mu] === :y
 end
 
 @testset "unweighted matrix observations bypass vector weight validation" begin
@@ -158,17 +180,17 @@ end
 @testset "stable dependency order and cycle diagnostics" begin
     op(name, deps) = BRM._BRMPreparedOperation(name, :assignment, nothing, deps)
     @test BRM._brm_operation_order((op(:c, (:b,)), op(:a, ()), op(:b, (:a,)))) ==
-          (:a, :b, :c)
-    @test BRM._brm_operation_order((op(:a, ()), op(:b, ()))) == (:a, :b)
+          [:a, :b, :c]
+    @test BRM._brm_operation_order((op(:a, ()), op(:b, ()))) == [:a, :b]
     @test_throws "cyclic model declarations" BRM._brm_operation_order((
         op(:a, (:b,)), op(:b, (:a,))))
 
     # A newly ready earlier declaration precedes an already ready later one.
     operations = [op(:a, (:b, :b)), op(:b, ()), op(:c, ())]
     original = copy(operations)
-    @test BRM._brm_operation_order(operations) == (:b, :a, :c)
+    @test BRM._brm_operation_order(operations) == [:b, :a, :c]
     @test operations == original
-    @test BRM._brm_operation_order(BRM._BRMPreparedOperation[]) == ()
+    @test BRM._brm_operation_order(BRM._BRMPreparedOperation[]) == Symbol[]
     @test_throws ErrorException("BRM preparation: cyclic model declarations: a, b, d") BRM._brm_operation_order((
         op(:a, (:b,)), op(:b, (:a,)), op(:c, ()), op(:d, (:a,))))
     @test_throws ErrorException("BRM preparation: cyclic model declarations: a") BRM._brm_operation_order((
@@ -188,11 +210,11 @@ end
         if isnothing(first_valid)
             @test_throws "cyclic model declarations" BRM._brm_operation_order(graph)
         else
-            @test BRM._brm_operation_order(graph) == Tuple(names[i] for i in permutations[first_valid])
+            @test BRM._brm_operation_order(graph) == [names[i] for i in permutations[first_valid]]
         end
     end
 
     names = [Symbol(:node_, i) for i in 1:4096]
     chain = [op(names[i], i == 1 ? () : (names[i - 1],)) for i in reverse(eachindex(names))]
-    @test BRM._brm_operation_order(chain) == Tuple(names)
+    @test BRM._brm_operation_order(chain) == names
 end

@@ -24,7 +24,6 @@ Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"
 InverseFunctions = "3587e190-3f89-42d0-90ee-14403ec27112"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 KLU = "ef3ab10e-7fda-4108-b977-705223b18434"
-LMDB = "11f193de-5e89-5f17-923a-7d207d56daf9"
 LimitedLDLFactorizations = "f5a24dde-3ab7-510b-b81b-6a72c6098d3b"
 MUMPS = "55d2b088-9f4e-11e9-26c0-150b02ea6a46"
 SparseMatrixColorings = "0a514795-09f3-496d-8182-132a7b665d35"
@@ -119,11 +118,11 @@ rev = "1724b6454d3c1e4b81a441aa759d88a1f5e12bbf"
 
 [sources.DynamicObjects]
 url = "https://github.com/nsiccha/DynamicObjects.jl"
-rev = "13f0ebc0a3a7dc9632560b85d05af767f8895cc1"
+rev = "b40fbb507691843445e5b8000b9e036f0739576b"
 
 [sources.HTMXObjects]
 url = "https://github.com/nsiccha/HTMXObjects.jl"
-rev = "da78a1cc84b0efb676d48c5c41d8beddd72eab1e"
+rev = "5dd6bf59efd241883d90f6d01bcc2c04842de01e"
 
 [sources.HTMX]
 url = "https://github.com/nsiccha/HTMX.jl"
@@ -278,7 +277,8 @@ rev = "fbb9bedbd8710d3284791ab52d1df0361443bbdf"
 [sources.MutatingFunctions]
 url = "https://github.com/nsiccha/MutatingFunctions.jl.git"
 # MutatingFunctions 0.1.6: RK's dense arithmetic adapters and concrete-call apply!!.
-rev = "0a288a655832b7cd8fe45907cd5af6c8ba92c743"
+# 0.1.10 (7f029c3e, main) has apply_fixed!! (0.1.9), which RK 0.2.175 requires.
+rev = "7f029c3e7e7bae54c2cda8ff41c3b0d20bc359da"
 
 [sources.ReactiveKernels]
 # RKPPL 0.1.89: read-only constrained parameter metadata for brm_model_view.
@@ -665,7 +665,23 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # RK 0.2.141 translates `similar` and `logbeta`, which a cell `Dirichlet` with a
 # sampled concentration reads, and RK 0.2.145 (c5acef58, main) `length` of a
 # number, which a shares cell with one bound per cell takes (test/rk_cpp_cells.jl).
-rev = "c5acef58e1b0e181d7e6075da6f971f1ad83fd89"
+# RK 0.2.142 builds provider kernels with named endpoints from expressions.
+# RK 0.2.146 accepts read-only `do` blocks in compiled helpers.
+# RK 0.2.159 tracks selected rows through callable inputs.
+# RK 0.2.160 infers nested helpers and calls to a bound kernel.
+# RK 0.2.166 keeps a typed input named zero distinct from the function
+# called by a summed plate (test/rk_observation_source_names.jl).
+# RK 0.2.169 preserves bound types in plate calls in density graphs.
+# RK 0.2.178 keeps bound mean and std calls translatable in JAX.
+# RK 0.2.175 keeps a prepared gradient buffer at its seeded length: a cell
+# vector that grew between calls made the next Enzyme gradient write past its
+# buffer, which crashed test/nlme_view.jl in the GC (RK snag
+# brm-nlme-view-gc-1d267d8b). It requires MutatingFunctions 0.1.9. RK 0.2.184
+# (98b36144, main) lets later cells reuse a freshly packed row instead of
+# each allocating its own copy, as they did from 0.2.175.
+# RK 0.2.187 selects the runtime inputs for the new-group entry.
+# RK 0.2.196 exports the Matérn correlation and slope from Bessels.jl.
+rev = "8f616d07134c300b902455d1bb008aa2cbbe4d6e"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -680,21 +696,16 @@ path = ".."
 
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "a4c896f47f4a6e01bbc79277f88f6e56e460f891"
+rev = "5270f5c2a90c4eeaf13bf818ed046bb1d4fd32f1"
 
 [sources.EnzymeCore]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
-rev = "a4c896f47f4a6e01bbc79277f88f6e56e460f891"
+rev = "5270f5c2a90c4eeaf13bf818ed046bb1d4fd32f1"
 subdir = "lib/EnzymeCore"
-
-# Current CompilerCaching and CEnum together, retaining Julia 1.10.
-[sources.LMDB]
-url = "https://github.com/nsiccha/LMDB.jl.git"
-rev = "029c338dab880bae326a35415a87c76984a2ed28"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "c5acef58e1b0e181d7e6075da6f971f1ad83fd89"
+rev = "8f616d07134c300b902455d1bb008aa2cbbe4d6e"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -744,12 +755,28 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # `Dirichlet` (test/rk_cpp_cells.jl).
 # RKPPL 0.2.80 (461b60a0) translates a plate cell that observes a vector of
 # its own length to C++ (test/rk_cpp_cells.jl, `ragged_shares`).
+# RKPPL 0.2.83 (d189f42a) finds a sum computed in an earlier `@plate` over
+# another input again, so a cell's factors keep the rows that sum reads
+# (test/rk_producer_plate_locality.jl).
+# RKPPL 0.2.84 builds models with captured graph laws. 0.2.85 exposes
+# captured function inputs through `bound_inputs`, 0.2.89 binds data a
+# captured kernel reads whole, and 0.2.91 resolves captures in filters.
+# RKPPL 0.2.94 (69764cef) draws Normal arrays with each plate member's
+# own key (test/rk_collection_resample.jl).
+# RKPPL 0.2.96 protects generated calls to sum when an observation has
+# that name (test/rk_observation_source_names.jl).
+# 0.2.95 recognizes rebuilt child kernels on SMC resume. 0.2.97 reuses
+# construction instructions for direct calls to bound child kernels.
+# 0.2.100 recognizes captured laws and helpers on SMC resume. 0.2.101
+# resolves bound helpers while preparing data for JAX export.
+# 0.2.110 exposes the keyed generator's kernel and ordered ports.
+# 0.2.117 exports indexed queries to JAX. 0.2.118 exports compact LKJ factors.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "461b60a04d597b9d76bbf9a15c5560b58ca83b9a"
+rev = "8ca4519cdfc720d502f25925b8b69db7222c3f9a"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "c5acef58e1b0e181d7e6075da6f971f1ad83fd89"
+rev = "8f616d07134c300b902455d1bb008aa2cbbe4d6e"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

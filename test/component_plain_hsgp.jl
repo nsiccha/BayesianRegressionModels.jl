@@ -13,6 +13,8 @@
 using Test, Random
 using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Distributions
 using StanBlocks
+using DifferentiationInterface: AutoEnzyme
+import Enzyme, LogDensityProblems
 include(joinpath(@__DIR__, "testset_filter.jl"))
 const BRM = BayesianRegressionModels
 const EXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
@@ -81,6 +83,58 @@ end
         rk_bound_data(inline_rk)[Symbol("hsgp_x.rho_floor")]
     # The Stan backend builds it too.
     @test SBBRMI(called(TRAIN); mod=@__MODULE__, total_groups=()) isa SBBRMI
+end
+
+# The sampler's problem names every record of the call in the calling program,
+# also one that says its levels are not correlated. Before BRM 0.3.102 it failed
+# with `MethodError: no method matching _brm_rk_scoped_name(::Tuple{Symbol}, ::Bool)`.
+@brm function smooth_outer(x)
+    inner ~ smooth_level(x)
+    return inner
+end
+@brm function smooth_groups(x, g)
+    L ~ LKJCholesky(3, 2.0)
+    level ~ 1 + hsgp(x; k=3, by=g, cor=L)
+    return level
+end
+nested(data) = @brm(data, begin
+    mu ~ smooth_outer(x)
+    sigma ~ Exponential(1)
+    y .~ Normal.(mu, sigma)
+end)
+grouped(data) = @brm(data, begin
+    mu ~ smooth_groups(x, g)
+    sigma ~ Exponential(1)
+    y .~ Normal.(mu, sigma)
+end)
+grouped_inline(data) = @brm(data, begin
+    L ~ LKJCholesky(3, 2.0)
+    mu ~ 1 + hsgp(x; k=3, by=g, cor=L)
+    sigma ~ Exponential(1)
+    y .~ Normal.(mu, sigma)
+end)
+
+@stestset "a component's hsgp term can be sampled ($name)" for (name, component, model) in (
+        ("plain", called, inline), ("in a nested component", nested, inline),
+        ("correlated levels", grouped, grouped_inline))
+    data = (; TRAIN..., g=repeat(["a", "b", "c"], 8))
+    problem_of(rk) = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    rk, inline_rk = RKBRMI(component(data)), RKBRMI(model(data))
+    left, right = problem_of(rk), problem_of(inline_rk)
+    # The call's path in front of each name, and its own intercept's name.
+    local_name(name) = replace(string(name), r"^mu\.(inner\.)?level_" => "mu_", r"^mu\.(inner\.)?" => "")
+    inline_names = string.(coordinate_names(inline_rk.model.layout))
+    order = [findfirst(==(local_name(n)), inline_names) for n in coordinate_names(rk.model.layout)]
+    @test sort(order) == 1:length(inline_names)
+    for scale in (0.0, 0.4)
+        u = scale .* randn(Xoshiro(3), length(order))
+        v = similar(u)
+        v[order] = u
+        value, gradient = LogDensityProblems.logdensity_and_gradient(left, u)
+        inline_value, inline_gradient = LogDensityProblems.logdensity_and_gradient(right, v)
+        @test value ≈ inline_value rtol=1e-12
+        @test gradient ≈ inline_gradient[order] rtol=1e-9
+    end
 end
 
 @stestset "a plain component's hsgp term replays on new rows with its fitted basis" begin

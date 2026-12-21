@@ -72,6 +72,7 @@ function brm_output_tree end
 
 """
     brm_ranef_tree(descriptor, constrained_draws, constrained_names; id=nothing, group=nothing)
+    brm_ranef_tree(rk::RKBRMI, unconstrained_draws, names; id=nothing, group=nothing)
     brm_ranef_tree(entries::AbstractVector{<:NamedTuple})
 
 Random-effect draws as a TreeArrays tree of block records. Each record has
@@ -82,10 +83,11 @@ their second coordinate with `:margin2` / `:level2`. Margin coordinates are
 An outer `:block` axis identifies each binding and stratum. Per-chain input
 adds `:chain`. Requires `using TreeArrays`.
 
-Stored effects and scales alias constrained draws. Derived correlations and
+RK reconstructs the values from named draws as in [`brm_ranef_draws`](@ref).
+On Stan, stored effects and scales alias constrained draws. Derived correlations and
 scales are computed once by the same extraction as `brm_ranef_draws`; adding
 labels does not copy them. Treat the returned backing as read-only.
-The second form labels existing `brm_ranef_draws` entries without recomputing.
+The last form labels existing `brm_ranef_draws` entries without recomputing.
 """
 function brm_ranef_tree end
 
@@ -103,7 +105,7 @@ remain available as `segments` on the descriptor's predictive output.
 function brm_predictive_tree end
 
 """
-    brm_conditional_tree(descriptor, unconstrained_draws, grid; kwargs...)
+    brm_conditional_tree(model::Union{BRMDescriptor,RKBRMI}, unconstrained_draws, grid; kwargs...)
     brm_conditional_tree(result::NamedTuple)
 
 Label `brm_conditional_draws` on `:draw × :grid`, retaining its result metadata

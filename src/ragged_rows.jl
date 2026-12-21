@@ -6,22 +6,25 @@
 # BRM's preparation (SBBRMI, the RK design binder) and the RK graph
 # (`brm_ragged_rows` and its two variants, emitted by
 # `_rk_emit_kernel_partition!`) compute that partition with the definitions
-# below. Each is a `@_brm_traceable` definition (`traceable_definitions.jl`):
-# this file defines it for Julia, and BRM's ReactiveKernels extension defines
-# the same source once more under `ReactiveKernels.@traceable`, with untyped
-# formals. Julia keeps calling the typed method defined here, and
-# `jax_source` translates the RK program's partition from the recorded source
-# into the module's `prepare_data`
-# (reactivekernels-use §4j). So the bodies keep to what RK translates on the
-# host: positional formals, at least one of them typed; loops and `if`
+# below. Each is a `@_brm_source` definition (`traceable_definitions.jl`):
+# this file defines the one method Julia calls and records its source, and
+# BRM's ReactiveKernels extension hands that source to `jax_source` and
+# `cpp_source` for a call that selects the method (snag
+# `translating-web-10c74a8e`: under `@_brm_traceable`, `cpp_source` refused
+# the partition because the call selects the typed method, not the untyped
+# copy whose source was recorded). `jax_source` translates the RK program's
+# partition into the module's `prepare_data` (reactivekernels-use §4j), and
+# `cpp_source` into the entry's host code (§4l). So the bodies keep to what RK
+# translates on the host: positional formals; loops and `if`
 # statements; `throw` guards whose messages are single string literals; `Dict`
 # lookups; type tests written `typeof(x) <: T` or `eltype(x) <: T` (RK has no
 # `isa`), which are decided while emitting; values the untaken arm of such a
 # test could not compute kept out of reach; and no closures, keyword
 # arguments, `break` or early `return`.
 
-# Refusals whose message names a type. Out of line, so the `@_brm_traceable`
-# bodies hold no `typeof`: RK translates a call that never returns as a raise.
+# Refusals whose message names a type. Out of line, so no `@_brm_source` body
+# interpolates a type into a message: RK translates a call that never returns
+# as a raise.
 @noinline _brm_not_a_label_vector(raw, group, prefix) = throw(ErrorException(
     "$prefix: kernel(...) subject grouping column `$group` must be a vector, got \
     $(typeof(raw))."))
@@ -31,11 +34,11 @@
 
 # The labels of a grouping column (a categorical column's values,
 # `preparation_kernel.jl`).
-@_brm_traceable _brm_group_values(raw::AbstractVector) = raw
+@_brm_source _brm_group_values(raw::AbstractVector) = raw
 
 # The cells' labels: a vector with one non-missing, unique label per row. No
 # rows are no cells.
-@_brm_traceable function _brm_cell_labels(raw, group::Symbol, prefix::AbstractString)
+@_brm_source function _brm_cell_labels(raw, group::Symbol, prefix::AbstractString)
     if !(typeof(raw) <: AbstractVector)
         _brm_not_a_label_vector(raw, group, prefix)
     end
@@ -58,8 +61,8 @@ end
 
 # A column read through a join lies on the join's rows: `x` has `len` entries
 # in its data vector `column`, and `group` has `n`.
-@_brm_traceable function _brm_check_ragged_axis(x, group::Symbol, column, len::Integer,
-                                                n::Integer, prefix::AbstractString)
+@_brm_source function _brm_check_ragged_axis(x, group::Symbol, column, len::Integer,
+                                             n::Integer, prefix::AbstractString)
     if len != n
         throw(ErrorException("$prefix: `$x` read through `$group`: `$x` has $len entries \
             (data vector `$column`) but `$group` has $n. The grouping column must label \
@@ -70,9 +73,9 @@ end
 # The same for every column in `axes`, named `names[offset + k]`; `names[1]` is
 # `x` and `names[2]` the grouping column. The tuple is iterated, not indexed:
 # RK's host code indexes a tuple at literal positions only.
-@_brm_traceable function _brm_check_ragged_axes(names::AbstractVector, offset::Integer,
-                                                axes::Tuple, n::Integer,
-                                                prefix::AbstractString)
+@_brm_source function _brm_check_ragged_axes(names::AbstractVector, offset::Integer,
+                                             axes::Tuple, n::Integer,
+                                             prefix::AbstractString)
     # No axes, decided while emitting (a tuple's length is a literal there): an
     # empty tuple's elements have no type to translate.
     if length(axes) > 0
@@ -86,8 +89,8 @@ end
 end
 
 # A row label is never missing.
-@_brm_traceable function _brm_check_missing_labels(x, group::Symbol, values::AbstractVector,
-                                                   prefix::AbstractString)
+@_brm_source function _brm_check_missing_labels(x, group::Symbol, values::AbstractVector,
+                                                prefix::AbstractString)
     if Missing <: eltype(values)
         for r in eachindex(values)
             if ismissing(values[r])
@@ -103,9 +106,9 @@ end
 # repeats. Machine-integer labels over a compact range index a dense table from
 # the smallest label; any others a hash table keyed by the labels' own element
 # type, which compares by `isequal`.
-@_brm_traceable _brm_dense_labels(labels::AbstractVector) = !isempty(labels) &&
+@_brm_source _brm_dense_labels(labels::AbstractVector) = !isempty(labels) &&
     Int128(maximum(labels)) - Int128(minimum(labels)) + 1 <= 4 * length(labels) + 64
-@_brm_traceable function _brm_dense_label_table(labels::AbstractVector)
+@_brm_source function _brm_dense_label_table(labels::AbstractVector)
     lo = minimum(labels)
     table = zeros(Int, Int(Int128(maximum(labels)) - Int128(lo) + 1))
     for k in eachindex(labels)
@@ -113,7 +116,7 @@ end
     end
     table
 end
-@_brm_traceable function _brm_hashed_label_table(labels::AbstractVector)
+@_brm_source function _brm_hashed_label_table(labels::AbstractVector)
     table = Dict{eltype(labels),Int}()
     for k in eachindex(labels)
         table[labels[k]] = k
@@ -122,8 +125,8 @@ end
 end
 # The position of `v`'s label, 0 when no cell has it: `lo` and `hi` are a
 # dense table's smallest and largest label.
-@_brm_traceable _brm_label_position(table::Union{AbstractDict,AbstractVector{Int}}, lo, hi,
-                                    v) =
+@_brm_source _brm_label_position(table::Union{AbstractDict,AbstractVector{Int}}, lo, hi,
+                                 v) =
     typeof(table) <: AbstractDict ? get(table, v, 0) :
         lo <= v && v <= hi ? table[Int(Int128(v) - Int128(lo)) + 1] : 0
 
@@ -131,8 +134,8 @@ end
 # and a second fills each cell in place, so the partition allocates its cells
 # and nothing per row. Rows usually arrive grouped by label, so a row
 # repeating the previous row's label reuses its position.
-@_brm_traceable function _brm_partition_rows(values::AbstractVector, ncells::Integer, table,
-                                             lo, hi)
+@_brm_source function _brm_partition_rows(values::AbstractVector, ncells::Integer, table,
+                                          lo, hi)
     counts = zeros(Int, ncells)
     if !isempty(values)
         previous = values[1]
@@ -171,9 +174,9 @@ end
 # The rows `values` (the join's row labels) of each cell `labels`, ascending.
 # A row whose label names no cell is in no cell (decision `0z97g0b`); a
 # missing label is refused.
-@_brm_traceable function _brm_ragged_partition(x, group::Symbol, values::AbstractVector,
-                                               labels::AbstractVector,
-                                               prefix::AbstractString)
+@_brm_source function _brm_ragged_partition(x, group::Symbol, values::AbstractVector,
+                                            labels::AbstractVector,
+                                            prefix::AbstractString)
     _brm_check_missing_labels(x, group, values, prefix)
     if eltype(values) <: Base.BitInteger && eltype(labels) <: Base.BitInteger
         if _brm_dense_labels(labels)
@@ -192,8 +195,8 @@ end
 
 # The order column of an ordered join (`ragged(…, group; order=order)`): a
 # column on the join's `nrows` rows with no missing values.
-@_brm_traceable function _brm_check_order(times, order::Symbol, group::Symbol,
-                                          nrows::Integer, prefix::AbstractString)
+@_brm_source function _brm_check_order(times, order::Symbol, group::Symbol,
+                                       nrows::Integer, prefix::AbstractString)
     if !(typeof(times) <: AbstractVector)
         _brm_order_not_a_column(times, order, group, nrows, prefix)
     end
@@ -216,7 +219,7 @@ end
 # The positions of `times` in ascending order, ties in position order: a
 # bottom-up merge sort. Comparisons are `<`, with a NaN after every other value
 # as `isless` orders them; a -0.0 and a 0.0 tie.
-@_brm_traceable function _brm_stable_order(times::AbstractVector)
+@_brm_source function _brm_stable_order(times::AbstractVector)
     n = length(times)
     order = Vector{Int}(undef, n)
     for k in 1:n
@@ -258,7 +261,7 @@ end
 end
 
 # Each cell's rows in ascending `times`, ties in row order.
-@_brm_traceable _brm_order_cells(rows::AbstractVector, times::AbstractVector) =
+@_brm_source _brm_order_cells(rows::AbstractVector, times::AbstractVector) =
     [rows[k][_brm_stable_order(times[rows[k]])] for k in eachindex(rows)]
 
 # The RK graph's row partition of a ragged join, from the bound columns:
@@ -266,7 +269,7 @@ end
 # frame read through the join, each checked against `groups`. The plate then
 # iterates `cells`. `jax_source` translates it into the module's
 # `prepare_data`.
-@_brm_traceable function brm_ragged_rows(names::AbstractVector, groups, cells, axes::Tuple)
+@_brm_source function brm_ragged_rows(names::AbstractVector, groups, cells, axes::Tuple)
     labels = _brm_cell_labels(cells, names[3], "RK backend")
     values = _brm_group_values(groups)
     _brm_check_ragged_axes(names, 3, axes, length(values), "RK backend")
@@ -274,8 +277,8 @@ end
 end
 # The same with each cell's rows in ascending `order`, ties in row order:
 # `names` is `[x, group, cell, order, axes...]`.
-@_brm_traceable function brm_ragged_rows_ordered(names::AbstractVector, groups, cells, order,
-                                                 axes::Tuple)
+@_brm_source function brm_ragged_rows_ordered(names::AbstractVector, groups, cells, order,
+                                              axes::Tuple)
     labels = _brm_cell_labels(cells, names[3], "RK backend")
     values = _brm_group_values(groups)
     _brm_check_ragged_axes(names, 4, axes, length(values), "RK backend")
@@ -289,8 +292,8 @@ end
 # `x`'s axes are checked against `groups` as `brm_ragged_rows` checks them.
 # The partition is returned as it is, so the graph partitions each join once
 # however many columns its cells read through it.
-@_brm_traceable function brm_ragged_rows_shared(rows::AbstractVector, names::AbstractVector,
-                                                groups, axes::Tuple)
+@_brm_source function brm_ragged_rows_shared(rows::AbstractVector, names::AbstractVector,
+                                             groups, axes::Tuple)
     _brm_check_ragged_axes(names, 2, axes, length(groups), "RK backend")
     rows
 end

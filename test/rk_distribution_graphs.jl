@@ -7,7 +7,7 @@ function owned_completion_density(F, args)
     names = ntuple(i -> Symbol(:argument_, i), length(args))
     spec = ReactiveKernelsPPL.sampling_distribution_graph(F, names)
     @test spec isa ReactiveKernels.KernelSpec
-    spec, Base.invokelatest(ReactiveKernels.prepare, spec)
+    spec, ReactiveKernels.prepare(spec)
 end
 
 @stestset "joint completion graph preserves law arguments and normalization" begin
@@ -36,9 +36,9 @@ end
         original = deepcopy((values, args))
         spec, q = owned_completion_density(F, args)
         expected = ReactiveKernelsPPL.sampling_logdensity(F(args...), values)
-        actual = Base.invokelatest(q, values, args...)
+        actual = q(values, args...)
         @test actual ≈ expected rtol=2e-12 atol=2e-12
-        @test Base.invokelatest(q, values, args...) == actual
+        @test q(values, args...) == actual
         @test isequal((values, args), original)
         # The public inventory descends into plates/scans, not lazy branch
         # arms. Guarded share laws retain the plate in their local helper.
@@ -52,16 +52,16 @@ end
     for normalized in (false, true)
         F = BRM._BRMLowerLaw{Normal,normalized}
         _, q = owned_completion_density(F, (0.5, 0., 1.))
-        @test Base.invokelatest(q, 0.4, 0.5, 0., 1.) == -Inf
-        @test Base.invokelatest(q, 0.8, Inf, 0., 1.) == -Inf
-        @test Base.invokelatest(q, 0.8, NaN, 0., 1.) == -Inf
-        @test_throws DimensionMismatch Base.invokelatest(q, [0.8, 0.9], [0.5], 0., 1.)
+        @test q(0.4, 0.5, 0., 1.) == -Inf
+        @test q(0.8, Inf, 0., 1.) == -Inf
+        @test q(0.8, NaN, 0., 1.) == -Inf
+        @test_throws DimensionMismatch q([0.8, 0.9], [0.5], 0., 1.)
     end
     F = BRM._BRMLowerShares{BRM._BRMLowerLaw{Normal,true}}
     _, q = owned_completion_density(F, (2, 1., 0.5, 0., 1.))
-    @test Base.invokelatest(q, [0.5, 0.5], 2, 1., 0.5, 0., 1.) == -Inf
+    @test q([0.5, 0.5], 2, 1., 0.5, 0., 1.) == -Inf
     _, q = owned_completion_density(BRM._BRMShares{LogNormal}, (2, 3., 0., 1.))
-    @test_throws DimensionMismatch Base.invokelatest(q, [1., 2.], 2, 3., [0.], 1.)
+    @test_throws DimensionMismatch q([1., 2.], 2, 3., [0.], 1.)
     # Weibull had no public mapping when this suite was written; at the test
     # pin RK maps it (and every positive family rkppl-use documents), so the
     # shares adapter now composes its graph.

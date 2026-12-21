@@ -9,7 +9,7 @@
 # full-SHA revision is branch-independent, so it does not matter that several of
 # these live on a `dev`/`devibe` branch rather than `main`; the commit only has to
 # be pushed to GitHub, except fleet revisions and unpublished review candidates,
-# which are materialized from their host mirrors (`MIRRORS`).
+# which are materialized from their host mirrors (`package_mirror`).
 #
 # The store is what lets a fresh worktree or job reuse compiled images: Julia
 # rejects an image built from another source path, so a dependency under the
@@ -22,7 +22,7 @@
 # Enzyme is the ecosystem's `dogfood` line (user pick on decision
 # `BayesianRegressionModels/decisions/2026-10-28T15-34-11-008-0n0kgfh`): reviewed
 # repairs no registered release carries, which BRM's RK cell gradients need. Its
-# commits are materialized from the KB hosts' Enzyme mirror (`MIRRORS`) when
+# commits are materialized from the KB hosts' Enzyme mirror (`package_mirror`) when
 # available, and it runs against its own libEnzyme build
 # (`deps/dogfood_libenzyme.toml`). `apply_dogfood_libenzyme()` checks the host
 # and Julia version and points `Enzyme_jll` at the matching build
@@ -74,8 +74,8 @@ const PINS = [
     ("ReparametrizableDistributions", "https://github.com/nsiccha/ReparametrizableDistributions.jl.git", "1724b6454d3c1e4b81a441aa759d88a1f5e12bbf"),  # 0.3.4: JAX source for the log-space Dirichlet simplex, integer stick stability and RK 0.2 compat
     ("PowerScaling", "https://github.com/nsiccha/PowerScaling.jl.git", "125ea24d8f19fed66312a54174791e191d00629b"),  # 0.1.1: offset columns, small components and extreme-support corrections
     ("HTMX", "https://github.com/nsiccha/HTMX.jl.git", "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"), # 1.4.7, dev
-    ("HTMXObjects", "https://github.com/nsiccha/HTMXObjects.jl.git", "da78a1cc84b0efb676d48c5c41d8beddd72eab1e"), # 0.1.232, devibe
-    ("DynamicObjects", "https://github.com/nsiccha/DynamicObjects.jl.git", "13f0ebc0a3a7dc9632560b85d05af767f8895cc1"), # 0.5.57, pre-inference
+    ("HTMXObjects", "https://github.com/nsiccha/HTMXObjects.jl.git", "5dd6bf59efd241883d90f6d01bcc2c04842de01e"), # 0.1.311, devibe
+    ("DynamicObjects", "https://github.com/nsiccha/DynamicObjects.jl.git", "b40fbb507691843445e5b8000b9e036f0739576b"), # 0.5.75, pre-inference
     ("TreeArrays", "https://github.com/nsiccha/TreeArrays.jl.git", "e474d649249ab851ffef3e3aeff70f8f7d24533a"),
     ("AlgebraOfVega", "https://github.com/nsiccha/AlgebraOfVega.jl.git", "61735aecd76dc4a88f36cbe243627d92fbcff7ea"),
     # Public dogfood retains pivoted KLU inversion and its checked boundaries;
@@ -92,8 +92,6 @@ const PINS = [
     # Select both maintained dependencies explicitly on Julia 1.10.
     ("SpecialFunctions", "https://github.com/nsiccha/SpecialFunctions.jl.git", "51941d72276a8838a56c43b2cbe07df9faa1c6d4"),
     ("StatsFuns", "https://github.com/nsiccha/StatsFuns.jl.git", "12e056b8a3c84f77bd773361f986d5dad3dcc1ab"),
-    # Current CompilerCaching and CEnum together, retaining Julia 1.10.
-    ("LMDB", "https://github.com/nsiccha/LMDB.jl.git", "029c338dab880bae326a35415a87c76984a2ed28"),
     # 359a4fae (StanBlocks 0.2.8) adds the native explicit-total
     # Dirichlet-multinomial density, pointwise likelihood and predictive RNG.
     # StanBlocks 0.2.10 preserves infinite bound data through BridgeStan JSON.
@@ -743,8 +741,21 @@ const PINS = [
     # RK 0.2.141 translates `similar` and `logbeta`, which a cell `Dirichlet`
     # with a sampled concentration reads, and RK 0.2.145 (c5acef58, main)
     # `length` of a number, which a shares cell with one bound per cell takes
-    # (test/rk_cpp_cells.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "c5acef58e1b0e181d7e6075da6f971f1ad83fd89"),
+    # (test/rk_cpp_cells.jl). RK 0.2.175 keeps a prepared gradient buffer at
+    # its seeded length, so a grown cell vector no longer makes the next Enzyme
+    # gradient write past it (test/nlme_view.jl); 0.2.184 (98b36144, main)
+    # shares a freshly packed row between cells again.
+    # RK 0.2.142 builds provider kernels with named endpoints from expressions.
+    # RK 0.2.146 accepts read-only `do` blocks in compiled helpers.
+    # RK 0.2.159 tracks selected rows through callable inputs.
+    # RK 0.2.160 infers nested helpers and calls to a bound kernel.
+    # RK 0.2.166 keeps a typed input named zero distinct from the function
+    # called by a summed plate (test/rk_observation_source_names.jl).
+    # RK 0.2.169 preserves bound types in plate calls in density graphs.
+    # RK 0.2.178 keeps bound mean and std calls translatable in JAX.
+    # RK 0.2.187 lists inputs the new-group calculation reads, including checks.
+    # RK 0.2.196 resolves the bound type calls used by Bessels.jl in JAX.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "8f616d07134c300b902455d1bb008aa2cbbe4d6e"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
@@ -795,12 +806,31 @@ const PINS = [
     # cell `Dirichlet` (test/rk_cpp_cells.jl).
     # RKPPL 0.2.80 (461b60a0) translates a plate cell that observes a vector of
     # its own length to C++ (test/rk_cpp_cells.jl, `ragged_shares`).
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "461b60a04d597b9d76bbf9a15c5560b58ca83b9a"),  # master
+    # RKPPL 0.2.83 (d189f42a) finds a sum computed in an earlier `@plate` over
+    # another input again, so a cell's factors keep the rows that sum reads
+    # (test/rk_producer_plate_locality.jl).
+    # RKPPL 0.2.84 builds models with captured graph laws. 0.2.85 exposes
+    # captured function inputs through `bound_inputs`, 0.2.89 binds data a
+    # captured kernel reads whole, and 0.2.91 resolves captures in filters.
+    # RKPPL 0.2.94 (69764cef) draws Normal arrays with each plate member's
+    # own key (test/rk_collection_resample.jl).
+    # RKPPL 0.2.96 protects generated calls to sum when an observation has
+    # that name (test/rk_observation_source_names.jl).
+    # 0.2.95 recognizes rebuilt child kernels on SMC resume. 0.2.97 reuses
+    # construction instructions for direct calls to bound child kernels.
+    # 0.2.100 recognizes captured laws and helpers on SMC resume. 0.2.101
+    # resolves bound helpers while preparing data for JAX export.
+    # 0.2.110 exposes the keyed generator's kernel and ordered ports.
+    # 0.2.112 binds the functions a model captures in its C++ entries, instead
+    # of taking them as inputs (the completions in test/rk_cpp_cells.jl).
+    # 0.2.118 exposes the compact LKJ transform to JAX for field SVI.
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "8ca4519cdfc720d502f25925b8b69db7222c3f9a"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
-    # consumed by RK, retaining concrete-call apply!! specialization.
-    ("MutatingFunctions", "https://github.com/nsiccha/MutatingFunctions.jl.git", "0a288a655832b7cd8fe45907cd5af6c8ba92c743"),  # main
+    # consumed by RK, retaining concrete-call apply!! specialization. 0.1.10
+    # (7f029c3e, main) has apply_fixed!! (0.1.9), which RK 0.2.175 requires.
+    ("MutatingFunctions", "https://github.com/nsiccha/MutatingFunctions.jl.git", "7f029c3e7e7bae54c2cda8ff41c3b0d20bc359da"),  # main
     # d37cb0b4 (Enzyme 0.13.216 dogfood, libEnzyme build 4be29b19): contains
     # 93c452bd, Base concatenation of views, reshapes and transposes of Arrays
     # beside dense or Const arrays in Reverse and Forward (snag
@@ -960,7 +990,15 @@ const PINS = [
     # unboxed. The caller-defined `sum_of(exp(dg[k]) for k in 1:n3)` in
     # test/model_comprehensions.jl otherwise stops with an
     # EnzymeRuntimeActivityError.
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "a4c896f47f4a6e01bbc79277f88f6e56e460f891"),  # dogfood
+    # 5270f5c2 (0.13.228) / libEnzyme 5179460b contains 6bd17414 and still
+    # registers `forwarded_references`: Reverse keeps the layouts of a
+    # Matrix{Bool} and a BitMatrix separate in the grouped HSGP space-time panel
+    # (test/nlme_svi.jl). It also registers `bypassed_use_adjoints` (Enzyme snag
+    # reverse-nan-for-eea5b19e): Reverse gives a zero, not NaN, for a product
+    # such as `upper * (1 / mu)` at `upper = Inf` that the taken path never
+    # reads. The truncated `family_by` response with one `hi = Inf` in
+    # test/family_by.jl needs it.
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "5270f5c2a90c4eeaf13bf818ed046bb1d4fd32f1"),  # dogfood
     # BridgeStan's dogfood line (its `julia` subdirectory is developed) raises a
     # Stan rejection, a `std::domain_error`, as `BridgeStan.StanDomainError`,
     # which StanBlocks 0.2.97's target answers with -Inf (snag
@@ -976,11 +1014,8 @@ const PINS = [
 const MIRROR_NAMES = Dict("BridgeStan" => "bridgestan")
 # A package that is a directory of its pinned repository rather than its root.
 const PACKAGE_SUBDIRS = Dict("BridgeStan" => "julia")
-const MIRRORS = Dict(
-    name => joinpath(homedir(), ".local", "state", "kb-agents", "git-mirrors",
-        "$(get(MIRROR_NAMES, name, name)).jl.git")
-    for (name, _, _) in PINS
-)
+package_mirror(name) = joinpath(homedir(), ".local", "state", "kb-agents", "git-mirrors",
+    "$(get(MIRROR_NAMES, name, name)).jl.git")
 
 # The KB resolver's dogfood-libEnzyme step, printed by the public
 # `dogfood_libenzyme_program` of Claude's `lib-resolve.sh` (the one
@@ -1024,15 +1059,17 @@ function with_resolve_project(f, testenv)
     return nothing
 end
 
-function main()
+# Tests and the eight-schools renderer share the same source revisions,
+# checkout layout and staged resolution. Only the tests need the RK packages.
+function pinned_package_paths(pins)
     store = test_package_store()
     paths = Dict("BayesianRegressionModels" => REPO)
-    for (name, url, rev) in PINS
+    for (name, url, rev) in pins
         paths[name] = resolve_git_revision_checkout(
             name,
             rev;
             cache_root=store,
-            mirror=MIRRORS[name],
+            mirror=package_mirror(name),
             origin=url,
             subdir=get(PACKAGE_SUBDIRS, name, ""),
         )
@@ -1050,6 +1087,27 @@ function main()
     optimization_root = pop!(paths, "Optimization")
     paths["OptimizationBase"] = joinpath(optimization_root, "lib", "OptimizationBase")
     paths["OptimizationOptimJL"] = joinpath(optimization_root, "lib", "OptimizationOptimJL")
+    return paths
+end
+
+function setup_environment(env, paths)
+    with_resolve_project(env) do
+        Pkg.develop(PackageSpec[
+            PackageSpec(path=path) for (_name, path) in sort!(collect(paths))
+        ])
+        Pkg.instantiate(; allow_autoprecomp=false)
+    end
+
+    # Apply preferences and precompile in the actual environment.
+    # Instantiating again would reintroduce the authored URL sources.
+    Pkg.activate(env)
+    apply_dogfood_libenzyme()
+    Pkg.precompile(; already_instantiated=true)
+    return nothing
+end
+
+function main()
+    paths = pinned_package_paths(PINS)
     # Nested monorepo packages develop from the pinned ReactiveKernels
     # checkout (same revision, no separate pins).
     rk_root = paths["ReactiveKernels"]
@@ -1059,20 +1117,7 @@ function main()
     # models' exact data bindings from here — no transcription.
     paths["ReactiveKernelsPPLExamples"] =
         joinpath(rk_root, "packages", "ReactiveKernelsPPLExamples")
-
-    with_resolve_project(TESTENV) do
-        Pkg.develop(PackageSpec[
-            PackageSpec(path=path) for (_name, path) in sort!(collect(paths))
-        ])
-        Pkg.instantiate(; allow_autoprecomp=false)
-    end
-
-    # Apply preferences and precompile where the tests will actually run.
-    # Instantiating again would reintroduce the authored URL sources.
-    Pkg.activate(TESTENV)
-    apply_dogfood_libenzyme()
-    Pkg.precompile(; already_instantiated=true)
-    return nothing
+    setup_environment(TESTENV, paths)
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__

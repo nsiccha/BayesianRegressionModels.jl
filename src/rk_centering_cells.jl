@@ -21,10 +21,10 @@
 
 # ---- In-graph helpers ----------------------------------------------------------
 #
-# `@_brm_traceable` (src/ragged_rows.jl): Julia runs these typed methods, and
-# `jax_source` translates the same bodies, the data-only ones into the module's
-# `prepare_data`. Their names are imported into every program module
-# (`_RK_SOURCE_IMPORTS`).
+# `@_brm_source` (src/traceable_definitions.jl): Julia runs these methods, and
+# `jax_source` and `cpp_source` translate the same bodies, the data-only ones
+# into the module's `prepare_data` and the entry's host code. Their names are
+# imported into the shared source scope (`_RK_SOURCE_IMPORTS`).
 
 # Per grouping level `g`, the least-squares weight of each column of `X` on the
 # level's one-column random-effect design `design` (all ones for an intercept):
@@ -33,8 +33,8 @@
 # projected location (src/adaptive_centering_projection.jl) for a grouping with
 # one design column; a column equal to the design has weight exactly 1. A level
 # whose design is zero on all its rows, or that has no rows, has weight 0.
-@_brm_traceable function brm_level_projection(level::AbstractVector, design::AbstractVector,
-                                              X::AbstractMatrix, n_levels::Integer)
+@_brm_source function brm_level_projection(level::AbstractVector, design::AbstractVector,
+                                           X::AbstractMatrix, n_levels::Integer)
     P = size(X, 2)
     numerator = zeros(n_levels, P)
     denominator = zeros(n_levels)
@@ -58,7 +58,7 @@ end
 
 # Each row's slot among the distinct `codes` of its level, in order of first
 # appearance: the column of the padded per-level tables below.
-@_brm_traceable function _brm_level_code_slots(level::AbstractVector, codes::AbstractVector,
+@_brm_source function _brm_level_code_slots(level::AbstractVector, codes::AbstractVector,
                                               n_levels::Integer)
     width = 0
     for i in 1:length(codes)
@@ -83,7 +83,7 @@ end
 end
 
 # The widest level's number of distinct codes.
-@_brm_traceable function _brm_level_code_width(slots::AbstractVector)
+@_brm_source function _brm_level_code_width(slots::AbstractVector)
     width = 0
     for i in 1:length(slots)
         if slots[i] > width
@@ -97,8 +97,8 @@ end
 # level `g`'s rows, a level with fewer codes padded with code 1 (at weight 0 in
 # `brm_level_share_weights`). Its width is the largest number of distinct codes
 # in one level, so the table holds at most one entry per row.
-@_brm_traceable function brm_level_share_index(level::AbstractVector, codes::AbstractVector,
-                                               n_levels::Integer)
+@_brm_source function brm_level_share_index(level::AbstractVector, codes::AbstractVector,
+                                            n_levels::Integer)
     slots = _brm_level_code_slots(level, codes, n_levels)
     index = ones(Int, n_levels, _brm_level_code_width(slots))
     for i in 1:length(level)
@@ -111,8 +111,8 @@ end
 # one-column design `design`, in `brm_level_share_index`'s layout:
 # `Σ design[i] / Σ design[j]^2` over the level's rows `i` holding the code and
 # all its rows `j` (a level's share of the code under an intercept design).
-@_brm_traceable function brm_level_share_weights(level::AbstractVector, design::AbstractVector,
-                                                 codes::AbstractVector, n_levels::Integer)
+@_brm_source function brm_level_share_weights(level::AbstractVector, design::AbstractVector,
+                                              codes::AbstractVector, n_levels::Integer)
     slots = _brm_level_code_slots(level, codes, n_levels)
     weights = zeros(n_levels, _brm_level_code_width(slots))
     denominator = zeros(n_levels)
@@ -143,9 +143,9 @@ end
 # modified Gram-Schmidt on the level's rows drops a column within `1e-10`
 # (relative) of the span of the kept ones before it; a dropped column `m`, or a
 # level without rows, has weight 0.
-@_brm_traceable function brm_level_joint_projection(level::AbstractVector, Z::AbstractMatrix,
-                                                    m::Integer, X::AbstractMatrix,
-                                                    n_levels::Integer)
+@_brm_source function brm_level_joint_projection(level::AbstractVector, Z::AbstractMatrix,
+                                                 m::Integer, X::AbstractMatrix,
+                                                 n_levels::Integer)
     n = length(level)
     M = size(Z, 2)
     P = size(X, 2)
@@ -240,9 +240,9 @@ end
 # `brm_level_joint_projection`'s weights of each code's indicator column, in
 # `brm_level_share_index`'s layout: `W[g, s]` is the weight on design column `m`
 # of the indicator of level `g`'s `s`-th distinct code.
-@_brm_traceable function brm_level_joint_share_weights(level::AbstractVector, Z::AbstractMatrix,
-                                                       m::Integer, codes::AbstractVector,
-                                                       n_levels::Integer)
+@_brm_source function brm_level_joint_share_weights(level::AbstractVector, Z::AbstractMatrix,
+                                                    m::Integer, codes::AbstractVector,
+                                                    n_levels::Integer)
     slots = _brm_level_code_slots(level, codes, n_levels)
     indicators = zeros(length(level), _brm_level_code_width(slots))
     for i in 1:length(level)
@@ -259,7 +259,7 @@ end
 # underflows a high frequency's scale to 0; it reads as the smallest normal
 # Float64, whose log already lies on the floor, so the value and its gradient
 # stay finite where the exact log would be `-Inf`.
-@_brm_traceable function brm_centering_log_scale(scale::AbstractVector)
+@_brm_source function brm_centering_log_scale(scale::AbstractVector)
     value = log.(max.(scale, 2.2250738585072014e-308))
     shifted = value .+ 150.0
     ifelse.(value .> -110.0, value,
@@ -290,6 +290,7 @@ struct _RKCenteringContext
     # Layout entries by name: `(; transform, offset, size)` (offset 1-based).
     entries::Dict{Symbol,NamedTuple}
     records::Vector{Any}
+    walks::Dict{Symbol,NamedTuple}
     taken::Set{Symbol}
 end
 
@@ -305,8 +306,10 @@ function _rk_centering_context(rk::RKBRMI, names)
     end
     taken = _rk_source_symbols!(Set{Symbol}(), emitted.main.args)
     union!(taken, keys(rk.plan.columns))
+    records = _rk_coordinate_records(rk; adaptive=true)
+    walks = Dict{Symbol,NamedTuple}(r.declaration => r for r in records if r.kind === :rw)
     _RKCenteringContext(rk, names, assignments, calls, statements,
-        _rk_centering_entries(rk.model), _rk_coordinate_records(rk; adaptive=true), taken)
+        _rk_centering_entries(rk.model), records, walks, taken)
 end
 
 # A fresh program name from `base`, reserved in the context.
@@ -480,9 +483,8 @@ _rk_centering_joint_column(cx::_RKCenteringContext, s::Symbol) =
 
 # The component of the population call `call ~ f(X, ncoef, ...)` (`column`
 # `nothing`), or of predictor `column`'s column of a joint block `call ~ f(X,
-# ncoef, ntargets, ...)`. A joint R2D2 budget sets the priors of selected
-# coefficients in `beta_pop`: only the others (often just the intercept) have
-# `:population` records and enter the native location. `slots` keeps their
+# ncoef, ntargets, ...)`. The adaptive inventory includes coefficients whose
+# priors come from an R2D2 budget. `slots` keeps the recorded coefficients'
 # columns of the full design, and `ncoef` is the design's width. `nothing` when
 # no record names the coefficients, `false` when the bridge cannot read them.
 # `width(declaration)` gives the width from the layout when the call states it
@@ -651,9 +653,8 @@ end
 
 # Component `c`'s summands of a level location, given its least-squares
 # `weights` (levels × design columns): the weights times the coefficients the
-# native rows read. A joint block contributes its predictor's column. Under an
-# `r2d2` budget only the recorded `c.slots` enter, each through its own design
-# column (as `_rk_centering_check_term_weights` reads them).
+# native rows read. A joint block contributes its predictor's column. Each
+# recorded slot enters through its own design column.
 function _rk_centering_component_summands(c, weights)
     c.split === nothing || return Any[Expr(:call, :.*, Expr(:ref, weights, :(:), j),
         _rk_centering_path(c.split[j])) for j in c.slots]
@@ -664,6 +665,26 @@ function _rk_centering_component_summands(c, weights)
     length(c.slots) == c.ncoef && return Any[Expr(:call, :*, weights, coefficient)]
     Any[Expr(:call, :.*, Expr(:ref, weights, :(:), j), Expr(:ref, coefficient, j))
         for j in c.slots]
+end
+
+# A term of a joined `|ID|` block (its record has `joint_columns`), located as
+# its native rows locate it: the one matched coefficient every level reads at
+# weight 1, with nothing projected. `nothing` for a block that is not joined, or
+# whose rows locate the term otherwise (the projection then reads them, and
+# `_rk_centering_check_weights` compares the two).
+function _rk_centering_joined_matched(cx::_RKCenteringContext, b, margin, cells)
+    record = _rk_centering_ranef_record(cx, b.binding)
+    record !== nothing && haskey(record, :joint_columns) || return nothing
+    i = _rk_centering_matched_alone(cells)
+    i == 0 ? nothing : _rk_centering_matched(cx, margin, i)
+end
+
+# The one coefficient every cell's location reads, at weight 1 and with nothing
+# else; 0 when the cells read none, another term, or different coefficients.
+function _rk_centering_matched_alone(cells)
+    i = first(cells).location.coefficient
+    i != 0 && all(c -> c.location.coefficient == i && isempty(c.location.terms), cells) ?
+        i : 0
 end
 
 function _rk_centering_matched(cx::_RKCenteringContext, margin, i)
@@ -758,18 +779,19 @@ function _rk_centering_log_scale(cx::_RKCenteringContext, ls)
 end
 
 function _rk_centering_rw(cx::_RKCenteringContext, rows, b, ids)
-    record = findfirst(r -> r.kind === :rw && r.declaration === b.binding, cx.records)
+    record = get(cx.walks, b.binding, nothing)
     record === nothing && return "its walk record is not available"
-    record = cx.records[record]
     record.sum_to_zero && return "a sum-to-zero walk's path, not independent innovations"
     latent = Symbol(record.declaration, ".", record.locals.z)
     _rk_centering_whole(cx, latent, [rows.cells[i].effect for i in ids]) ||
         return _RK_CENTERING_NOT_WHOLE
-    log_scale = _rk_centering_log_scale(cx, only(b.log_scales))
-    log_scale isa AbstractString && return log_scale
+    # The walk submodel names the same physical SD whether it draws it or
+    # computes it from a caller's values. Keep that computation in the graph.
+    sigma = Symbol(record.declaration, ".", record.locals.sigma)
+    log_scale = Expr(:call, :log, _rk_centering_path(sigma))
     # Each innovation has prior N(0, sigma); the partial sums couple their
     # likelihood, but neither endpoint reads another innovation.
-    (; kind=:rw, b, ids, latent, log_scale, record)
+    (; kind=:rw, b, ids, latent, log_scale, record, plate=nothing)
 end
 
 # The record of a block the bridge reads: an ordinary block (Gaussian or
@@ -796,6 +818,14 @@ function _rk_centering_term_location(cx::_RKCenteringContext, b, k, cells, table
     margin === nothing && return "its cells name no margin whose population the " *
         "location reads"
     predictor = margin.predictor
+    # An `|ID|` block joined by label over predictors on different row sets
+    # (`(1 | p | a_g)` beside `(1 | p | b_g)`) has no one set of row codes, so
+    # the native rows project nothing on its levels (`_rk_adaptive_group_rows`):
+    # each term is centred on its matched coefficient alone, at every level,
+    # including the levels its predictor has no rows of. Read that coefficient.
+    matched = _rk_centering_joined_matched(cx, b, margin, cells)
+    matched === nothing || return matched isa AbstractString ? matched :
+        (; k, read, population=nothing, joint=nothing, matched)
     joint = _rk_centering_joint_design(cx, b, k, predictor, read)
     joint isa AbstractString && return joint
     # A model-valued slope has no fitted numerical design. The row map then
@@ -935,11 +965,25 @@ function _rk_centering_ranef(cx::_RKCenteringContext, rows, b, ids)
         t isa AbstractString && return t
         push!(terms, merge(t, (; ids=ids[((k - 1) * G + 1):(k * G)])))
     end
-    levels = [t.read.level for t in terms if t.read !== nothing]
-    allequal(levels) || return "its terms read different level indices"
+    level_indices = _rk_centering_level_indices(terms)
     (; kind=:ranef, b, ids, latent, record, log_scale, log_diagonal, mixing, table, terms,
-       level_index=isempty(levels) ? nothing : first(levels), plate=nothing, sub=nothing,
-       n_terms=K)
+       level_index=_rk_centering_common_level(level_indices), level_indices,
+       plate=nothing, sub=nothing, n_terms=K)
+end
+
+# The per-row level index each term of a block reads its levels through
+# (`nothing` for a term the program reads in no parsed form, centred on 0). An
+# `|ID|` block shared by predictors on different row sets, `(1 | p | a_g)`
+# beside `(1 | p | b_g)`, reads one per predictor, each into the block's joint
+# level table; every location definition and weight check reads its own term's.
+_rk_centering_level_indices(terms) =
+    Tuple(t.read === nothing ? nothing : t.read.level for t in terms)
+
+# The one level index all of a block's terms read, or `nothing` when they read
+# several (predictors on different row sets) or none.
+function _rk_centering_common_level(level_indices)
+    read = unique(l for l in level_indices if l !== nothing)
+    length(read) == 1 ? only(read) : nothing
 end
 
 # The definitions of a covered block: its weights (data-only), location and log
@@ -1638,11 +1682,16 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
         margin = rows.cells[first(m_ids_k[first(active)])].margin
         margin === nothing && return "its cells name no margin whose population the location reads"
         predictor = margin.predictor
-        joint = _rk_centering_joint_design_in(sub.assignments, sub.records,
-            local_binding, record.group, k, predictor, read)
+        # A member's joined `|ID|` block is centred as the native rows centre
+        # it (`_rk_centering_joined_matched`): each member's cells on its
+        # matched coefficient alone, read as for a model-valued slope below.
+        joined = haskey(record, :joint_columns) &&
+            all(m -> _rk_centering_matched_alone(rows.cells[m_ids_k[m]]) != 0, active)
+        joint = joined ? nothing : _rk_centering_joint_design_in(sub.assignments,
+            sub.records, local_binding, record.group, k, predictor, read)
         joint isa AbstractString && return joint
         columns = joint === nothing ? (read.column,) : joint.columns
-        if any(c -> !is_data_col(c), columns)
+        if joined || any(c -> !is_data_col(c), columns)
             first_matched = nothing
             for m in active
                 m_cells_k = rows.cells[m_ids_k[m]]
@@ -1705,11 +1754,10 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
         push!(terms, (; k, read, population, joint, matched=nothing,
             member_ids=m_ids_k, member_covered))
     end
-    levels = [t.read.level for t in terms if t.read !== nothing]
-    allequal(levels) || return "its terms read different level indices"
+    level_indices = _rk_centering_level_indices(terms)
     (; kind=:ranef, b=ref_b, ids, latent, record, log_scale, log_diagonal, mixing,
-       table, local_table, terms, level_index=isempty(levels) ? nothing : first(levels),
-       plate, sub, member_n_levels, active, n_terms=K)
+       table, local_table, terms, level_index=_rk_centering_common_level(level_indices),
+       level_indices, plate, sub, member_n_levels, active, n_terms=K)
 end
 
 function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key)
@@ -1961,17 +2009,16 @@ function _rk_centering_ranef_design(p, controls)
         p.plate === nothing ? t.read.column :
         t.read.column === nothing ? nothing :
         _rk_centering_member_port(p.sub, t.read.column) for t in p.terms)
-    level_index = p.level_index === nothing ? nothing :
-        p.plate === nothing ? p.level_index : Symbol(p.plate, ".", p.level_index)
-    mixing = p.mixing === nothing ? nothing :
-        p.plate === nothing ? p.mixing : Symbol(p.plate, ".", p.mixing)
+    scoped(v) = v === nothing || p.plate === nothing ? v : Symbol(p.plate, ".", v)
+    level_index = scoped(p.level_index)
+    level_indices = map(scoped, p.level_indices)
+    mixing = scoped(p.mixing)
     corr = p.n_terms > 1 && !isempty(p.b.correlation.free) ?
         get(p.record, :L, nothing) : nothing
-    correlation = corr === nothing ? nothing :
-        p.plate === nothing ? corr : Symbol(p.plate, ".", corr)
+    correlation = scoped(corr)
     common = (; family=:ranef, rows=controls, grouping=p.b.group, level_index,
         levels=p.table)
-    rest = (; n_terms=p.n_terms, columns,
+    rest = (; n_terms=p.n_terms, columns, level_indices,
         margins=Tuple(p.b.margins),
         mixing, correlation)
     p.n_terms == 1 ? merge(common, (; column=only(columns)), rest) : merge(common, rest)
@@ -1982,14 +2029,23 @@ end
 _rk_centering_key(latent::Symbol) = replace(String(latent), r"[^A-Za-z0-9_]" => "_")
 
 # The native inventory describes exactly the wrapper's controls. A computed
-# HSGP hyperparameter has no native scale recipe, but the chart reads the
-# fitted program's spectral scales directly. Give its weights private planning
-# positions after the native rows. Never expose those positions as controls.
-function _rk_centering_rows(rk, names; hsgp, hsgp_levels, fields)
+# HSGP or walk scale has no native recipe, but the chart reads the fitted
+# program's scale directly. Give these effects private planning positions
+# after the native rows. Never expose those positions as controls.
+# The native rows this bridge charts. Population coefficients keep their
+# emitted frame here (`population = false`): the charted module has no
+# population cells, and a random-effect cell's location reads a coefficient as
+# the program's value.
+function _rk_centering_rows(cx::_RKCenteringContext; hsgp, hsgp_levels, fields)
+    (; rk, names) = cx
     chart_only = NamedTuple[]
     native = _adaptive_centering_cells(rk, names; hsgp, hsgp_levels, fields,
-        cdar_coordinates=:innovations, chart_only)
-    isempty(chart_only) && return native
+        cdar_coordinates=:innovations, chart_only, population=false)
+    isempty(chart_only) && isempty(cx.walks) && return native
+    assigned = [t.options for p in _rk_replay_predictors(rk.plan) for t in p.terms
+        if t.kind === :rw && !t.options.sum_to_zero &&
+           _brm_is_derived_term_value(t.options.sigma_param)]
+    isempty(chart_only) && isempty(assigned) && return native
     blocks, cells = Vector{NamedTuple}(native.blocks), Vector{NamedTuple}(native.cells)
     for (; binding, term, weights, reads) in chart_only
         n_basis = size(weights, 1)
@@ -2003,6 +2059,22 @@ function _rk_centering_rows(rk, names; hsgp, hsgp_levels, fields)
                 push!(cells, (; cell=nothing, family=:hsgp, block, level_index=g,
                     term=k, effect, name=names[effect], target=0.0))
             end
+        end
+    end
+    for o in assigned
+        record = get(cx.walks, o.value, nothing)
+        record === nothing && continue
+        # A pruned walk has no entry. A single fitted step has no innovations.
+        latent = Symbol(record.declaration, ".", record.locals.z)
+        e = get(cx.entries, latent, nothing)
+        (e === nothing || e.size == 0) && continue
+        block = length(blocks) + 1
+        reads = _brm_operation_references!(Set{Symbol}(), o.sigma_param)
+        push!(blocks, (; block, family=:rw, binding=record.declaration, target=0.0, reads))
+        for i in 1:e.size
+            effect = e.offset + i - 1
+            push!(cells, (; cell=nothing, family=:rw, block, level_index=i,
+                term=1, effect, name=names[effect]))
         end
     end
     (; blocks, cells)
@@ -2090,17 +2162,18 @@ function _rk_centering_check_scales!(kept, cx, rows, plates, skip!)
         _rk_centering_dependents!(local_reads, sub.statements, block_reads)
     end
     filter!(kept) do p
-        p.kind === :hsgp || return true
+        p.kind in (:hsgp, :rw) || return true
         affected = p.plate === nothing ? outer : members[p.plate]
         # All members and levels form a single chart entry. A dependency
         # anywhere in that array rules out charting the entire latent.
-        # Inspect the shared scale inputs once per member at its first weight.
+        # Inspect the shared scale inputs once per walk or HSGP member.
         for id in p.ids
             c = rows.cells[id]
             c.cell === nothing && c.term == 1 && c.level_index == 1 || continue
             for name in rows.blocks[c.block].reads
                 name in affected || continue
-                skip!(p.ids, "its HSGP scale reads `$name`, which depends on a charted effect")
+                kind = p.kind === :rw ? "walk" : "HSGP"
+                skip!(p.ids, "its $kind scale reads `$name`, which depends on a charted effect")
                 return false
             end
         end
@@ -2108,9 +2181,18 @@ function _rk_centering_check_scales!(kept, cx, rows, plates, skip!)
     end
 end
 
+function _rk_centering_coverage(total, design)
+    seen = falses(total)
+    for d in values(design), effect in d.effects
+        seen[effect] = true
+    end
+    in_cells = count(seen)
+    (; total, in_cells, outside_cells=total - in_cells)
+end
+
 """
     rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=false)
-        -> (; model, plan, cells, design, skipped)
+        -> (; model, plan, cells, design, skipped, coverage)
 
 What ReactiveKernelsPPL's `jax_source(built, plan; cells)` needs to emit `rk`'s
 program with its adaptive-centring cells as a runtime chart, so that a JAX
@@ -2124,8 +2206,9 @@ inputs = rk_bound_data(rk, src)        # prepare_data's inputs, as without cells
 
 The module's `endpoints(q, chart, **prepared)` then gives, per covered latent,
 the location and log scale of the map. Where the native wrapper has cells,
-[`adaptive_centering_cells`](@ref) describes that map. An HSGP term with a
-computed scale uses its program's spectral scales directly.
+[`adaptive_centering_cells`](@ref) describes that map. For a computed scale
+the chart reads the program's walk standard deviation or HSGP spectral scales
+directly.
 `to_model` / `from_model` map between chart and model
 coordinates, and at a chart equal to each cell's `target` the module's log
 density is the module's without `cells` (rkppl-use §14, "Adaptive affine
@@ -2167,6 +2250,8 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   A zero-start `rw` walk's innovations additionally carry `coupled=true`:
   their likelihood reads their partial sums, while their endpoints depend
   only on the shared walk scale. The location is 0 and log scale `log(SD)`.
+  An assignment such as `sd(mu, rw(t)) = exp(a)` gives log scale `a` at
+  each draw. A single fitted step has no innovations.
   A correlated or Student-t block's endpoints are levels × terms arrays (a
   one-term Gaussian block's log scale is one value): cell `(g, k)`'s log scale
   is the rows' `log C[k, k] = log τ_k + log L[k, k] + log(w_g) / 2` (`w_g`
@@ -2181,10 +2266,13 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   bounds, R2D2) are the rows' log-scale atoms read as program values.
 - `design`: per covered latent, `effects` lists the indices in the model's
   unconstrained vector in packed order. Each matching position of `rows` is a
-  row id of `adaptive_centering_cells` or `nothing` for a weight with no native
-  control. For a random-effect block `(; family = :ranef, rows, grouping, level_index,
-  levels, column, n_terms, columns, margins, mixing, correlation, effects)`:
-  `level_index` the per-row level index (`g_level`), `levels` the fitted level
+  row id of `adaptive_centering_cells` or `nothing` for a weight or innovation
+  with no native control. For a random-effect block `(; family = :ranef, rows, grouping, level_index,
+  levels, column, n_terms, columns, level_indices, margins, mixing, correlation,
+  effects)`: `level_index` the per-row level index (`g_level`) its terms read
+  (`nothing` when they read several), `level_indices` that index per term (an
+  `|ID|` block over predictors on different row sets reads one per predictor,
+  each into the joint level table), `levels` the fitted level
   table, `column` (one-term blocks only) the data column or model value of a slope (`nothing`
   for an intercept), `columns` that column per term, `margins` the rows'
   margins per term, `mixing` the Student-t mixing weights' program value
@@ -2200,40 +2288,52 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   order, levels within each basis function. The basis matrix itself has no
   program name: the program computes it inside the term's value kernel from
   `axes` and `basis`.
-- `skipped`: each uncovered native row or computed-scale basis weight, as
+- `skipped`: each uncovered native row, computed-scale basis weight or
+  computed-scale walk innovation, as
   `(; cell, family, block, name, reason, effect)`. The model coordinate
   `effect` stays in its original frame. Without a native control both `cell`
   and `block` are `nothing`.
+- `coverage`: counts of unconstrained model coordinates. `total` is the full
+  dimension, `in_cells` counts distinct indices in the returned designs'
+  `effects`, and `outside_cells` counts the rest. Even with an empty `skipped`,
+  parameters such as scales and per-observation latents can be outside the
+  cells. With no cells, `outside_cells == total`.
 
 Covered: random-effect blocks, Gaussian or Student-t, of one term or
 correlated terms (a sampled or known correlation, an `|ID|` block shared across
-predictors included), with sampled, bounded, known or R2D2-derived scales,
+predictors included, also when the predictors read its levels on different row
+sets through their own grouping columns, `(1 | p | a_g)` beside `(1 | p | b_g)`,
+joined by label: there each term is centred on its matched population
+coefficient alone at every level, or on 0 without one, as the native rows
+centre it; nothing is projected on a joined block's levels), with sampled,
+bounded, known or R2D2-derived scales,
 each term centred on 0 or on its
 predictor's unbounded population coefficients (including a lone scalar
 intercept, numeric columns, `factor(...)` levels, and the predictor's column of
 the joint coefficients of a design several predictors share) projected on each
 level's design: every random-effect column of the grouping on that predictor, `(1 + x |
 g)` and `||` blocks included; the innovations of zero-start
-`rw` walks of order 1 or 2 whose SD is the exp of one coordinate; and the
+`rw` walks of order 1 or 2 whose SD is the exp of one coordinate or
+assigned from shared model values, and the
 basis weights of HSGP terms, ungrouped or grouped (`by = g`, its levels sharing
 the term's hyperparameters). When a model expression sets the amplitude or
 length scale, the chart reads the term's spectral scales at the current draw
 with the same smooth floor as for sampled scales. An expression that reads
 another charted effect is listed in `skipped` for the whole latent.
-With a joint `sd(:, id) ~ r2d2(..., include=(:population, :contrasts))` prior,
-the location uses only the coefficients in the native rows (typically the
-intercept), as `adaptive_centering_cells` does. The other coefficients retain
-their budget-derived priors.
+Locations include the same population coefficients as `adaptive_centering_cells`,
+including those under joint and whole-predictor R2D2 budgets.
 
 Not covered,
 each listed in `skipped` with its reason: random-effect columns the program
 reads in another form, cells centred on containing groupings or `rw` walks,
 stratified and multi-membership blocks, grouped HSGP level cells,
 `car` and `cdar` cells. Rows are read as `adaptive_centering_cells(rk;
-cdar_coordinates = :innovations)` gives them: the cdar level frame has no
-cells, and its walks stay in the emitted frame here.
-Walks with derived scales and sum-to-zero walks have no innovation rows in
-`adaptive_centering_cells`, so this bridge does not add cells for them.
+cdar_coordinates = :innovations, population = false)` gives them: the cdar
+level frame has no cells, and its walks stay in the emitted frame here, as do
+the population coefficients the native wrapper adapts.
+Sum-to-zero walks have no innovation cells. Where a zero-start walk's
+assigned scale reads another charted effect, `skipped` lists each innovation
+with the reason.
 
 For a record component such as `curves[e.id] ~ trend(e)`, each member-level
 HSGP basis-weight block (ungrouped vector `<plate>.<term>.beta_raw` or grouped
@@ -2253,8 +2353,8 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
     # This chart leaves every cdar walk in its emitted frame (below), so read
     # the per-innovation rows: there, a block on the walk's predictor is a plain
     # random-effect row, not a contrast of the level frame.
-    rows = _rk_centering_rows(rk, names; hsgp, hsgp_levels, fields)
     cx = _rk_centering_context(rk, names)
+    rows = _rk_centering_rows(cx; hsgp, hsgp_levels, fields)
     skipped = NamedTuple[]
     skip!(ids, reason) = for id in ids
         c = rows.cells[id]
@@ -2324,7 +2424,7 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
     _rk_centering_check_scales!(kept, cx, rows, plate_info, skip!)
     sort!(skipped; by=s -> (something(s.cell, typemax(Int)), s.effect))
     isempty(kept) && return (; model=rk.model, plan=rk_bound_plan(rk), cells=nothing,
-        design=(;), skipped)
+        design=(;), skipped, coverage=_rk_centering_coverage(length(names), (;)))
     definitions = Any[]
     specs = Pair{Symbol,Any}[]
     designs = Pair{Symbol,Any}[]
@@ -2361,9 +2461,10 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
         "layout, which `adaptive_centering_cells(rk)` indexes (a `resample_groups` " *
         "replay binds coordinates of its own); call it on a backend whose binding " *
         "built its model, such as the fit")
+    design = NamedTuple{Tuple(first.(designs))}(Tuple(last.(designs)))
     (; model=built.model, plan=built.plan,
        cells=NamedTuple{Tuple(first.(specs))}(Tuple(last.(specs))),
-       design=NamedTuple{Tuple(first.(designs))}(Tuple(last.(designs))), skipped)
+       design, skipped, coverage=_rk_centering_coverage(length(names), design))
 end
 
 # Implemented by the ReactiveKernels extension: layout entries by name, the

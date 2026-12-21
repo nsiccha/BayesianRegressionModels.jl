@@ -205,10 +205,8 @@ function _brm_grouping_stratified_gap(spec)
     nothing
 end
 
-# Refuse, in the statements' own spelling, everything the per-block `|ID|`
-# resolution would refuse after the rewrite: a malformed scale prior or known
-# value, a margin two statements set equally specifically, a correlation or law
-# that does not fit its block.
+# Diagnose conflicting addresses, malformed scale priors, known values and
+# block laws in the statements' own spelling, before the rewrite to `|ID|`.
 function _brm_validate_grouping_specs(keys, specs, reaches, blocks;
                                       prefix=_BRM_GROUPING_PREFIX)
     # A coefficient address may reach the same named margin in several
@@ -233,11 +231,13 @@ function _brm_validate_grouping_specs(keys, specs, reaches, blocks;
                     "$prefix: `$(_brm_ranef_spelling(held))` and `$spelling` " *
                     "both set the correlation of $(_brm_grouping_label(block))")
                 correlations[i] = spec
-                n = length(block.margins)
-                spec.family === _brm_known ?
-                    _brm_known_ranef_cor(spec, n; prefix, spelling,
-                                         block=_brm_grouping_label(block)) :
-                    _brm_ranef_lkj_eta(spec, n; prefix)
+                # K and eta can still be `constant(...)` declarations here.
+                # Both backends validate the LKJ prior on the rewritten block
+                # in _brm_resolve_ranef_effect_overrides after binding them.
+                if spec.family === _brm_known
+                    _brm_known_ranef_cor(spec, length(block.margins); prefix,
+                                         spelling, block=_brm_grouping_label(block))
+                end
             elseif spec.class === :ranef
                 _brm_ranef_distribution(_as_distribution_type(spec.family), spec;
                                         prefix)

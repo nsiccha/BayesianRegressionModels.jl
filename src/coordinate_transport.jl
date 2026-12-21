@@ -55,13 +55,18 @@ _rk_record_roots(record) = foldl(_RK_RECORD_DECLARATION_FIELDS; init=Set{Symbol}
     _rk_record_roots!(roots, get(record, field, nothing))
 end
 
-# Records only adaptive centring reads (`src/rk_adaptive_centering.jl`): a
-# multi-membership block and an R2D2-scaled block. Every other reader of the
-# inventory (transport, NLME, starts) never sees them unless it asks with
-# `adaptive = true`, so their coverage is unchanged by these records.
+# A joint R2D2 budget prevents pairing a coefficient for transport, but its
+# sampled value still enters random-effect locations. Keep its actual slot in
+# the adaptive inventory only.
+_rk_population_record!(records, paired, record) =
+    _rk_coordinate_record!(records, paired ? record : (; record..., adaptive_only=true))
+
+# Multi-membership and joint R2D2M2 records are for adaptive centring.
+# A whole-predictor residual block also has a transport.
 const _RK_ADAPTIVE_RECORD_KINDS = (:mm_ranef, :r2d2_ranef)
 _rk_strip_adaptive_records!(records) =
-    filter!(r -> !(r.kind in _RK_ADAPTIVE_RECORD_KINDS), records)
+    filter!(r -> !get(r, :adaptive_only, false) &&
+        (!(r.kind in _RK_ADAPTIVE_RECORD_KINDS) || get(r, :residual, false)), records)
 
 _rk_coordinate_records(plan::Union{_RKStructuralPlan,_RKValuePlan};
         term_starts=false, adaptive=false) =
@@ -336,8 +341,10 @@ with a normalized `Normal(0, 0.001 n_c)` per component sum).
 
 With no centered block, standardized completion or separated field,
 `stan_u == rk_u[permutation]` for points and gradients alike
-([`brm_rk_to_stan`](@ref), [`brm_stan_to_rk`](@ref)) and
-`logdensity_offset == 0`. Otherwise points and gradients move differently:
+([`brm_rk_to_stan`](@ref), [`brm_stan_to_rk`](@ref)). Each sampled
+whole-predictor R2D2 total scale adds `log(2)` to `logdensity_offset`
+for RK's normalized half-normal prior. Fixed totals add nothing.
+With a centered block, completion or field, points and gradients move differently:
 use [`brm_rk_point_to_stan`](@ref), [`brm_stan_point_to_rk`](@ref),
 [`brm_stan_gradient_to_rk`](@ref) and [`brm_stan_logdensity_to_rk`](@ref).
 """
@@ -409,7 +416,9 @@ The correspondence is semantic. Population coefficients pair by predictor and
 coefficient label; categorical coefficients by their fitted level; scalar
 parameters by their authored name; random-effect blocks by grouping column and
 `|ID|`, with scales by margin, standardized draws by (grouping level, margin)
-and correlation-factor coordinates in Stan's packing. A grouped
+and correlation-factor coordinates in Stan's packing. A categorical slope's
+margin is identified by its predictor, factor column and fitted level value.
+Its grouping level is a separate axis. A grouped
 `levels × margins` RK draw matrix therefore reaches Stan's flat
 `margin + K(level - 1)` vector through the level and margin labels, never
 through matching dimensions.
@@ -419,11 +428,13 @@ Covered in this version: scalar parameters, vector parameters (a response's
 thresholds, element by element under the shared ordered or unconstrained
 transform, and authored `Dirichlet` simplexes as `:simplex` blocks; all keep
 their declaration name on both backends), `Ordinal` per-threshold
-coefficients by (stage, term), ordinary-prior population
+coefficients by (stage, term), ordinary and whole-predictor R2D2 population
 coefficients (including shared-design and separate categorical blocks),
 plain random-effect blocks (`(1 | g)`, `(0 + x | g)`, `(1 + x | g)`,
 `(… | id | g)`) with sampled scales, non-centered or centered on the SB side
-(see below), stratified blocks `gr(g, by = b)` (each stratum's scales by
+(see below), whole-predictor R2D2 budgets and their residual group blocks
+(the scales derive from the budget and have no coordinates of their own),
+stratified blocks `gr(g, by = b)` (each stratum's scales by
 margin and its correlation factor, by the `b` level; the standardized draws by
 (level of `g`, margin)), ungrouped HSGP terms
 (isotropic or per-axis length scales, marginal scale and basis weights, paired
@@ -534,7 +545,8 @@ function brm_coordinate_transport(rk::RKBRMI, sb::SBBRMI, stan_names::AbstractVe
     fields = _brm_transport_car_fields(records, pairs)
     t = _brm_transport_validate(rk_names, stan, pairs, correlations, simplexes,
         centered, completions,
-        isempty(completions) ? nothing : _BRMCompletionLaws(rk, completions), fields)
+        isempty(completions) ? nothing : _BRMCompletionLaws(rk, completions), fields;
+        prior_offset=sum(r -> get(r, :logdensity_offset, 0.0), records; init=0.0))
     _brm_transport_centered_scales(rk, t)
     t
 end
@@ -567,7 +579,7 @@ end
 
 function _brm_transport_validate(rk_names, stan, pairs, correlations, simplexes,
         centered=NamedTuple[], completions=NamedTuple[], completion_laws=nothing,
-        fields=NamedTuple[])
+        fields=NamedTuple[]; prior_offset=0.0)
     rk_pos = Dict{Symbol,Int}(n => i for (i, n) in enumerate(rk_names))
     length(rk_pos) == length(rk_names) || error(
         "brm_coordinate_transport: RK coordinate names are not unique")
@@ -608,7 +620,8 @@ function _brm_transport_validate(rk_names, stan, pairs, correlations, simplexes,
               "completely, so no transport is returned.\n  " * join(lines, "\n  ") *
               "\n  Covered: scalar parameters, response cutpoints and " *
               "thresholds, `Ordinal` per-threshold coefficients, authored " *
-              "`Dirichlet` simplexes, ordinary-prior " *
+              "`Dirichlet` simplexes, whole-predictor R2D2 budgets and " *
+              "their residual groups, ordinary-prior " *
               "population and categorical coefficients (a repeated component " *
               "member's too), plain non-centered or " *
               "centered random-effect " *
@@ -620,7 +633,7 @@ function _brm_transport_validate(rk_names, stan, pairs, correlations, simplexes,
               "non-centered RK draws `<column>.z_mis` / `.z_free` through their " *
               "law's location and scale), and `car(...)` fields, also " *
               "lowered by their unit border separator (`car_units`). Other " *
-              "constructs (R2D2/horseshoe priors, smooths, GP, hyper-predicted " *
+              "constructs (joint R2D2M2 and horseshoe priors, smooths, GP, hyper-predicted " *
               "HSGP without `by=`, AR, measurement error, multi-membership " *
               "groups, exact-total SB emissions) " *
               "are not paired yet.")
@@ -638,7 +651,7 @@ function _brm_transport_validate(rk_names, stan, pairs, correlations, simplexes,
             rk_positions=[rk_pos[n] for n in block.rk],
             stan_positions=[stan_pos[n] for n in block.stan])
         for block in fields]
-    offset = sum((block.logdensity_offset for block in field_blocks); init=0.0)
+    offset = sum((block.logdensity_offset for block in field_blocks); init=prior_offset)
     centered_blocks = NamedTuple[(; block...,
             scale_positions=[rk_pos[n] for n in block.rk_scales],
             cholesky_positions=[rk_pos[n] for n in block.rk_cholesky],
@@ -672,6 +685,20 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         "no Stan coordinate of the same authored name")
     push!(pairs, BRMCoordinatePair(address, record.declaration, name,
         record.declaration, (), :identity))
+end
+
+# A scalar `name ~ Horseshoe(...)`: its standardized draw and its local and
+# global scales, the block's `name.raw`/`name.lambda`/`name.tau` on RK and the
+# SLIC call's `name_raw`/`name_lambda`/`name_tau` on Stan.
+function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
+        ::Val{:scalar_horseshoe}, record, rk, d, stan, stan_pos)
+    for (part, local_name) in Base.pairs(record.locals)
+        address = (; kind=:scalar_horseshoe, name=record.declaration, part)
+        rk_name = Symbol(record.declaration, ".", local_name)
+        push!(pairs, BRMCoordinatePair(address, rk_name,
+            _brm_stan_name(stan_pos, string(record.declaration, "_", part), address),
+            rk_name, (), :identity))
+    end
 end
 
 # A level correlation's factor (`Omega ~ LKJCholesky(K, eta)`): Stan's packed
@@ -721,9 +748,9 @@ function _brm_transport_population_stan(d, predictor, coefficient, stan, stan_po
     length(position) == 1 || error(
         "brm_coordinate_transport: coefficient `$coefficient` occurs " *
         "$(length(position)) times in SB population block `$(block.key)`")
-    block.kind === :ordinary || _brm_transport_error(:unsupported_coverage,
+    block.kind in (:ordinary, :r2d2) || _brm_transport_error(:unsupported_coverage,
         "brm_coordinate_transport: SB population block `$(block.key)` uses a " *
-        "`$(block.kind)` prior scheme; only ordinary coefficient priors pair")
+        "`$(block.kind)` prior scheme; expected ordinary or whole-predictor R2D2 priors")
     coordinates = _brm_element_coordinates(block.output, stan)
     length(coordinates) == length(block.labels) || error(
         "brm_coordinate_transport: SB population carrier `$(block.output.name)` " *
@@ -848,9 +875,10 @@ function _brm_sb_ranef_block(d, record; caller="brm_coordinate_transport")
         (block = only(b for b in all_blocks if b.binding === completion.active))
     margins = if isnothing(record.id)
         binding = plan.bindings[block.binding]
-        [(binding.predictor, c) for c in binding.columns]
+        [_sb_ranef_design_margin(binding.predictor, c, plan.preproc) for c in binding.columns]
     else
-        shared = [(m.predictor, m.coefficient) for m in ranefcoefnames(brmi, record.id)]
+        shared = _sb_ranefcoefnames(_sb_collect_id_buckets(brmi), record.id;
+            frozen_preproc=plan.preproc, margin=_sb_ranef_design_margin)
         isnothing(active) ? shared : shared[active]
     end
     length(margins) == block.n_terms || error(
@@ -874,13 +902,18 @@ function _brm_transport_sb_margins(record, block, margins)
     K == block.n_terms || error(
         "brm_coordinate_transport: random-effect block `$(block.binding)` has " *
         "$K RK and $(block.n_terms) SB margins")
-    map(collect(record.margins)) do margin
-        j = findall(==(margin), margins)
-        length(j) == 1 || error(
-            "brm_coordinate_transport: RK margin $margin of block " *
-            "`$(block.binding)` matches $(length(j)) SB margins $(Tuple(margins))")
-        only(j)
+    positions = _brm_ranef_positions(record.margin_keys, _brm_ranef_margin_key.(margins),
+        "brm_coordinate_transport: random-effect block `$(block.binding)`")
+    # A Cholesky factor acts on the entire ordered vector, including when
+    # the factor is fixed or there is a separate one for every stratum.
+    has_factor = !isnothing(record.L) || !isnothing(get(record, :known_cor, nothing))
+    if has_factor && positions != 1:K
+        _brm_transport_error(:parameterization_mismatch,
+            "brm_coordinate_transport: block `$(block.binding)` orders its margins " *
+            "$(Tuple(margins)) on SB and $(record.margins) on RK; a reordered " *
+            "correlation factor is not a coordinate permutation")
     end
+    positions
 end
 
 # Calls `f(g, h, level)` for each level of a random-effect record's grouping,
@@ -906,7 +939,7 @@ function _brm_transport_each_level(f, rk, record, block)
 end
 
 function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
-        ::Val{:ranef}, record, rk, d, stan, stan_pos)
+        ::Union{Val{:ranef},Val{:r2d2_ranef}}, record, rk, d, stan, stan_pos)
     (; block, margins) = _brm_transport_ranef_block(d, record)
     K = length(record.margins)
     sb_margin = _brm_transport_sb_margins(record, block, margins)
@@ -917,7 +950,13 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         "margins $(Tuple(margins)) on SB and $(record.margins) on RK; its " *
         "effects cannot be mapped margin by margin")
     base = (; group=record.group, id=record.id)
-    # Scales: one per sampled margin.
+    # A residual scale is deterministic on both sides. Pair the budget
+    # inputs at their own declarations, once even if multiple groups use them.
+    derived = record.kind === :r2d2_ranef
+    derived == (block.family in _ADAPTIVE_R2D2_FAMILIES) ||
+        _brm_transport_error(:parameterization_mismatch,
+            "brm_coordinate_transport: block `$(block.binding)` derives its " *
+            "scales from R2D2 on only one backend")
     rk_scales = Symbol[]
     rk_scale_values = Tuple{Symbol,Tuple}[]
     spec = _RANEF_FAMILIES[block.family]
@@ -930,6 +969,7 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
     rk_known = get(record, :known_scales, nothing)
     free_margins = findall(isnothing, known_scales)
     for (k, margin) in enumerate(record.margins)
+        derived && continue
         sb_known = !isnothing(known_scales[sb_margin[k]])
         sb_known == (!isnothing(rk_known) && !isnothing(rk_known[k])) ||
             _brm_transport_error(:parameterization_mismatch,
@@ -1038,10 +1078,6 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         "brm_coordinate_transport: block `$(block.binding)` has a known " *
         "correlation on $(sb_cor_known ? "SB" : "RK") only")
     isnothing(record.L) && return
-    sb_margin == collect(1:K) || _brm_transport_error(:parameterization_mismatch,
-        "brm_coordinate_transport: block `$(block.binding)` orders its margins " *
-        "$(Tuple(margins)) on SB and $(record.margins) on RK; a reordered " *
-        "correlation factor is not a coordinate permutation")
     carrier = _sb_ranef_correlation_carrier(block)
     for m in 1:(K * (K - 1)) ÷ 2
         address = (; kind=:ranef_correlation, base..., margins=record.margins, index=m)
@@ -2243,10 +2279,6 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         end
     end
     isnothing(record.L) && return
-    sb_margin == collect(1:K) || _brm_transport_error(:parameterization_mismatch,
-        "brm_coordinate_transport: block `$(block.binding)` orders its margins " *
-        "$(Tuple(margins)) on SB and $(record.margins) on RK; a reordered " *
-        "correlation factor is not a coordinate permutation")
     carrier = _adaptive_stratum_carrier(spec, :correlation_cholesky)
     stan_factor = _adaptive_stratum_cholesky(stan_pos, block.binding, carrier,
         length(strata), K)

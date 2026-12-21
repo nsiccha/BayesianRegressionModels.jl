@@ -13,9 +13,9 @@ function check_rk_source_roundtrip(backend; ad_backend=nothing, want=())
     retyped = brm._RKEmittedProgram(
         [retype(definition) for definition in emitted.defs],
         retype(emitted.main), emitted.bindings, Dict{Symbol,Any}(), laws)
-    original = ext._rk_translated_plan(backend.plan)
+    original = brm.rk_bound_plan(backend)
     translated = ext._rk_translate_from_emitted(backend.plan, retyped)
-    rebuilt = Base.invokelatest(ReactiveKernelsPPL.build_kernel, translated)
+    rebuilt = ReactiveKernelsPPL.build_kernel(translated)
     @test ReactiveKernelsPPL.coordinate_names(rebuilt.layout) ==
         ReactiveKernelsPPL.coordinate_names(backend.model.layout)
     N = backend.model.layout.total
@@ -23,10 +23,8 @@ function check_rk_source_roundtrip(backend; ad_backend=nothing, want=())
         collect(range(-0.2, 0.3; length=N)))
     for u in probes, preset in (:sampler, :prior, :likelihood)
         before = copy(u)
-        a = Base.invokelatest(
-            ReactiveKernelsPPL.prepare_query(backend.model, original, preset), u)
-        b = Base.invokelatest(
-            ReactiveKernelsPPL.prepare_query(rebuilt, translated, preset), u)
+        a = ReactiveKernelsPPL.prepare_query(backend.model, original, preset)(u)
+        b = ReactiveKernelsPPL.prepare_query(rebuilt, translated, preset)(u)
         @test isequal(a, b)
         @test isequal(u, before)
     end
@@ -34,7 +32,7 @@ function check_rk_source_roundtrip(backend; ad_backend=nothing, want=())
         qa = ReactiveKernelsPPL.prepare_query(backend.model, original, want)
         qb = ReactiveKernelsPPL.prepare_query(rebuilt, translated, want)
         for u in probes
-            @test isequal(Base.invokelatest(qa, u), Base.invokelatest(qb, u))
+            @test isequal(qa(u), qb(u))
         end
     end
     if ad_backend !== nothing

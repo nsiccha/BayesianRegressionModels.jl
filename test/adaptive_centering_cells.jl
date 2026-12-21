@@ -183,6 +183,13 @@ function public_map(x, plan, controls)
     loc = zeros(T, length(plan.cells))
     for c in plan.cells
         b = plan.blocks[c.block]
+        if c.family === :pop   # a population coefficient, at its prior location
+            log_s, t, cc, m = log_scale(c.scale, x), c.target, controls[c.cell],
+                c.location.constant
+            y[c.effect] = t * m + (x[c.effect] - cc * m) * exp(log_s * (t - cc))
+            ljac += (t - cc) * log_s
+            continue
+        end
         if c.family === :scalar
             if b.kind === :total
                 c.cell == first(b.cells) || continue
@@ -231,10 +238,11 @@ function public_map(x, plan, controls)
         for (l, q) in enumerate(c.conditioning)
             m += C[k, l] * (y[plan.cells[q].effect] - t * loc[q]) / s[q]^t
         end
-        L = m + (c.location.coefficient == 0 ? zero(T) : x[c.location.coefficient])
+        # Location coordinates at `y`: a population cell's compiled value.
+        L = m + (c.location.coefficient == 0 ? zero(T) : y[c.location.coefficient])
         for t in c.location.terms
-            L += t.log_scale == 0 ? t.weight * x[t.coordinate] :
-                (t.weight * exp(x[t.log_scale])) * x[t.coordinate]
+            L += t.log_scale == 0 ? t.weight * y[t.coordinate] :
+                (t.weight * exp(x[t.log_scale])) * y[t.coordinate]
         end
         for a in c.location.containers
             ya = y[plan.cells[a].effect]
@@ -255,7 +263,7 @@ end
 # ---- checks -----------------------------------------------------------------
 
 plain(::Union{Number,Symbol,AbstractString,Nothing}) = true
-plain(x::Union{AbstractVector,Tuple}) = all(plain, x)
+plain(x::Union{AbstractArray,Tuple}) = all(plain, x)
 plain(x::NamedTuple) = all(plain, values(x))
 plain(_) = false
 
@@ -287,9 +295,15 @@ function check_rows(plan, rows, names)
           [names[c.effect] for c in plan.cells]
     @test [r.binding for r in rows] == [c.binding for c in plan.cells]
     @test [r.term for r in rows] == [c.term for c in plan.cells]
-    # HSGP and scalar cells carry their own compiled frames.
+    # HSGP, scalar and population cells carry their own compiled frames.
     @test [r.target for r in rows] ==
-          [c.family in (:hsgp, :scalar) ? c.target : plan.blocks[c.block].target for c in plan.cells]
+          [c.family in (:hsgp, :scalar, :pop) ? c.target : plan.blocks[c.block].target
+           for c in plan.cells]
+    pop = [r for r in rows if r.family === :pop]
+    pcells = [c for c in plan.cells if c.family === :pop]
+    @test [(r.margin, r.location) for r in pop] == [(c.margin,
+        iszero(c.location.constant) ? nothing : string(c.location.constant)) for c in pcells]
+    @test all(c -> c.cell <= length(pcells), pcells)
     @test all(plan.blocks[c.block].family === c.family for c in plan.cells)
     ranef = [r for r in rows if r.family === :ranef]
     rcells = [c for c in plan.cells if c.family === :ranef]
@@ -621,6 +635,254 @@ function sb_parity(model; kwargs...)
     problem = instantiate(model)
     names = BS.param_unc_names(problem.model)
     check_parity(model, problem, names; kwargs...), names
+end
+
+# Independent reader of the public level frame. Use a dense reflection and
+# linear solves on these tiny fixtures. No BRM or sampler objects enter it.
+function common_factor(b, x)
+    L = isempty(b.cholesky_known) ?
+        corr_cholesky(tanh.(x[b.cholesky_free]), b.terms) : b.cholesky_known
+    Diagonal([exp(log_scale(s, x)) for s in b.scales]) * L
+end
+
+function public_common!(x, b, inverse)
+    w = isempty(b.mixing) ? ones(b.groups) : exp.(x[b.mixing] ./ 2)
+    rms = norm(w) / sqrt(b.groups)
+    v = w / norm(w)
+    v[1] += 1
+    Q = v * v' / v[1] - I
+    z = x[b.effects]
+    jac = -b.terms * log(rms)
+    if b.target == 1
+        C = common_factor(b, x)
+        jac += b.groups * logdet(C) + b.terms * sum(log, w)
+        inverse && (z = C \ (z ./ w'))
+    end
+    if inverse
+        z = z * Q
+        z[:, 1] .*= rms
+    else
+        z[:, 1] ./= rms
+        z = z * Q
+        b.target == 1 && (z = C * z .* w')
+    end
+    x[b.effects] = z
+    inverse ? -jac : jac
+end
+
+function public_offset(f, i, g, x)
+    l = f.locations[i]
+    v = [x[j] * (s == 0 ? 1 : exp(x[s])) for (j, s) in zip(l.coordinates, l.scales)]
+    m = sum(l.weights[g, j] * v[j] for j in eachindex(v); init=0.0)
+    for (j, bi) in enumerate(l.common_blocks)
+        b = f.commons[bi]
+        means = common_factor(b, x) * x[b.effects[:, 1]] / sqrt(b.groups)
+        m += l.common_weights[g, j] * means[l.common_terms[j]]
+    end
+    m
+end
+
+# These fixtures' pairs are standardized contrasts and zero-start walks.
+# Their conditional locations depend only on earlier compiled terms.
+function undo_level_pairs!(x, frame)
+    jac = 0.0
+    for row in Iterators.reverse(frame.cells)
+        b = frame.blocks[row.block]
+        @assert b.family in (:ranef, :rw) && b.target == 0
+        C = block_factor(b, x, row.level_index)
+        k = row.term
+        m = sum(C[k, j] * x[frame.cells[q].effect]
+                for (j, q) in enumerate(row.conditioning); init=0.0)
+        x[row.effect] = row.c * m + x[row.effect] * C[k, k]^row.c
+        jac += row.c * log(C[k, k])
+    end
+    jac
+end
+
+function public_level_map(input, frame; inverse=false)
+    x = copy(input)
+    f = frame.fixed
+    jac = 0.0
+    paths = map(f.paths) do path
+        rho = hyper(path.rho, x)
+        h = log1p(-rho^2) / 2
+        j = path.sigma.coordinate
+        # All reads use the marginal coordinate, including derived scales.
+        inverse || j == 0 || (x[j] -= h)
+        (; rho, h, j, ls=log(hyper(path.sigma, x)))
+    end
+    for stage in (inverse ? reverse(frame.stages) : frame.stages)
+        if stage === :pairs
+            if inverse
+                jac += undo_level_pairs!(x, frame)
+            else
+                j, x = public_map(x, frame, [r.c for r in frame.cells])
+                jac += j
+            end
+            continue
+        end
+        if stage === :fixed
+            for block in f.commons
+                jac += public_common!(x, block, inverse)
+            end
+        end
+        prev = baseline = 0.0
+        for r in frame.chains
+            p = paths[r.path]
+            ell = p.ls + (r.step == 1 ? 0.0 : p.h)
+            m = r.step == 1 ? 0.0 : p.rho * prev
+            z = x[r.effect]
+            if stage === :chains
+                r.step == 1 && (baseline = public_offset(f, r.path, r.group, x))
+                shift = r.phi * m - (1 - r.phi) * baseline
+                scale = (1 - r.c) * ell
+                x[r.effect] = inverse ? (z - shift) * exp(-scale) : z * exp(scale) + shift
+                prev = inverse ? z : x[r.effect]
+                jac += inverse ? -scale : scale
+            else
+                x[r.effect] = inverse ? m + z * exp(ell) : (z - m) * exp(-ell)
+                prev = inverse ? x[r.effect] : z
+                jac += inverse ? ell : -ell
+            end
+        end
+    end
+    for p in paths
+        inverse && p.j != 0 && (x[p.j] += p.h)
+    end
+    jac, x
+end
+
+function check_level_frame(builder, backend; centered_groups=())
+    model, problem, names, options = if backend === :rk
+        rk = RKBRMI(builder)
+        rk, rk_logdensity_problem(rk; ad_backend=AD),
+            String.(ReactiveKernelsPPL.coordinate_names(rk.model.layout)), (; fields=true)
+    else
+        sb = SBBRMI(builder; mod=@__MODULE__, total_groups=(), centered_groups)
+        p = instantiate(sb)
+        sb, p, BS.param_unc_names(p.model), (;)
+    end
+    frame = adaptive_centering_frame(model, names; options...)
+    @test plain(frame)
+    @test all(s -> s.c == 1 && s.phi == 0, frame.chains)
+    @test all(c -> c.family !== :cdar, frame.cells)
+    n = length(frame.cells) + length(frame.chains)
+    @test_throws DimensionMismatch adaptive_centering_frame(model, names;
+        options..., centeredness=zeros(n + 1))
+    @test_throws ArgumentError adaptive_centering_frame(model, names;
+        options..., centeredness=NaN)
+    @test_throws r"adaptive_centering_frame" adaptive_centering_cells(model, names; options...)
+    rng = Xoshiro(49)
+    for centeredness in (nothing, :midpoint, 0.0, range(0.1, 0.9; length=n))
+        desc = adaptive_centering_frame(model, names; options..., centeredness)
+        wrapped = adaptive_centering_problem(model, problem, AD;
+            options..., unc_names=names, centeredness)
+        rows = adaptive_centering_controls(wrapped, model; unc_names=names)
+        @test [(r.index, r.name, r.c) for r in rows] ==
+            [(r.effect, r.name, r.c) for r in Iterators.flatten((desc.cells, desc.chains))]
+        @test all(r -> r.phi == 1 - r.c, desc.chains)
+        native = WarmupHMC.reparametrizer(wrapped)
+        x = 0.2 .* randn(rng, length(names))
+        j, y = public_level_map(x, desc)
+        jac, actual = native(copy(x))
+        @test y ≈ actual atol=2e-12
+        @test j ≈ jac atol=2e-12
+        density = Base.invokelatest(LogDensityProblems.logdensity, problem, y)
+        @test isfinite(density)
+        @test density + j ≈ Base.invokelatest(LogDensityProblems.logdensity,
+            wrapped, x) atol=1e-9
+        k, z = public_level_map(y, desc; inverse=true)
+        ijac, restored = WarmupHMC.InverseFunctions.inverse(native)(copy(y))
+        @test z ≈ restored atol=2e-12
+        @test z ≈ x atol=2e-12
+        @test k ≈ ijac atol=2e-12
+        @test k ≈ -j atol=2e-12
+    end
+    model, problem, frame
+end
+
+@stestset "public cdar frame, projected walks and common contrasts" begin
+    data = (; t=[1, 1, 2, 2, 3, 3], g=["a", "b", "a", "b", "a", "b"],
+        x=[-1.0, 2.0, 1.0, 4.0, 6.0, 0.5], C=[1.0 0.4; 0.4 2.0],
+        f=["u", "v", "u", "u", "v", "v"], y=[0.1, 0.2, -0.3, 0.4, 0.1, 0.0])
+    builder = @brm data begin
+        mu ~ 1 + x + factor(f) + (1 + x | g) + rw(t) + cdar(t; by=g, cor=C)
+        y .~ Normal.(mu, 1)
+    end
+    for backend in (:rk, :sb)
+        model, _, frame = check_level_frame(builder, backend)
+        @test frame.stages == (:pairs, :chains, :fixed)
+        @test [c.family for c in frame.cells] == [:rw, :rw, :ranef, :ranef]
+        @test all(c -> c.level == (:contrast, 1), frame.cells[3:4])
+        path = only(frame.fixed.paths)
+        @test path.factor ≈ Matrix(cholesky(Symmetric(data.C)).L)
+        @test [s.effect for s in frame.chains] == path.effects[[1, 3, 5, 2, 4, 6]]
+        @test [(s.path, s.group, s.step) for s in frame.chains] ==
+              [(1, g, t) for g in 1:2 for t in 1:3]
+        if backend === :rk
+            for options in ((;), (; fields=true, cdar_coordinates=:innovations))
+                legacy = adaptive_centering_cells(model; options...)
+                nolevel = adaptive_centering_frame(model; options...)
+                @test nolevel.fixed === nothing && isempty(nolevel.chains)
+                @test nolevel.stages == (:pairs,)
+                @test nolevel.blocks == legacy.blocks
+                @test [Base.structdiff(c, (; c=c.c)) for c in nolevel.cells] == legacy.cells
+            end
+            path.effects[1] = -1
+            @test first(only(adaptive_centering_frame(model; fields=true).fixed.paths).effects) > 0
+        end
+    end
+end
+
+@stestset "public cdar frame, projected population coefficients stay untouched" begin
+    data = (; t=[1, 1, 2, 2, 3, 3], g=[1, 2, 1, 2, 1, 2],
+        x=[-1.0, 2.0, 1.0, 4.0, 6.0, 0.5], z=[0., 1., 0., 1., 0., 1.],
+        y=[0.1, 0.2, -0.3, 0.4, 0.1, 0.0])
+    rk = RKBRMI(@brm data begin
+        mu ~ 1 + x + z + (1 | g) + cdar(t; by=g)
+        effect(mu, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+    end)
+    legacy = adaptive_centering_cells(rk; fields=true, cdar_coordinates=:innovations)
+    pop = [c.effect for c in legacy.cells if c.family === :pop]
+    @test length(pop) == 2
+    level = adaptive_centering_frame(rk; fields=true)
+    @test all(c -> c.family !== :pop, level.cells)
+    @test issubset(pop, only(level.fixed.locations).coordinates)
+end
+
+@stestset "public cdar frame, fixed and bounded scales, mixtures and small shocks" begin
+    data = (; t=[1, 1, 2, 2, 3, 3], world=ones(Int, 6), g=[1, 2, 1, 2, 1, 2],
+        x=[-1.0, 2.0, 1.0, 4.0, 6.0, 0.5], y=[0.1, 0.2, -0.3, 0.4, 0.1, 0.0])
+    rk, problem, frame = check_level_frame(@brm(data, begin
+        mu ~ 1 + (1 | g) + cdar(t; by=world)
+        ranef(:, g) ~ TDist(4)
+        sd(mu, cdar(t)) = 0.5
+        y .~ Normal.(mu, 1)
+    end), :rk)
+    @test frame.stages == (:chains, :pairs, :fixed)
+    @test length(only(frame.fixed.commons).mixing) == 2
+    @test only(frame.fixed.paths).sigma.coordinate == 0
+    d = adaptive_centering_frame(rk; fields=true, centeredness=0.0)
+    x = zeros(LogDensityProblems.dimension(problem))
+    x[only(only(d.fixed.locations).coordinates)] = 1.0
+    j = first(d.chains).effect
+    x[j] = 1e-22
+    native = WarmupHMC.reparametrizer(adaptive_centering_problem(rk, problem, AD;
+        fields=true, centeredness=0.0))
+    @test last(public_level_map(x, d))[j] ≈ last(native(copy(x)))[j] ≈ x[j]
+    _, _, sb = check_level_frame(@brm(data, begin
+        mu ~ 1 + x + (1 + x | p | g) + cdar(t; by=world)
+        sd(:, p) = 0.4
+        cor(:, p) = [1 0.3; 0.3 1]
+        sd(:, cdar(t)) ~ Uniform(0.05, 2.0)
+        ar(:, cdar(t)) ~ Uniform(0.2, 0.9)
+        y .~ Normal.(mu, 1)
+    end), :sb; centered_groups=[:g])
+    @test only(sb.fixed.commons).target == 1
+    @test !isempty(only(sb.fixed.commons).cholesky_known)
+    @test only(sb.fixed.paths).sigma.lower == 0.05
 end
 
 @stestset "RKBRMI: multi-membership blocks, centred on 0" begin
@@ -1109,4 +1371,57 @@ end
     plan, _ = sb_parity(model)
     @test [b.kind for b in plan.blocks] == [:total, :s2z]
     @test [c.block for c in plan.cells] == vcat(fill(1, 6), fill(2, 2))
+end
+
+# Population coefficients whose prior scale is a parameter (snag
+# adaptive-centrin-fe1c24fa): `:pop` cells first, each at its prior location and
+# scale, and random-effect cells read a population cell's compiled value.
+function population_panel(; G=8, n=12, seed=5)
+    rng = Xoshiro(seed)
+    g = repeat(1:G; inner=n)
+    x, x2 = randn(rng, G * n), randn(rng, G * n)
+    z = randn(rng, G)[g]
+    f = rand(rng, ["a", "b", "c"], G * n)
+    (; g, x, x2, z, f, y=randn(rng, G * n), y2=randn(rng, G * n))
+end
+
+@stestset "SBBRMI and RKBRMI: population cells come first and centre the random effects" begin
+    data = population_panel()
+    model = SBBRMI(@brm(data, begin
+        s ~ Exponential(1)
+        mu ~ 1 + x + z + factor(f) + (1 + x | g)
+        effect(mu, x) ~ Normal(0.3, s)
+        effect(mu, z) ~ Normal(0, s)
+        effect(mu, f) ~ Normal(0, s)
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+    end); mod=@__MODULE__, total_groups=())
+    plan, names = sb_parity(model)
+    pop = [c for c in plan.cells if c.family === :pop]
+    @test [c.term for c in pop] == [:x, :z, Symbol("f[b]"), Symbol("f[c]")]
+    @test [c.cell for c in pop] == 1:4
+    @test [c.location.constant for c in pop] == [0.3, 0.0, 0.0, 0.0]
+    @test all(c -> c.target == 1.0 && c.scale.linear == [(; weight=1.0,
+        coordinate=only(findall(==("s"), names)))], pop)
+    effects = Set(c.effect for c in pop)
+    @test any(c -> c.family === :ranef && c.location.coefficient in effects, plan.cells)
+    without = adaptive_centering_cells(model, names; population=false)
+    @test !any(c -> c.family === :pop, without.cells)
+    @test [c.name for c in without.cells] == [c.name for c in plan.cells if c.family !== :pop]
+
+    rk, plan, names = rk_parity(@brm data begin
+        mu ~ 1 + x + z + (1 | g)
+        effect(mu, :) ~ r2d2(R2 = Beta(1, 1), alpha = 0.5)
+        nu ~ 1 + x + x2
+        effect(nu, x) ~ Horseshoe()
+        effect(nu, x2) ~ Horseshoe()
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+        y2 .~ Normal.(nu, sigma)
+    end)
+    pop = [c for c in plan.cells if c.family === :pop]
+    @test [(c.binding, c.term, c.target) for c in pop] ==
+        [(:mu, :x, 1.0), (:mu, :z, 1.0), (:nu, :x, 0.0), (:nu, :x2, 0.0)]
+    @test [c.name for c in pop[3:4]] == ["nu_x.raw", "nu_x2.raw"]
+    @test all(c -> !isempty(c.scale.unit) && !isempty(c.scale.simplex), pop[1:2])
 end

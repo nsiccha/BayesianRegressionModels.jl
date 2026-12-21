@@ -132,10 +132,9 @@ end
 # `:pointwise.y` holds one entry per subject: its margins for vector entries,
 # one term for number entries (rkppl-use §13 "Some entries").
 @stestset "RKBRMI: an entry observed outside a scan, one pointwise entry per subject" begin
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
     for (model, data) in ((first_entry, PANEL), (first_scalar, SCALAR_PANEL))
         backend = RKBRMI(model(data))
-        query = prepare_query(backend.model, ext._rk_translated_plan(backend.plan), :pointwise)
+        query = prepare_query(backend.model, BRM.rk_bound_plan(backend), :pointwise)
         for u in POINTS
             expected = terms(innovations(model, data), only(u))
             pointwise = Base.invokelatest(query, u).y
@@ -151,8 +150,7 @@ end
 @stestset "pointwise terms in subject, time, margin order" begin
     model, data = vector_scan, PANEL
     backend = RKBRMI(model(data))
-    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-    query = prepare_query(backend.model, ext._rk_translated_plan(backend.plan), :pointwise)
+    query = prepare_query(backend.model, BRM.rk_bound_plan(backend), :pointwise)
     stan = consumer_stan(model(data), "scan-vector-steps-pointwise")
     names = BridgeStan.param_names(stan.model; include_tp=true, include_gq=true)
     for u in POINTS

@@ -113,6 +113,63 @@ function brm_description_math(c::BRMDescriptionContext,x::NamedTuple)
     "\\left\\{"*join((_brmd_identifier(k)*"="*brm_description_math(c,v) for (k,v) in pairs(x)),";\\,")*"\\right\\}"
 end
 brm_description_math(_c::BRMDescriptionContext, x) = _brmd_identifier(string(x))
+_brmd_is_maybe_index(_f) = false
+_brmd_inline_link(_f) = false
+
+brm_description_math(_c::BRMDescriptionContext,x::Union{Function,Type}) =
+    _brmd_identifier(_brmd_callable_name(x))
+
+function brm_description_math(c::BRMDescriptionContext, x::BRMDescriptionComponent)
+    x.callable===kernel && return _brmd_kernel_math(c,x)
+    if x.kind===:syntax
+        if x.callable===:ref
+            return "{"*brm_description_math(c,first(x.arguments))*"}_{"*
+                join((brm_description_math(c,a) for a in x.arguments[2:end]),",")*"}"
+        elseif x.callable in (:tuple,:vect)
+            return "\\left["*join((brm_description_math(c,a) for a in x.arguments),", ")*"\\right]"
+        elseif x.callable===:(=) && first(x.arguments) isa BRMDescriptionReference
+            return _brmd_cell_name_math(c,first(x.arguments).name)*"="*brm_description_math(c,last(x.arguments))
+        elseif x.callable===:return
+            return brm_description_math(c,only(x.arguments))
+        elseif x.callable===:. && length(x.arguments)==2
+            base,field=x.arguments
+            base isa NamedTuple && field isa Symbol && haskey(base,field) &&
+                return brm_description_math(c,base[field])
+            return brm_description_math(c,base)*"."*brm_description_math(c,field)
+        end
+    end
+    get(x.provenance,:concatenation,false) &&
+        return "\\left["*join((brm_description_math(c,a) for a in x.arguments),";\\ ")*"\\right]"
+    _brmd_dotted_array_call(x) && return _brmd_identifier(_brmd_call_name(x))*
+        "\\left("*join((brm_description_math(c,a) for a in x.arguments),", ")*"\\right)"
+    if x.callable===sum
+        rows=_brmd_plate_sum_math(c,x)
+        isnothing(rows) || return rows
+    end
+    if _brmd_is_maybe_index(x.callable)
+        value=first(x.arguments)
+        (value isa Number || value isa BRMDescriptionReference && value.axis===:scalar) &&
+            return brm_description_math(c,value)
+    end
+    _brmd_predicate(x) && return "\\mathbf 1\\{"*_brmd_proposition_math(c,x)*"\\}"
+    args = map(a -> brm_description_math(c,a), x.arguments)
+    _brmd_applied_math(x.callable,args,x.keywords,c)
+end
+
+_brmd_coordinate_support(_f,coordinates) =
+    _brmd_shared_bounds(coordinate.keywords for coordinate in coordinates)
+function _brmd_coordinate_math(c,x,coordinates)
+    support=_brmd_coordinate_support(x.callable,coordinates)
+    parts=map(coordinates) do coordinate
+        law=_brmd_distribution_math(c,coordinate)
+        lower=get(coordinate.keywords,:lower,nothing); upper=get(coordinate.keywords,:upper,nothing)
+        lower==get(support,:lower,nothing) && upper==get(support,:upper,nothing) && return law
+        law*"\\ \\text{"*_brmd_text(c,:math_on)*"}\\ ["*(isnothing(lower) ? "-\\infty" : brm_description_math(c,lower))*","*
+            (isnothing(upper) ? "\\infty" : brm_description_math(c,upper))*"]"
+    end
+    length(parts)==1 ? only(parts) : "\\left["*join(parts,";\\ ")*"\\right]"
+end
+
 _brmd_callable_name(f::Symbol) = f
 _brmd_callable_name(f::Union{Function,Type}) = nameof(f)
 
@@ -1200,6 +1257,27 @@ function _brmd_builtin_kind(::Val{:total_effect},c)
 end
 _brmd_builtin_kind(::Val{K},_c) where K = nothing
 
+function _brmd_assignment_equation(c,lhs,rhs)
+    ordinary=lhs*"="*brm_description_math(c,rhs)
+    length(ordinary)<=160 && return ordinary
+    if rhs isa NamedTuple
+        args=Tuple(_brmd_identifier(k)*"="*brm_description_math(c,v) for (k,v) in pairs(rhs))
+        rows=(lhs*"&=\\bigl\\{",("&\\quad "*a*(i==length(args) ? "\\bigr\\}" : ";") for (i,a) in enumerate(args))...)
+        return "\\begin{aligned}"*join(rows,"\\\\\n")*"\\end{aligned}"
+    end
+    rhs isa BRMDescriptionComponent || return ordinary
+    rhs.callable===(+) && return _brmd_sum_equation(lhs,_brmd_addends(c,rhs))
+    if rhs.kind===:syntax && rhs.callable in (:tuple,:vect)
+        args=map(a->brm_description_math(c,a),rhs.arguments)
+        rows=(lhs*"&=\\bigl[",("&\\quad "*a*(i==length(args) ? "\\bigr]" : ",") for (i,a) in enumerate(args))...)
+        return "\\begin{aligned}"*join(rows,"\\\\\n")*"\\end{aligned}"
+    end
+    rhs.kind===:call && !(rhs.callable in (+,-,*,/,^,exp,log,sqrt,logistic,logit)) &&
+        !_brmd_inline_link(rhs.callable) &&
+        _brmd_law(rhs.callable)===nothing || return ordinary
+    _brmd_call_equation(c,lhs,rhs,"=")
+end
+
 function _brmd_notation(d,labels)
     # An exact-total scale carrier is rendered as its blocks' SDs, never by name.
     carriers=Set(t.binding.scale for t in _brmd_total_bindings(d))
@@ -1253,6 +1331,10 @@ function _brmd_model_parts(d, labels, prior_anchors, texts)
     # Inventory allocation semantics explicitly; a Gaussian conditional prior
     # alone must never establish coverage of an unexplained hierarchical scale.
     append!(roots,_brmd_allocation_components(d,priors,constants,notation,texts,groups))
+    _brmd_finish_parts!(roots,d,priors,constants,notation,texts,groups)
+end
+
+function _brmd_finish_parts!(roots,d,priors,constants,notation,texts,groups)
     for group in groups
         env=_brmd_environment(d,group.key,:random_effect,priors,constants,notation,texts)
         b=group.block
@@ -1302,7 +1384,12 @@ description.
 """
 function brm_description(d::BRMDescriptor; hooks=(),labels=Dict(),prior_anchors=Dict(),
         texts::BRMDescriptionTexts=_BRMD_EN_TEXTS)
-    (; roots,priors,notation)=_brmd_model_parts(d,labels,prior_anchors,texts)
+    parts=_brmd_model_parts(d,labels,prior_anchors,texts)
+    _brmd_render(d.id,brm_documentation(d),parts,hooks,texts)
+end
+
+function _brmd_render(model_id,documentation,parts,hooks,texts)
+    (; roots,priors,notation)=parts
     inventory=Tuple(node for root in roots for node in brm_description_components(root))
     ids=Set(c.id for c in inventory)
     length(ids)==length(inventory) || error("description: duplicate logical semantic component IDs")
@@ -1333,9 +1420,9 @@ function brm_description(d::BRMDescriptor; hooks=(),labels=Dict(),prior_anchors=
         c.id in covered ? "" : _brmd_text(texts,:coverage_gap;callable=_brmd_gap_name(c),id=c.id),
         c.provenance) for c in inventory)
     diagnostics=Tuple(x.reason for x in coverage if x.status !== :covered)
-    BRMDescription(d.id,Tuple(roots),prose,equations,
+    BRMDescription(model_id,Tuple(roots),prose,equations,
         (notation...,added_notation...),priors,coverage,diagnostics,isempty(diagnostics),texts,sections,
-        brm_documentation(d))
+        documentation)
 end
 brm_description(prepared::Union{SBBRMI,GenerativePlan};kwargs...) =
     brm_description(brm_descriptor(prepared);kwargs...)

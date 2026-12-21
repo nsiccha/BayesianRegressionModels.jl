@@ -40,7 +40,7 @@ _rk_ast_component_call(name, callee, arguments...) =
 
 # Caller values in authored priors are explicit component inputs. Otherwise a
 # caller named `tau` or `sigma` would be captured by the component's own draw.
-# Call heads retain their complete emitted module bindings.
+# Call heads retain their bindings in the emitted program.
 function _rk_ast_component_prior_inputs(priors, occupied)
     reads = Set{Symbol}()
     function collect_reads(value)
@@ -343,10 +343,9 @@ _rk_ast_population_prior(entry, j) =
 
 function _rk_ast_population_records!(coordinates, entry)
     for (j, c) in enumerate(entry.coefficients)
-        c.paired || continue
         slot = entry.slots !== nothing ? entry.slots[j] :
             entry.mixed ? (; beta=Symbol(:beta_pop_, j), index=()) : (; beta=:beta_pop, index=(j,))
-        _rk_coordinate_record!(coordinates, (; kind=:population,
+        _rk_population_record!(coordinates, c.paired, (; kind=:population,
             declaration=Symbol(entry.name, ".", slot.beta), index=slot.index,
             predictor=c.predictor, coefficient=c.coefficient,
             prior=_rk_ast_population_prior(entry, j)))
@@ -449,7 +448,7 @@ function _rk_ast_joint_population!(definitions, statements, taken, coordinates,
         entry.call.head = :(=)
         entry.call.args = Any[entry.name, Expr(:ref, joint, :(:), t)]
         for (j, c) in enumerate(entry.coefficients)
-            c.paired && _rk_coordinate_record!(coordinates, (; kind=:population,
+            _rk_population_record!(coordinates, c.paired, (; kind=:population,
                 declaration=Symbol(joint, ".beta_pop"), index=(j, t),
                 predictor=c.predictor, coefficient=c.coefficient,
                 prior=_rk_ast_population_prior(entry, j)))
@@ -620,6 +619,10 @@ function _rk_ast_group_scales(priors, index; per_margin=false)
     statements
 end
 
+# Both the fitted program and a new population use this declaration.
+_rk_ast_standard_normal(site, axes...) =
+    Expr(:call, :.~, Expr(:ref, site, axes...), _rk_ast_dotted(:Normal, 0, 1))
+
 # Group-level effects allocate their scales, correlation factor and
 # standardized draws, and return the non-centered levels-by-margins matrix.
 # `priors` holds one positive prior per margin; with `scale_value` the scales
@@ -666,7 +669,7 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
     # `L_value`: a known correlation's constant Cholesky factor (`cor(:, ID) = R`).
     K > 1 && L_value === nothing &&
         push!(body.args, Expr(:call, :~, :L, Expr(:call, :LKJCholesky, :K, :eta)))
-    standardized = Any[Expr(:call, :.~, Expr(:ref, :z, rows, index), _rk_ast_dotted(:Normal, 0, 1))]
+    standardized = Any[_rk_ast_standard_normal(:z, rows, index)]
     value = K > 1 ?
         Expr(:call, :*, :z, Expr(:call, :transpose, Expr(:call, :.*, :tau, :L))) :
         Expr(:call, :.*, :z, Expr(:ref, :tau, 1))
@@ -870,8 +873,8 @@ _rk_ast_plate_cell(index, range, cell) = Expr(:macrocall, Symbol("@plate"),
 # With a law registry (`laws`, law era 9), the block is stated as its law: the
 # level-by-margin matrix `c[levels(g), 1:K]`, each level's row drawn with its
 # stratum's scales (and factor), `sg = s[something.(indexin(levels(g), g))]`
-# the stratum of each level, in the order of the `levels(g)` axis: the emitted
-# module imports the `levels` RKPPL reads that axis with
+# the stratum of each level, in the order of the `levels(g)` axis. The fixed
+# source scope imports the `levels` RKPPL reads that axis with
 # (`_RK_SOURCE_IMPORTS`). `something.` makes the positions integers (every
 # level occurs in `g`): RKPPL names a data-only index of a stratum the graph
 # computes (`side = f(h)`) as an index column of its own and gathers only by

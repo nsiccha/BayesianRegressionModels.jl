@@ -42,7 +42,15 @@ through [`rk_bound_plan`](@ref).
   `mo` and group level sets, spline fits, HSGP intervals and length-scale
   floors, R2D2 variances and `name = constant(expr)` values are the training
   fit's. A one-row design is fine. An unseen factor, `mo` or group level is
-  an error.
+  an error. A `cdar(step; by = g)` or `rw(t)` walk keeps its fitted grid and
+  its fitted path: each row reads the walk at its own step (and group), so
+  the design may repeat, reorder or leave out grid cells, and its responses
+  may change (cumulative updates on a fixed calendar). A step or level the fit
+  did not have is an error; a forecast past the last fitted step is
+  SBBRMI-only so far, as is `resample_groups` over a walk's `by`. An exact
+  `gp(...)`, an `ar(...)` or `dar(...)` path, an `me(...)` term and a
+  structured group field hold the training rows' latent values by row
+  position, so they are refused (`freeze_constants=false` rebuilds).
 - `freeze_constants=false`: fresh-fit semantics, equivalent to rebuilding on
   `new_data` (`RKBRMI` of the rebound model); its coordinates need not match
   `rk`'s.
@@ -59,7 +67,9 @@ through [`rk_bound_plan`](@ref).
   each member, including margins joined through `parentblock`. Member-own
   group effects and grouped HSGPs follow the same selection. A partial
   selection of a joined block requires `freeze_constants=true` to retain the
-  other margins; use the binder and population helper for fitted-draw replay.
+  other margins. To draw those effects for a fitted draw, pass the binder
+  to [`rk_new_population_effects`](@ref). It asks RKPPL to generate the
+  selected effects at the fitted hyperparameters.
 - `resample_covariates=[:x], keep_observed=true`: forecast new rows of a fit
   with an `mi(x)` covariate. The design's observed `x` values are used as
   given; its missing entries are coordinates of the replay, in place of the
@@ -190,7 +200,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     _rk_check_replay_program(_rk_replay_statements(retained, rk.plan),
         _rk_replay_statements(replayed, plan); prefix)
     _rk_check_replay_priors(replayed, plan, _rk_scalar_data(parent(rk)), new_data; prefix)
-    _rk_check_replay_terms(plan; prefix)
+    _rk_check_replay_terms(plan, groups; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
     # The fit's program, translated once, binds the replay's data too, unless
     # a callable differs under the same name.
@@ -494,13 +504,26 @@ _rk_replay_responses(_plan) = ()
 # Latent values that belong to the training rows themselves (an exact GP's
 # values at its locations, an AR/DAR path over its time steps, measurement-
 # error latents, structured group fields) have no meaning at other rows, and
-# a replay with the same number of rows would silently reinterpret them.
+# a replay with the same number of rows would silently reinterpret them: the
+# program places them by row position.
+#
+# A walk (`cdar`, `rw`) is not among them. Its latent values belong to the
+# cells of its fitted grid, which the program computes from fit-role inputs
+# (the training columns on a replay), and each row finds its cell by value
+# (`brm_walk_positions`). Planning keeps that grid and refuses a row off it
+# (`_brm_walk_grid`), so a replay reads the fitted walk.
 const _RK_ROW_LATENT_TERMS = (gp="an exact `gp(...)`", ar="an `ar(...)` path",
-    dar="a `dar(...)` path", cdar="a `cdar(...)` walk", rw="an `rw(...)` walk",
-    me="a measurement-error `me(...)`",
+    dar="a `dar(...)` path", me="a measurement-error `me(...)`",
     structured="a structured group field")
-function _rk_check_replay_terms(plan; prefix)
+function _rk_check_replay_terms(plan, groups::Set{Symbol}; prefix)
     for predictor in _rk_replay_predictors(plan), term in predictor.terms
+        # Under `resample_groups` the walk's grid would hold the new levels,
+        # whose innovations a design binder does not supply yet.
+        term.kind === :cdar && term.options.group in groups && error(
+            "$prefix: `resample_groups` names `$(term.options.group)`, the levels ",
+            "of a `cdar(...)` walk of `$(predictor.name)`. Redrawing a walk's levels ",
+            "is not built on RKBRMI yet; SBBRMI's `reprocess` redraws them. Replay ",
+            "onto the fitted levels, or rebuild with `freeze_constants=false`")
         haskey(_RK_ROW_LATENT_TERMS, term.kind) || continue
         error("$prefix: $(_RK_ROW_LATENT_TERMS[term.kind]) term of `$(predictor.name)` " *
             "holds latent values of the training rows, which do not carry to new " *
@@ -805,10 +828,7 @@ _rk_prior_reads(emitted::_RKEmittedProgram, observed, placeholders=()) =
         Set{Symbol}(placeholders))
 
 function _rk_definition_parts(definition)
-    definition = _brm_undoc(definition)
-    body = Meta.isexpr(definition, :macrocall) ?
-        only(filter(arg -> !(arg isa LineNumberNode), definition.args[2:end])) : definition
-    signature, statements = body.args
+    signature, statements = _rk_definition_body(definition).args
     parameter(arg) = Meta.isexpr(arg, :(::)) ? first(arg.args) : arg
     (; name=first(signature.args), parameters=map(parameter, signature.args[2:end]), statements)
 end
@@ -940,6 +960,7 @@ end
 # and each data-only assignment's training value, which a fit
 # (`standardize(tt)`) reads like a column (`_brm_resolve_data_assignments`).
 Base.@nospecializeinfer function _rk_frozen_training(@nospecialize(brmi::BRMI))
+    brmi = _rk_separate_assignment_inputs(brmi)
     training = _rk_training_columns(brmi)
     resolved, _ = _brm_resolve_constants(brmi; prefix="RK replay")
     _, assignments = _brm_resolve_data_assignments(resolved; prefix="RK replay")
@@ -1216,32 +1237,70 @@ function _rk_stored_explicit_program(stored::Vector{String}, emitted::_RKEmitted
             changed = true
         end
     end
+    # Unfitted statements and their definitions can precede a retained line.
+    # Walk both programs in order, leaving every gap in the stored program
+    # for _rk_program_less_unfitted to check. Equal lengths pair by position.
+    extra = max(0, length(current) - trimmed_end)
+    j = 1
     for i in 1:min(trimmed_end, length(current))
-        s_line, c_line = trimmed[i], current[i]
-        s_line == c_line && continue
-        pfx = startswith(s_line, "statement: ") && startswith(c_line, "statement: ") ?
-            "statement: " :
-            startswith(s_line, "definition: ") && startswith(c_line, "definition: ") ?
-            "definition: " : nothing
-        pfx === nothing && continue
-        s_ex = Meta.parse(chopprefix(s_line, pfx); raise=false)
-        c_ex = Meta.parse(chopprefix(c_line, pfx); raise=false)
-        (_rk_ast_has_error(s_ex) || _rk_ast_has_error(c_ex)) && continue
-        # Round-trip check guarantees zero comments or formatting tampering.
-        pfx * _rk_program_text(s_ex) == s_line || continue
-        pfx * _rk_program_text(c_ex) == c_line || continue
-        s_norm = _rk_unlocated(Base.remove_linenums!(s_ex))
-        c_norm = _rk_unlocated(Base.remove_linenums!(c_ex))
-        s_norm == c_norm && continue
-        local_used = Set{Symbol}()
-        if _rk_equivalent_emitted_expr(s_norm, c_norm, stan_ops, local_used)
-            trimmed[i] = c_line
+        line = trimmed[i]
+        pfx = startswith(line, "statement: ") ? "statement: " :
+            startswith(line, "definition: ") ? "definition: " : nothing
+        s = pfx === nothing || line in current_set ? nothing : _rk_parse_explicit_line(line, pfx)
+        while j <= i + extra
+            candidate = current[j]
+            j += 1
+            candidate == line && break
+            s === nothing && continue
+            c = _rk_parse_explicit_line(candidate, pfx)
+            (c === nothing || s == c) && continue
+            local_used = Set{Symbol}()
+            if _rk_equivalent_emitted_expr(s, c, stan_ops, local_used)
+                trimmed[i] = candidate
+            else
+                pfx == "statement: " || continue
+                plate = _rk_explicit_stored_plate(s, c, stan_ops, local_used)
+                plate === nothing && continue
+                trimmed[i] = _rk_statement_text(plate)
+            end
             union!(used_stan_ops, local_used)
             changed = true
+            break
         end
     end
     all(in(used_stan_ops), keys(stan_ops)) || return stored
     (changed || !isempty(stripped)) ? trimmed : stored
+end
+
+# Only BRM's own spelling can be rewritten. Parsing alone loses comments
+# and changes in formatting.
+function _rk_parse_explicit_line(line, pfx)
+    startswith(line, pfx) || return nothing
+    ex = Meta.parse(chopprefix(line, pfx); raise=false)
+    _rk_ast_has_error(ex) && return nothing
+    pfx * _rk_program_text(ex) == line || return nothing
+    _rk_unlocated(Base.remove_linenums!(ex))
+end
+
+# A cell can itself have gaps. Translate only the retained expressions,
+# including their operator and operand checks. Never fill in a missing write:
+# _rk_plate_less_unfitted still has to prove each omission from the roles.
+function _rk_explicit_stored_plate(s, c, stan_ops, used)
+    stored = _rk_plate_body(s)
+    stored === nothing && return nothing
+    current = _rk_plate_body(c)
+    current !== nothing && 0 < length(stored) < length(current) || return nothing
+    loop = last(s.args)
+    s.args[1:end-1] == c.args[1:end-1] || return nothing
+    first(loop.args) == first(last(c.args).args) || return nothing
+    kept = Any[]
+    for cell in current
+        _rk_equivalent_emitted_expr(stored[length(kept) + 1], cell, stan_ops, used) || continue
+        push!(kept, cell)
+        length(kept) == length(stored) && break
+    end
+    length(kept) == length(stored) || return nothing
+    Expr(:macrocall, s.args[1:end-1]..., Expr(:for, first(loop.args), Expr(:block, kept...)))
 end
 
 function _rk_equivalent_emitted_expr(s, c, stan_ops::Dict{Symbol,Symbol},
@@ -1492,8 +1551,9 @@ end
 The bound inputs of `rk`'s executable graph for its own data: pass them as
 `bound=` to `ReactiveKernels.prepare(rk.model.spec; have=(:unconstrained,
 keys(bound)...), want, bound)`. For [`reprocess`](@ref)'d backends these are
-the new data's inputs with the training preprocessing frozen. They are the
-columns of [`rk_bound_plan`](@ref)`(rk)`. On a `resample_groups` replay they
+the new data's inputs with the training preprocessing frozen. They are
+the columns of [`rk_bound_plan`](@ref)`(rk)`, then each function the program
+captures, under an internal name. On a `resample_groups` replay they
 bind the design's levels of the resampled groupings, so they pack the replay's
 own coordinates, not the fit's; the inputs of a cut at a draw of the fit come
 from [`rk_design_binder`](@ref). Implemented by the ReactiveKernels package
@@ -1514,6 +1574,10 @@ The one-argument method returns the native graph's inputs; use this two-argument
 method to collect inputs for the emitted module.
 """
 function rk_bound_data end
+
+# The data among `rk_bound_data(rk)`, without the functions the program
+# captures. Identities hash those by what they compute, as `callables`.
+function _rk_data_inputs end
 
 # The identity of the density a backend binds: its emitted program and
 # callables, its complete bound inputs (data and frozen preprocessing, not a

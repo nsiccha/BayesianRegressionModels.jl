@@ -345,20 +345,35 @@ struct R2D2AdaptiveCenteringBlock <: AbstractAdaptiveCenteringBlock
     cholesky_cpc::Vector{Float64}
     # A Student-t block's per-level mixing-weight coordinates; empty otherwise.
     mixing::Vector{Int}
+    # The constant location each level's effect is centred on, per level: a
+    # population cell's prior location `m` (`ranef.family === :pop`,
+    # src/adaptive_population_centering.jl). Empty for zero, as for every
+    # random-effect block.
+    offset::Vector{Float64}
     function R2D2AdaptiveCenteringBlock(ranef, target_c, effects, cholesky_free,
                                         scales; cholesky_known=zeros(0, 0),
-                                        mixing=Int[])
+                                        mixing=Int[], offset=Float64[])
         isempty(cholesky_known) || isempty(cholesky_free) || error(
             "BRM adaptive centering: block `$(ranef.binding)` has both a known ",
             "correlation and Cholesky coordinates")
         isempty(mixing) || length(mixing) == ranef.n_groups || error(
             "BRM adaptive centering: Student-t block `$(ranef.binding)` has ",
             "$(ranef.n_groups) levels but $(length(mixing)) mixing weights")
+        isempty(offset) || (length(offset) == ranef.n_groups && ranef.n_terms == 1) ||
+            error("BRM adaptive centering: block `$(ranef.binding)` has ",
+                  "$(ranef.n_terms) terms and $(ranef.n_groups) levels but ",
+                  "$(length(offset)) locations; a location belongs to a one-term ",
+                  "block, one per level")
         new(ranef, target_c, effects, cholesky_free, scales,
             _AdaptiveLogScaleTable(scales), cholesky_known,
-            _adaptive_cholesky_cpc(cholesky_known), mixing)
+            _adaptive_cholesky_cpc(cholesky_known), mixing, offset)
     end
 end
+
+# Level `g`'s constant location (`offset`), zero when the block has none.
+_adaptive_offset(::AbstractAdaptiveCenteringBlock, g) = 0.0
+_adaptive_offset(b::R2D2AdaptiveCenteringBlock, g) =
+    isempty(b.offset) ? 0.0 : b.offset[g]
 
 # An ordinary block in derived-scale form: term `k`'s log-scale is the single
 # atom `1.0 * x[log_scales[k]]`, which every accessor evaluates bit-identically
@@ -372,7 +387,8 @@ _adaptive_derived_block(b::AdaptiveCenteringBlock; ranef=b.ranef, mixing=Int[]) 
         mixing)
 _adaptive_derived_block(b::R2D2AdaptiveCenteringBlock; ranef=b.ranef, mixing=Int[]) =
     R2D2AdaptiveCenteringBlock(ranef, b.target_c, b.effects, b.cholesky_free,
-                               b.scales; cholesky_known=b.cholesky_known, mixing)
+                               b.scales; cholesky_known=b.cholesky_known, mixing,
+                               offset=b.offset)
 
 # Level `g`'s log mixing scale, `log(sqrt(w[g])) = x[mixing[g]] / 2`, of a
 # Student-t block; zero for a Gaussian block.
@@ -491,8 +507,7 @@ end
 # parameter outputs — their `type`/`constraints` are StanBlocks' declared Stan
 # types, family-implied supports included — and `assignments` the emitted
 # body's top-level `name = rhs` statements, where the derived `tau` lives.
-function _adaptive_r2d2_context(model, pos)
-    descriptor = brm_descriptor(model)
+function _adaptive_r2d2_context(model, pos; descriptor=brm_descriptor(model))
     plan = descriptor.plan
     parameters = Dict{Symbol,BRMOutput}(
         o.name => o for o in descriptor.outputs if o.kind === :parameter)
@@ -521,18 +536,40 @@ mutable struct _AdaptiveLogScaleBuilder
     linear::Dict{Int,Float64}
     unit::Dict{Int,Tuple{Float64,Float64}}
     simplex::Dict{Tuple{Vector{Int},Int},Float64}
+    # `(coordinate, lower, upper) => weight` for a scalar with other
+    # non-negative bounds: `w * log(constrain(x))` (`_adaptive_log_constrain`).
+    bounded::Dict{Tuple{Int,Float64,Float64},Float64}
 end
 
 _AdaptiveLogScaleBuilder() = _AdaptiveLogScaleBuilder(
     0.0, Dict{Int,Float64}(), Dict{Int,Tuple{Float64,Float64}}(),
-    Dict{Tuple{Vector{Int},Int},Float64}())
+    Dict{Tuple{Vector{Int},Int},Float64}(), Dict{Tuple{Int,Float64,Float64},Float64}())
+
+# A scale expression the compiler cannot turn into an online log-scale: `expr`
+# is the part refused and `why` the reason. An R2D2 block raises it as an
+# `ErrorException` with message `msg` (`_adaptive_r2d2_block`); a population
+# coefficient's cell catches it and keeps the coefficient in its emitted frame
+# (`_adaptive_population_cell!`).
+struct _AdaptiveScaleRefusal <: Exception
+    msg::String
+    expr::Any
+    why::String
+end
+Base.showerror(io::IO, e::_AdaptiveScaleRefusal) = print(io, e.msg)
+
+const _ADAPTIVE_SCALE_FORMS = "Only products, quotients, square roots and literal " *
+    "powers of positive scalars, `1 - R2`, and Dirichlet shares compile to an " *
+    "online log-scale."
 
 function _adaptive_r2d2_refuse(owner, expr, why)
-    error("BRM adaptive centering: R2D2 block `$owner` derives its scale as ",
-          "`$expr`; $why. Only products, quotients, square roots and literal ",
-          "powers of positive scalars, `1 - R2`, and Dirichlet shares compile ",
-          "to an online log-scale.")
+    throw(_AdaptiveScaleRefusal(string(
+          "BRM adaptive centering: R2D2 block `$owner` derives its scale as ",
+          "`$expr`; $why. ", _ADAPTIVE_SCALE_FORMS), expr, why))
 end
+
+# Why a population coefficient's scale keeps it in its emitted frame.
+_adaptive_scale_refusal_reason(err::_AdaptiveScaleRefusal) =
+    "its prior scale reads `$(err.expr)`, and $(err.why). " * _ADAPTIVE_SCALE_FORMS
 
 function _adaptive_unc_index(ctx, owner, name)
     i = get(ctx.pos, name, 0)
@@ -580,13 +617,16 @@ function _adaptive_log_symbol!(acc, sym::Symbol, w, ctx, owner, depth)
         "parameter `$sym` is a `$(o.type)`, not a scalar")
     lower, upper = _adaptive_scalar_constraint(ctx, owner, o)
     unit = lower == 0.0 && upper == 1.0
-    lower == 0.0 && (isnothing(upper) || unit) || _adaptive_r2d2_refuse(
+    !isnothing(lower) && lower >= 0.0 || _adaptive_r2d2_refuse(
         owner, sym,
         "parameter `$sym` has bounds ($(something(lower, "none")), " *
-        "$(something(upper, "none"))); only `lower=0` and the unit interval " *
-        "are supported")
+        "$(something(upper, "none"))); only a non-negative lower bound keeps " *
+        "it positive")
     i = _adaptive_unc_index(ctx, owner, String(sym))
-    if unit
+    if !(lower == 0.0 && (isnothing(upper) || unit))
+        key = (i, lower, something(upper, Inf))
+        acc.bounded[key] = get(acc.bounded, key, 0.0) + w
+    elseif unit
         a, b = get(acc.unit, i, (0.0, 0.0))
         acc.unit[i] = (a + w, b)
     else
@@ -610,6 +650,8 @@ function _adaptive_log_form!(acc, expr, w, ctx, owner, depth)
     expr isa Expr || _adaptive_r2d2_refuse(owner, expr, "it is not an expression")
     if expr.head === :call
         f, args = expr.args[1], expr.args[2:end]
+        # An emitted body may hold the function itself (`(/)(s, 2)`).
+        f isa Function && (f = nameof(f))
         if f === :* && !isempty(args)
             for a in args
                 _adaptive_log_form!(acc, a, w, ctx, owner, depth)
@@ -712,6 +754,7 @@ function _adaptive_log_scale_program(expr, ctx, owner)
         [(acc.unit[i]..., i) for i in sort!(collect(keys(acc.unit)))],
         [_AdaptiveSimplexLog(acc.simplex[k], k[1], k[2])
          for k in sort!(collect(keys(acc.simplex)))],
+        [(acc.bounded[k], k...) for k in sort!(collect(keys(acc.bounded)))],
     )
 end
 
@@ -743,7 +786,11 @@ function _adaptive_r2d2_block(ranef::RanefBlock, unc_names, pos, ctx)
     length(margins) == K || error(
         "BRM adaptive centering: R2D2 block `$binding` has $K terms but `$sym` ",
         "derives $(length(margins)) scales.")
-    scales = [_adaptive_log_scale_program(m, ctx, binding) for m in margins]
+    scales = try
+        [_adaptive_log_scale_program(m, ctx, binding) for m in margins]
+    catch err
+        err isa _AdaptiveScaleRefusal ? error(err.msg) : rethrow()
+    end
     cholesky_names = ranef.family === :ranef_intercept_r2d2 ? String[] :
         ["$(binding)_L.$i" for i in 1:(K * (K - 1) ÷ 2)]
     R2D2AdaptiveCenteringBlock(
@@ -1306,7 +1353,8 @@ function _adaptive_bounded_block(block, bounds)
     end
     R2D2AdaptiveCenteringBlock(frame.ranef, frame.target_c, frame.effects,
         frame.cholesky_free, scales; cholesky_known=frame.cholesky_known,
-        mixing=frame.mixing)
+        mixing=frame.mixing, offset=frame isa R2D2AdaptiveCenteringBlock ?
+            frame.offset : Float64[])
 end
 
 function _adaptive_same_hsgp_owner(resolved, owner, role)
@@ -3218,6 +3266,12 @@ _adaptive_block_cov_chol(x::AbstractVector, block::R2D2AdaptiveCenteringBlock) =
 
 Wrap a BRM `problem` in WarmupHMC's strictly-online adaptive-centering
 transform. Compiled models use BRM's WarmupHMC extension.
+
+For `RKBRMI`, random-effect locations include population coefficients under
+both joint and whole-predictor R2D2 budgets. For example, in
+`1 + x + (1 + x | g)`, the fully centered slope is the population slope
+plus the group deviation. Setting `population = false` omits the separate
+population cells and leaves these locations unchanged.
 """
 function adaptive_centering_problem end
 
@@ -3229,7 +3283,8 @@ One row per adaptive cell of `adaptive`, the wrapper
 pair order (the order `centeredness` and checkpoints use). Every row has
 
 - `cell`, the pair number; `index` and `name`, its unconstrained coordinate;
-- `family`: `:rw` (innovation of a zero-start `rw(...)` walk), `:ranef`
+- `family`: `:pop` (population coefficient whose prior scale is a
+  parameter), `:rw` (innovation of a zero-start `rw(...)` walk), `:ranef`
   (ordinary or R2D2 random-effect cell), `:hsgp` (basis weight), `:scalar`
   (exact total or S2Z contrast), `:car` (areal field cell) or `:cdar` (walk
   cell);
@@ -3249,6 +3304,10 @@ and with `exp(<SD name>)*` before a sum-to-zero walk's path value. `rw` rows
 carry the same fields (`binding` the walk's term, `group` its time column,
 `level` the step the innovation leads to, `margin = nothing`, `location =
 nothing`).
+Population rows carry `binding` (the predictor), `margin = (; predictor,
+coefficient)`, `term` (the coefficient's label, `x1`, `f_lvl_2`, `f[b]`) and
+`location`: the coefficient's prior location as a string (`"0.3"`), or
+`nothing` for 0.
 HSGP and cdar rows carry `binding`, `margin = (; predictor, coefficient=term)`
 and `term` (the basis or walk cell); a grouped HSGP mapped across its levels
 also carries `group`, `level` (the level's label) and `rank` (its position in

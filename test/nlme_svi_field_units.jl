@@ -9,7 +9,29 @@ const FIELD_AD = AutoEnzyme(; mode=Enzyme.Reverse)
 
 include("svi_field_fixture.jl")
 
+function check_packed_layout(t)
+    problem = BRM._brm_svi_device_problem(t)
+    @test problem.fields.blanket == t.fields.blanket
+    @test length(problem.fields.fields) == length(t.fields.fields)
+    for (field, native) in zip(problem.fields.fields, t.fields.fields)
+        @test field.positions == native.positions
+        @test field.owner == problem.owner[field.positions]
+        @test all(>(0), field.slot)
+        @test (field.factor.known !== nothing) == isempty(field.factor.places)
+        for i in 0:length(t.units)
+            a = field.bucket(i)
+            @test count(a.active) == length(native.plans[i+1].own) + length(native.plans[i+1].other)
+            @test all(a.owner[a.state[a.owned]] .== i)
+            for j in findall(a.state_mask), c in 1:field.f.nchannels
+                block = a.owner[j] == 0 ? t.globals : t.units[a.owner[j]]
+                @test block[a.slot[c,j]] == field.positions[(a.ids[j]-1)*field.f.nchannels+c]
+            end
+        end
+    end
+end
+
 function check_whole_model(t, rk, m)
+    check_packed_layout(t)
     sampler = prepare_sampler(rk.model, rk_bound_plan(rk), m.unit; backend=FIELD_AD)
     for offset in (-0.2, 0.0, 0.25)
         u = [0.1sin(i) + offset for i in eachindex(m.unit)]
@@ -32,6 +54,7 @@ function check_whole_model(t, rk, m)
 end
 
 include("svi_field_centering_oracle.jl")
+include("svi_device_reader.jl")
 
 data = station_data()
 rk = RKBRMI(field_model(data))
@@ -47,7 +70,7 @@ states = findall(n -> occursin(".field.", n), names)
     @test all(block -> length(block) == 4, t.units)
     @test any(i -> !isempty(t.fields.blanket[i + 1]), eachindex(t.units))
     check_whole_model(t, rk, m)
-    check_centered_field(m, rk)
+    check_centered_field(m, rk; check_export=true)
 end
 
 @testset "a batch takes only the derivatives its terms read" begin
@@ -137,6 +160,8 @@ end
     @test resumed.diagnostics.elbo == fit.diagnostics.elbo
     @test resumed.draws == fit.draws
     @test sum(fit.diagnostics.sampling.field_neighbor_calls) > 0
+    @test resumed.diagnostics.sampling.visits == fit.diagnostics.sampling.visits
+    @test resumed.diagnostics.sampling.draws == fit.diagnostics.sampling.draws
     @test resumed.diagnostics.sampling.field_neighbor_calls == fit.diagnostics.sampling.field_neighbor_calls
     @test resumed.diagnostics.unit_gradient_calls == fit.diagnostics.unit_gradient_calls
 end
@@ -166,6 +191,12 @@ end
     resumed = brm_svi_resume(m, stopped; threads=1, ndraws=3)
     @test resumed.diagnostics.elbo == update.diagnostics.elbo
     @test resumed.draws == update.draws
+    @test resumed.diagnostics.sampling.visits == update.diagnostics.sampling.visits
+    @test resumed.diagnostics.sampling.draws == update.diagnostics.sampling.draws
+    # Packed windows evaluate no learned sweep, even with shared field states.
+    @test !hasproperty(update.diagnostics.sampling, :field_neighbor_calls)
+    @test !hasproperty(resumed.diagnostics.sampling, :field_neighbor_calls)
+    @test resumed.diagnostics.unit_gradient_calls == update.diagnostics.unit_gradient_calls
     @test_throws "field_states" brm_svi_fit(state, m; controls..., field_states=:global)
 
     # Whole new-window likelihood from RK, plus the saved Gaussians. In particular
@@ -173,6 +204,11 @@ end
     target = BRM._brm_svi_target(m; previous=state, field_states=:units, separator=:none)
     t, _ = BRM._brm_svi_initialize(target, state, state.q.family; start=nothing,
         inits=nothing, global_scale=1.0, unit_scale=1.0)
+    problem = BRM._brm_svi_device_problem(t)
+    @test problem.fields === nothing && problem.field_sweep === nothing
+    @test problem.field_geometry.blanket == t.field_geometry.blanket
+    @test all(problem.prior.carried) && all(isempty, problem.factor_buckets)
+    @test problem.observation_units == t.plan.labels
     sampler = prepare_sampler(m.backend.model, rk_bound_plan(m.backend), m.unit; backend=FIELD_AD)
     levels = BRM._brm_svi_unit_levels(t)
     for offset in (-0.15, 0.2)
@@ -292,7 +328,8 @@ end
     end
     rk_fixed = RKBRMI(fixed)
     m = brm_nlme_model(rk_fixed; ad_backend=FIELD_AD, subject_group=:site, unit_partition=:subjects)
-    check_centered_field(m, rk_fixed)
+    check_packed_layout(BRM._brm_svi_target(m; field_states=:units, separator=:none))
+    check_centered_field(m, rk_fixed; check_export=true)
     fit = brm_svi_fit(m; rng=Xoshiro(23), batch_size=2, max_iterations=3, ndraws=2,
         separator=:none, field_states=:units, unit_reoptimize=1,
         centering=LearnedCentering(; fields=true))
@@ -351,7 +388,7 @@ end
     mc = brm_nlme_model(rkc; ad_backend=FIELD_AD, subject_group=:site, unit_partition=:connected)
     tc = BRM._brm_svi_target(mc; field_states=:units, separator=:none)
     check_whole_model(tc, rkc, mc)
-    check_centered_field(mc, rkc)
+    check_centered_field(mc, rkc; check_export=true)
 end
 
 @testset "a spatial field with no time axis" begin
@@ -440,6 +477,10 @@ end
     resumed = brm_svi_resume(m,paused;threads=1,ndraws=3)
     @test resumed.diagnostics.elbo == result.diagnostics.elbo
     @test resumed.draws == result.draws
+    @test resumed.diagnostics.sampling.visits == result.diagnostics.sampling.visits
+    @test resumed.diagnostics.sampling.draws == result.diagnostics.sampling.draws
+    @test resumed.diagnostics.sampling.field_neighbor_calls == result.diagnostics.sampling.field_neighbor_calls
+    @test resumed.diagnostics.unit_gradient_calls == result.diagnostics.unit_gradient_calls
     # The same fitted field can lose all observations of one of its owners.
     # Give its saved conditional a nonzero slope to exercise the path to g.
     label = ("s1",)
@@ -452,6 +493,13 @@ end
     @test !(label in absent.diagnostics.unit_levels)
     @test brm_svi_checkpoint(absent).units[label].M == saved.M
     check_field_window(state,absent)
+    # Bring the saved block back into the observed partition, on the same
+    # fitted support. Its factor is still carried, with the original keys.
+    absent_state = brm_svi_checkpoint(absent)
+    returned = brm_svi_fit(absent_state,field_model(newdata);opts...,ad_backend=FIELD_AD,rng=Xoshiro(306))
+    @test label in returned.diagnostics.unit_levels
+    @test brm_svi_checkpoint(returned).units[label].keys == saved.keys
+    check_field_window(absent_state, returned)
 
 end
 

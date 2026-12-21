@@ -11,8 +11,9 @@
 # `stanblocks-and-b-0e9cf921` their only Julia methods were the ones StanBlocks
 # generated from that block (`@juliacompat`), so an RK `rw(…; order=2)` term
 # needed StanBlocks to run. The bodies follow the Stan definitions line for
-# line, and each is a `@_brm_traceable` definition (ragged_rows.jl), so
-# `jax_source` translates the RK program's calls from this source.
+# line, and each is a `@_brm_source` definition (traceable_definitions.jl), so
+# `jax_source` and `cpp_source` translate the RK program's calls from this
+# source.
 
 # Columns 1:3 and 4:6 hold the diagonal and first two subdiagonals of the
 # lower-triangular factors A and C, indexed by row. A is known exactly; C comes
@@ -20,7 +21,7 @@
 # nonzero and a 2-by-2 upper triangle carried to the next column. Orthogonal
 # rotations avoid subtracting nearly equal squares in the final pivots of a
 # long walk with a small innovation scale.
-@_brm_traceable function brm_rw2_factors(sigma::Real, m::Integer)
+@_brm_source function brm_rw2_factors(sigma::Real, m::Integer)
     bands = zeros(m, 6)
     for i in 1:m
         denom = (1.0 * i) * (i + 1.0)
@@ -70,7 +71,7 @@ end
 
 # The basis's first two entries unchanged, then r = A(C' \ z) for the packed
 # curvature z = basis[3:n], then log|A| - log|C| in entry n + 1.
-@_brm_traceable function brm_rw2_transform(sigma::Real, basis::AbstractVector)
+@_brm_source function brm_rw2_transform(sigma::Real, basis::AbstractVector)
     n = length(basis)
     m = n - 2
     bands = brm_rw2_factors(sigma, m)
@@ -106,7 +107,7 @@ end
 # The field path of a basis: integrate the standardized second differences
 # twice, remove the level and linear trend, scale by sigma, and add back the
 # basis's level (entry 1, scaled) and trend (entry 2).
-@_brm_traceable function brm_rw2_basis_path(sigma::Real, basis::AbstractVector)
+@_brm_source function brm_rw2_basis_path(sigma::Real, basis::AbstractVector)
     n = length(basis)
     x = zeros(n)
     increment = 0.0

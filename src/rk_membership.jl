@@ -124,16 +124,7 @@ weights leave the membership unchanged.
 function brm_output_draws(rk::RKBRMI, draws::AbstractMatrix, names;
                           logical::Symbol, role=nothing)
     K = _rk_membership_components(rk, logical, role; prefix="brm_output_draws")
-    _brm_check_draw_names(draws, names)
-    coordinates = Vector{Symbol}(_rk_layout_coordinate_names(rk))
-    given = Symbol.(collect(names))
-    missing_names = setdiff(coordinates, given)
-    extra = setdiff(given, coordinates)
-    isempty(missing_names) && isempty(extra) || throw(ArgumentError(
-        "brm_output_draws: the draws must name exactly the backend's unconstrained " *
-        "coordinates $(Tuple(coordinates)); missing $(Tuple(missing_names)), " *
-        "unknown $(Tuple(extra))"))
-    order = [findfirst(==(name), given) for name in coordinates]
+    order = _rk_draw_order(rk, draws, names, "brm_output_draws")
     read = _rk_membership_reader(rk, logical)
     rows = map(axes(draws, 1)) do s
         P = read(Vector{Float64}(draws[s, order]))

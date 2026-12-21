@@ -14,18 +14,18 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
     emitted = BRM._RKEmittedProgram(definitions, Expr(:block))
     parsed = BRM._RKEmittedProgram(
         [Meta.parse(sprint(Base.show_unquoted, d)) for d in definitions], Expr(:block))
-    for mod in (ext._rk_emit_module(emitted), ext._rk_emit_module(parsed))
-        indices = getfield(mod, :brm_prepared_indices)
-        dummy = getfield(mod, :brm_factor_dummy)
-        geometry = getfield(mod, :brm_covariate_geometry)
+    for entries in (ext._rk_definitions(emitted), ext._rk_definitions(parsed))
+        indices = entries.brm_prepared_indices
+        dummy = entries.brm_factor_dummy
+        geometry = entries.brm_covariate_geometry
         @test [entry.kind for entry in recipe_inventory(indices.graph)
             if entry.kind !== :ordinary] == [:plate]
         @test [entry.kind for entry in recipe_inventory(dummy.graph)
             if entry.kind !== :ordinary] == [:plate]
         @test count(entry -> entry.kind === :plate, recipe_inventory(geometry.graph)) == 2
-        @test Base.invokelatest(prepare(indices), ["a", "b", "a"],
+        @test prepare(indices)(["a", "b", "a"],
             ["b", "unused", "a"]) == [3, 1, 3]
-        @test Base.invokelatest(prepare(dummy), ["a", "b", "a"], "a") == [1., 0., 1.]
+        @test prepare(dummy)(["a", "b", "a"], "a") == [1., 0., 1.]
         query = prepare(geometry)
         # An `mi()` column arrives as its values and presence mask
         # (`_rk_presence_columns`), each concretely typed, so these recipes
@@ -33,25 +33,14 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
         # (snag mi-raw-columns-r-2b85d8f9).
         values, present = BRM._rk_presence_columns(Union{Missing, Float64}[3., missing, 7., missing])
         @test values == [3., 1., 7., 1.] && present == [true, false, true, false]
-        strict(name) = prepare(getfield(mod, name); type_stability=:error, type_stability_level=:all)
-        @test Base.invokelatest(strict(:brm_covariate_observed), values, present) == [3., 7.]
-        @test Base.invokelatest(strict(:brm_covariate_observed_rows), present) == [1, 3]
-        @test Base.invokelatest(strict(:brm_covariate_missing_rows), present) == [2, 4]
-        @test Base.invokelatest(prepare(getfield(mod, :brm_matrix_column)), [[1 2; 3 4]], 2) == [2, 4]
-        # Both data-only response shapes emit direct definitions, without a
-        # kernel wrapping the flatten or ragged row gather.
-        direct = Expr[]
-        flatten = BRM._rk_ast_data_preparation!(direct, Set{Symbol}(),
-            Val(:brm_flatten_response), [[.2, -.3], Float64[], [.4]])
-        @test isempty(direct)
-        @test Core.eval(mod, flatten) == [.2, -.3, .4]
-        gather = BRM._rk_ast_data_preparation!(direct, Set{Symbol}(),
-            Val(:brm_gather_response), [.2, -.3, .4], [[3, 1], Int[], [2]])
-        @test isempty(direct)
-        @test Core.eval(mod, gather) == [.4, .2, -.3]
+        strict(name) = prepare(entries[name]; type_stability=:error, type_stability_level=:all)
+        @test strict(:brm_covariate_observed)(values, present) == [3., 7.]
+        @test strict(:brm_covariate_observed_rows)(present) == [1, 3]
+        @test strict(:brm_covariate_missing_rows)(present) == [2, 4]
+        @test prepare(entries.brm_matrix_column)([[1 2; 3 4]], 2) == [2, 4]
         for values in ([2., 4., 7.], [1e308, -1e308, 0.])
-            mean = Base.invokelatest(prepare(getfield(mod, :brm_covariate_mean)), values)
-            sd = Base.invokelatest(prepare(getfield(mod, :brm_covariate_sd)), values)
+            mean = prepare(entries.brm_covariate_mean)(values)
+            sd = prepare(entries.brm_covariate_sd)(values)
             @test mean == BRM._brm_fit_mean_numeric(values, :predictor, :center, ArgumentError)
             @test sd == BRM._brm_fit_zscale_numeric(values, :predictor, ArgumentError).scale
             @test isfinite(mean) && isfinite(sd)
@@ -62,10 +51,21 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
                 (Float64[], Int[], [1, 2], (zeros(2), [3, 4])),
                 (Float64[], Int[], Int[], (Float64[], Int[])))
             saved = deepcopy((observed, jobs, jmis))
-            @test Base.invokelatest(query, observed, jobs, jmis) == expected
+            @test query(observed, jobs, jmis) == expected
             @test isequal((observed, jobs, jmis), saved)
         end
     end
+    # Both data-only responses emit direct expressions. The only name
+    # either reads is BRM's own brm_flatten_cells.
+    direct = Expr[]
+    flatten = BRM._rk_ast_data_preparation!(direct, Set{Symbol}(),
+        Val(:brm_flatten_response), [[.2, -.3], Float64[], [.4]])
+    @test isempty(direct)
+    @test BRM._brm_interpret(flatten, BRM._BRMScope(BRM)) == [.2, -.3, .4]
+    gather = BRM._rk_ast_data_preparation!(direct, Set{Symbol}(),
+        Val(:brm_gather_response), [.2, -.3, .4], [[3, 1], Int[], [2]])
+    @test isempty(direct)
+    @test BRM._brm_interpret(gather, BRM._BRMScope(BRM)) == [.4, .2, -.3]
 end
 
 @stestset "all-missing covariate source retains every latent law" begin
@@ -153,7 +153,7 @@ end
         backend.plan.columns[name] = ones(eltype(backend.plan.columns[name]), length(data.y))
     end
     translated = ext._rk_translate_from_emitted(backend.plan, emitted)
-    model = Base.invokelatest(build_kernel, translated)
+    model = build_kernel(translated)
     @test coordinate_names(model.layout) == coordinate_names(backend.model.layout)
     n = model.layout.total
     replay = prepare_sampler(model, translated, zeros(n); backend=AutoEnzyme(; mode=Enzyme.Reverse))

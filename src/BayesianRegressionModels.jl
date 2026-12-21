@@ -255,11 +255,15 @@ using SHA: sha256
 include("description.jl")
 include("adaptive_centering.jl")
 include("adaptive_centering_projection.jl")
+include("adaptive_population_centering.jl")
 include("rk_adaptive_centering.jl")
+include("rk_adaptive_population.jl")
 include("adaptive_cdar_coordinates.jl")
 include("adaptive_centering_cells.jl")
 include("rk_centering_cells.jl")
 include("posterior_diagnostics.jl")
+include("rk_reporting.jl")
+include("rk_description.jl")
 # A `MixtureModel` response's component membership on RKBRMI, replayed from
 # unconstrained draws through the RK graph (role `:membership`).
 include("rk_membership.jl")
@@ -332,7 +336,7 @@ export rk_translate_artifact
 export rk_artifact_inputs
 export rk_bound_data, rk_bound_plan, rk_centering_cells, rk_design_binder, RKDesignBinder
 export rk_prior_draws, rk_generated_draws, rk_generated_replay
-export rk_new_population_effects
+export rk_new_population_effects, rk_new_population_query, rk_new_population_keys
 export brm_fitted_state, BRMFittedState
 export BRMSVIState, BRMSVILaplaceState, GaussianBlockLaplace, brm_svi_checkpoint
 export BRMSVIStart, brm_svi_combine
@@ -393,7 +397,7 @@ export Data, MaybeData, maybedata
 export AbstractColumn, MissingColumn, DataColumn, NamedColumn,
        ExprColumn, LikelihoodColumn
 export BRMI, BRMBuilder, brm, SBBRMI, RKBRMI, GenerativeDeclaration, GenerativePlan,
-       brm_distribution_type, rk_logdensity_problem, rk_restore_draws
+       brm_distribution_type, rk_logdensity_problem, rk_sampler_query, rk_restore_draws
 export BRMDescriptor, BRMRKDescriptor, BRMInput, BRMOutput, BRMOperation, BRMHighlight,
        BRMHighlightSpec, BRMSubmodel, brm_highlight
 export brm_model_view
@@ -457,6 +461,7 @@ export AbstractAdaptiveCenteringBlock, AdaptiveCenteringBlock,
        R2D2AdaptiveCenteringBlock, adaptive_centering_blocks,
        adaptive_centering_problem, adaptive_centering_controls,
        adaptive_centering_cells,
+       adaptive_centering_frame,
        select_hsgp_centeredness,
        select_ranef_centeredness
 export brm_output_draws, brm_predictive_draws, hsgp_coordinate_draws, hsgp_transform_draws, hsgp_boundary_check

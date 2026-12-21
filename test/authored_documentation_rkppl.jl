@@ -87,9 +87,9 @@ end
     documented = DOC_NATIVE_BRM._brm_documented_statement(definition, (header,))
     main = :(begin q ~ piece(); y .~ Normal.(q, 1); end)
     program = DOC_NATIVE_BRM._RKEmittedProgram([documented], main)
-    mod = DOC_NATIVE_EXT._rk_emit_module(program)
-    bound = bind_data(lower_rkppl(main, (; y=[.1, .3]); mod, conditioned=(:y,)),
-        (; y=[.1, .3]))
+    model = DOC_NATIVE_EXT._rk_captured_model(DOC_NATIVE_EXT._RKProgram(program))
+    data = (; y=[.1, .3])
+    bound = bind_data(lower_rkppl(model, data; conditioned=(:y,)), data)
     records = rkppl_documentation(bound)
     @test any(d -> d.path == (:q,) && d.markdown == "Reusable component.", records)
     @test any(d -> d.path == (:q, :theta) && d.markdown == "Component prior.", records)

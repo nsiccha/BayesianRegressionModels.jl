@@ -1,9 +1,7 @@
 # BRM-side `@rkppl` AST emission (phase 2 U3 retarget). Pure Julia: builds
 # the `_RKEmittedProgram` (surface-spelling submodel `defs` + the `main`
-# `begin ... end` block `Expr`) that the thin layer lowers via
-# `lower_rkppl(main, data_names; mod)` after evaluating the defs through
-# `@rkppl` — no ReactiveKernels dependency, so this file is
-# committed-testable without the PPL.
+# `begin ... end` block `Expr`). The extension captures the block with its
+# local definitions before lowering. Emission has no RK dependency.
 #
 # Formula predictors: offset-only predictors emit a bare data
 # affine (`mu = z`, no coefficients, no priors), and a predictor sharing
@@ -46,8 +44,14 @@ function _rk_source_definition(definition)
     (; name, kind)
 end
 
-# Emitted source spells a submodel as its bare assignment; evaluation applies
-# @rkppl to it once. Other definitions are already in their emitted spelling.
+# Extract the assignment or function from a validated source definition.
+function _rk_definition_body(definition)
+    definition = _brm_undoc(definition)
+    Meta.isexpr(definition, :macrocall) || return definition
+    only(filter(arg -> !(arg isa LineNumberNode), definition.args[2:end]))
+end
+
+# Emitted source spells a submodel as its bare assignment.
 function _rk_canonical_source_definition(definition)
     if _brm_is_doc(definition)
         result = deepcopy(definition)
@@ -56,7 +60,7 @@ function _rk_canonical_source_definition(definition)
     end
     Meta.isexpr(definition, :macrocall) &&
         _rk_source_definition(definition).kind === :rkppl || return definition
-    only(filter(arg -> !(arg isa LineNumberNode), definition.args[2:end]))
+    _rk_definition_body(definition)
 end
 
 # Julia owns definition documentation, so the wrapper stays outside @rkppl.
@@ -144,6 +148,127 @@ function _rk_validate_source_definitions(emitted)
             "RK source: callable `$name` is both bound and defined; use separate entry and leaf names")
     end
     nothing
+end
+
+# Assignments bind names throughout the helper's block, including across
+# branches. A loop, let or lambda introduces a separate scope.
+function _rk_helper_locals!(bound, x)
+    if Meta.isexpr(x, (:block, :if, :elseif))
+        foreach(arg -> _rk_helper_locals!(bound, arg), x.args)
+    elseif Meta.isexpr(x, :(=), 2)
+        _brm_bound_symbols!(bound, first(x.args))
+    elseif Meta.isexpr(x, :local)
+        for arg in x.args
+            _brm_bound_symbols!(bound, Meta.isexpr(arg, :(=)) ? first(arg.args) : arg)
+        end
+    end
+    bound
+end
+
+# Only free names can require another helper to be built first. Include
+# callees and functions used as values, but never keyword or field labels.
+function _rk_helper_reads!(used, x, bound=Set{Symbol}())
+    if x isa Symbol
+        x in bound || push!(used, x)
+    elseif x isa Expr
+        if Meta.isexpr(x, :generator)
+            return _brm_generator_refs!(_rk_helper_reads!, used, x, bound)
+        elseif Meta.isexpr(x, :->)
+            inner = _brm_bound_symbols!(copy(bound), first(x.args))
+            _rk_helper_reads!(used, first(x.args), inner) # type annotations
+            return _rk_helper_reads!(used, last(x.args), inner)
+        elseif Meta.isexpr(x, (:let, :for))
+            bindings, body = x.args
+            inner = copy(bound)
+            for binding in (Meta.isexpr(bindings, :block) ? bindings.args : (bindings,))
+                # Each initializer can read the previous bindings, and an
+                # outer value of the name it is about to bind.
+                if Meta.isexpr(binding, :(=), 2)
+                    _rk_helper_reads!(used, last(binding.args), inner)
+                    _brm_bound_symbols!(inner, first(binding.args))
+                else
+                    _brm_bound_symbols!(inner, binding)
+                end
+            end
+            return _rk_helper_reads!(used, body, inner)
+        elseif Meta.isexpr(x, :block)
+            bound = _rk_helper_locals!(copy(bound), x)
+        elseif Meta.isexpr(x, :kw)
+            return _rk_helper_reads!(used, last(x.args), bound)
+        end
+        for arg in x.args
+            value = x.head === :tuple && Meta.isexpr(arg, :(=)) ? last(arg.args) : arg
+            _rk_helper_reads!(used, value, bound)
+        end
+    end
+    used
+end
+
+# A parameter can shadow another definition. Its type and default still
+# read the enclosing scope. In a keyword list, later defaults can also read
+# earlier keywords, so work back from the body in reverse declaration order.
+function _rk_parameter_reads!(read!, used, arg)
+    if arg isa Symbol
+        delete!(used, arg)
+    elseif Meta.isexpr(arg, :parameters)
+        for keyword in Iterators.reverse(arg.args)
+            _rk_parameter_reads!(read!, used, keyword)
+        end
+    elseif Meta.isexpr(arg, :kw, 2) || Meta.isexpr(arg, :(::), 2)
+        _rk_parameter_reads!(read!, used, first(arg.args))
+        read!(used, last(arg.args))
+    else
+        read!(used, arg)
+    end
+end
+
+# Visit only names this definition reads, in their original order. Hash
+# iteration order must not affect either construction order or binding types.
+function _rk_read_indices(positions, used)
+    sort!(Int[positions[name] for name in used if haskey(positions, name)])
+end
+
+# A scoped edit can call helpers absent from the authored submodel. Only
+# the names it reads affect captured definitions, never its fitted literals.
+function _rk_law_reads(emitted)
+    Dict(name => sort!(collect(_rk_source_symbols!(Set{Symbol}(), law.statements)))
+        for (name, law) in emitted.laws)
+end
+
+# An ordinary helper can call a second function written below it. Construct
+# the latter first, without changing source order in text or fitted records.
+function _rk_definition_order(emitted, law_reads=_rk_law_reads(emitted))
+    _rk_validate_source_definitions(emitted)
+    definitions = map(emitted.defs) do def
+        (; name, kind) = _rk_source_definition(def)
+        signature, body = _rk_definition_body(def).args
+        read! = kind === :function ? _rk_helper_reads! : _rk_source_symbols!
+        used = read!(Set{Symbol}(), body)
+        if kind === :rkppl && haskey(law_reads, name)
+            union!(used, law_reads[name])
+        end
+        # Julia puts the keyword list before the positional arguments.
+        for arg in signature.args[2:end]
+            _rk_parameter_reads!(read!, used, arg)
+        end
+        (; name, kind, def, used)
+    end
+    positions = Dict(d.name => i for (i, d) in enumerate(definitions))
+    order = empty(definitions)
+    seen = Set{Symbol}()
+    function visit(d)
+        d.name in seen && return
+        push!(seen, d.name)
+        for i in _rk_read_indices(positions, d.used)
+            visit(definitions[i])
+        end
+        push!(order, d)
+    end
+    for d in definitions
+        d.kind === :rkppl || visit(d)
+    end
+    foreach(visit, definitions)
+    order
 end
 
 # Names read by an emitted program. These depend only on its code; the values
@@ -272,15 +397,13 @@ _rk_extent_bindings(plan::_RKStructuralPlan) = Iterators.flatten((
         if parameter.spelled isa NamedTuple && haskey(parameter.spelled, :extents)
         for extent in parameter.spelled.extents if extent.spelling isa Symbol)))
 
-# The numbers a column binds. BRM keeps a record table's cell axis, a member's
-# codes and an observer's rows as integer or data vectors that also carry where
-# they came from. Planning and replay read that provenance from the plan and the
+# The numbers a column binds. BRM keeps a record table's cell axis and a
+# member's codes as integer vectors that also carry where they came from. Planning and replay read that provenance from the plan and the
 # model; a program reads the numbers alone, and RK's exporters take a package's
 # array struct for the record of its fields (ReactiveKernels 0.2.51).
 _rk_bound_column(value) = value
 _rk_bound_column(axis::_BRMCollectionAxis) = axis.positions
 _rk_bound_column(codes::_BRMMemberCodes) = codes.rows
-_rk_bound_column(observed::_BRMObservedMemberRows) = _rk_bound_column(observed.rows)
 
 _rk_bind_source_column!(columns, name, value, plan) =
     (columns[name] = _rk_bound_column(value); columns)
@@ -406,6 +529,31 @@ function _rk_ast_horseshoe_block!(definitions, taken, local_scale, tau, ratio)
         `$global_scale` is the predictor's shared global scale."""
     _rk_ast_block_call!(definitions, taken, "brm_horseshoe", block,
         Expr(:call, :*, raw, lambda, global_scale, ratio); doc)
+end
+
+# A scalar `name ~ Horseshoe(...)`, as StanBlocks' `_sb_horseshoe_scaled`: the
+# call's own global scale, local scale and standardized draw. Returns the call
+# and the block's names for them (`raw`, `lambda`, `tau`).
+function _rk_ast_scalar_horseshoe_block!(definitions, taken, local_scale, global_scale)
+    block = _rk_block_body()
+    local_scale isa Number ||
+        (local_scale = _rk_block_argument!(block, :local_scale, local_scale))
+    global_scale isa Number ||
+        (global_scale = _rk_block_argument!(block, :global_scale, global_scale))
+    raw, lambda, tau = _rk_block_local!(block, :raw), _rk_block_local!(block, :lambda),
+        _rk_block_local!(block, :tau)
+    push!(block.statements, Expr(:call, :~, raw, Expr(:call, :Normal, 0, 1)),
+        Expr(:call, :~, lambda, Expr(:call, :HalfCauchy, local_scale)),
+        Expr(:call, :~, tau, Expr(:call, :HalfCauchy, global_scale)))
+    doc = @_rk_definition_doc """
+        One horseshoe-shrunk scalar.
+
+        Draws a standardized `$raw ~ Normal(0, 1)`, a local scale
+        `$lambda ~ HalfCauchy($local_scale)` and its own global scale
+        `$tau ~ HalfCauchy($global_scale)`, and returns `$raw * $lambda * $tau`."""
+    call = _rk_ast_block_call!(definitions, taken, "brm_scalar_horseshoe", block,
+        Expr(:call, :*, raw, lambda, tau); doc)
+    call, (; raw, lambda, tau)
 end
 
 # A statistical block is one self-contained submodel, as in StanBlocks: it
@@ -1060,8 +1208,9 @@ function _rk_ast_response_dist(response::_RKLikelihoodSpec,
         # Single head (thin-layer decision, pair fam-lognormal): the
         # plan's `LogNormal(mu, sigma)` maps to
         # `LogNormal.(mu, sigma)` (Distributions `(mu, sigma)`
-        # order); sigma rides the scalar-only scale slot. No fused
-        # head: one spelling either way.
+        # order); sigma rides the scale slot (scalars inline bare, the
+        # `log(sigma)` submodel under `exp.`). No fused head: one
+        # spelling either way.
         _rk_ast_dotted(:LogNormal, predictor, leaf[:scale])
     elseif response.family === :categorical_logit && response.class_rows
         # A class block: row i holds observation i's K−1 non-reference logits,
@@ -1518,6 +1667,9 @@ function _rk_ast_sampled(parameter::_RKSampledParameter)
         "hyperparameter cannot take one")
     family === :LKJCovarianceFactor && error(
         "RK backend: covariance factors require explicit scale and LKJ statements")
+    family === :Horseshoe && error(
+        "RK backend: `$name ~ Horseshoe(…)` is a parameter's own block; a term's " *
+        "hyperparameter cannot take one")
     Expr(:call, :~, name, Expr(:call, family, parameter.args...))
 end
 
@@ -2578,7 +2730,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 b.group === bucket.group, plan.ranef_buckets)]
         append!(stmts, _rk_ast_value_bucket(defs, bucket, ranef_draws[bi],
             ranef_effects, taken, bindings; level_indices, level_sources, coordinates, collection_cell,
-            columns=plan.columns, laws, completed))
+            columns=plan.columns, laws, completed, r2d2s))
     end
     vector_priors = Dict(v.name => v for v in plan.vector_parameters)
     owned_vectors = Set{Symbol}()
@@ -2654,17 +2806,17 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 (; simplex=:simplex_incr))
             name
         end
-        # An ordinary scalar coefficient under its resolved prior.
+        # A whole-predictor budget keeps the coefficient in the same
+        # coordinates on both backends. Joint R2D2M2 budgets are separate.
+        paired(term) = !haskey(joint_priors, (predictor.name, term.addressee))
         function scalar_coefficient!(index, term, override)
             coef = _rk_ast_coef_name(
                 string(predictor.name, "_", term.addressee), taken)
             coefs[index] = coef
             prior = _rk_ast_population_law(override[1], override[2]...)
-            r2d2 === nothing &&
-                !haskey(joint_priors, (predictor.name, term.addressee)) &&
-                _rk_coordinate_record!(coordinates, (; kind=:population,
-                    declaration=coef, predictor=predictor.name,
-                    coefficient=term.addressee, prior))
+            _rk_population_record!(coordinates, paired(term), (; kind=:population,
+                declaration=coef, predictor=predictor.name,
+                coefficient=term.addressee, prior))
             Expr(:call, :~, coef, prior)
         end
         for (index, term) in enumerate(predictor.terms)
@@ -2736,7 +2888,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 _rk_coordinate_record!(coordinates, (; kind=:cdar,
                     declaration=term.options.value, predictor=predictor.name,
                     step=term.options.source, group=term.options.group,
-                    levels=term.options.levels, steps=term.options.steps,
+                    levels=term.options.levels, steps=term.options.steps, rows,
                     cor_factor=term.options.L,
                     field_coordinates=get(term.options, :field_coordinates, false), locals))
                 _rk_start_term_record!(coordinates, predictor.name, term, term.options.value,
@@ -2812,10 +2964,8 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 override === nothing || push!(stmts,
                     _rk_ast_factor_prior(coef, col, term.options, K,
                         override[1], override[2]))
-                ordinary = override !== nothing && r2d2 === nothing &&
-                    !haskey(joint_priors, (predictor.name, term.addressee))
-                ordinary && haskey(term.options, :level_values) &&
-                    _rk_coordinate_record!(coordinates, (; kind=:population_block,
+                override !== nothing && haskey(term.options, :level_values) &&
+                    _rk_population_record!(coordinates, paired(term), (; kind=:population_block,
                         declaration=coef, predictor=predictor.name,
                         coefficient=term.addressee, column=col,
                         labels=term.options.labels,
@@ -2824,11 +2974,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                         prior=_rk_ast_population_law(override[1], override[2]...)))
             elseif kind === :monotonic && hs_spec === nothing && override !== nothing
                 # The monotonic component owns its simplex and coefficient.
-                # Its coefficient pairs like a population coefficient only
-                # under an ordinary prior; a shared budget leaves it unpaired.
-                replacements[index] = monotonic!(index, term, override, :mo,
-                    r2d2 === nothing &&
-                        !haskey(joint_priors, (predictor.name, term.addressee)))
+                replacements[index] = monotonic!(index, term, override, :mo, paired(term))
             elseif hs_spec === nothing && _rk_ast_population_family(override) &&
                     (kind === :intercept ? predictor.row_source !== nothing :
                         kind === :continuous)
@@ -2959,9 +3105,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             # the actual sampled declaration once the shared designs are joined.
             coefficients = map(population) do entry
                 term = predictor.terms[first(entry)]
-                (; predictor=predictor.name, coefficient=term.addressee,
-                    paired=r2d2 === nothing &&
-                        !haskey(joint_priors, (predictor.name, term.addressee)))
+                (; predictor=predictor.name, coefficient=term.addressee, paired=paired(term))
             end
             # Keep the planner's element types when splitting the entries:
             # a literal or a named prior argument uses the same emitter.
@@ -3010,6 +3154,15 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             _rk_coordinate_record!(coordinates, (; kind=:lkj_cholesky,
                 declaration=parameter.name,
                 K=something(parameter.dimension, first(parameter.args))))
+        elseif parameter.family === :Horseshoe
+            # A scalar Horseshoe is its own statistical block: its standardized
+            # draw and scales are `<name>.<local>`. Both scales are normalized
+            # halves on RK and unrestricted Cauchy densities on Stan.
+            call, locals = _rk_ast_scalar_horseshoe_block!(defs, taken, parameter.args...)
+            push!(stmts, Expr(:call, :~, parameter.name, call))
+            push!(scalar_statements, length(stmts))
+            _rk_coordinate_record!(coordinates, (; kind=:scalar_horseshoe,
+                declaration=parameter.name, locals, logdensity_offset=2log(2)))
         elseif _rk_is_family_by(parameter)
             # One declaration by the law each entry's code selects.
             before = length(stmts)
@@ -3021,15 +3174,18 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             sampled = _rk_ast_sampled(parameter)
             push!(stmts, sampled)
             push!(scalar_statements, length(stmts))
-            _rk_coordinate_record!(coordinates,
-                (; kind=:scalar, declaration=parameter.name, prior=sampled.args[3]))
+            record = (; kind=:scalar, declaration=parameter.name, prior=sampled.args[3])
+            # RK's HalfNormal includes log(2). Stan's lower-bounded
+            # std_normal uses the unrestricted normal density on its support.
+            if any(p -> p.tau === parameter.name, plan.r2d2_priors)
+                record = (; record..., logdensity_offset=log(2))
+            end
+            _rk_coordinate_record!(coordinates, record)
         end
     end
     # Monotonic increment simplexes belong to their monotonic blocks.
     monotonic = Set(term.options.increments for predictor in plan.predictors
         for term in predictor.terms if term.kind in (:monotonic, :monotonic_summand))
-    # R2D2 allocation simplexes belong to their (unpaired) shrinkage prior.
-    r2d2_phis = Set(rp.phi for rp in plan.r2d2_priors)
     for vector_parameter in plan.vector_parameters
         vector_parameter.name in monotonic && continue
         response_index = findfirst(r -> r.threshold_coefs === vector_parameter.name, plan.responses)
@@ -3075,11 +3231,10 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             gaussian = (; mean=mu, scale=sigma)
         end
         push!(stmts, stmt)
-        # Response cutpoints/thresholds and authored `Dirichlet` simplexes
-        # keep their declaration name on both backends, like scalars.
-        vector_parameter.name in r2d2_phis ||
-            _rk_coordinate_record!(coordinates, (; kind=:vector,
-                declaration=vector_parameter.name, family=vector_parameter.family, gaussian))
+        # This includes the whole-predictor allocation simplexes, which
+        # keep their declaration name and transform on both backends.
+        _rk_coordinate_record!(coordinates, (; kind=:vector,
+            declaration=vector_parameter.name, family=vector_parameter.family, gaussian))
     end
     for assignment in plan.assignments
         push!(stmts, Expr(:(=), assignment.name,

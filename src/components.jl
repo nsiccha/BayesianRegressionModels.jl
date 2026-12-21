@@ -171,6 +171,7 @@ function _brm_component_attach_documentation(component::BRMComponent, docs)
 end
 
 function _brm_component(source::Expr, scope::Module)
+    _brm_refuse_observe(source; calls=false)
     (; name, inputs, keywords, defaults, body, located, value) = _brm_component_parts(source)
     source = _brm_normalize_docs(source)
     occupied = _brm_cell_value_refs!(Set{Symbol}(inputs), _brm_undoc(source).args[2])
@@ -192,9 +193,10 @@ function _brm_component(source::Expr, scope::Module)
         assignments = Any[Expr(:(=), local_name, expression)
             for (local_name, expression) in zip(locals, last.(fields))]
     end
-    statements = _brm_strip_observers(Expr(:block, located..., assignments...))
+    statements = Expr(:block, located..., assignments...)
     builder = if any(st -> _brm_declaration_guard(st) || _brm_has_record_rhs(st) ||
-            _brm_plate_slices_input_field(st, inputs), body)
+            _brm_plate_slices_input_field(st, inputs) ||
+            _brm_observes_input_field(st, inputs), body)
         BRMBuilder(_BRMGuardedComponentBody(statements, inputs, scope),
             statements, inputs, scope)
     else
@@ -408,7 +410,7 @@ function _brm_component_instance(component::BRMComponent, call::ExprColumn; prep
     plate_reads = nothing
     for (key, column) in _brm_operation_entries(model)
         column isa NamedColumn && parent(column) isa MissingColumn || continue
-        (key in component.inputs || key === :Inf) && continue
+        (key in component.inputs || _brm_is_literal_name(key)) && continue
         key === _BRM_LENGTH_SCALE_FLOOR && _brm_floor_names_term_floors(model) && continue
         # Only the final indexed output owns the plate operation. An earlier
         # output has a MissingColumn reference resolved by its producing plate.

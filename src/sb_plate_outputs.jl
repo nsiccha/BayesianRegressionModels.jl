@@ -7,8 +7,6 @@
 end
 
 _sb_julia_stan_call(::typeof(_brm_concat_members), args) = Expr(:call, brm_concat_members, args...)
-_sb_julia_stan_call(::typeof(_brm_observed_member_rows), args) =
-    Expr(:call, brm_plate_row_pairs, args...)
 
 # A plate output: a cell's collected one, or one of its other indexed outputs
 # the model reads (`_brm_kernel_output_reads`; its Stan name is set afterwards).
