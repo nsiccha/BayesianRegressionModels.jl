@@ -459,6 +459,7 @@ export AbstractAdaptiveCenteringBlock, AdaptiveCenteringBlock,
        R2D2AdaptiveCenteringBlock, adaptive_centering_blocks,
        adaptive_centering_problem, adaptive_centering_controls,
        adaptive_centering_cells,
+       adaptive_centering_frame,
        select_hsgp_centeredness,
        select_ranef_centeredness
 export brm_output_draws, brm_predictive_draws, hsgp_coordinate_draws, hsgp_transform_draws, hsgp_boundary_check

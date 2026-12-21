@@ -1738,6 +1738,28 @@ function BRM._rk_svi_conditional_reader(rk::BRM.RKBRMI, record, base, positions,
     (; layout, coefficients)
 end
 
+# Use the program's own fitted group and step positions for the level map.
+function BRM._rk_cdar_fitted_rows(rk::BRM.RKBRMI, rows)
+    bound = BRM.rk_bound_data(rk)
+    read = ReactiveKernels.prepare(rk.model.spec; have=keys(bound), want=rows, bound)
+    read()
+end
+
+# A data-only graph shared by the public frame and the native sampler. Bind
+# the fitted design once. Only the sparse columns and spatially transformed
+# weights cross into the chain accessors, never the observations.
+@kernel _brm_cdar_projection(groups, n_groups, numeric, categorical, walks, n_common, factor) = begin
+    means = BRM._adaptive_cdar_group_means(groups, n_groups, numeric, categorical, walks)
+    columns, weights = BRM._adaptive_cdar_projection_weights(means)
+    projected, common = BRM._adaptive_cdar_spatial_weights(weights, n_common, factor)
+    return columns, projected, common
+end
+
+function BRM._adaptive_cdar_project(::BRM.RKBRMI, inputs)
+    read = ReactiveKernels.prepare(_brm_cdar_projection; bound=inputs)
+    read()
+end
+
 # Graph values of a backend at an unconstrained point, from one prepared query.
 function _rk_value_query(rk, names)
     bound = BRM.rk_bound_data(rk)

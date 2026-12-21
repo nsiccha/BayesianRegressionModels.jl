@@ -81,9 +81,20 @@ the intercept and common group effect. WarmupHMC adapts each state between
 that level and its standardized innovation. At the innovation endpoint
 the map works with deviations from the baseline directly, preserving
 innovations too small to change the baseline in floating-point arithmetic.
-This frame has no plain-data cells: `adaptive_centering_cells` refuses a
-model with `cdar` walks unless both it and the wrapper receive
-`cdar_coordinates = :innovations`, the per-innovation cells.
+
+To reconstruct this map, use `adaptive_centering_frame(rk; fields=true)`
+or `adaptive_centering_frame(sb, unc_names)`. Its `cells` list the pair
+controls, followed in control order by the states in `chains`. Each state
+gives its starting regression weight `phi` and centering fraction `c`.
+Follow `stages` for the order of computation. For example, a walk whose
+baseline includes an `rw` contribution must read the transformed increments
+before mapping its states. The `fixed` data describe the projected baselines,
+scale shifts and rotations into common effects and contrasts. The
+[`adaptive_centering_frame`](@ref) docstring gives the equations.
+
+For per-innovation cells only, pass `cdar_coordinates = :innovations` to
+both `adaptive_centering_cells` and the wrapper. The two-table function
+raises for active level walks.
 
 When a shared walk's innovations are small compared with the noise in the
 data, default warm-up can fail: some chains stay in coordinates that mix

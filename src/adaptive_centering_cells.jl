@@ -13,8 +13,7 @@
 # (and the learned-order inverse rebuilds them first). A block sits after every
 # block it is centred on: it has strictly more containing blocks than any of
 # them (containment is transitive). The sort is stable, so a model without
-# containing cells keeps its pair order. The WarmupHMC extension's
-# `_containers_first!` is this rule.
+# containing cells keeps its pair order.
 function _adaptive_containers_first!(blocks, locations)
     # A walk block a level reads (snag adaptive-centrin-647119ba) counts as a
     # containing block: it has none itself, so it sorts first.
@@ -33,18 +32,28 @@ end
 # (`R2D2AdaptiveCenteringBlock`), each family containers-first. Every wrapper
 # that maps random-effect cells (the per-pair one, the joint one, the learned
 # order) uses this order.
-function _adaptive_cell_blocks(model, names)
-    blocks = adaptive_centering_blocks(model, names)
-    walks = _adaptive_cell_walks(model, names)
-    locations = _adaptive_ranef_locations(model, blocks, names; walks)
-    ordinary = vcat(_adaptive_walk_blocks(walks),
+function _adaptive_pair_blocks(blocks, walk_blocks, locations)
+    ordinary = vcat(walk_blocks,
         AdaptiveCenteringBlock[b for b in blocks if b isa AdaptiveCenteringBlock])
     derived = R2D2AdaptiveCenteringBlock[
         b for b in blocks if b isa R2D2AdaptiveCenteringBlock]
     _adaptive_containers_first!(ordinary, locations)
     _adaptive_containers_first!(derived, locations)
-    vcat(AbstractAdaptiveCenteringBlock[], ordinary, derived), locations
+    ordinary, derived
 end
+
+function _adaptive_cell_blocks(model, names, walks)
+    blocks = adaptive_centering_blocks(model, names)
+    locations = _adaptive_ranef_locations(model, blocks, names; walks)
+    ordinary, derived = _adaptive_pair_blocks(blocks, _adaptive_walk_blocks(walks), locations)
+    ordinary, derived, locations
+end
+
+_adaptive_cdar_predictors(blocks, coordinates) = coordinates === :level ?
+    Set{Symbol}(b.logical for b in blocks) : Set{Symbol}()
+
+_adaptive_midpoint_family(family) =
+    !(family in _ADAPTIVE_R2D2_FAMILIES || family in (:rw_walk, :pop))
 
 # Margin labels `(; predictor, coefficient)` by block binding.
 _adaptive_cell_margins(rk::RKBRMI, layout) = _rk_adaptive_margins(rk, layout.members)
@@ -146,7 +155,8 @@ _adaptive_cell_population(model, names) = _adaptive_population_cells(model, name
 
 function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
                                    hsgp=true, hsgp_levels=false, cdar_coordinates=:level,
-                                   chart_only=nothing, population=true)
+                                   chart_only=nothing, population=true,
+                                   describe_frame=false, centeredness=nothing)
     population isa Bool || throw(ArgumentError("population must be true or false"))
     cdar_coordinates in (:level, :innovations) || throw(ArgumentError(
         "cdar_coordinates must be :level or :innovations; got $(repr(cdar_coordinates))"))
@@ -156,21 +166,32 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
     # The level frame is a fixed map composed with WarmupHMC Markov chains, not
     # a set of cells. Describing its walks as innovation cells would state a
     # map the wrapper does not build (decision `08pzxwi`).
-    cdar_coordinates === :level && !isempty(cdar_blocks) && throw(ArgumentError(
+    level_frame = cdar_coordinates === :level && !isempty(cdar_blocks)
+    level_frame && !describe_frame && throw(ArgumentError(
         "adaptive_centering_cells has no plain-data description of the cdar level " *
         "frame, which adaptive_centering_problem builds by default for the cdar " *
         "walk(s) " * join(unique(string(b.logical, ".", b.term) for b in cdar_blocks),
-        ", ") * ". Pass `cdar_coordinates = :innovations` to both " *
+        ", ") * ". Use adaptive_centering_frame for the level map. " *
+        "Pass `cdar_coordinates = :innovations` to both " *
         "adaptive_centering_cells and adaptive_centering_problem to describe and " *
         "build the per-innovation frame."))
-    ordered, locations = _adaptive_cell_blocks(model, layout)
+    walks = _adaptive_cell_walks(model, layout)
+    ordinary, derived, locations = _adaptive_cell_blocks(model, layout, walks)
+    fixed = nothing
+    if level_frame
+        fixed = _adaptive_cdar_fixed_frame(model, layout, cdar_blocks,
+            vcat(AbstractAdaptiveCenteringBlock[], ordinary, derived); walks)
+        ordinary, derived, locations =
+            _adaptive_cdar_pair_blocks(ordinary, derived, locations, fixed)
+    end
+    ordered = vcat(AbstractAdaptiveCenteringBlock[], ordinary, derived)
     margins = _adaptive_cell_margins(model, layout)
     level_blocks = _adaptive_cell_hsgp_level_blocks(model, layout, hsgp_levels)
-    # Population cells first (`_joint_centering_state`), one block each. The
-    # cdar level frame raised above, so no cdar walk projects a coefficient.
+    # A level chain reads its predictor's population coefficients unchanged.
+    car_blocks = _adaptive_cell_car_blocks(model, layout, fields)
     pop = population ? _adaptive_population_wrapper_blocks(
-        _adaptive_cell_population(model, layout),
-        _adaptive_cell_car_blocks(model, layout, fields), level_blocks, Set{Symbol}()) :
+        _adaptive_cell_population(model, layout), car_blocks, level_blocks,
+        _adaptive_cdar_predictors(cdar_blocks, cdar_coordinates)) :
         R2D2AdaptiveCenteringBlock[]
     blocks = NamedTuple[]
     cells = NamedTuple[]
@@ -366,7 +387,7 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
     end
     # The joint wrapper's later families, in its pair order: `car` cells, then
     # `cdar` cells (`_joint_centering_state`). Both are compiled non-centred.
-    for b in _adaptive_cell_car_blocks(model, layout, fields)
+    for b in car_blocks
         bi = length(blocks) + 1
         push!(blocks, (; block=bi, family=:car, binding=b.logical, term=b.term,
             type=b.bym2 ? :bym2 : :icar, scaled=b.bym2 || b.scaled,
@@ -386,7 +407,7 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
                             log_inv_scale=c.log_inv_scale)))
         end
     end
-    for b in cdar_blocks
+    for b in (level_frame ? () : cdar_blocks)
         bi = length(blocks) + 1
         push!(blocks, (; block=bi, family=:cdar, binding=b.logical, term=b.term,
             n_groups=b.n_groups, n_steps=b.n_steps, target=0.0))
@@ -411,12 +432,43 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
     end
     scalar = [c for c in cells if c.family === :scalar]
     if !isempty(scalar)
-        any(c -> c.family === :cdar, cells) && throw(ArgumentError(
+        isempty(cdar_blocks) || throw(ArgumentError(
             "adaptive total coefficients and S2Z contrasts cannot yet be mixed with cdar blocks"))
         isdisjoint((c.scale.log_coordinate for c in scalar), mapped) || error(
             "BRM adaptive centering cells: a total/S2Z scale coordinate is rewritten by another cell.")
     end
-    (; blocks=identity.(blocks), cells=identity.(cells))
+    tables = (; blocks=identity.(blocks), cells=identity.(cells))
+    describe_frame || return tables
+    _adaptive_frame_rows(tables, fixed, names, centeredness, ordered, npop)
+end
+
+function _adaptive_frame_rows(tables, frame, names, centeredness, ordered, npop)
+    blocks = tables.blocks
+    n = length(tables.cells)
+    count = isnothing(frame) ? 0 : _adaptive_cdar_state_count(frame)
+    starts, states = _adaptive_cdar_controls(centeredness, n, count)
+    cells = map(tables.cells) do row
+        c = if !isnothing(starts)
+            starts[row.cell]
+        elseif centeredness === :midpoint && row.family === :ranef &&
+                _adaptive_midpoint_family(ordered[row.block - npop].ranef.family)
+            0.5
+        else
+            get(row, :target, blocks[row.block].target)
+        end
+        (; row..., c)
+    end
+    isnothing(frame) && return (; blocks, cells, fixed=nothing, chains=NamedTuple[],
+                                  stages=(:pairs,))
+    indices = Int[row.effect for row in cells]
+    ordered_pairs = _adaptive_cdar_pairs_first(frame, indices)
+    specs = _adaptive_cdar_chains(frame, ordered_pairs ? Int[] : indices; centeredness=states)
+    chains = [(; family=:cdar, path=s.path, group=s.group, step, effect,
+                name=names[effect], phi=s.phi[step], c=s.c[step])
+              for s in specs for (step, effect) in enumerate(s.states)]
+    stages = isempty(cells) ? (:chains, :fixed) :
+        ordered_pairs ? (:pairs, :chains, :fixed) : (:chains, :pairs, :fixed)
+    (; blocks, cells, fixed=_adaptive_cdar_frame_definition(frame), chains, stages)
 end
 
 """
@@ -677,14 +729,10 @@ emitted frame and have no cells. Exact totals or S2Z cells beside `cdar` walks
 raise, as their wrapper does. Blocks the wrapper does not build raise as in
 [`adaptive_centering_blocks`](@ref).
 
-`cdar` rows describe the wrapper's `cdar_coordinates = :innovations` frame.
-The wrapper's default, `cdar_coordinates = :level`, samples each walk's level
-path behind a fixed map and adapts it as WarmupHMC Markov chains; it has no
-cells here. A model with `cdar` walks (an RKBRMI's under `fields = true`)
-therefore raises under the default and names `cdar_coordinates =
-:innovations`, which the caller passes to both functions to describe and build
-the same map. A model without `cdar` walks gives the same rows under either
-value.
+For active `cdar` walks use [`adaptive_centering_frame`](@ref) to describe
+the default level map. This two-table function raises for that map. To use
+per-innovation cells, pass `cdar_coordinates = :innovations` to both this
+function and the wrapper. Without active walks either value gives the same rows.
 """
 function adaptive_centering_cells end
 
@@ -700,4 +748,86 @@ function adaptive_centering_cells(model, unc_names; cdar_coordinates=:level,
                                   population=true)
     names = String.(unc_names)
     _adaptive_centering_cells(model, names; cdar_coordinates, population)
+end
+
+"""
+    adaptive_centering_frame(rk::RKBRMI, unc_names=<the RK layout names>;
+        fields=false, hsgp=true, hsgp_levels=false, population=true,
+        cdar_coordinates=:level, centeredness=nothing)
+    adaptive_centering_frame(model, unc_names;
+        population=true, cdar_coordinates=:level, centeredness=nothing)
+
+Describe the starting map of [`adaptive_centering_problem`](@ref) in
+declared random-effect order. The result is a named tuple
+`(; blocks, cells, fixed, chains, stages)` of plain data including matrices.
+It requires no WarmupHMC or fitted draws. Use the same options on the wrapper.
+
+- `blocks` and `cells` follow [`adaptive_centering_cells`](@ref). Each cell
+  also gives its starting `c`. With no active level walk, including under
+  `cdar_coordinates=:innovations`, `fixed` is `nothing` and `chains` is empty.
+- `chains` lists one row per state in path, group, step order. Each gives
+  `family=:cdar`, `path`, `group`, `step`, coordinate `effect`, its `name` and
+  starting `phi` and `c`. A vector of `centeredness` supplies the cells first,
+  then these rows. A real sets all controls. States start at `c=1` by default
+  and under `:midpoint`, which changes only eligible random-effect pairs.
+  Initially `phi=1-c`. Warm-up can later change both independently.
+- `stages` lists the forward operations in order. Apply `:pairs` in cell
+  order, `:chains` in state order and `:fixed` as below. Pairs precede chains
+  if a chain reads a pair's output, such as a projected `rw` innovation.
+  Invert the stages in reverse order.
+
+## Level coordinates
+
+Use `fields=true` to activate walks on RKBRMI. Each `fixed.paths[i]` gives
+the predictor and term, group and step counts, group-fast `effects`,
+hyperparameters `sigma` and `rho`, and the spatial Cholesky `factor` (or
+`nothing`). A hyperparameter with coordinate 0 equals its lower bound.
+Constrain persistence to its bounds and set
+`h = (log1p(rho) + log1p(-rho))/2`. For sampled persistence with upper
+bound one evaluate the second log as `log(1-lower) - softplus(x[coordinate])`
+to avoid rounding to negative infinity. In all adaptive reads subtract `h` from the
+sampled scale **coordinate** before applying its bounds. The resulting
+marginal SD gives the first state's log scale `ell = log(sigma)`.
+Later states use `ell = log(sigma) + h`.
+
+For group `g`, row `g` of `fixed.locations[i].weights` multiplies the listed
+`coordinates`, each times the exponential of its corresponding log scale
+coordinate in `scales` (0 means multiplier one). Add row `g` of
+`common_weights` times the means indexed by `common_blocks` and `common_terms`
+below. Both weight matrices already include the inverse spatial factor.
+This sum is the baseline `b`. The path's population coefficients stay in
+model coordinates.
+
+With `m = rho * previous_deviation` (zero initially), the chain writes
+`d = exp((1-c)*ell)*x[effect] + phi*m - (1-phi)*b` and adds `(1-c)*ell`
+to the log absolute determinant. Keep deviations separate from the baseline
+to preserve small innovations. The fixed map writes `(d-m)*exp(-ell)`,
+adds `-ell`, and subtracts `h` once from each sampled scale coordinate.
+
+Each `fixed.commons` block stores all terms of a random effect with an
+intercept on a path predictor. Its `effects` matrix has one row per term.
+Column one holds untouched heads. Columns two onward are standardized
+`(:contrast, i)` pairs with target zero. Form `C` from the exponentiated
+term log `scales` times the correlation Cholesky (`cholesky_known` or
+`cholesky_free` as in the cell map). The vector of common means is
+`C * heads / sqrt(groups)`.
+
+For each group take `w = exp(x[mixing]/2)` elementwise, or ones for empty
+`mixing`. Let `r` be the root mean square of `w`, `u = w / norm(w)` and
+`v = e₁ + u`. In the fixed map divide each head by `r` and reflect each
+row by `v*v'/(1+u[1]) - I`. Add `-terms * log(r)`. For target one also
+multiply each reflected column by `w[g] * C` and add that matrix's log
+determinant. The sum of the stage contributions adjusts the model log density.
+"""
+function adaptive_centering_frame(rk::RKBRMI, unc_names=_rk_layout_coordinate_names(rk);
+        fields=false, hsgp=true, hsgp_levels=false, population=true,
+        cdar_coordinates=:level, centeredness=nothing)
+    _adaptive_centering_cells(rk, String.(unc_names); fields, hsgp, hsgp_levels,
+        population, cdar_coordinates, centeredness, describe_frame=true)
+end
+
+function adaptive_centering_frame(model, unc_names; population=true,
+        cdar_coordinates=:level, centeredness=nothing)
+    _adaptive_centering_cells(model, String.(unc_names); population, cdar_coordinates,
+        centeredness, describe_frame=true)
 end

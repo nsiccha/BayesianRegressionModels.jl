@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.112
+
+- `adaptive_centering_frame` describes the sampler's starting map on RKBRMI
+  and SBBRMI, including the default `cdar` level coordinates. It reports the
+  pair cells, ordered chain states, fixed transformation and execution order.
+  `adaptive_centering_cells` keeps its two-table result for pair maps.
+
 ## 0.3.111
 
 - `rk_new_population_query` prepares one draw of fully redrawn Gaussian
