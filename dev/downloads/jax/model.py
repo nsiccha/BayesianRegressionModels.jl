@@ -312,7 +312,8 @@ def _rk_logcosh(x):
 
 def _ppl_lkj_rows(u, K):
     row, col = np.tril_indices(K, -1)
-    grid = jnp.zeros((K, K - 1), dtype=u.dtype).at[row, col].set(u)
+    grid = jnp.zeros((K, K - 1), dtype=u.dtype)
+    grid = grid.at[row, col].set(u)
     remainders = jnp.cumsum(jnp.concatenate([jnp.zeros((K, 1), dtype=u.dtype),
                                              -_rk_logcosh(grid)], axis=1), axis=1)
     return remainders[:, -1], jnp.pad(jnp.exp(remainders[:, :-1]) * jnp.tanh(grid), ((0, 0), (0, 1)))
