@@ -815,7 +815,7 @@ function _brm_submodels(plan, outputs, stan)
                       e.declaration, e.inputs, e.declarations, Tuple(owned[i]), e.source)
           for (i, e) in enumerate(entries))
     calls = _brm_call_parts(plan, stan)
-    _brm_collection_submodels(native, _brm_collection_paths(brmi), plan.preproc, outputs, stan,
+    _brm_collection_submodels(native, _brm_collection_paths(brmi), outputs, stan,
                               calls)
 end
 
@@ -914,30 +914,6 @@ function _brm_call_components(outputs, submodels)
               for o in outputs]
 end
 
-function _brm_member_predictions(preproc, outputs)
-    carriers = Dict(o.logical => o for o in outputs if o.role === :posterior_predictive)
-    predictions = Dict{Tuple,Vector{BRMOutput}}()
-    for recipe in values(preproc)
-        recipe.kind === :collection_observation || continue
-        layout = recipe.const_
-        carrier = get(carriers, layout.source, nothing)
-        isnothing(carrier) && continue
-        rows = [Int[] for _ in layout.keys]
-        for (position, member) in enumerate(layout.members)
-            push!(rows[member], position)
-        end
-        for (key, indices) in zip(layout.keys, rows)
-            member_outputs = get!(Vector{BRMOutput}, predictions, (layout.collection, key))
-            push!(member_outputs, BRMOutput(carrier.name, carrier.kind, carrier.type,
-                carrier.size, carrier.constraints, carrier.generative, carrier.source,
-                carrier.role, carrier.declaration, layout.response, carrier.labels,
-                carrier.segments, carrier.component, carrier.dims, carrier.predictors,
-                carrier.term, indices))
-        end
-    end
-    predictions
-end
-
 # The carriers of the record fields a collection's members observe themselves,
 # as in `record.y[s] .~ Normal.(loc[s], scale)` inside the member's own plate.
 # Every member of one emitted collection shares the field's `_gen` and
@@ -980,14 +956,13 @@ function _brm_member_twin_ends(o)
     ends
 end
 
-function _brm_collection_submodels(native, axes, preproc, all_outputs, stan, calls=Dict())
+function _brm_collection_submodels(native, axes, all_outputs, stan, calls=Dict())
     isempty(axes) && return Tuple(BRMSubmodel(e.name, e.model, e.target, e.path, e.parent,
         e.trigger, e.declaration, e.inputs, e.declarations,
         Tuple(_brm_call_part(o, get(calls, (e.native_path, 0), nothing)) for o in e.outputs),
         e.source, e.native_path) for e in native)
     entries = BRMSubmodel[]
     indices = Dict{Tuple,Int}()
-    predictions = _brm_member_predictions(preproc, all_outputs)
     observations = Dict(path => _brm_member_observations(axis, all_outputs, stan)
                         for (path, axis) in axes)
     # Each outer group ends at a subject index. Translate it to the number
@@ -1016,7 +991,6 @@ function _brm_collection_submodels(native, axes, preproc, all_outputs, stan, cal
                         haskey(reading_ends, o.name) ? _brm_member_segment(reading_ends[o.name], j) : j),
                         parts)
                     for o in entry.outputs]
-                append!(outputs, get(predictions, address, ()))
                 path == axis.path && append!(outputs, (x.output for x in observations[path][j]))
                 push!(entries, BRMSubmodel(entry.name, entry.model, last(address), Base.front(address),
                     parent, entry.trigger, entry.declaration, entry.inputs, entry.declarations,

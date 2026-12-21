@@ -243,7 +243,7 @@ function _brm_parent_value(ex::Symbol, reads, field)
         "component `$(reads.name)` reads undeclared input `$ex`"))
 end
 function _brm_parent_value(ex::Expr, reads, field)
-    key = _brm_observer_field(ex, reads.record)
+    key = _brm_record_field_name(ex, reads.record)
     isnothing(key) || return field(key)
     if Meta.isexpr(ex, :., 2)
         return ex.args[2] isa QuoteNode ?
@@ -405,7 +405,7 @@ function _brm_parent_margins!(out, columns, occupied, loop, records, positions, 
         summands = Any[]
         for spec in filter(!isnothing, shared)
             push!(margins, (target, spec.id))
-            field = _brm_observer_field(spec.group, record)
+            field = _brm_record_field_name(spec.group, record)
             source, slices = if !isnothing(field)
                 field, [_brm_record_field(records[i], field) for i in positions]
             else

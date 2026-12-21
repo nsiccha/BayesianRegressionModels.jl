@@ -1,31 +1,9 @@
 module ObservedMemberRanefTest
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
-# A returned vector is read by an observation clause in another plate.
-# Its local grouping is over readings, independently of the outer subjects.
-@brm function reading(settings)
-    unit = settings.unit
-    reading_shift ~ 0 + (1 | unit)
-    sd(reading_shift, unit) ~ Normal(0.0, settings.width)
-    curve = settings.weight .* reading_shift
-    @observe i prediction member begin
-        settings.values[i] ~ Normal(member[settings.rows[i]] .+ prediction, 0.8)
-    end
-    return curve
-end
-
-const observed_panels = @brm begin
-    shift ~ Normal(0, 1)
-    for entry in records
-        panels[entry.id] ~ reading(entry)
-    end
-    @plate for i in eachindex(anchor)
-        prediction[i] = shift * anchor[i]
-        observe(panels, i, prediction[i])
-    end
-end
-
-# The explicit spelling that replaces the deprecated `@observe` clause.
+# A member's local grouping is over its readings, independently of the
+# parent's subjects; it scores them against the parent's prediction in its own
+# subject plate.
 @brm function explicit_reading(settings, prediction)
     unit = settings.unit
     reading_shift ~ 0 + (1 | unit)
@@ -54,10 +32,10 @@ end
                (id=:a, unit=["v", "u", "v"], width=1.3,
                 weight=[-0.2, 0.4, 0.8], rows=[[2], [1, 3]],
                 values=[[-0.1], [0.3, 0.5]])]
-    @testset "$spelling" for (spelling, builder) in (("legacy", observed_panels), ("explicit", explicit_panels))
+    let builder = explicit_panels
     m = builder((; records, anchor=[-0.4, 0.6]))
     sb = SBBRMI(m; mod=@__MODULE__, total_groups=())
-    stan = consumer_stan(m, "member-ranef-observed-" * spelling; mod=@__MODULE__).model
+    stan = consumer_stan(m, "member-ranef-observed"; mod=@__MODULE__).model
     rk, problem = consumer_problem(m)
     transport = brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan))
     @test length(transport) == 8

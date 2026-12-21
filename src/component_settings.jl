@@ -136,7 +136,7 @@ function _brm_record_summands!(out, term, formal, record, signature)
     if isxcall(term, :+)
         foreach(t -> _brm_record_summands!(out, t, formal, record, signature), term.args[2:end])
     elseif _brm_is_record_rhs(term)
-        field = _brm_observer_field(last(term.args), formal)
+        field = _brm_record_field_name(last(term.args), formal)
         isnothing(field) && throw(ArgumentError("@brm: use rhs($formal.field) in a member predictor"))
         raw = _brm_record_field(record, field)
         parsed = raw isa AbstractString ? Meta.parse(raw; raise=false) : raw

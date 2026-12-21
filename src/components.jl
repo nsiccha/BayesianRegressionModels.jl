@@ -171,7 +171,7 @@ function _brm_component_attach_documentation(component::BRMComponent, docs)
 end
 
 function _brm_component(source::Expr, scope::Module)
-    _brm_warn_observe(source, scope; calls=false)
+    _brm_refuse_observe(source; calls=false)
     (; name, inputs, keywords, defaults, body, located, value) = _brm_component_parts(source)
     source = _brm_normalize_docs(source)
     occupied = _brm_cell_value_refs!(Set{Symbol}(inputs), _brm_undoc(source).args[2])
@@ -193,7 +193,7 @@ function _brm_component(source::Expr, scope::Module)
         assignments = Any[Expr(:(=), local_name, expression)
             for (local_name, expression) in zip(locals, last.(fields))]
     end
-    statements = _brm_strip_observers(Expr(:block, located..., assignments...))
+    statements = Expr(:block, located..., assignments...)
     builder = if any(st -> _brm_declaration_guard(st) || _brm_has_record_rhs(st) ||
             _brm_plate_slices_input_field(st, inputs) ||
             _brm_observes_input_field(st, inputs), body)

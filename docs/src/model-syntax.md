@@ -415,12 +415,12 @@ member's formula can carry its own terms beside that margin, as in
 `effect(shift, Intercept) ~ Normal(0, 1)` then sets that member's intercept
 prior.
 
-!!! warning "Deprecated: `@observe` clauses"
+!!! note "Removed: `@observe` clauses"
     The older `@observe s trajectory member begin … end` clause, with
-    `observe(meters, s, trajectory[s])` in the parent's plate, hides that
-    subject loop behind four positional names. It is deprecated since BRM
-    0.3.113 and warns when a model defines it. Rewrite it as above: `member`
-    becomes the component's own value and `trajectory` its argument.
+    `observe(meters, s, trajectory[s])` in the parent's plate, hid that
+    subject loop behind four positional names. BRM 0.3.113 deprecated it and
+    BRM 0.3.114 refuses it, showing this rewrite: `member` becomes the
+    component's own value and `trajectory` its argument.
 
 The member can also set the between-site SD prior of its own margin. Here each
 meter's site effects are measured against its own residual `scale`:

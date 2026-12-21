@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.114
+
+- `@observe` component clauses and their `observe(collection, s, trajectory)`
+  call are removed. A model that defines either is refused, at the clause's
+  or the call's line, with the explicit spelling that BRM 0.3.113's
+  deprecation warning showed: pass the trajectory to the component as an
+  ordinary argument and score the readings in the component's own subject
+  plate.
+
 ## 0.3.113
 
 - `@observe` component clauses and their `observe(collection, s, trajectory)`
