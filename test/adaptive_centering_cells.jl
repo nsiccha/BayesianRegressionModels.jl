@@ -806,9 +806,7 @@ end
         x=[-1.0, 2.0, 1.0, 4.0, 6.0, 0.5], C=[1.0 0.4; 0.4 2.0],
         f=["u", "v", "u", "u", "v", "v"], y=[0.1, 0.2, -0.3, 0.4, 0.1, 0.0])
     builder = @brm data begin
-        s ~ Exponential(1)
         mu ~ 1 + x + factor(f) + (1 + x | g) + rw(t) + cdar(t; by=g, cor=C)
-        effect(mu, x) ~ Normal(0.3, s)
         y .~ Normal.(mu, 1)
     end
     for backend in (:rk, :sb)
@@ -829,12 +827,29 @@ end
                 @test nolevel.stages == (:pairs,)
                 @test nolevel.blocks == legacy.blocks
                 @test [Base.structdiff(c, (; c=c.c)) for c in nolevel.cells] == legacy.cells
-                @test any(c -> c.family === :pop, nolevel.cells)
             end
             path.effects[1] = -1
             @test first(only(adaptive_centering_frame(model; fields=true).fixed.paths).effects) > 0
         end
     end
+end
+
+@stestset "public cdar frame, projected population coefficients stay untouched" begin
+    data = (; t=[1, 1, 2, 2, 3, 3], g=[1, 2, 1, 2, 1, 2],
+        x=[-1.0, 2.0, 1.0, 4.0, 6.0, 0.5], z=[0., 1., 0., 1., 0., 1.],
+        y=[0.1, 0.2, -0.3, 0.4, 0.1, 0.0])
+    rk = RKBRMI(@brm data begin
+        mu ~ 1 + x + z + (1 | g) + cdar(t; by=g)
+        effect(mu, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+    end)
+    legacy = adaptive_centering_cells(rk; fields=true, cdar_coordinates=:innovations)
+    pop = [c.effect for c in legacy.cells if c.family === :pop]
+    @test length(pop) == 2
+    level = adaptive_centering_frame(rk; fields=true)
+    @test all(c -> c.family !== :pop, level.cells)
+    @test issubset(pop, only(level.fixed.locations).coordinates)
 end
 
 @stestset "public cdar frame, fixed and bounded scales, mixtures and small shocks" begin
