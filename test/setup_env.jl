@@ -754,7 +754,8 @@ const PINS = [
     # RK 0.2.169 preserves bound types in plate calls in density graphs.
     # RK 0.2.178 keeps bound mean and std calls translatable in JAX.
     # RK 0.2.187 lists inputs the new-group calculation reads, including checks.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "173f99079f702478c503fc4d086eadabd1b3c788"),
+    # RK 0.2.196 resolves the bound type calls used by Bessels.jl in JAX.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "8f616d07134c300b902455d1bb008aa2cbbe4d6e"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.

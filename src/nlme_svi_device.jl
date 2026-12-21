@@ -17,8 +17,9 @@ inputs of the partition module's `prepare_data` in its declared order.
 The `kernels` named tuple contains RK graphs for the global draw, entropy
 gradient, variance bound, antithetic pair, work weights, Adam, clipping,
 dense-factor triangular solves, curvature, trust bounds and linear coupling.
-For JAX fitting, use ReactiveKernels 0.1.369 or later with ReactiveKernelsPPL
-0.1.256 or later. These versions support categorical station labels,
+For JAX fitting, use ReactiveKernels 0.2.196 or later with ReactiveKernelsPPL
+0.2.112 or later. RK 0.2.196 exports the Matérn correlation and slope.
+These versions support categorical station labels,
 differentiate a selected station's density through bounded and positive
 local parameters, select a station's rows of a shared matrix when stations
 differ in length, and evaluate station densities that hold runtime checks
@@ -134,6 +135,50 @@ indices with observations. Units outside this set can still own prior factors.
 The remaining fields carry the native centering, field and streaming plans
 and the prior projection. All problem fields are read-only.
 
+For packed `field_states=:units` fits, `problem.fields` contains `fields`
+and `blanket`. Entry `i+1` of the blanket lists owners read by owner `i`
+across fields. Owner zero holds shared states. Each iteration's `field`
+contains the sorted union `readers` for zero and the sampled owners, with
+one aligned `noise` entry per reader. Compute `field_reader(mean, offset)`
+once per reader using its coupled mean at the global draw and its factor's
+unit offset. Reuse that draw on both signs and in extra designs. Replace
+the selected unit's own coordinates with the design being evaluated.
+
+For each entry `f` in `problem.fields.fields`, `f.positions` maps its
+channel-fast coordinates into the packed point. `f.bucket(i)` returns
+the following one-based arrays for one owner. Optional `terms`, `parents`
+and `states` keyword sizes pad only this bucket.
+
+- `ids` maps state columns into the field. Read `slot[c,j]` of the
+  globals if `owner[j] == 0`, or of that owner's unit otherwise. Mask by
+  `state_mask[j]`. Padding repeats the first real state. For an empty owner,
+  supply zeros for its dummy states and skip the gather.
+- Term `r` names a child column `state[r]`, field-wide `pattern[r]` and
+  parent columns `parent[:,r]`. Mask terms by `active` and parent slots by
+  `parent_mask`. Padding gathers column one and contributes zero.
+  `owned[r]` selects terms for the ELBO and all global derivatives.
+  Include the other active terms only in the selected unit's local gradient.
+- `f.geometry(p; parents=m)` gives east, north, lag and an active mask,
+  child first, for pattern `p`. Solve once per distinct active pattern.
+  With zero parent slots, use variance one and skip both solves.
+  At scaled distance `x = κ * distance`, use `field_matern(x)` for the
+  spatial correlation and `x * field_matern_slope(x) / κ` for its derivative
+  in κ. Both kernels handle zero distance. Use `field_time` for the
+  temporal correlation and its derivative in the temporal length.
+  `field_correlation` pads the conditioning matrix with an identity block
+  and the cross vector with zeros. `field_system` returns weights, variance,
+  the factor (lower triangle) and a pivot flag. Reject a flag other than
+  one or a nonpositive or nonfinite variance. Apply `field_solve` to the
+  factor and the accumulated weight numerator for the length pullback.
+
+`f.spatial` and `f.temporal` use `field_length(known, floor, coordinate,
+sampled)` for value and derivative. A zero `place` means fixed. Otherwise
+read `g[place]`. Use `f.factor.known` or the constrained LKJ factor
+`f.factor_name` at `g[f.factor.places]`. Whiten channels in order with
+its lower triangle and reverse in descending order. For a sampled factor,
+`field_law_gradient` takes the Jacobian of its column-major vector and
+the owned factor gradient, including the log determinant.
+
 `problem.prior` is `nothing` on the first window. Otherwise the carried
 Gaussian replaces the global prior and each unit prior with `prior.carried[i]`.
 Their event buckets and selections are empty. Retain the observation
@@ -230,6 +275,101 @@ _brm_svi_device_sites(::_BRMSVICollapsedSites) = throw(ArgumentError(
 
 _brm_svi_device_prior(t, prior) = nothing
 
+# Pattern geometry is independent of the owners. Keep it as a vector of
+# points, child first, in the order of the conditional's parent slots.
+function _brm_svi_field_pattern(f, p; parents=nothing)
+    start = f.item_ptr[p]
+    required = f.item_ptr[p + 1] - start
+    width = something(parents, required)
+    width >= required || throw(DimensionMismatch("field pattern $p needs $required parents"))
+    east, north, lag = zeros(width + 1), zeros(width + 1), zeros(width + 1)
+    active = falses(width + 1)
+    for j in 0:required
+        u = j == 0 ? 1 : Int(f.item_position[start + j - 1])
+        l = j == 0 ? 1 : Int(f.item_lag[start + j - 1])
+        pos = f.geometry_position[f.geometry_ptr[p] + u - 1]
+        east[j + 1], north[j + 1] = f.east[pos], f.north[pos]
+        lag[j + 1] = f.lag[f.lag_ptr[p] + l - 1]
+        active[j + 1] = true
+    end
+    (; east, north, lag, active)
+end
+
+# Materialize one requested bucket, never the Cartesian product of owners
+# and field coordinates. State and parent indices address this bucket's
+# state axis, which has at least one entry even in an empty plan.
+function _brm_svi_field_bucket(field, i; terms=nothing, parents=nothing, states=nothing)
+    f = field.f
+    plan = field.plans[i + 1]
+    required = length(plan.own) + length(plan.other)
+    width = maximum((f.neighbor_ptr[s + 1] - f.neighbor_ptr[s]
+        for s in Iterators.flatten((plan.own, plan.other))); init=0)
+    n = something(terms, required)
+    m = something(parents, width)
+    d = something(states, max(1, length(plan.states)))
+    n >= required && m >= width && d >= max(1, length(plan.states)) ||
+        throw(DimensionMismatch("field bucket is too small for owner $i"))
+    active, owned = falses(n), falses(n)
+    state, pattern = ones(Int, n), ones(Int, n)
+    parent, parent_mask = ones(Int, m, n), falses(m, n)
+    ids, state_mask = ones(Int, d), falses(d)
+    owner = zeros(Int, d)
+    slot = ones(Int, f.nchannels, d)
+    # A padded gather must refer to an available reader, even when
+    # the model has no global coordinates. Empty plans need no gather.
+    for j in 1:d
+        isempty(plan.states) && break
+        state_mask[j] = j <= length(plan.states)
+        s = plan.states[state_mask[j] ? j : 1]
+        ids[j] = s
+        start = (s - 1) * f.nchannels
+        owner[j] = field.owner[start + 1]
+        for c in 1:f.nchannels
+            slot[c, j] = field.slot[start + c]
+        end
+    end
+    r = 0
+    for (k, p) in enumerate(plan.patterns)
+        for (mine, list, ptr) in ((true, plan.own, plan.own_ptr), (false, plan.other, plan.other_ptr))
+            for idx in ptr[k]:(ptr[k + 1] - 1)
+                s = list[idx]
+                r += 1
+                active[r], owned[r] = true, mine
+                state[r], pattern[r] = searchsortedfirst(plan.states, s), p
+                first = f.neighbor_ptr[s]
+                for a in first:(f.neighbor_ptr[s + 1] - 1)
+                    parent[a - first + 1, r] = searchsortedfirst(plan.states, f.neighbor[a])
+                    parent_mask[a - first + 1, r] = true
+                end
+            end
+        end
+    end
+    (; ids, state_mask, owner, slot, active, owned, state, pattern, parent, parent_mask)
+end
+
+function _brm_svi_device_field(field, ownership)
+    owner = ownership.owner[field.positions]
+    slot = zeros(Int, length(owner))
+    for pairs in field.unit_slots, (k, j) in pairs
+        slot[k] = j
+    end
+    for pairs in field.global_slots, (k, j) in pairs
+        slot[k] = j
+    end
+    factor_name = field.factor.known === nothing ? field.record.correlation.name : nothing
+    layout = (; field.f, field.positions, field.plans, field.unit_slots, field.global_slots,
+        field.global_states, field.spatial, field.temporal, field.factor, factor_name, owner, slot)
+    bucket(i; kwargs...) = _brm_svi_field_bucket(layout, i; kwargs...)
+    geometry(p; kwargs...) = _brm_svi_field_pattern(layout.f, p; kwargs...)
+    (; layout..., bucket, geometry)
+end
+
+function _brm_svi_device_fields(t)
+    t.fields === nothing && return nothing
+    fields = map(field -> _brm_svi_device_field(field, t.ownership), t.fields.fields)
+    (; fields, t.fields.blanket)
+end
+
 function _brm_svi_device_problem(t, sites=nothing)
     (; owner, factors) = t.ownership
     factor_buckets = _rk_svi_factor_buckets(owner, length(t.units), factors)
@@ -256,7 +396,7 @@ function _brm_svi_device_problem(t, sites=nothing)
         levels=_brm_svi_unit_levels(t), observation_units=t.plan.labels,
         point=t.m.unit, coordinates=t.m.view.coordinates, t.globals, t.units,
         t.touched, t.prior_mean, t.sd_prior, centering=_brm_svi_centering(t),
-        t.fields, field_sweep=get(t, :field_sweep, nothing), t.previous)
+        fields=_brm_svi_device_fields(t), field_sweep=get(t, :field_sweep, nothing), t.previous)
 end
 
 function _rk_jax_bound_data end

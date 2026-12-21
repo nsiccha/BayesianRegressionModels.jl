@@ -1,3 +1,5 @@
+include("gmrf_vecchia_kernels.jl")
+
 # A nearest-neighbour (Vecchia) representation of the space-time Matérn × OU
 # field on the (position, time) pairs its rows read. The state is bounded by
 # that footprint: there is no mesh and no position × time lattice. Each state
@@ -556,10 +558,6 @@ function _brm_vecchia_coordinate(f::_BRMGMRFFootprint, channels, index::Integer)
     (; east=f.east[p], north=f.north[p], time=f.times[t], channel=channels[channel + 1])
 end
 
-@inline _brm_vecchia_matern(x) = x == 0 ? 1.0 : x * besselk1(x)
-# d/dx [x K₁(x)] = -x K₀(x): the value's only derivative the term needs.
-@inline _brm_vecchia_matern_slope(x) = x == 0 ? 0.0 : -x * besselk0(x)
-
 # One evaluation's reusable scratch, sized by the footprint's largest pattern.
 struct _BRMVecchiaWork
     A::Matrix{Float64}
@@ -610,9 +608,9 @@ function _brm_vecchia_solve!(work, f::_BRMGMRFFootprint, p, kappa, temporal_leng
         dtime[j, j] = 0.0
         for i in (j + 1):nl
             gap = abs(f.lag[lags + i - 1] - f.lag[lags + j - 1])
-            value = exp(-gap / temporal_length)
+            value, slope = _svi_field_time(gap, temporal_length)
             timecor[i, j] = timecor[j, i] = value
-            want_slopes && (dtime[i, j] = dtime[j, i] = value * gap / temporal_length^2)
+            want_slopes && (dtime[i, j] = dtime[j, i] = slope)
         end
     end
     first_item = f.item_ptr[p]
@@ -622,73 +620,32 @@ function _brm_vecchia_solve!(work, f::_BRMGMRFFootprint, p, kappa, temporal_leng
         uj, lj = f.item_position[first_item + j - 1], f.item_lag[first_item + j - 1]
         for i in j:m
             ui, li = f.item_position[first_item + i - 1], f.item_lag[first_item + i - 1]
-            A[i, j] = space[ui, uj] * timecor[li, lj]
+            A[i, j] = _svi_field_correlation(space[ui, uj], timecor[li, lj], true, i == j)
         end
-        b[j] = space[1, uj] * timecor[1, lj]
+        b[j] = _svi_field_correlation(space[1, uj], timecor[1, lj], true, false)
     end
-    # Lower Cholesky in place, then the forward and back solves.
-    @inbounds for j in 1:m
-        d = A[j, j]
-        for k in 1:(j - 1)
-            d -= A[j, k]^2
-        end
-        if !(d > 0 && isfinite(d))
-            strict || return nothing
-            throw(DomainError(d,
-                "gmrf conditional correlation is not positive definite (spatial length " *
-                "$(sqrt(2) / kappa), temporal length $temporal_length)"))
-        end
-        d = sqrt(d)
-        A[j, j] = d
-        for i in (j + 1):m
-            value = A[i, j]
-            for k in 1:(j - 1)
-                value -= A[i, k] * A[j, k]
-            end
-            A[i, j] = value / d
-        end
+    pivot = _svi_field_cholesky!(A, m)
+    if pivot != 1.0
+        strict || return nothing
+        throw(DomainError(pivot,
+            "gmrf conditional correlation is not positive definite (spatial length " *
+            "$(sqrt(2) / kappa), temporal length $temporal_length)"))
     end
-    variance = 1.0
-    @inbounds for i in 1:m
-        value = b[i]
-        for k in 1:(i - 1)
-            value -= A[i, k] * b[k]
-        end
-        b[i] = value / A[i, i]
-        variance -= b[i]^2
-    end
+    variance = _svi_field_forward!(b, A, m)
     if !(variance > 0 && isfinite(variance))
         strict || return nothing
         throw(DomainError(variance,
             "gmrf conditional variance is not positive (spatial length " *
             "$(sqrt(2) / kappa), temporal length $temporal_length)"))
     end
-    @inbounds for i in m:-1:1
-        value = b[i]
-        for k in (i + 1):m
-            value -= A[k, i] * b[k]
-        end
-        b[i] = value / A[i, i]
-    end
+    _svi_field_back!(b, A, m)
     (; m, variance)
 end
 
 # Solves the conditioning system for `x` in place with the factor in `work.A`.
 function _brm_vecchia_cholesky_solve!(x, A, m)
-    @inbounds for i in 1:m
-        value = x[i]
-        for k in 1:(i - 1)
-            value -= A[i, k] * x[k]
-        end
-        x[i] = value / A[i, i]
-    end
-    @inbounds for i in m:-1:1
-        value = x[i]
-        for k in (i + 1):m
-            value -= A[k, i] * x[k]
-        end
-        x[i] = value / A[i, i]
-    end
+    _svi_field_forward!(x, A, m)
+    _svi_field_back!(x, A, m)
     x
 end
 
@@ -768,7 +725,8 @@ end
 
 # Adds the gradient of the listed states' conditionals of one solved pattern to `gz`, and
 # leaves in `v` what the length derivatives contract. Returns their sum of squared residuals.
-function _brm_vecchia_states_gradient!(gz, z, f::_BRMGMRFFootprint, states, C, m, F, b, v)
+function _brm_vecchia_states_gradient!(gz, z, f::_BRMGMRFFootprint, states, C, m, F, b, v,
+        owned=true)
     fill!(view(v, 1:m), 0.0)
     q = 0.0
     @inbounds for s in states
@@ -776,15 +734,16 @@ function _brm_vecchia_states_gradient!(gz, z, f::_BRMGMRFFootprint, states, C, m
         for c in 1:C
             r = z[c, s]
             for a in 1:m
-                r -= b[a] * z[c, f.neighbor[first_neighbor + a - 1]]
+                r = _svi_field_residual(r, b[a], z[c, f.neighbor[first_neighbor + a - 1]], true)
             end
-            q += r^2
-            g = r / F
+            square, g = _svi_field_score(r, F, true, owned)
+            q += square
             gz[c, s] -= g
             for a in 1:m
                 neighbor = f.neighbor[first_neighbor + a - 1]
-                gz[c, neighbor] += b[a] * g
-                v[a] += r * z[c, neighbor]
+                dx, db = _svi_field_parent(b[a], g, r, z[c, neighbor], true, owned)
+                gz[c, neighbor] += dx
+                v[a] += db
             end
         end
     end
@@ -796,7 +755,7 @@ end
 function _brm_vecchia_length_gradient(work, f::_BRMGMRFFootprint, p, m, F, q, count)
     # v / F is the conditional weight cotangent and (q/F - count)/(2F)
     # the variance cotangent. Keep v at its original scale for the solve.
-    _brm_vecchia_conditional_pullback!(work, f, p, m, F, (q / F - count) / (2F))
+    _brm_vecchia_conditional_pullback!(work, f, p, m, F, last(_svi_field_density(q, count, F)))
 end
 
 # b = K \ k and F = 1 - k'b. For cotangents on b and F, solve once for
@@ -812,14 +771,18 @@ function _brm_vecchia_conditional_pullback!(work, f, p, m, weight_divisor, varia
     space, dspace, timecor, dtime = work.space, work.dspace, work.time, work.dtime
     @inbounds for a in 1:m
         ua, la = f.item_position[first_item + a - 1], f.item_lag[first_item + a - 1]
-        weight = w[a] / weight_divisor - 2variance_bar * b[a]
-        dkappa += weight * dspace[1, ua] * timecor[1, la]
-        dtemporal += weight * space[1, ua] * dtime[1, la]
+        weight = _svi_field_cross_bar(w[a], weight_divisor, variance_bar, b[a])
+        dk, dt = _svi_field_slope(weight, space[1, ua], dspace[1, ua],
+            timecor[1, la], dtime[1, la], true)
+        dkappa += dk
+        dtemporal += dt
         for e in 1:m
             ue, le = f.item_position[first_item + e - 1], f.item_lag[first_item + e - 1]
-            weight = variance_bar * b[a] * b[e] - w[a] * b[e] / weight_divisor
-            dkappa += weight * dspace[ua, ue] * timecor[la, le]
-            dtemporal += weight * space[ua, ue] * dtime[la, le]
+            weight = _svi_field_matrix_bar(w[a], weight_divisor, variance_bar, b[a], b[e])
+            dk, dt = _svi_field_slope(weight, space[ua, ue], dspace[ua, ue],
+                timecor[la, le], dtime[la, le], true)
+            dkappa += dk
+            dtemporal += dt
         end
     end
     (; kappa=dkappa, temporal=dtemporal)

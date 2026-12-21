@@ -6,6 +6,7 @@
 # Serialization and use the sparse factor and selected inversion, and the
 # stationarity checks read split-Rhat and the settling ladder's tail quantiles.
 include(joinpath(@__DIR__, "fitting_packages.jl"))
+include(joinpath(@__DIR__, "..", "src", "gmrf_vecchia_kernels.jl"))
 import Serialization, MCMCDiagnosticTools, SparseArrays, SelectedInversion, StatsFuns
 using SpecialFunctions: erfcinv
 # The standalone module includes the optimizer without loading BRM's extension.

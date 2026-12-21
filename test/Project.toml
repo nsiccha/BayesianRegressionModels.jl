@@ -680,7 +680,8 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # (98b36144, main) lets later cells reuse a freshly packed row instead of
 # each allocating its own copy, as they did from 0.2.175.
 # RK 0.2.187 selects the runtime inputs for the new-group entry.
-rev = "173f99079f702478c503fc4d086eadabd1b3c788"
+# RK 0.2.196 exports the Matérn correlation and slope from Bessels.jl.
+rev = "8f616d07134c300b902455d1bb008aa2cbbe4d6e"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -704,7 +705,7 @@ subdir = "lib/EnzymeCore"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "173f99079f702478c503fc4d086eadabd1b3c788"
+rev = "8f616d07134c300b902455d1bb008aa2cbbe4d6e"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -774,7 +775,7 @@ rev = "6db7cdd1cb7ba4534edea68487014c3be93c80d6"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "173f99079f702478c503fc4d086eadabd1b3c788"
+rev = "8f616d07134c300b902455d1bb008aa2cbbe4d6e"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]
