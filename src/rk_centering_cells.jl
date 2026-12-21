@@ -290,6 +290,7 @@ struct _RKCenteringContext
     # Layout entries by name: `(; transform, offset, size)` (offset 1-based).
     entries::Dict{Symbol,NamedTuple}
     records::Vector{Any}
+    walks::Dict{Symbol,NamedTuple}
     taken::Set{Symbol}
 end
 
@@ -305,8 +306,10 @@ function _rk_centering_context(rk::RKBRMI, names)
     end
     taken = _rk_source_symbols!(Set{Symbol}(), emitted.main.args)
     union!(taken, keys(rk.plan.columns))
+    records = _rk_coordinate_records(rk; adaptive=true)
+    walks = Dict{Symbol,NamedTuple}(r.declaration => r for r in records if r.kind === :rw)
     _RKCenteringContext(rk, names, assignments, calls, statements,
-        _rk_centering_entries(rk.model), _rk_coordinate_records(rk; adaptive=true), taken)
+        _rk_centering_entries(rk.model), records, walks, taken)
 end
 
 # A fresh program name from `base`, reserved in the context.
@@ -776,18 +779,19 @@ function _rk_centering_log_scale(cx::_RKCenteringContext, ls)
 end
 
 function _rk_centering_rw(cx::_RKCenteringContext, rows, b, ids)
-    record = findfirst(r -> r.kind === :rw && r.declaration === b.binding, cx.records)
+    record = get(cx.walks, b.binding, nothing)
     record === nothing && return "its walk record is not available"
-    record = cx.records[record]
     record.sum_to_zero && return "a sum-to-zero walk's path, not independent innovations"
     latent = Symbol(record.declaration, ".", record.locals.z)
     _rk_centering_whole(cx, latent, [rows.cells[i].effect for i in ids]) ||
         return _RK_CENTERING_NOT_WHOLE
-    log_scale = _rk_centering_log_scale(cx, only(b.log_scales))
-    log_scale isa AbstractString && return log_scale
+    # The walk submodel names the same physical SD whether it draws it or
+    # computes it from a caller's values. Keep that computation in the graph.
+    sigma = Symbol(record.declaration, ".", record.locals.sigma)
+    log_scale = Expr(:call, :log, _rk_centering_path(sigma))
     # Each innovation has prior N(0, sigma); the partial sums couple their
     # likelihood, but neither endpoint reads another innovation.
-    (; kind=:rw, b, ids, latent, log_scale, record)
+    (; kind=:rw, b, ids, latent, log_scale, record, plate=nothing)
 end
 
 # The record of a block the bridge reads: an ordinary block (Gaussian or
@@ -2025,18 +2029,23 @@ end
 _rk_centering_key(latent::Symbol) = replace(String(latent), r"[^A-Za-z0-9_]" => "_")
 
 # The native inventory describes exactly the wrapper's controls. A computed
-# HSGP hyperparameter has no native scale recipe, but the chart reads the
-# fitted program's spectral scales directly. Give its weights private planning
-# positions after the native rows. Never expose those positions as controls.
+# HSGP or walk scale has no native recipe, but the chart reads the fitted
+# program's scale directly. Give these effects private planning positions
+# after the native rows. Never expose those positions as controls.
 # The native rows this bridge charts. Population coefficients keep their
 # emitted frame here (`population = false`): the charted module has no
 # population cells, and a random-effect cell's location reads a coefficient as
 # the program's value.
-function _rk_centering_rows(rk, names; hsgp, hsgp_levels, fields)
+function _rk_centering_rows(cx::_RKCenteringContext; hsgp, hsgp_levels, fields)
+    (; rk, names) = cx
     chart_only = NamedTuple[]
     native = _adaptive_centering_cells(rk, names; hsgp, hsgp_levels, fields,
         cdar_coordinates=:innovations, chart_only, population=false)
-    isempty(chart_only) && return native
+    isempty(chart_only) && isempty(cx.walks) && return native
+    assigned = [t.options for p in _rk_replay_predictors(rk.plan) for t in p.terms
+        if t.kind === :rw && !t.options.sum_to_zero &&
+           _brm_is_derived_term_value(t.options.sigma_param)]
+    isempty(chart_only) && isempty(assigned) && return native
     blocks, cells = Vector{NamedTuple}(native.blocks), Vector{NamedTuple}(native.cells)
     for (; binding, term, weights, reads) in chart_only
         n_basis = size(weights, 1)
@@ -2050,6 +2059,22 @@ function _rk_centering_rows(rk, names; hsgp, hsgp_levels, fields)
                 push!(cells, (; cell=nothing, family=:hsgp, block, level_index=g,
                     term=k, effect, name=names[effect], target=0.0))
             end
+        end
+    end
+    for o in assigned
+        record = get(cx.walks, o.value, nothing)
+        record === nothing && continue
+        # A pruned walk has no entry. A single fitted step has no innovations.
+        latent = Symbol(record.declaration, ".", record.locals.z)
+        e = get(cx.entries, latent, nothing)
+        (e === nothing || e.size == 0) && continue
+        block = length(blocks) + 1
+        reads = _brm_operation_references!(Set{Symbol}(), o.sigma_param)
+        push!(blocks, (; block, family=:rw, binding=record.declaration, target=0.0, reads))
+        for i in 1:e.size
+            effect = e.offset + i - 1
+            push!(cells, (; cell=nothing, family=:rw, block, level_index=i,
+                term=1, effect, name=names[effect]))
         end
     end
     (; blocks, cells)
@@ -2137,17 +2162,18 @@ function _rk_centering_check_scales!(kept, cx, rows, plates, skip!)
         _rk_centering_dependents!(local_reads, sub.statements, block_reads)
     end
     filter!(kept) do p
-        p.kind === :hsgp || return true
+        p.kind in (:hsgp, :rw) || return true
         affected = p.plate === nothing ? outer : members[p.plate]
         # All members and levels form a single chart entry. A dependency
         # anywhere in that array rules out charting the entire latent.
-        # Inspect the shared scale inputs once per member at its first weight.
+        # Inspect the shared scale inputs once per walk or HSGP member.
         for id in p.ids
             c = rows.cells[id]
             c.cell === nothing && c.term == 1 && c.level_index == 1 || continue
             for name in rows.blocks[c.block].reads
                 name in affected || continue
-                skip!(p.ids, "its HSGP scale reads `$name`, which depends on a charted effect")
+                kind = p.kind === :rw ? "walk" : "HSGP"
+                skip!(p.ids, "its $kind scale reads `$name`, which depends on a charted effect")
                 return false
             end
         end
@@ -2180,8 +2206,9 @@ inputs = rk_bound_data(rk, src)        # prepare_data's inputs, as without cells
 
 The module's `endpoints(q, chart, **prepared)` then gives, per covered latent,
 the location and log scale of the map. Where the native wrapper has cells,
-[`adaptive_centering_cells`](@ref) describes that map. An HSGP term with a
-computed scale uses its program's spectral scales directly.
+[`adaptive_centering_cells`](@ref) describes that map. For a computed scale
+the chart reads the program's walk standard deviation or HSGP spectral scales
+directly.
 `to_model` / `from_model` map between chart and model
 coordinates, and at a chart equal to each cell's `target` the module's log
 density is the module's without `cells` (rkppl-use §14, "Adaptive affine
@@ -2223,6 +2250,8 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   A zero-start `rw` walk's innovations additionally carry `coupled=true`:
   their likelihood reads their partial sums, while their endpoints depend
   only on the shared walk scale. The location is 0 and log scale `log(SD)`.
+  An assignment such as `sd(mu, rw(t)) = exp(a)` gives log scale `a` at
+  each draw. A single fitted step has no innovations.
   A correlated or Student-t block's endpoints are levels × terms arrays (a
   one-term Gaussian block's log scale is one value): cell `(g, k)`'s log scale
   is the rows' `log C[k, k] = log τ_k + log L[k, k] + log(w_g) / 2` (`w_g`
@@ -2237,8 +2266,8 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   bounds, R2D2) are the rows' log-scale atoms read as program values.
 - `design`: per covered latent, `effects` lists the indices in the model's
   unconstrained vector in packed order. Each matching position of `rows` is a
-  row id of `adaptive_centering_cells` or `nothing` for a weight with no native
-  control. For a random-effect block `(; family = :ranef, rows, grouping, level_index,
+  row id of `adaptive_centering_cells` or `nothing` for a weight or innovation
+  with no native control. For a random-effect block `(; family = :ranef, rows, grouping, level_index,
   levels, column, n_terms, columns, level_indices, margins, mixing, correlation,
   effects)`: `level_index` the per-row level index (`g_level`) its terms read
   (`nothing` when they read several), `level_indices` that index per term (an
@@ -2259,7 +2288,8 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   order, levels within each basis function. The basis matrix itself has no
   program name: the program computes it inside the term's value kernel from
   `axes` and `basis`.
-- `skipped`: each uncovered native row or computed-scale basis weight, as
+- `skipped`: each uncovered native row, computed-scale basis weight or
+  computed-scale walk innovation, as
   `(; cell, family, block, name, reason, effect)`. The model coordinate
   `effect` stays in its original frame. Without a native control both `cell`
   and `block` are `nothing`.
@@ -2283,7 +2313,8 @@ intercept, numeric columns, `factor(...)` levels, and the predictor's column of
 the joint coefficients of a design several predictors share) projected on each
 level's design: every random-effect column of the grouping on that predictor, `(1 + x |
 g)` and `||` blocks included; the innovations of zero-start
-`rw` walks of order 1 or 2 whose SD is the exp of one coordinate; and the
+`rw` walks of order 1 or 2 whose SD is the exp of one coordinate or
+assigned from shared model values, and the
 basis weights of HSGP terms, ungrouped or grouped (`by = g`, its levels sharing
 the term's hyperparameters). When a model expression sets the amplitude or
 length scale, the chart reads the term's spectral scales at the current draw
@@ -2300,8 +2331,9 @@ stratified and multi-membership blocks, grouped HSGP level cells,
 cdar_coordinates = :innovations, population = false)` gives them: the cdar
 level frame has no cells, and its walks stay in the emitted frame here, as do
 the population coefficients the native wrapper adapts.
-Walks with derived scales and sum-to-zero walks have no innovation rows in
-`adaptive_centering_cells`, so this bridge does not add cells for them.
+Sum-to-zero walks have no innovation cells. Where a zero-start walk's
+assigned scale reads another charted effect, `skipped` lists each innovation
+with the reason.
 
 For a record component such as `curves[e.id] ~ trend(e)`, each member-level
 HSGP basis-weight block (ungrouped vector `<plate>.<term>.beta_raw` or grouped
@@ -2321,8 +2353,8 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
     # This chart leaves every cdar walk in its emitted frame (below), so read
     # the per-innovation rows: there, a block on the walk's predictor is a plain
     # random-effect row, not a contrast of the level frame.
-    rows = _rk_centering_rows(rk, names; hsgp, hsgp_levels, fields)
     cx = _rk_centering_context(rk, names)
+    rows = _rk_centering_rows(cx; hsgp, hsgp_levels, fields)
     skipped = NamedTuple[]
     skip!(ids, reason) = for id in ids
         c = rows.cells[id]

@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.121
+
+- `rk_centering_cells` now includes the innovations of a zero-start random
+  walk whose standard deviation is assigned from shared model values, as in
+  `sd(mu, rw(t)) = exp(a)`. The coupled cell reads the log of that scale at
+  each draw. Its `design.rows` entries are `nothing` because the native
+  wrapper has no controls for these innovations. A one-step walk adds no
+  cell. A scale that reads a charted effect puts the innovations in `skipped`.
+
 ## 0.3.120
 
 - SVI device runtimes can use the native Newton step and acceptance

@@ -694,6 +694,128 @@ end
     end
 end
 
+# A single declaration also fits a one-week series with no scale and no innovations.
+ReactiveKernels.@traceable function walk_scale_at(scales, index, fallback)
+    index > 0 ? scales[index] : fallback
+end
+const optional_walk = @brm begin
+    scales[1:count_sd] .~ restricted.(Normal.(0.0, prior_sd), 0.0, Inf)
+    width = walk_scale_at(scales, count_sd, 1.0)
+    mu ~ 0 + rw(week)
+    sd(mu, rw(week)) = width
+    y .~ Normal.(mu, 1.0)
+end
+
+@stestset "assigned walk scale follows the shared draw" begin
+    data = (; week=collect(1:18), y=zeros(18), count_sd=1, prior_sd=0.5)
+    rk = RKBRMI(optional_walk(data))
+    source = rkppl_source(rk)
+    names = ReactiveKernelsPPL.coordinate_names(rk.model.layout)
+    c = rk_centering_cells(rk; hsgp=false)
+    @test rkppl_source(rk) == source
+    @test ReactiveKernelsPPL.coordinate_names(c.model.layout) == names
+    @test isempty(adaptive_centering_cells(rk).cells)
+    @test isempty(c.skipped)
+    @test c.coverage == (total=18, in_cells=17, outside_cells=1)
+    key, d = only(pairs(c.design))
+    @test d.family === :rw && d.order == 1 && d.time === :week
+    @test d.steps == data.week
+    @test length(d.rows) == 17 && all(isnothing, d.rows)
+    @test names[d.effects] == [Symbol(key, ".", i) for i in 1:17]
+    @test c.cells[key].coupled && c.cells[key].location == c.cells[key].target == 0
+    scale = only(findall(==(Symbol("scales.1")), names))
+    prog = ReactiveKernelsPPL._chart_program(c.model, c.plan, c.cells)
+    query(want) = ReactiveKernelsPPL._chart_query(prog, c.plan, want)
+    endpoints = query(prog.wants.endpoints)
+    to_model = query(prog.wants.to_model)
+    from_model = query(prog.wants.from_model)
+    density = query(prog.wants.log_density)
+    plain = prepare_query(rk.model, rk_bound_plan(rk), :sampler)
+    points = [collect(range(-0.2, 0.3; length=length(names))) for _ in 1:2]
+    for (u, sd) in zip(points, (0.25, 1.5))
+        u[scale] = log(sd)
+        chart = NamedTuple{(key,)}((1.0,))
+        @test Base.invokelatest(endpoints, u, chart)[key][:log_scale] ≈ log(sd)
+        q = Base.invokelatest(from_model, u, chart)
+        @test q[scale] == u[scale]
+        @test q[d.effects] ≈ sd .* u[d.effects]
+        @test Base.invokelatest(to_model, q, chart) ≈ u
+        @test Base.invokelatest(density, q, chart) ≈
+            Base.invokelatest(plain, u) - length(d.effects) * log(sd)
+    end
+    if brm_jax_require_python()
+        src = jax_source(c.model, c.plan; cells=c.cells)
+        original = jax_source(rk.model, rk_bound_plan(rk))
+        @test rk_bound_data(rk, src) == rk_bound_data(rk, original)
+        out = brm_jax_charted_run(src.text, original.text, rk_bound_data(rk, src),
+            points, [Dict(String(key) => 0.4)])
+        for (u, result) in zip(points, out["points"])
+            @test result["at_target"] ≈ result["plain"]
+            @test result["endpoints"][String(key)]["log_scale"] ≈ u[scale]
+            mapped = only(result["charts"])
+            @test mapped["q"][d.effects] ≈ u[d.effects] .* exp(0.4 * u[scale])
+            @test mapped["to_model"] ≈ u
+            @test mapped["jit"] ≈ result["plain"] - 0.4 * length(d.effects) * u[scale]
+            @test mapped["ad_directional"] ≈ mapped["directional"] rtol=1e-6 atol=1e-6
+        end
+    end
+end
+
+@stestset "assigned walk scale with no innovations" begin
+    rk = RKBRMI(optional_walk((; week=[1, 1], y=zeros(2), count_sd=0, prior_sd=0.5)))
+    c = rk_centering_cells(rk)
+    @test c.cells === nothing && isempty(c.design) && isempty(c.skipped)
+    @test c.model === rk.model && c.plan === rk_bound_plan(rk)
+    @test c.coverage == (total=0, in_cells=0, outside_cells=0)
+
+    data = (; week=collect(1:5), y=zeros(5))
+    intrinsic = RKBRMI(@brm data begin
+        a ~ Normal(0, 1)
+        mu ~ 0 + rw(week; sum_to_zero=true)
+        sd(mu, rw(week)) = exp(a)
+        y .~ Normal.(mu, 1.0)
+    end)
+    c = rk_centering_cells(intrinsic)
+    @test c.cells === nothing && isempty(c.design) && isempty(c.skipped)
+    @test c.coverage.outside_cells == c.coverage.total > 0
+end
+
+@stestset "assigned walk scale beside native rows" begin
+    data = (; week=collect(1:5), y=zeros(5), g=[1, 2, 1, 2, 1])
+    rk = RKBRMI(@brm data begin
+        a ~ Normal(0, 1)
+        u ~ 0 + (1 | g)
+        mu ~ 0 + rw(week; order=2)
+        sd(mu, rw(week)) = exp(a)
+        y .~ Normal.(mu .+ u, 1.0)
+    end)
+    c = rk_centering_cells(rk)
+    @test isempty(c.skipped)
+    @test only(d.rows for d in c.design if d.family === :ranef) == [1, 2]
+    key, d = only(kv for kv in pairs(c.design) if last(kv).family === :rw)
+    @test d.order == 2 && length(d.effects) == 4 && all(isnothing, d.rows)
+    x = zeros(rk.model.layout.total)
+    x[only(findall(==(:a), ReactiveKernelsPPL.coordinate_names(rk.model.layout)))] = -0.7
+    scale = prepare_query(c.model, c.plan, (c.cells[key].log_scale,))
+    @test Base.invokelatest(scale, x) ≈ -0.7
+
+    # This scale's derivative vanishes at zero but it still reads the group effects.
+    dependent = RKBRMI(@brm data begin
+        u ~ 0 + (1 | g)
+        a = exp(sum(u)^2)
+        mu ~ 0 + rw(week)
+        sd(mu, rw(week)) = a
+        y .~ Normal.(mu, 1.0)
+    end)
+    rejected = rk_centering_cells(dependent)
+    @test only(values(rejected.design)).family === :ranef
+    names = String.(ReactiveKernelsPPL.coordinate_names(dependent.model.layout))
+    @test length(rejected.skipped) == 4
+    @test [s.effect for s in rejected.skipped] == findall(contains("rw_mu_week.z."), names)
+    @test all(s -> s.family === :rw && s.cell === s.block === nothing &&
+        occursin("charted effect", s.reason), rejected.skipped)
+end
+
 # Correlated, Student-t and derived-scale blocks on toy data: a shared `|p|`
 # block across two and three predictors (each term centred on its predictor's
 # population summands), one centred on 0 with both terms on one predictor,
