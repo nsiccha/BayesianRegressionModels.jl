@@ -155,6 +155,9 @@ function _rk_model_value_axis(value::ExprColumn{typeof(_brm_matvec)}, context)
 end
 function _rk_model_value_axis(value::ExprColumn, context)
     getf(value) in _RK_ASSIGNMENT_REDUCTIONS && return _rk_reduction_axis(value, context)
+    # A transform has one value per entry of its column.
+    isnothing(_brm_transform_kind(getf(value))) || length(getargs(value)) != 1 ||
+        return _rk_model_value_axis(only(getargs(value)), context)
     _rk_elementwise_call(getf(value)) && isempty(getkwargs(value)) || return nothing
     axes = map(argument -> _rk_model_value_axis(argument, context), getargs(value))
     any(isnothing, axes) && return nothing
@@ -247,8 +250,11 @@ function _rk_model_population_column(term, context=nothing)
         kind = nameof(getf(term))
     end
     plan = _rk_mi_predictor_plan(inner)
-    plan === nothing && return kind === :model_value ?
-        _rk_named_model_population_column(inner, context) : nothing
+    if plan === nothing
+        kind === :model_value || return _rk_completed_transform_column(kind, inner, context)
+        named = _rk_named_model_population_column(inner, context)
+        return named === nothing ? _rk_completed_expression_column(inner, context) : named
+    end
     label = kind === :model_value ? name(inner) : _brm_wrapper_col_name(kind, inner)
     raw = plan.values
     make_error = message -> ArgumentError("RK backend: missing covariate transform: $message")
@@ -273,6 +279,253 @@ function _rk_model_population_column(term, context=nothing)
         fit === nothing ? nothing : (fit.mean, fit.scale), inner)
     (; label, effect_addresses=(label,), effect_block=label,
         source=plan.source, values, preprocess, runtime_expression=expression)
+end
+
+# ---- formula terms computed from completed covariates --------------------------
+#
+# `standardize(x)` with `x = exp.(lx)` and `mi(lx) .~ ...`, `standardize(log(v))`,
+# `log(v)`, and each of them as a random slope or an `&` operand. The graph
+# computes the term's value from the completed values. A transform's anchors are
+# fitted to the training rows where every completed covariate it reads is
+# observed, never to an imputed value: the rows and values SBBRMI fits
+# (`_sb_mi_training_values`). The value's definition and the fit are written where
+# a predictor's terms are planned (`_rk_model_column_value!`).
+
+# The rows of `inner`, or `nothing` when it reads no completed covariate or
+# has no known row-by-row value.
+function _rk_completed_row_axis(inner, context)
+    _sb_term_refs_mi(inner) || return nothing
+    axis = _rk_model_value_axis(inner, context)
+    (axis === nothing || _rk_scalar_axis(axis)) && return nothing
+    isempty(get(axis, :scalar_cells, ())) && isempty(_rk_scalar_reductions(axis)) || return nothing
+    axis
+end
+
+# A formula applies every call to each entry (`_brm_data_call`), where a model
+# value reads a function without a dot as a call on whole arrays. The expression
+# a term writes inline, with its calls spelled the way a model value spells them.
+_rk_formula_value(x) = x
+function _rk_formula_value(x::ExprColumn)
+    f, args, kwargs = getf(x), map(_rk_formula_value, getargs(x)), map(_rk_formula_value, getkwargs(x))
+    # A transform reads its whole column to fit its anchors.
+    written = _rk_elementwise_call(f) || f === getindex || !isnothing(_brm_transform_kind(f)) ||
+        _brm_is_whole_reduction(f, args, kwargs)
+    ExprColumn(written ? f : _BRMBroadcastCall(f, nameof(f)), args...; kwargs...)
+end
+
+_rk_completed_expression_column(_term, _context) = nothing
+function _rk_completed_expression_column(term::ExprColumn, context)
+    f = getf(term)
+    # Heads with a lowering of their own. A sampled coefficient times a column is
+    # an assignment and no formula term (`_sb_predictor_term!`).
+    f isa Function || return nothing
+    (_brm_is_term_head(f) || !isnothing(_brm_transform_kind(f)) ||
+        f in (&, |, ~, factor, offset)) && return nothing
+    f === (*) && _sb_term_refs_param(term) && return nothing
+    value = _rk_formula_value(term)
+    axis = _rk_completed_row_axis(value, context)
+    axis === nothing && return nothing
+    label = _brm_expression_col_name(term)
+    (; label, effect_addresses=(label,), effect_block=label, source=axis.source,
+        values=fill(missing, axis.nrows),
+        preprocess=_BRMPopulationPreprocess(:model_value, nothing, term),
+        runtime_expression=Expr(:_rk_completed_term, nothing, value, nothing))
+end
+
+function _rk_completed_transform_column(kind::Symbol, inner, context)
+    _sb_term_refs_mi(inner) || return nothing
+    term = _brm_generated_term(kind, inner)
+    value = _rk_formula_value(inner)
+    axis = _rk_completed_row_axis(value, context)
+    axis === nothing && _rk_no_observed_rows(term)
+    label = _brm_wrapper_col_name(kind, inner)
+    twin = _rk_observed_twin(label, term, inner, value, context)
+    observed = Float64.(twin.values[twin.data[twin.rows]])
+    make_error = message -> ArgumentError("RK backend: missing covariate transform: $message")
+    fit = _brm_fitted_value(_rk_observed_fit_key(kind, inner)...) do
+        kind === :center ? (; mean=_brm_fit_mean_numeric(observed, :predictor,
+                :center, make_error), scale=1.0) :
+            _brm_fit_zscale_numeric(observed, :predictor, make_error)
+    end
+    values = (_sb_mi_training_values(twin.value) .- fit.mean) ./ fit.scale
+    (; label, effect_addresses=(label,), effect_block=label, source=axis.source, values,
+        preprocess=_BRMPopulationPreprocess(kind, (fit.mean, fit.scale), inner),
+        runtime_expression=Expr(:_rk_completed_term, kind, value, twin))
+end
+
+_rk_no_observed_rows(term) = throw(ArgumentError(
+    "RK backend: `$term` cannot fit its anchors to observed rows: a value it reads is " *
+    "not computed row by row. Compute one that reads data alone in an assignment of its " *
+    "own; a matrix product or a transform of a completed covariate has no observed-only value"))
+
+# The key a transform's observed-only fit is recorded under: a completed
+# covariate's column, or the term's label.
+function _rk_observed_fit_key(kind::Symbol, inner)
+    plan = _rk_mi_predictor_plan(inner)
+    Symbol(:observed_, kind), plan === nothing ? _brm_wrapper_col_name(kind, inner) : plan.source
+end
+
+# What the anchors of `term`, a transform of `inner`, are fitted to: its value
+# over the fit's training columns (`_brm_fit_input_source`), at the rows where
+# every completed covariate it reads is observed. `expression` reads each
+# completed covariate at those rows alone. The other entries of its column hold a
+# placeholder (`_rk_presence_columns`), so one program serves any missing mask.
+# A reduction reads its column whole: over a covariate with a missing entry it
+# has no observed value, and the transform no observed row.
+function _rk_observed_twin(label::Symbol, term, inner, value, context)
+    value = _rk_data_value(value, term)
+    columns = _rk_raw_data_columns!(Dict{Symbol,Any}(), value)
+    training = Dict{Symbol,Any}(key => _brm_fit_input_source(key, column) for (key, column) in columns)
+    values = _sb_mi_training_values(value, (; training...))
+    stem = Symbol(inner isa NamedColumn ? name(inner) : label, :_observed)
+    rows = Symbol(stem, :_rows)
+    data = Dict{Symbol,Any}(rows => findall(!ismissing, values))
+    completed = Set{Symbol}()
+    expression = _rk_observed_entries(value, _rk_data_leaf!(data, rows, data[rows]),
+        data, completed, training, context)
+    (; stem, rows, value, values, data, completed, expression)
+end
+
+# `x` as one expression over data and completed covariates, through the
+# assignments it reads. An observed response is the data its likelihood
+# conditions on.
+_rk_data_value(x, _term) = x
+function _rk_data_value(x::ExprColumn, term)
+    f = getf(x)
+    _rk_elementwise_call(f) || f === getindex ||
+        _brm_is_whole_reduction(f, getargs(x), getkwargs(x)) || _rk_no_observed_rows(term)
+    _rk_map_arguments(a -> _rk_data_value(a, term), x)
+end
+function _rk_data_value(x::NamedColumn, term)
+    (parent(x) isa DataColumn || _rk_mi_predictor_plan(x) !== nothing) && return x
+    rhs = _sb_mi_assignment_rhs(x)
+    isnothing(rhs) || return _rk_data_value(rhs, term)
+    parent(x) isa MissingColumn && _rk_base_real_constant(name(x)) && return getfield(Base, name(x))
+    op = parent(x)
+    if op isa ExprColumn && getf(op) === (~)
+        lhs = first(getargs(op))
+        lhs isa NamedColumn && parent(lhs) isa DataColumn && return lhs
+    end
+    throw(ArgumentError("RK backend: `$term` cannot fit its anchors to observed data: " *
+        "it reads `$(name(x))`, which the model samples or computes from a sampled value"))
+end
+_rk_map_arguments(f, x::ExprColumn) = ExprColumn(getf(x), map(f, getargs(x))...; map(f, getkwargs(x))...)
+_rk_data_leaf!(data, key::Symbol, value) = (data[key] = value; NamedColumn(key, DataColumn(value)))
+
+# `x` (`_rk_data_value`) over whole training columns.
+_rk_training_column(x, _data, _completed, _training) = x
+_rk_training_column(x::ExprColumn, data, completed, training) =
+    _rk_map_arguments(a -> _rk_training_column(a, data, completed, training), x)
+function _rk_training_column(x::NamedColumn, data, completed, training)
+    plan = _rk_mi_predictor_plan(x)
+    plan === nothing && return _rk_data_leaf!(data, name(x), training[name(x)])
+    push!(completed, plan.source)
+    _rk_data_leaf!(data, plan.source, first(_rk_presence_columns(training[plan.source])))
+end
+
+# The entries of `x` (`_rk_data_value`) at the row positions `index`.
+function _rk_observed_entries(x, index, data, completed, training, context)
+    axis = _rk_model_value_axis(x, context)
+    scalar = axis !== nothing && _rk_scalar_axis(axis)
+    if scalar || x isa NamedColumn || !_sb_term_refs_mi(x)
+        whole = _rk_training_column(x, data, completed, training)
+        return scalar ? whole : ExprColumn(getindex, whole, index)
+    end
+    entries(a, at=index) = _rk_observed_entries(a, at, data, completed, training, context)
+    getf(x) === getindex || return _rk_map_arguments(entries, x)
+    source, position = getargs(x)
+    entries(source, entries(position))
+end
+
+# The definition of a model column, by name: a completed covariate or model value,
+# a transform of one, or a term computed from completed covariates. An `&` operand
+# (`staged`) keeps a name of its own under the same label, as a data operand does
+# (`_rk_derived_column`).
+function _rk_model_column_value!(column, target::Symbol, data::AbstractDict,
+        columns::Dict{Symbol,AbstractVector}, derived::Vector{_RKDerivedSpec},
+        taken::Set{Symbol}; staged::Bool=false)
+    expression = column.runtime_expression
+    value = Meta.isexpr(expression, :_rk_completed_term) ?
+        _rk_completed_term!(expression.args..., column, target, data, columns, derived, taken) :
+        _rk_fit_observed_anchors!(expression, derived, columns, taken)
+    value isa Symbol && return value
+    label = column.label
+    definition = staged ? _rk_staged_name!(derived, taken, columns, value,
+        _rk_derived_hint(value), label) : label
+    _rk_push_derived!(derived, definition, value, label, target)
+end
+
+function _rk_completed_term!(kind, value, twin, column, target::Symbol, data::AbstractDict,
+        columns, derived, taken)
+    label, inner = column.label, column.preprocess.raw_ref
+    term = kind === nothing ? inner : _brm_generated_term(kind, inner)
+    label in taken && !haskey(data, label) &&
+        _brm_generated_name_taken("RK backend", label, term)
+    completed = _rk_completed_value!(value, target, data, columns, derived, taken)
+    definition = kind === nothing ? completed :
+        _rk_transform_defexpr(getfield(@__MODULE__, kind), completed,
+            _rk_observed_twin!(twin, target, columns, derived, taken))
+    any(spec -> spec.label === label && spec.expression != definition, derived) &&
+        _brm_generated_name_shared("RK backend", label, term)
+    definition
+end
+
+# `x` with each transform of a completed covariate it reads (`standardize(x)[g]`,
+# `offset(standardize(x))`) as the name of a definition of its own.
+_rk_named_transforms!(x, _args...) = x
+function _rk_named_transforms!(x::ExprColumn, target, data, columns, derived, taken, context)
+    _sb_term_refs_mi(x) || return x
+    isnothing(_brm_transform_kind(getf(x))) && return _rk_map_arguments(
+        a -> _rk_named_transforms!(a, target, data, columns, derived, taken, context), x)
+    column = _rk_model_population_column(x, context)
+    NamedColumn(_rk_model_column_value!(column, target, data, columns, derived, taken;
+        staged=true), x)
+end
+
+# `value` over the completed values, which it reads by name. While it is lowered,
+# a placeholder of its shape stands in for each model value.
+_rk_completed_value!(value::NamedColumn, _target, _data, _columns, _derived, _taken) = name(value)
+function _rk_completed_value!(value, target, data, columns, derived, taken)
+    value = _rk_named_transforms!(value, target, data, columns, derived, taken, nothing)
+    shapes, models = Dict{Symbol,Any}(data), Set{Symbol}()
+    shaped(x) = x
+    shaped(x::ExprColumn) = _rk_map_arguments(shaped, x)
+    function shaped(x::NamedColumn)
+        parent(x) isa DataColumn && return x
+        push!(models, name(x))
+        axis = _rk_model_value_axis(x, nothing)
+        _rk_data_leaf!(shapes, name(x), axis !== nothing && _rk_scalar_axis(axis) ? 1.0 : [1.0])
+    end
+    lowered, _ = _rk_lower_data_expr(shaped(value), target, "term `$value`", shapes,
+        columns, derived, taken)
+    foreach(key -> delete!(columns, key), models)
+    _rk_cross_derived_refs!(lowered, data, columns)
+    lowered
+end
+
+# The fit-role twin of a transform's inner value (`_rk_observed_twin`): a named
+# definition over fit-role inputs, so a frozen `reprocess` keeps the training
+# anchors and a data-free replay finds its fit by name.
+function _rk_observed_twin!(twin, target::Symbol, columns, derived, taken)
+    label = _rk_fit_label(twin.stem)
+    for spec in derived
+        spec.label === label && return spec.name
+    end
+    for source in (sort!(collect(twin.completed))..., twin.rows)
+        _rk_fit_input!(derived, columns, taken, source, twin.data[source])
+    end
+    # The lowered value reads the data by name. Only its twin is a definition.
+    staged = copy(derived)
+    lowered, _ = _rk_lower_data_expr(twin.expression, target, "transform anchors", twin.data,
+        copy(columns), staged, taken)
+    planned = length(staged)
+    expression = _rk_fit_twin_expression!(lowered, staged, columns, taken, twin.data)
+    append!(derived, staged[planned+1:end])
+    fit = _rk_fit_name!(derived, columns, taken, twin.stem)
+    push!(derived, _RKDerivedSpec(fit, expression, label))
+    _rk_verify_derived_values!(fit, twin.values[twin.data[twin.rows]], twin.stem, target,
+        Dict{Symbol,Any}(), derived; origin="the observed training")
+    fit
 end
 
 # The observed values a completed covariate's anchors are fitted to: the bound
@@ -309,11 +562,28 @@ function _rk_model_population_columns(term; cellmeans=false, context=nothing)
     # (`_rk_model_offset_spec`): it adds no design column.
     term isa ExprColumn && getf(term) === offset && length(getargs(term)) == 1 &&
         _rk_offset_is_summand(only(getargs(term))) && return ()
+    _rk_completed_interaction(term) && return _rk_model_interaction_columns(term,
+        operand -> _rk_model_population_columns(operand; context))
     column = _rk_model_population_column(term, context)
     column === nothing ? _brm_design_columns(term; cellmeans) : (column,)
 end
 
+# An `&` term that reads a completed covariate: its geometry takes each operand's
+# model columns.
+_rk_completed_interaction(term) =
+    term isa ExprColumn && getf(term) === (&) && _sb_term_refs_mi(term)
+function _rk_model_interaction_columns(term, operand_columns)
+    args = getargs(term)
+    length(args) == 2 || return nothing
+    left, right = map(operand_columns, args)
+    (isnothing(left) || isnothing(right) ||
+        any(c -> isnothing(c.source), (left..., right...))) && return nothing
+    Tuple(_brm_interaction_population_column(l, r) for l in left for r in right)
+end
+
 function _rk_model_random_effect_columns(term; cellmeans=false, context)
+    _rk_completed_interaction(term) && return _rk_model_interaction_columns(term,
+        operand -> _rk_model_random_effect_columns(operand; context))
     column = _rk_model_population_column(term, context)
     column === nothing ? _brm_random_effect_columns(term; cellmeans) : (column,)
 end

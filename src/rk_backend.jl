@@ -2948,19 +2948,28 @@ function _rk_eval_dotted(value, data::AbstractDict,
         return source === nothing ? evaluate() :
             _brm_fitted_value(evaluate, recipe, source)
     end
-    if value.head === :ref && length(value.args) == 2
-        values, index = map(a -> _rk_eval_dotted(a, data, derived, memo),
-            value.args)
-        index isa Integer && return values[index]
-        return _brm_gather(values, index; prefix="RK backend")
+    # A data-only assignment (`_rk_lower_data_assignment`).
+    value.head === :_rk_data_assignment && return _rk_eval_dotted(
+        only(value.args), data, derived, memo)
+    value.head === :vect && return Base.vect(map(
+        a -> _rk_eval_dotted(a, data, derived, memo), value.args)...)
+    if value.head === :ref
+        values, index... = map(a -> a === :(:) ? Colon() :
+            _rk_eval_dotted(a, data, derived, memo), value.args)
+        length(index) == 1 && only(index) isa AbstractVector && values isa AbstractVector ||
+            return values[index...]
+        return _brm_gather(values, only(index); prefix="RK backend")
     end
     if value.head === :call && !isempty(value.args)
         fn = value.args[1]
         if fn isa _RKDataCall
             args = map(a -> _rk_eval_dotted(a, data, derived, memo),
                 value.args[2:end])
-            return _brm_broadcast_data_call(fn.callable, Tuple(args[1:fn.npos]),
-                NamedTuple{fn.keywords}(Tuple(args[fn.npos+1:end])))
+            positional = Tuple(args[1:fn.npos])
+            keywords = NamedTuple{fn.keywords}(Tuple(args[fn.npos+1:end]))
+            # Without an input to broadcast over it is a call on whole values.
+            any(fn.vector_inputs) || return fn.callable(positional...; keywords...)
+            return _brm_broadcast_data_call(fn.callable, positional, keywords)
         end
         fn isa Symbol || error("RK backend: internal: cannot evaluate " *
                                "derived call `$(repr(value))`")
@@ -2972,6 +2981,7 @@ function _rk_eval_dotted(value, data::AbstractDict,
             return broadcast(_RK_DERIVED_CMP_FN[fn], args...)
         haskey(_RK_DERIVED_RED_FN, fn) && length(args) == 1 &&
             return _RK_DERIVED_RED_FN[fn](args[1])
+        fn === :- && length(args) == 1 && return -args[1]
         error("RK backend: internal: cannot evaluate derived call `$fn`")
     end
     if value.head === :. && length(value.args) == 2 &&
@@ -3167,8 +3177,18 @@ end
 # as a side effect). No terms or priors: operands feed the cross product.
 function _rk_interaction_side_atoms(side, target::Symbol, origin::String,
         data::AbstractDict, columns::Dict{Symbol,AbstractVector},
-        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol})
+        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol}; context=nothing)
     prefix = "RK backend"
+    # A completed covariate, or a term computed from one. A sampled coefficient
+    # is no operand of a formula interaction.
+    if _sb_term_refs_mi(side) && !_sb_term_refs_param(side)
+        column = _rk_model_population_column(side, context)
+        if column !== nothing
+            atom = _rk_model_column_value!(column, target, data, columns, derived, taken;
+                staged=true)
+            return Any[(atom, column.values, column.label, false)], (Any[(:expr, atom)], 0)
+        end
+    end
     if side isa NamedColumn
         source = name(side)
         parent(side) isa DataColumn && haskey(data, source) || error(
@@ -3205,7 +3225,7 @@ function _rk_interaction_side_atoms(side, target::Symbol, origin::String,
         "full-rank there); use the bare grouping column")
     if f === (&)
         nested, isp = _rk_interaction_columns(side, target, origin, data,
-            columns, derived, taken)
+            columns, derived, taken; context)
         atoms = Any[(name, values, label, false)
                     for (name, values, label) in nested]
         return atoms, isp
@@ -3228,15 +3248,17 @@ end
 # verifies against its own sides' values.
 function _rk_interaction_columns(term, target::Symbol, origin::String,
         data::AbstractDict, columns::Dict{Symbol,AbstractVector},
-        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol})
+        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol}; context=nothing)
     prefix = "RK backend"
     args = getargs(term)
     length(args) == 2 || error(
         "$prefix: predictor `$target` $origin `&` takes exactly two operands")
     left, lspine = _rk_interaction_side_atoms(args[1], target, origin,
-        data, columns, derived, taken)
+        data, columns, derived, taken; context)
     right, rspine = _rk_interaction_side_atoms(args[2], target, origin,
-        data, columns, derived, taken)
+        data, columns, derived, taken; context)
+    # A completed operand has its values only in the graph.
+    completed = _sb_term_refs_mi(term)
     spine = (vcat(lspine[1], rspine[1]), lspine[2] + rspine[2])
     specs = map([(l, r) for l in left for r in right]) do (
             (latom, lvalues, llabel, lcat),
@@ -3244,12 +3266,12 @@ function _rk_interaction_columns(term, target::Symbol, origin::String,
         defexpr = Expr(:call, :.*, latom, ratom)
         label = lcat && !rcat ? Symbol(:int_, rlabel, :_x_, llabel) :
             Symbol(:int_, llabel, :_x_, rlabel)
-        _rk_verify_derived_values!(defexpr, lvalues .* rvalues, label,
+        completed || _rk_verify_derived_values!(defexpr, lvalues .* rvalues, label,
             target, data, derived; origin="interaction side values")
         name = _rk_push_derived!(
             derived, label, defexpr, label, target)
         _rk_cross_derived_refs!(defexpr, data, columns)
-        got = _rk_eval_dotted(
+        got = completed ? lvalues .* rvalues : _rk_eval_dotted(
             defexpr, data, derived, Dict{Symbol,Any}())
         name, got, label
     end
@@ -3304,10 +3326,10 @@ function _rk_transform_inner_name(f::Function, inner, target::Symbol,
     _rk_stage_derived!(derived, taken, columns, data, lowered, target)
 end
 
-# The anchors read `fit`, the fit-role twin of `vname` (`_rk_fit_twin!`): the
+# The anchors read `fit`, the fit-role twin of `value` (`_rk_fit_twin!`): the
 # same values when the model is built, the training values on a frozen replay.
-function _rk_transform_defexpr(f::Function, vname::Symbol, fit::Symbol)
-    centered = Expr(:call, :.-, vname,
+function _rk_transform_defexpr(f::Function, value::Union{Symbol,Expr}, fit::Symbol)
+    centered = Expr(:call, :.-, value,
         Expr(:_rk_data_preparation, :brm_covariate_mean, fit))
     f === center ? centered : Expr(:call, :./, centered,
         Expr(:_rk_data_preparation, :brm_covariate_sd, fit))
@@ -3345,15 +3367,19 @@ function _rk_fit_twin!(derived::Vector{_RKDerivedSpec},
     index = findfirst(spec -> spec.name === vname, derived)
     index === nothing && error(
         "RK backend: internal: fitted value `$vname` reads no data column")
-    twin(x::Symbol) = haskey(data, x) || any(spec -> spec.name === x, derived) ?
-        _rk_fit_twin!(derived, columns, taken, data, x) : x
-    twin(x::Expr) = Expr(x.head, map(twin, x.args)...)
-    twin(x) = x
-    expression = twin(derived[index].expression)
+    expression = _rk_fit_twin_expression!(derived[index].expression, derived, columns, taken, data)
     name = _rk_fit_name!(derived, columns, taken, vname)
     push!(derived, _RKDerivedSpec(name, expression, label))
     name
 end
+
+# A definition's expression over the fit-role twin of every value it reads.
+_rk_fit_twin_expression!(x, _derived, _columns, _taken, _data) = x
+_rk_fit_twin_expression!(x::Symbol, derived, columns, taken, data) =
+    haskey(data, x) || any(spec -> spec.name === x, derived) ?
+        _rk_fit_twin!(derived, columns, taken, data, x) : x
+_rk_fit_twin_expression!(x::Expr, derived, columns, taken, data) = Expr(x.head,
+    map(arg -> _rk_fit_twin_expression!(arg, derived, columns, taken, data), x.args)...)
 
 # The fit-role input of `vname`, bound to `values` (already the training
 # values on a frozen replay). A whole matrix binds alongside the other
@@ -3476,14 +3502,16 @@ end
 # The summand is the lowered expression with coefficient one. `axis` is scalar
 # (possibly carrying scalar-result checks) or the row axis `(; source, nrows)`
 # the predictor must share (`_rk_check_model_offset_rows`).
+# `value` is `inner` with the transforms of completed covariates it reads named
+# (`_rk_named_transforms!`).
 function _rk_model_offset_spec(inner, target::Symbol, data::AbstractDict,
-        columns::Dict{Symbol,AbstractVector}, context)
+        columns::Dict{Symbol,AbstractVector}, context; value=inner)
     axis = _rk_model_value_axis(inner, context)
     axis === nothing && error(
         "RK backend: predictor `$target` `offset($(repr(inner)))` reads a " *
         "model value that is neither a scalar nor a value on data rows; an " *
         "offset adds a scalar or a row-aligned value")
-    expression = _rk_model_offset_expr(inner, target, data, columns)
+    expression = _rk_model_offset_expr(value, target, data, columns)
     hint = Symbol(_rk_derived_hint(expression))
     _RKTermSpec(:offset, unique!(_brm_data_expression_sources(inner)),
         (; expression, axis), hint, Symbol(:offset_, hint))
@@ -3525,10 +3553,7 @@ function _rk_term_specs(term, target::Symbol, data::AbstractDict,
         :intercept, Symbol[], (;), :Intercept, :Intercept)]
     model_column = _rk_model_population_column(term, context)
     if model_column !== nothing
-        value = _rk_fit_observed_anchors!(model_column.runtime_expression,
-            derived, columns, taken)
-        column_name = value isa Symbol ? value : _rk_push_derived!(
-            derived, model_column.label, value, model_column.label, target)
+        column_name = _rk_model_column_value!(model_column, target, data, columns, derived, taken)
         return _RKTermSpec[_RKTermSpec(:continuous, [column_name], (;),
             model_column.label, model_column.label)]
     end
@@ -3540,7 +3565,8 @@ function _rk_term_specs(term, target::Symbol, data::AbstractDict,
             "$prefix: predictor `$target` `offset()` takes no keywords")
         inner = only(args)
         _rk_offset_is_summand(inner) && return _RKTermSpec[
-            _rk_model_offset_spec(inner, target, data, columns, context)]
+            _rk_model_offset_spec(inner, target, data, columns, context;
+                value=_rk_named_transforms!(inner, target, data, columns, derived, taken, context))]
         if inner isa NamedColumn
             sources = _brm_data_expression_sources(inner)
             length(sources) == 1 || error(
@@ -3671,7 +3697,7 @@ function _rk_term_specs(term, target::Symbol, data::AbstractDict,
     end
     if term isa ExprColumn && getf(term) === (&)
         specs, spine = _rk_interaction_columns(term, target,
-            "`&` interaction", data, columns, derived, taken)
+            "`&` interaction", data, columns, derived, taken; context)
         for (dname, _, _) in specs
             spines[dname] = spine
         end
@@ -4240,7 +4266,8 @@ function _rk_gate_norm_inner(node, data::AbstractDict,
                     derived, affine, visited)
             end
         end
-        error("$prefix: internal: name `$node` is neither data nor staged")
+        # A model value the graph computes, such as a completed covariate.
+        return node
     end
     node isa Expr || error(
         "$prefix: internal: cannot normalize `$(repr(node))`")
@@ -4367,7 +4394,7 @@ function _rk_gate_cross_identified!(terms::Vector{_RKTermSpec},
         # A matrix column reads a slice of its named input. The raw matrix
         # cannot be a categorical interaction operand.
         haskey(spec.options, :matrix_column) && continue
-        identity = haskey(data, dname) ? dname :
+        identity = haskey(data, dname) || !any(d -> d.name === dname, derived) ? dname :
             _rk_gate_derived_expr(dname, derived, target)
         push!(mains, (spec.addressee, identity))
     end
@@ -4527,19 +4554,16 @@ function _rk_ranef_recipes!(margins::Vector{_RKRanefMargin}, lowered::Vector{Any
             _rk_gate_ranef_interaction!(t, target, what, data)
             specs, _ = _rk_interaction_columns(t, target,
                 "random-effect `&` interaction", data, columns,
-                derived, taken)
+                derived, taken; context)
             for (dname, _, dlabel) in specs
                 push!(margins, _RKRanefMargin(target, dlabel,
                     _RKRanefZRecipe(:column, dname, nothing)))
             end
+        elseif (model_column = _rk_model_population_column(t, context)) !== nothing
+            push!(margins, _RKRanefMargin(target, model_column.label,
+                _RKRanefZRecipe(:column, _rk_model_column_value!(
+                    model_column, target, data, columns, derived, taken), nothing)))
         elseif t isa NamedColumn
-            model_column = _rk_model_population_column(t, context)
-            if model_column !== nothing
-                push!(margins, _RKRanefMargin(target, model_column.label,
-                    _RKRanefZRecipe(:column, _rk_fit_observed_anchors!(
-                        model_column.runtime_expression, derived, columns, taken), nothing)))
-                continue
-            end
             backing = parent(t)
             backing isa DataColumn || error(
                 "$prefix: $what slope `$(name(t))` is not a raw data " *

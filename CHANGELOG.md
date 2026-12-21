@@ -12,6 +12,30 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.130
+
+- RKBRMI fits a formula term computed from a completed `mi(...)` covariate, as
+  SBBRMI does. With `mi(lx) .~ …` and `x = exp.(lx)`, the terms
+  `standardize(x)`, `standardize(log(lx + 2))` and `exp(lx)` stopped with "needs
+  a raw data column or data expression" or "is not a raw data column". Only a
+  transform of the `mi()` column itself was accepted.
+  - The mean and SD of `center`, `zscale` and `standardize` are fitted to the
+    rows where every completed covariate the term reads is observed, never to an
+    imputed value. The transform then applies to the completed column. A frozen
+    `reprocess` and a data-free replay keep the fitted values, and
+    `freeze_constants=false` refits them.
+  - The same terms work as random slopes (`(1 + standardize(x) | g)`), in `&`
+    interactions (`lx & z`, `center(x) & z`), read by an index
+    (`standardize(lx)[r]`) and in `offset(standardize(x))`.
+  - A transform without fixed anchors is refused with the reason: one that reads
+    a sampled value (`x = b .* lx`), a matrix product or another transform of a
+    completed covariate.
+- `mu ~ 1 + lx + z & g`, a completed covariate beside a categorical interaction,
+  no longer stops RKBRMI with an internal error.
+- `brm_transform_constants` reads the fit of a transform of a completed
+  covariate from a data-free RKBRMI replay, and of a data-only assignment that
+  calls a function on a whole column (`c = z ./ maximum(z)`).
+
 ## 0.3.129
 
 - On RKBRMI, a cell latent written in StanBlocks' language is now refused with
