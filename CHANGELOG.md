@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.113
+
+- SVI device runtimes receive the previous window's Gaussian factors,
+  geometry, centering controls and coupling in `problem.prior`. Shared
+  kernels evaluate their log densities and gradients. Authored prior
+  selections retain only the new units' events on streaming windows.
+
 ## 0.3.112
 
 - SVI device runtimes can use the native reader-site update, gradient and

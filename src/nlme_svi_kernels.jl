@@ -300,6 +300,23 @@ const _BRM_SVI_KERNEL_DEFINITIONS = (
         result = exp.(log_scale) .* epsilon .+ loading * eta
         return result
     end),
+    gram_solve=:(function _svi_gram_solve(lower, rhs)
+        root = LowerTriangular(lower)
+        result = transpose(root) \ (root \ rhs)
+        return result
+    end),
+    # Apply the prepared covariance inverse without forming a dense covariance.
+    # A carried factor reuses the Cholesky from the preceding window.
+    factor_precision=:(function _svi_factor_precision(scale, V, lower, x)
+        y = x ./ scale
+        result = if size(V, 2) == 0
+            y ./ scale
+        else
+            z = _svi_gram_solve(lower, transpose(V) * y)
+            (y .- V * z) ./ scale
+        end
+        return result
+    end),
     structured_precision=:(function _svi_structured_precision(log_scale, loading, x)
         scale = exp.(log_scale)
         y = x ./ scale
@@ -311,6 +328,30 @@ const _BRM_SVI_KERNEL_DEFINITIONS = (
             z = transpose(lower) \ (lower \ (transpose(V) * y))
             (y .- V * z) ./ scale
         end
+        return result
+    end),
+    streaming_global=:(function _svi_streaming_global(delta, precision_delta, logdet_cov)
+        gradient = -precision_delta
+        value = (dot(delta, gradient) - logdet_cov - length(delta) * $(log(2π))) / 2
+        result = (value, gradient)
+        return result
+    end),
+    carried_shift=:(function _svi_carried_shift(weights, globals, center)
+        result = weights * (globals .- center)
+        return result
+    end),
+    carried_gradient=:(function _svi_carried_gradient(weights, gradient)
+        result = -(transpose(weights) * gradient)
+        return result
+    end),
+    streaming_unit=:(function _svi_streaming_unit(delta, precision_delta, logdet_root)
+        gradient = -precision_delta
+        value = dot(delta, gradient) / 2 + logdet_root - length(delta) * $(log(2π)) / 2
+        result = (value, gradient)
+        return result
+    end),
+    streaming_dense=:(function _svi_streaming_dense(delta, precision, root)
+        result = _svi_streaming_unit(delta, precision * delta, -_svi_unit_entropy(root))
         return result
     end),
     structured_gradient=:(function _svi_structured_gradient(log_scale, loading, mean_gradient, difference, epsilon, eta)
