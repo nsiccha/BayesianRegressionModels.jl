@@ -527,13 +527,26 @@ five new groups, keep the fit's packed draw and change only the count. The
 query generates standard normals and applies the scales and correlation of
 that draw. Its output has one matrix per block, even with just one block.
 
-```@example new_groups
-using BayesianRegressionModels, Distributions, ReactiveKernels, ReactiveKernelsPPL
-model = @brm begin
+```@eval
+Main.BRMDocsComparisons.comparison(
+    Main.BRMDocsComparisons.example_module(:NewGroupsGuide), raw"""
+using BayesianRegressionModels, Distributions
+
+builder = @brm begin
     mu ~ 1 + x + (1 + x | q | g)
     y .~ Normal.(mu, 1)
 end
-fit = RKBRMI(model((; g=[1, 2, 1, 3], x=[0.1, 0.3, 0.5, 0.7], y=[0.1, 0.2, 0.3, 0.4])))
+model = builder((; g=[1, 2, 1, 3], x=[0.1, 0.3, 0.5, 0.7], y=[0.1, 0.2, 0.3, 0.4]))
+""", :model; title="Correlated intercepts and slopes for three groups", require_stan=true)
+```
+
+Build the reader from this model. The same compiled function draws effects
+for one group and for five groups.
+
+```@example new_groups
+using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+model = Main.BRMDocsComparisons.example_module(:NewGroupsGuide).model # hide
+fit = RKBRMI(model)
 binder = rk_design_binder(fit; resample_groups=:g)
 q = rk_new_population_query(binder, (; g=[4, 4]))
 draw = prepare(entry_kernel(q))
