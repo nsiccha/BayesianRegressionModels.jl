@@ -42,7 +42,15 @@ through [`rk_bound_plan`](@ref).
   `mo` and group level sets, spline fits, HSGP intervals and length-scale
   floors, R2D2 variances and `name = constant(expr)` values are the training
   fit's. A one-row design is fine. An unseen factor, `mo` or group level is
-  an error.
+  an error. A `cdar(step; by = g)` or `rw(t)` walk keeps its fitted grid and
+  its fitted path: each row reads the walk at its own step (and group), so
+  the design may repeat, reorder or leave out grid cells, and its responses
+  may change (cumulative updates on a fixed calendar). A step or level the fit
+  did not have is an error; a forecast past the last fitted step is
+  SBBRMI-only so far, as is `resample_groups` over a walk's `by`. An exact
+  `gp(...)`, an `ar(...)` or `dar(...)` path, an `me(...)` term and a
+  structured group field hold the training rows' latent values by row
+  position, so they are refused (`freeze_constants=false` rebuilds).
 - `freeze_constants=false`: fresh-fit semantics, equivalent to rebuilding on
   `new_data` (`RKBRMI` of the rebound model); its coordinates need not match
   `rk`'s.
@@ -192,7 +200,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     _rk_check_replay_program(_rk_replay_statements(retained, rk.plan),
         _rk_replay_statements(replayed, plan); prefix)
     _rk_check_replay_priors(replayed, plan, _rk_scalar_data(parent(rk)), new_data; prefix)
-    _rk_check_replay_terms(plan; prefix)
+    _rk_check_replay_terms(plan, groups; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
     # The fit's program, translated once, binds the replay's data too, unless
     # a callable differs under the same name.
@@ -496,13 +504,26 @@ _rk_replay_responses(_plan) = ()
 # Latent values that belong to the training rows themselves (an exact GP's
 # values at its locations, an AR/DAR path over its time steps, measurement-
 # error latents, structured group fields) have no meaning at other rows, and
-# a replay with the same number of rows would silently reinterpret them.
+# a replay with the same number of rows would silently reinterpret them: the
+# program places them by row position.
+#
+# A walk (`cdar`, `rw`) is not among them. Its latent values belong to the
+# cells of its fitted grid, which the program computes from fit-role inputs
+# (the training columns on a replay), and each row finds its cell by value
+# (`brm_walk_positions`). Planning keeps that grid and refuses a row off it
+# (`_brm_walk_grid`), so a replay reads the fitted walk.
 const _RK_ROW_LATENT_TERMS = (gp="an exact `gp(...)`", ar="an `ar(...)` path",
-    dar="a `dar(...)` path", cdar="a `cdar(...)` walk", rw="an `rw(...)` walk",
-    me="a measurement-error `me(...)`",
+    dar="a `dar(...)` path", me="a measurement-error `me(...)`",
     structured="a structured group field")
-function _rk_check_replay_terms(plan; prefix)
+function _rk_check_replay_terms(plan, groups::Set{Symbol}; prefix)
     for predictor in _rk_replay_predictors(plan), term in predictor.terms
+        # Under `resample_groups` the walk's grid would hold the new levels,
+        # whose innovations a design binder does not supply yet.
+        term.kind === :cdar && term.options.group in groups && error(
+            "$prefix: `resample_groups` names `$(term.options.group)`, the levels ",
+            "of a `cdar(...)` walk of `$(predictor.name)`. Redrawing a walk's levels ",
+            "is not built on RKBRMI yet; SBBRMI's `reprocess` redraws them. Replay ",
+            "onto the fitted levels, or rebuild with `freeze_constants=false`")
         haskey(_RK_ROW_LATENT_TERMS, term.kind) || continue
         error("$prefix: $(_RK_ROW_LATENT_TERMS[term.kind]) term of `$(predictor.name)` " *
             "holds latent values of the training rows, which do not carry to new " *

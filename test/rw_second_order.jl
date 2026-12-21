@@ -225,6 +225,38 @@ end
     end
 end
 
+# A frozen replay keeps each law's fitted steps and path: rows read the walk at
+# their own times (snag `reveal-one-more-b3409c1d`).
+@stestset "RKBRMI: a frozen replay reads the fitted walk" begin
+    rw_density(rk, u) = LogDensityProblems.logdensity(
+        rk_logdensity_problem(rk; ad_backend=NLME_AD), u)
+    function rw_value(rk, u)
+        bound = rk_bound_data(rk)
+        query = ReactiveKernels.prepare(rk.model.spec;
+            have=(:unconstrained, keys(bound)...), want=(:rw_mu_t,), bound)
+        value = Base.invokelatest(query, u)
+        value isa Tuple ? only(value) : value
+    end
+    for law in RW_LAWS
+        build = RW_BUILDERS[law]
+        rk = RKBRMI(build(RW2_DATA))
+        names = BRM._rk_layout_coordinate_names(rk)
+        u = collect(range(-0.6, 0.7; length=length(names)))
+        changed = merge(RW2_DATA, (; y=reverse(RW2_DATA.y)))
+        update = reprocess(rk, changed)
+        @test BRM._rk_bound_coordinate_names(update) == names
+        @test rw_density(update, u) ≈ rw_density(RKBRMI(build(changed)), u) rtol=1e-13
+        # Times 3, 1 twice and 9: a subset, reordered, with repeats.
+        idx = [1, 2, 2, 9]
+        sub = reprocess(rk, (; t=RW2_DATA.t[idx], y=RW2_DATA.y[idx]))
+        @test BRM._rk_bound_coordinate_names(sub) == names
+        @test rw_value(sub, u) ≈ rw_value(rk, u)[idx] atol=1e-13 rtol=1e-13
+        @test_throws "Forecasting steps after the fitted grid is not built on RKBRMI" reprocess(
+            rk, (; t=[11.0], y=[0.0]))
+        @test_throws "inside or before the fitted grid" reprocess(rk, (; t=[2.5], y=[0.0]))
+    end
+end
+
 const RW2_DERIVED_SCALE = @brm begin
     a ~ Normal(0.0, 1.0)
     mu ~ 1 + rw(t; order = 2, sum_to_zero = true)

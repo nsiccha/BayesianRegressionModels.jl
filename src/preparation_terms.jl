@@ -265,7 +265,8 @@ function _brm_prepare_term(term::ExprColumn{typeof(rw)}, target::Symbol, context
     time = collect(Float64, raw)
     isempty(time) && error("BRM term preparation: `rw` time axis cannot be empty")
     all(isfinite, time) || error("BRM term preparation: `rw` time axis must be finite")
-    steps = _brm_cdar_levels(time)
+    steps = collect(Float64, _brm_walk_grid(source, raw))
+    _brm_check_walk_replay_rows(:rw, source, "step", time, steps)
     sum_to_zero && length(steps) <= order && error(
         "BRM term preparation: `rw($source; order = $order, sum_to_zero = true)` needs " *
         "at least $(order + 1) distinct `$source` values, got $(length(steps)): with " *
@@ -301,6 +302,36 @@ _brm_replay_term(::typeof(rw), training, fresh::_BRMPreparedTerm, context) =
 _brm_cdar_levels(values) = sort!(unique(collect(values)))
 function _brm_cdar_levels(values::AbstractVector{<:AbstractString})
     sort!(unique(collect(String, values)))
+end
+# The grid a walk term (`cdar`, `rw`) is prepared on: the sorted distinct values
+# of its column, fitted (`_brm_fitted`) like the level sets the RK program
+# computes in-graph from the same column's fit-role input
+# (`brm_fit_levels(<column>_fit)`), so the Julia side and the program agree: the
+# data's own values in a fit, the training column's on a frozen replay (unless
+# `resample_groups` names it), and the exported grid on a data-free replay.
+_brm_walk_grid(source::Symbol, raw) = _brm_fitted(_brm_cdar_levels, :walk_grid, source, raw)
+# On a frozen replay each row reads the fitted walk at its own step (and group),
+# so a replay may repeat, reorder or leave out grid cells. A value the fitted
+# grid lacks has no fitted innovation. After the last fitted step it is a
+# forecast, which SBBRMI's replay appends (`_brm_walk_replay_steps`) and this
+# planning does not; inside or before the grid it is refused on every backend.
+function _brm_check_walk_replay_rows(term::Symbol, source::Symbol, what, raw, grid)
+    _brm_frozen_replay() === nothing && return nothing
+    for value in raw
+        k = searchsortedfirst(grid, value)
+        k <= length(grid) && grid[k] == value && continue
+        shown = isempty(grid) ? "" : " ($(first(grid)) to $(last(grid)))"
+        after = what == "step" && !isempty(grid) && value > last(grid)
+        error("BRM replay: `$term` $what value $(repr(value)) of `$source` is not on ",
+            "the fitted grid$shown. A frozen replay reads the fitted walk at the ",
+            "fitted $(what)s only. ", after ?
+                "Forecasting steps after the fitted grid is not built on RKBRMI " *
+                "yet; SBBRMI's `reprocess` appends them." :
+            what == "step" ? "A step inside or before the fitted grid has no fitted " *
+                "innovation: refit with that step." :
+                "Rebuild with `freeze_constants=false` to fit a walk of the new levels.")
+    end
+    nothing
 end
 # A replay of a walk term (`rw`, `cdar`) keeps the fitted grid, whose steps own
 # the fitted innovations, and may append steps after its last one (a forecast).
@@ -402,8 +433,10 @@ function _brm_prepare_term(term::ExprColumn{typeof(cdar)}, target::Symbol, conte
     group_source, group_raw = _brm_term_data(:cdar, kw.by, context)
     cor_source, C = haskey(kw, :cor) ? _brm_cdar_cor(kw.cor, context) : (nothing, nothing)
     all(isfinite, step_raw) || error("BRM term preparation: `cdar` step axis must be finite")
-    steps = _brm_cdar_levels(step_raw)
-    groups = _brm_cdar_levels(group_raw)
+    steps = _brm_walk_grid(source, step_raw)
+    groups = _brm_walk_grid(group_source, group_raw)
+    _brm_check_walk_replay_rows(:cdar, source, "step", step_raw, steps)
+    _brm_check_walk_replay_rows(:cdar, group_source, "group", group_raw, groups)
     P, W = length(groups), length(steps)
     isnothing(C) || size(C) == (P, P) || error(
         "BRM term preparation: `cdar(...; cor=...)` is $(size(C)) but `by` has $P levels")
