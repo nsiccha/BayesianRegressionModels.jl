@@ -25,41 +25,20 @@ function _brmd_call_component(env, id, callable, args, kwargs)
     _brmd_component(env, id, :call, callable, args, kwargs; argument_nodes=(family, args[2:start-1]...))
 end
 
-function _brmd_value(x::Symbol, env, _id)
-    parameters=filter(b->b.name===x && b.role===:parameter &&
-        length(get(b,:path,(x,)))==1,env.bindings)
-    length(parameters)==1 && return only(parameters).value
-    if x in keys(env.references)
-        axis=env.references[x]
-        logical=axis===:cell ? (:cell,env.provenance.cell_owner,x) : x
-        return BRMDescriptionReference(x,axis,logical)
-    end
-    any(b->b.name===x,env.bindings) && return BRMDescriptionReference(x,:local)
-    bound=_brmd_binding(x,env.mod)
-    bound isa Union{Function,Type,StanBlocks.ValueUDF,StanBlocks.ValueFamily,StanBlocks.SlicModel} && return bound
-    BRMDescriptionReference(x, get(env.references, x, :local))
-end
+_brmd_callable(::Union{StanBlocks.ValueUDF,StanBlocks.ValueFamily,StanBlocks.SlicModel}) = true
 
-function _brmd_value(x::ExprColumn, env, id)
-    args = Tuple(_brmd_value(x, env, (id..., :argument, i))
-                 for (i,x) in enumerate(_brm_semantic_args(x)))
-    kwargs = BayesianRegressionModels._brmd_call_keywords(x, env, (id..., :keyword))
+function _brmd_inclusions(d,env,id)
     included=()
-    if last(id)===:expression
-        sites=filter(p->p.target===env.provenance.owner && isempty(p.context),env.descriptor.plan.declarations)
-        if length(sites)==1
-            site=only(sites)
-            f=_brmd_binding(site.family,env.mod)
-            if f isa StanBlocks.SlicModel && f.mod !== @__MODULE__
-                included=(_brmd_included_model(env,f,site.keywords,(id...,:included),(:parameter,site.target)),)
-                env=merge(env,(;bindings=only(included).bindings))
-            end
+    sites=filter(p->p.target===env.provenance.owner && isempty(p.context),d.plan.declarations)
+    if length(sites)==1
+        site=only(sites)
+        f=_brmd_binding(site.family,env.mod)
+        if f isa StanBlocks.SlicModel && f.mod !== @__MODULE__
+            included=(_brmd_included_model(env,f,site.keywords,(id...,:included),(:parameter,site.target)),)
+            env=merge(env,(;bindings=only(included).bindings))
         end
     end
-    coordinates=_brmd_vector_prior_coordinates(env,getf(x),args,id)
-    callable,kwargs=_brmd_column_call(x,kwargs,env)
-    _brmd_component(env, id, :call, callable, args, kwargs;extra_children=(included...,coordinates...),
-        argument_children=isempty(coordinates))
+    env,included
 end
 
 function _brmd_vector_prior_coordinates(env,::typeof(StanBlocks.stan.builtin.vcat),args,id)
@@ -258,42 +237,14 @@ function _brmd_covariance_factor_binding(d,owner)
     nothing
 end
 
-function _brmd_components(d, priors, constants, notation, texts;groups=(), collections=(), members=Dict())
-    program = _brm_prepare_program(d.plan.parent)
-    byname = Dict(op.name => op for op in program.operations)
-    shape_probe = Ref{Any}(nothing)
-    result = BRMDescriptionComponent[]
-    for key in program.order
-        if haskey(members, key)
-            append!(result, members[key])
-            continue
-        end
-        any(axis -> key in axis.returns, collections) && continue
-        op = byname[key]
-        op.role === :prior_modifier && continue
-        op.expression isa ExprColumn || continue
-        args = getargs(op.expression)
-        length(args) == 2 || continue
-        lhs, rhs = args
-        # Prior selectors are resolved in the effective inventory, not rendered
-        # as spurious linear predictors.
-        lhs isa ExprColumn && getf(lhs) === effect && continue
-        owner = something(_brm_lp_logical_name(d.plan.parent, key), key)
-        is_observation = any(p -> p.role === :observation && isempty(p.context) && p.target === key,
-                             d.plan.declarations)
-        role = is_observation ? :observation : op.role
-        sites=filter(p->p.target===key && isempty(p.context),d.plan.declarations)
-        if length(sites)==1
-            f=_brmd_binding(only(sites).family,d.plan.model.mod)
-            f isa StanBlocks.SlicModel && f.mod !== (@__MODULE__) && (role=:submodel_output)
-        end
-        env = _brmd_environment(d, owner, role, priors, constants, notation, texts;groups,shape_probe)
-        expr = _brmd_value(rhs, env, (role, owner, :expression))
-        outputs = Tuple((; name=o.name, logical=o.logical, role=o.role,
-                          kind=o.kind, segments=_brmd_snapshot(o.segments))
-                        for o in d.outputs if o.logical === owner)
-        push!(result, _brmd_component(env, (role, owner), role, nothing,
-              (_brmd_value(lhs, env, (role, owner, :lhs)), expr); outputs))
+function _brmd_role(d,op,key)
+    is_observation = any(p -> p.role === :observation && isempty(p.context) && p.target === key,
+                         d.plan.declarations)
+    role = is_observation ? :observation : op.role
+    sites=filter(p->p.target===key && isempty(p.context),d.plan.declarations)
+    if length(sites)==1
+        f=_brmd_binding(only(sites).family,d.plan.model.mod)
+        f isa StanBlocks.SlicModel && f.mod !== (@__MODULE__) && (role=:submodel_output)
     end
-    Tuple(result)
+    role
 end

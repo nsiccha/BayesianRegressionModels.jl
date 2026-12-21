@@ -236,7 +236,6 @@ function _brmd_ranef_priors!(priors,d,groups,anchors,notation,texts)
         end
         # R2D2 derives these scales. Its emitted hyperpriors are inventoried
         # below; never substitute an independent half-normal prior for them.
-        spec = get(_RANEF_FAMILIES,group.block.family,nothing)
         logscale = group.block.family in (:ranef_intercept,:ranef_intercept_draws,:ranef_intercept_centered)
         derived = group.block.family in (:ranef_intercept_r2d2,
             :ranef_correlated_r2d2,:ranef_correlated_draws_r2d2,
@@ -260,9 +259,10 @@ function _brmd_ranef_priors!(priors,d,groups,anchors,notation,texts)
                     continue
                 end
                 expression = something(expression,_brmd_default_normal())
+                configured = !isnothing(cfg) && (!haskey(cfg,:sd_configured) || cfg.sd_configured[i])
                 push!(priors,_brmd_prior(d,(group.key...,:sd,i),expression,
                     merge(_brmd_support(getf(expression)),(; lower=0.0)),
-                    (; kind=isnothing(cfg) ? :default : :selector, margin),anchors,notation,texts))
+                    (; kind=configured ? :selector : :default, margin),anchors,notation,texts))
             end
         end
         nu = _brmd_ranef_student_t_nu(group)
@@ -296,10 +296,11 @@ function _brmd_ranef_priors!(priors,d,groups,anchors,notation,texts)
                 (; kind=:known),anchors,notation,texts))
         elseif group.correlated
             eta = isnothing(cfg) ? 1.0 : cfg.lkj_eta
+            configured = !isnothing(cfg) && get(cfg,:correlation_configured,true)
             push!(priors,_brmd_prior(d,(group.key...,:correlation),
                 ExprColumn(LKJCholesky,group.block.n_terms,eta),
                 (; domain=:cholesky_correlation),
-                (; kind=isnothing(cfg) ? :default : :selector),anchors,notation,texts))
+                (; kind=configured ? :selector : :default),anchors,notation,texts))
         end
     end
 end

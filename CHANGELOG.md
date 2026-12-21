@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.112
+
+- Read power-scaling inputs, scientific descriptions, conditional predictions,
+  contrasts, slopes and random effects directly from `RKBRMI`. Use
+  `term_draws` and `parameter_draws` on named RK draws to evaluate a changed
+  predictor without refitting. These readers require no StanBlocks installation.
+
 ## 0.3.111
 
 - `rk_new_population_query` prepares one draw of fully redrawn Gaussian

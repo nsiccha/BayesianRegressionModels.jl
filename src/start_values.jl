@@ -599,18 +599,24 @@ function _brm_rk_check_distinct(writes)
     end
 end
 
-function _brm_rk_start_writes!(writes, ::Val{:population}, t, records, values)
+# Shared by starts and term_draws, including individual categorical labels.
+function _brm_rk_population_targets(records, predictor, coefficient)
     found = Tuple{Symbol,Tuple}[]
     for r in records
-        if r.kind === :population && r.predictor === t.predictor &&
-                r.coefficient === t.coefficient
+        if r.kind === :population && r.predictor === predictor &&
+                r.coefficient === coefficient
             push!(found, (r.declaration, get(r, :index, ())))
-        elseif r.kind === :population_block && r.predictor === t.predictor
-            for i in findall(==(t.coefficient), collect(r.labels))
+        elseif r.kind === :population_block && r.predictor === predictor
+            for i in findall(==(coefficient), collect(r.labels))
                 push!(found, (r.declaration, (i,)))
             end
         end
     end
+    found
+end
+
+function _brm_rk_start_writes!(writes, ::Val{:population}, t, records, values)
+    found = _brm_rk_population_targets(records, t.predictor, t.coefficient)
     length(found) == 1 || _brm_start_unknown_population(t, records, length(found))
     push!(writes, (first(only(found)), last(only(found)), t.value))
 end

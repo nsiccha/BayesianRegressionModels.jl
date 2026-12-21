@@ -4025,7 +4025,8 @@ Base.@nospecializeinfer function _brm_simple_population_effect_overrides(@nospec
                                                  prefix="BRM backend lowering",
                                                  available_predictors=(design.target,),
                                                  tolerant_default::Bool=false,
-                                                 matched_defaults=nothing)
+                                                 matched_defaults=nothing,
+                                                 prior_sources=nothing)
     specs = effect_priors(brmi)
     isempty(specs) && return nothing
 
@@ -4089,6 +4090,8 @@ Base.@nospecializeinfer function _brm_simple_population_effect_overrides(@nospec
                 prefix, level_address)
         end
     end
+    # Descriptions also need the winning selector's spelling and rank.
+    isnothing(prior_sources) || append!(prior_sources, cells)
     Any[isnothing(cell) ? nothing : cell.expression for cell in cells]
 end
 
