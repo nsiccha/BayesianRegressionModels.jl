@@ -1197,8 +1197,9 @@ oracle_mass(dist, l, u, w) =
             @test string(StanBlocks.stan_code(SBBRMI(m1; mod=@__MODULE__))) ==
                   string(StanBlocks.stan_code(SBBRMI(m2; mod=@__MODULE__)))
         end
-        @test isfinite(Base.invokelatest(prepare_query(RKBRMI(scalar_kw).model,
-            rk_bound_plan(RKBRMI(scalar_kw)), :likelihood), [1.4, -0.5]))
+        rk_kw = RKBRMI(scalar_kw)
+        l_kw = prepare_query(rk_kw.model, rk_bound_plan(rk_kw), :likelihood)
+        @test isfinite(Base.invokelatest(l_kw, [1.4, -0.5]))
         @test occursin("brm_censored_delay", string(StanBlocks.stan_code(SBBRMI(scalar_kw; mod=@__MODULE__))))
         # Duplicate positional and keyword slot is refused on both backends.
         dup = @brm ok begin
