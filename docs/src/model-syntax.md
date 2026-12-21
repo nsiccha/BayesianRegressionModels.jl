@@ -519,3 +519,81 @@ the fit's preprocessing. These are different operations.
 
 The [Warfarin example](warfarin.md) combines group predictors, nonlinear
 time courses and observations on several axes.
+
+## Drawing new subjects in a compiled reader
+
+The fit below has three groups. To draw a correlated intercept and slope for
+five new groups, keep the fit's packed draw and change only the count. The
+query generates standard normals and applies the scales and correlation of
+that draw. Its output has one matrix per block, even with just one block.
+
+```@example new_groups
+using BayesianRegressionModels, Distributions, ReactiveKernels, ReactiveKernelsPPL
+model = @brm begin
+    mu ~ 1 + x + (1 + x | q | g)
+    y .~ Normal.(mu, 1)
+end
+fit = RKBRMI(model((; g=[1, 2, 1, 3], x=[0.1, 0.3, 0.5, 0.7], y=[0.1, 0.2, 0.3, 0.4])))
+binder = rk_design_binder(fit; resample_groups=:g)
+q = rk_new_population_query(binder, (; g=[4, 4]))
+draw = prepare(entry_kernel(q))
+streams = rk_new_population_keys(binder, 19)
+u = fill(0.35, length(coordinate_names(fit.model.layout)))
+data = entry_data(q)
+one_group = draw(u, data, streams, Int64(9))
+five = merge(data, (; counts=(; b_q_g=5)))
+effects = draw(u, five, streams, Int64(9))
+expected = rk_new_population_effects(binder, (; g=collect(4:8)),
+    reshape(u, :, 1); seed=19, draw_positions=[9])
+@assert effects.b_q_g ≈ expected.b_q_g[:, :, 1]
+entry = cpp_entry(q; name=:new_groups)
+wasm = cpp_wasm_bindings(entry)
+(q.sites, size(one_group.b_q_g), size(effects.b_q_g))
+```
+
+In the host language, pass the fitted vector, the data record, the record
+of keys and the absolute draw position in that order. Blocks using the same
+grouping share a count. Each has a separate site in `q.sites`, which gives its
+grouping columns, count field and output name. Results follow
+`binder.level_inputs` order. Row order is the binder's level order.
+
+Change only `data.counts` between designs. Keep `data.widths` fixed at
+the fit's number of terms or basis functions per matrix. Grouped curves
+also return a vector for each scalar effect on a curve parameter.
+The fitted transformation can
+still need runtime inputs to locate parameters in `u`. In this example,
+`data.fitted.g_fit_levels` holds the three original levels even when
+requesting five new ones. Inspect the fitted inputs before distributing a
+reader, as they can include labels from the fit.
+
+For each site, join the seed in decimal, each column name in order and the
+full site name with one zero byte between fields and none at the end.
+Hash the UTF-8 bytes with SHA-256. Read bytes 1 through 8 in big-endian
+order. For `19`, `g`, `b_q_g.z` this gives `0x8b2e64f90b1374e8`. Pass the
+bits unchanged as a signed 64-bit integer. Do the same for the positive
+position, so `2^64 - 1` travels as `-1`. Preserve all 64 bits in JavaScript
+with `BigInt`. For example, compute the key once outside the draw loop.
+
+```js
+async function siteKey(seed, columns, site) {
+    const text = [seed.toString(), ...columns, site].join("\0");
+    const bytes = new TextEncoder().encode(text);
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return new DataView(digest).getBigInt64(0, false);
+}
+const streams = { "b_q_g.z": await siteKey(19n, ["g"], "b_q_g.z") };
+const position = BigInt.asIntN(64, (1n << 64n) - 1n);
+```
+
+In the generated JavaScript binding, `new_groups({unconstrained: u, data,
+streams, position}).b_q_g` has fields `rows`, `cols` and `data`. The last
+holds the matrix entries in column-major order.
+
+RKPPL consumes the normals in column-major order, so changing
+the number of levels can change the draws in later columns. To pair designs,
+keep the ordered levels, seed and positions fixed. Compile C++ with
+`-ffp-contract=off` for agreement with Julia.
+
+This query draws whole Gaussian blocks. Use `rk_new_population_effects`
+for Student-t mixing weights, retained margins, groups conditioned
+on readings and record members with individual level tables.

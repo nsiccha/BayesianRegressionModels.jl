@@ -753,7 +753,8 @@ const PINS = [
     # called by a summed plate (test/rk_observation_source_names.jl).
     # RK 0.2.169 preserves bound types in plate calls in density graphs.
     # RK 0.2.178 keeps bound mean and std calls translatable in JAX.
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "98b36144fb8522eb52a20ededa125f1427fc74f9"),
+    # RK 0.2.187 lists inputs the new-group calculation reads, including checks.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "173f99079f702478c503fc4d086eadabd1b3c788"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
@@ -818,7 +819,8 @@ const PINS = [
     # construction instructions for direct calls to bound child kernels.
     # 0.2.100 recognizes captured laws and helpers on SMC resume. 0.2.101
     # resolves bound helpers while preparing data for JAX export.
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "97891b4682d1d80ccd81f7399f1e3cd3bb20c00e"),  # master
+    # 0.2.110 exposes the keyed generator's kernel and ordered ports.
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "312a049e986148e92549f7a191f43be61d84a936"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now

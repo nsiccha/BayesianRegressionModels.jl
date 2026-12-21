@@ -316,6 +316,8 @@ rk_centering_cells
 rk_design_binder
 rk_model
 rk_new_population_effects
+rk_new_population_keys
+rk_new_population_query
 rkppl_model
 rkppl_overlay
 rkppl_source

@@ -74,6 +74,8 @@ end
         fit = RKBRMI(builder(join_train))
         binder = rk_design_binder(fit; resample_groups=[:right])
         block = only(keys(binder.level_inputs))
+        @test_throws string(block) rk_new_population_query(binder, join_design)
+        @test_throws "retained margins" rk_new_population_keys(binder, 27)
         u = zeros(fit.model.layout.total)
         # Nonzero fitted effects make the conditional mean observable too.
         names = coordinate_names(fit.model.layout)

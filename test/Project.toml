@@ -679,7 +679,8 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # brm-nlme-view-gc-1d267d8b). It requires MutatingFunctions 0.1.9. RK 0.2.184
 # (98b36144, main) lets later cells reuse a freshly packed row instead of
 # each allocating its own copy, as they did from 0.2.175.
-rev = "98b36144fb8522eb52a20ededa125f1427fc74f9"
+# RK 0.2.187 selects the runtime inputs for the new-group entry.
+rev = "173f99079f702478c503fc4d086eadabd1b3c788"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -703,7 +704,7 @@ subdir = "lib/EnzymeCore"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "98b36144fb8522eb52a20ededa125f1427fc74f9"
+rev = "173f99079f702478c503fc4d086eadabd1b3c788"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -767,12 +768,13 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # construction instructions for direct calls to bound child kernels.
 # 0.2.100 recognizes captured laws and helpers on SMC resume. 0.2.101
 # resolves bound helpers while preparing data for JAX export.
+# 0.2.110 exposes the keyed generator's kernel and ordered ports.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "97891b4682d1d80ccd81f7399f1e3cd3bb20c00e"
+rev = "312a049e986148e92549f7a191f43be61d84a936"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "98b36144fb8522eb52a20ededa125f1427fc74f9"
+rev = "173f99079f702478c503fc4d086eadabd1b3c788"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

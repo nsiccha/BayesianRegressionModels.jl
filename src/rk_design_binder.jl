@@ -268,6 +268,48 @@ Use `binder(design)` to check the full design.
 """
 function rk_new_population_effects end
 
+"""
+    rk_new_population_keys(binder, seed::Integer)
+
+Return the signed 64-bit keys for [`rk_new_population_query`](@ref), in site
+order. Use the same keys for all posterior positions and designs to pair
+subjects. Each site has its own key even when two blocks share a grouping.
+
+To reproduce a key, join the decimal seed, the grouping column names in
+order and the full site name with a single NUL byte between adjacent fields.
+Hash the UTF-8 bytes with SHA-256. Read the first eight bytes most significant
+first and reinterpret the bits as `Int64`. For example, `19`, `g`, `b_q_g.z`
+give `0x8b2e64f90b1374e8`. The draw position is a separate input.
+"""
+function rk_new_population_keys end
+
+"""
+    rk_new_population_query(binder, design)
+
+Prepare one draw of the new Gaussian effects selected by
+[`rk_design_binder`](@ref). The design supplies initial level counts.
+Each draw uses the fit's original unconstrained coordinates even when the
+requested counts change. See [`rk_new_population_effects`](@ref) for the
+corresponding batch operation.
+
+For `q = rk_new_population_query(binder, design)`, use
+`draw = ReactiveKernels.prepare(entry_kernel(q))` and call
+`draw(u, entry_data(q), rk_new_population_keys(binder, seed), position)`.
+Pass the absolute positive draw position as `reinterpret(Int64, UInt64(d))`.
+The result is a named tuple in `binder.level_inputs` order, without the
+batch operation's trailing draw axis. Export with `cpp_entry(q; name=:new_groups)`.
+
+`q.sites` maps each site name to its grouping `columns`, the field of
+`entry_data(q).counts` that supplies its level `count`, and the output
+`block`. Replace the counts when switching designs. Blocks on the same
+grouping share a count. Keep `widths` (the number of columns per matrix)
+and any other fitted inputs unchanged.
+
+Use the batch operation for Student-t draws, retained margins,
+`condition_groups` and groups with a separate level table per record member.
+"""
+function rk_new_population_query end
+
 # The data columns of the fit `rk` replays: its own, or on a data-free backend
 # those of the fit its state was exported from.
 Base.@nospecializeinfer _rk_fit_column_names(@nospecialize(rk::RKBRMI)) = rk.fitted === nothing ?

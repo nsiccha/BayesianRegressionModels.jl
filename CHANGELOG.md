@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.111
+
+- `rk_new_population_query` prepares one draw of fully redrawn Gaussian
+  group effects from the fit's unconstrained vector. Use `entry_kernel`
+  to compose the draw with another reader, or `cpp_entry` for C++ and
+  WebAssembly. `rk_new_population_keys` gives the same keys as
+  `rk_new_population_effects`. Counts and draw positions can change
+  between calls to one compiled entry. This requires ReactiveKernels
+  0.2.187 and ReactiveKernelsPPL 0.2.110 or later.
+
 ## 0.3.110
 
 - On RKBRMI, random-effect cells now use their predictor's unbounded
