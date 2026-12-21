@@ -33,14 +33,33 @@
 # a scalar index, while a vector of index vectors still binds a vector.
 # Use the final parameter names: a slice can be aliased when the cell also
 # reads the whole input, and grouping introduces its own row parameters.
+# A component the cell calls reads the enclosing model's scalar data
+# (`captures`) and leaves the data its own body owns in that model's `data`,
+# named after the `plate` (`_sb_component_cell_call`).
 struct _SBCellScope
     mod::Module
     integer_params::Set{Symbol}
+    data::Dict{Symbol,Any}
+    captures::Dict{Symbol,Any}
+    plate::Symbol
 end
-function _SBCellScope(mod, data, names, params)
+function _SBCellScope(mod, data, names, params, plate, cell)
     indices = Set{Symbol}(param for (key, param) in zip(names, params)
         if get(data, key, nothing) isa AbstractVector{<:Integer})
-    _SBCellScope(mod, indices)
+    _SBCellScope(mod, indices, data, _sb_cell_scalar_captures(data, cell), plate)
+end
+
+# The scalar data fields and resolved constants the cell reads by name, as
+# `_rk_cell_scalar_captures` gives them to RKBRMI's component cells: a declared
+# length or a data-only argument is computed from their values.
+function _sb_cell_scalar_captures(data, cell)
+    captures = Dict{Symbol,Any}()
+    for key in _brm_operation_references!(Set{Symbol}(), cell)
+        haskey(data, key) || continue
+        column = NamedColumn(key, DataColumn(data[key]))
+        _brm_data_scalar_name(column) === nothing || (captures[key] = column)
+    end
+    captures
 end
 _sb_cell_module(scope::Module) = scope
 _sb_cell_module(scope::_SBCellScope) = scope.mod
@@ -263,7 +282,7 @@ function _sb_cell_family(x, scope; lhs=nothing)
     head = first(x.args)
     callable = _sb_cell_binding(scope, head)
     x = _brm_cell_bound_arguments(callable, x)
-    callable isa BRMComponent && return _sb_component_cell_call(callable, x, _sb_cell_module(scope))
+    callable isa BRMComponent && return _sb_component_cell_call(callable, x, scope, lhs)
     callable === family_by && return _sb_cell_family_by(x, scope, lhs)
     callable === LocationScale && return _sb_cell_location_scale(x, scope)
     callable === Ordinal && return _sb_cell_ordinal(x, scope)

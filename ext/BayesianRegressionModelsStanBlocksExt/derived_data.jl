@@ -141,6 +141,8 @@ function _sb_preproc_dependencies!(edges, key, e)
     elseif kind === :brm_component
         inputs = Dict(zip(c.inputs, _brm_component_arguments(c.component, c.rhs)))
         _sb_lift_derived!(edges, c.fitted.model.derived, c.columns, inputs)
+    elseif kind === :component_cell
+        _sb_lift_derived!(edges, c.fitted.model.derived, c.columns, c.captures)
     elseif kind === :collection_cells
         _sb_lift_derived!(edges, first(c.fits).model.derived, c.prepared, c.inputs)
     elseif kind === :cell_formulas

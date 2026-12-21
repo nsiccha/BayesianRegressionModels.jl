@@ -181,6 +181,19 @@ struct _BRMComponentReplay
     inputs::Tuple{Vararg{Symbol}}
 end
 Base.deepcopy_internal(record::_BRMComponentReplay, ::IdDict) = record
+
+# A component call in a `@plate` cell whose body owns data: a declared
+# vector's length, or a value computed from literals and the enclosing model's
+# scalar data (`captures`). `columns` names each datum in the enclosing model.
+struct _BRMComponentCellReplay
+    component::BRMComponent
+    call::Expr
+    scope::Module
+    captures::Dict{Symbol,Any}
+    fitted::SBBRMI
+    columns::Dict{Symbol,Symbol}
+end
+Base.deepcopy_internal(record::_BRMComponentCellReplay, ::IdDict) = record
 _brm_component_replay_key(target) = Symbol(:__brm_component__, target)
 
 # Inputs consulted only to select declarations belong to the builder. Avoid

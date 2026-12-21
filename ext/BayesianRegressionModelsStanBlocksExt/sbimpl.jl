@@ -5002,7 +5002,8 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
     # 1. Regenerate every independent transform-output key from its preproc
     #    record. Interactions wait until their raw/transformed operands exist.
     for (key, e) in sb.preproc
-        e.kind in (:interaction, :submodel_hook, :cell_formulas, :collection_cells, :brm_component) && continue
+        e.kind in (:interaction, :submodel_hook, :cell_formulas, :collection_cells, :brm_component,
+            :component_cell) && continue
         _sb_reads_level_codes(e) && continue
         # A joint response's emission reads its rows through its own density,
         # which a values-free mark cannot stand in for.
@@ -5051,6 +5052,11 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
         if e.kind === :brm_component
             _sb_replay_component!(new_data, new_preproc, handled, key, e, sb,
                                   new_df, freeze_constants)
+            continue
+        end
+        if e.kind === :component_cell
+            _sb_replay_component_cell!(new_data, new_preproc, handled, key, e, sb,
+                                       new_df, freeze_constants)
             continue
         end
         e.kind === :submodel_hook || continue
