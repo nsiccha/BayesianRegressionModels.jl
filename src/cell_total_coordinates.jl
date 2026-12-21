@@ -858,6 +858,71 @@ function _brm_totals_layout(values, present, group, cells, totals)
         coordinates=collect(1:(length(grouped) - length(t.ends))),
         weights=zeros(length(t.ends)))
 end
+# RK's emitters need literal error messages and a lookup that works for
+# both numbers and strings. Search sorted labels, but lay out the missing
+# rows in the declared order of the cells and in row order within each cell.
+@_brm_translation function _brm_totals_layout(values, present, group, cells, totals)
+    n = length(values)
+    m = length(cells)
+    length(group) == n || throw(DimensionMismatch("the group column needs one entry per row"))
+    length(totals) == m || throw(DimensionMismatch("each listed group needs one total"))
+    labels = sort(cells)
+    positions = zeros(Int, m)
+    for k in 1:m
+        j = searchsortedfirst(labels, cells[k])
+        positions[j] == 0 || throw(ArgumentError("a group is listed twice"))
+        positions[j] = k
+    end
+
+    observed = zeros(m)
+    owner = zeros(Int, n)
+    counts = zeros(Int, m)
+    free = Int[]
+    for r in 1:n
+        j = searchsortedfirst(labels, group[r])
+        if j <= m && isequal(labels[j], group[r])
+            k = positions[j]
+            if present[r]
+                observed[k] += Float64(values[r])
+            else
+                owner[r] = k
+                counts[k] += 1
+            end
+        elseif !present[r]
+            push!(free, r)
+        end
+    end
+
+    # Turn counts into offsets. Only groups with missing rows need a budget.
+    ends = Int[]
+    residuals = Float64[]
+    offset = 0
+    for k in 1:m
+        total = Float64(totals[k])
+        isfinite(total) || throw(ArgumentError("a group total must be finite"))
+        count = counts[k]
+        counts[k] = offset
+        if count > 0
+            offset += count
+            push!(ends, offset)
+            push!(residuals, total - observed[k])
+        else
+            tolerance = max(1e-8, 1e-8 * max(abs(observed[k]), abs(total)))
+            isfinite(observed[k]) && abs(observed[k] - total) <= tolerance ||
+                throw(ArgumentError("a complete group does not sum to its total"))
+        end
+    end
+    grouped = zeros(Int, offset)
+    for r in 1:n
+        k = owner[r]
+        if k != 0
+            counts[k] += 1
+            grouped[counts[k]] = r
+        end
+    end
+    (; ordered=vcat(free, grouped), free, grouped, ends, residuals,
+        coordinates=collect(1:(length(grouped) - length(ends))), weights=zeros(length(ends)))
+end
 
 # The values of the grouped entries from their coordinates (`K - 1` per group
 # of `K`), and back (brm_start, the RK geometry, tests).
@@ -959,26 +1024,27 @@ end
 # its slot in its group and its group's total; each group's entries and
 # coordinates; a one per entry, which broadcasts the law's arguments onto the
 # entries; and the entries' and groups' indices, the plates' domains.
-function _brm_grouped_shares_layout(ends, residuals)
-    entry_coords, entry_slot, entry_total = Vector{Int}[], Int[], Float64[]
+#
+# Comprehensions rather than `push!`: RK's emitters lengthen vectors of numbers
+# only.
+@_brm_source function _brm_grouped_shares_layout(ends, residuals)
+    n = length(ends)
+    first_entry = [k == 1 ? 1 : ends[k - 1] + 1 for k in 1:n]
     entry_group = Int[]
-    group_entries, group_coords = Vector{Int}[], Vector{Int}[]
-    start, coordinate = 1, 1
-    for (k, stop) in enumerate(ends)
-        K = stop - start + 1
-        coords = collect(coordinate:(coordinate + K - 2))
-        push!(group_entries, collect(start:stop))
-        push!(group_coords, coords)
-        for slot in 1:K
-            push!(entry_coords, coords)
-            push!(entry_slot, slot)
+    for k in 1:n
+        for entry in first_entry[k]:ends[k]
             push!(entry_group, k)
-            push!(entry_total, Float64(residuals[k]))
         end
-        start, coordinate = stop + 1, coordinate + K - 1
     end
-    (entry_coords, entry_slot, entry_total, ones(length(entry_slot)), group_entries,
-        group_coords, collect(eachindex(entry_slot)), collect(eachindex(group_entries)), entry_group)
+    entries = length(entry_group)
+    group_entries = [collect(first_entry[k]:ends[k]) for k in 1:n]
+    # The groups before group `k` have one coordinate fewer than entries each.
+    group_coords = [collect((first_entry[k] - k + 1):(ends[k] - k)) for k in 1:n]
+    entry_coords = [group_coords[entry_group[e]] for e in 1:entries]
+    entry_slot = [e - first_entry[entry_group[e]] + 1 for e in 1:entries]
+    entry_total = [Float64(residuals[entry_group[e]]) for e in 1:entries]
+    (; entry_coords, entry_slot, entry_total, entry_ones=ones(entries), group_entries,
+        group_coords, entry_ids=collect(1:entries), group_ids=collect(1:n), entry_group)
 end
 
 # One group's observed term: its density is the weight, whatever the placeholder

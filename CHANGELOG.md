@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.113
+
+- `cpp_entry` exports RKBRMI's completions, `mi(x) .~ …` and
+  `mi(x)::shares(total, rows) .~ …`, with or without a lower bound per row
+  and in both completion modes. BRM now requires ReactiveKernelsPPL 0.2.112,
+  whose C++ entries bind the functions a model captures. BRM's models have
+  captured theirs since 0.3.107. A data entry returns a nonzero status for
+  totals that do not fit their groups, which native binding refuses. Before,
+  the data entries, and the sampler of a centered lower-bounded grouped
+  completion, stopped with a `CppEmissionError`.
+- In the RK program of a non-centered grouped completion, each part of the
+  entries' index layout has a definition of its own, such as
+  `brm_grouped_shares_entry_coords(ends, residuals)`, in place of
+  `brm_grouped_shares_layout(ends, residuals, part)`. Its density is the same.
+
 ## 0.3.112
 
 - Read power-scaling inputs, scientific descriptions, conditional predictions,

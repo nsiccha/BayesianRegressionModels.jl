@@ -770,7 +770,7 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # resolves bound helpers while preparing data for JAX export.
 # 0.2.110 exposes the keyed generator's kernel and ordered ports.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "312a049e986148e92549f7a191f43be61d84a936"
+rev = "6db7cdd1cb7ba4534edea68487014c3be93c80d6"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"

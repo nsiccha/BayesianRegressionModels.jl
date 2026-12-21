@@ -28,13 +28,13 @@
 #     `brm_rw2_transform` (src/rw2_walk.jl);
 #   * a shares cell with one bound per cell, whose data entry's cell extent
 #     takes `length` of the bound, a number (translated from ReactiveKernels
-#     0.2.145 on).
-#
-# Not here: RKBRMI's completions, `mi(x) .~ …` and `mi(x)::shares(total, rows)
-# .~ …`. On ReactiveKernels 0.2.145 their data entries stop at `findall`
-# (translated from 0.2.149 on) and the centered lower-bounded grouped sampler
-# at BRM's `_brm_lower_grouped_valid`, whose source is not recorded. Their
-# other samplers translate and compile; their values are not compared yet.
+#     0.2.145 on);
+#   * the completions `mi(x) .~ …` and `mi(x)::shares(total, rows) .~ …`, with
+#     and without a lower bound per row, in both completion modes. Their data
+#     entries find the missing rows (`findall`, translated from ReactiveKernels
+#     0.2.149 on) and lay out the groups (`_brm_totals_layout`'s recorded
+#     translation), and refuse totals that do not fit their groups, as native
+#     binding does.
 #
 # The latents' geometries (BRM's ReactiveKernels extension) give their maps and
 # log-Jacobians as `@kernel` graphs over BRM's `@_brm_source` maps, which RKPPL
@@ -104,6 +104,30 @@ lower_cells(data) = @brm data begin
         T::shares(total[i]) .~ truncated.(LogNormal.(loc[i], sigma), lo[i], nothing)
         y[i] ~ Normal(T[1], 0.7)
     end
+end
+partly_missing(data) = @brm data begin
+    mu ~ Normal(0, 1)
+    mi(x) .~ Normal.(mu, 1.0)
+    y .~ Normal.(x, 0.7)
+end
+lower_completion(data) = @brm data begin
+    mu ~ Normal(0, 1)
+    mi(x) .~ truncated.(LogNormal(mu, 1.0), lo, nothing)
+    y .~ Normal.(x, 0.7)
+end
+grouped_shares(data) = @brm data begin
+    mu ~ Normal(0, 1)
+    sigma ~ LogNormal(0, 0.3)
+    rows = groups(g => cells)
+    mi(x)::shares(total, rows) .~ LogNormal.(mu, sigma)
+    y .~ Normal.(x, 0.7)
+end
+lower_grouped_shares(data) = @brm data begin
+    mu ~ Normal(0, 1)
+    sigma ~ LogNormal(0, 0.3)
+    rows = groups(g => cells)
+    mi(x)::shares(total, rows) .~ truncated.(LogNormal(mu, sigma), lo, nothing)
+    y .~ Normal.(x, 0.7)
 end
 const factor_model = @brm begin
     sigma ~ Exponential(1.0)
@@ -175,6 +199,27 @@ const ORDERED = [
     ordered_data(grouped_data([11, 12, 13], [12, 11, 12, 13, 11, 12], [11, 13, 12, 11, 12]), [3, 2, 1, 1, 1, 1]),
     ordered_data(GROUPED[2], [1, 9, 4, 2])]
 walk_data(n) = (; t = collect(1.0:n), y = [sin(k / 2) + 0.1 * cos(3k) for k in 1:n])
+# Partly missing columns; the last one is complete, which is the same program.
+const MaybeFloat = Union{Missing,Float64}
+const PARTLY_MISSING = [(; x = MaybeFloat[1.0, missing, 2.0, missing], y = [1.1, 0.4, 2.2, 0.9]),
+    (; x = MaybeFloat[missing, 0.5, missing, missing, 1.5], y = [0.2, 0.6, 1.4, -0.3, 1.2]),
+    (; x = MaybeFloat[1.0, 2.0], y = [1.1, 1.8])]
+const LOWER_MISSING = [(; x = MaybeFloat[missing, missing, 3.0, missing], lo = [0.5, 1.0, 0.5, 0.2],
+        y = [2.0, 4.0, 3.0, 2.0]),
+    (; x = MaybeFloat[2.0, missing], lo = [1.0, 0.3], y = [1.8, 0.9])]
+# A group with a single missing entry, a complete group and an empty group.
+# In the last set the rows interleave two sparse labels, with free rows
+# before, between and after the listed labels in sorted order.
+const GROUPED_ENTRIES = [(; x = MaybeFloat[missing, missing, 1.5, missing, 2.0, missing, missing, missing, missing],
+        lo = [0.5, 1.0, 0.5, 0.4, 1.0, 0.5, 0.2, 1.0, 0.3], g = [1, 1, 1, 2, 2, 3, 3, 3, 4],
+        cells = [3, 1, 2], total = [6.0, 5.5, 3.0], y = [2.0, 2.2, 1.4, 1.1, 2.1, 2.5, 1.0, 2.4, 0.8]),
+    (; x = MaybeFloat[1.0, 2.5, missing, missing, missing], lo = [0.5, 0.5, 0.5, 1.0, 0.2],
+        g = [1, 1, 2, 2, 5], cells = [1, 2], total = [3.5, 4.0], y = [1.2, 2.4, 1.9, 2.2, 0.7]),
+    (; x = MaybeFloat[missing, missing, missing, 1.0, missing, missing, missing, missing],
+        lo = [0.2, 0.6, 0.1, 0.3, 0.4, 0.5, 0.1, 0.2],
+        g = [-8, 100_000, -7, 100_000, 42, -7, 100_000, 200_000],
+        cells = [100_000, 11, -7], total = [5.0, 0.0, 3.0], y = [0.5, 1.4, 0.9, 1.0, 0.7, 2.0, 2.5, 0.6])]
+group_text(d) = (; d..., g = string.("g", d.g), cells = string.("g", d.cells))
 # A factor fit, and the data sets its data-free replay codes against its levels:
 # fewer rows, and only some of the fit's labels.
 const FACTOR_FIT = RKBRMI(factor_model(factor_data(12, ["a", "b", "c", "d"])))
@@ -208,6 +253,13 @@ const CASES = [
     case(:lower_cells_scalar_bound, d -> RKBRMI(lower_cells(d)),
         [(; loc = [[1.0, 1.5], [1.0]], lo = [1.0, 2.0], total = [8.0, 2.5], y = [2.5, 2.1]),
          (; loc = [[0.5, 1.0, 1.2]], lo = [0.5], total = [6.0], y = [1.5])]),
+    [case(Symbol(label, :_, mode), d -> RKBRMI(model(d); completions = mode), datasets)
+        for (label, model, datasets) in ((:partly_missing, partly_missing, PARTLY_MISSING),
+            (:lower_completion, lower_completion, LOWER_MISSING),
+            (:grouped_shares, grouped_shares, GROUPED_ENTRIES),
+            (:lower_grouped_shares, lower_grouped_shares, GROUPED_ENTRIES))
+        for mode in (:centered, :noncentered)]...,
+    case(:grouped_shares_text, d -> RKBRMI(grouped_shares(d)), group_text.(GROUPED_ENTRIES)),
     case(:factor_text, d -> RKBRMI(factor_model(d)),
         [factor_data(12, ["a", "b", "c", "d"]), factor_data(7, ["low", "high"])]),
     case(:factor_categorical, d -> RKBRMI(factor_model(d)),
@@ -568,6 +620,41 @@ end
             @test status == 1
         finally
             Libdl.dlclose(sampler)
+        end
+    end
+end
+
+# Native binding refuses totals that do not fit their groups when the model is
+# built; the compiled data entry returns an error status for the same inputs.
+@stestset "a completion whose totals do not fit its groups" begin
+    good = GROUPED_ENTRIES[2]
+    refused = ["sum to 3.5, not to its total 3.6" => (; total = [3.6, 4.0]),
+        "must hold finite numbers" => (; total = [3.5, Inf]),
+        "is listed twice" => (; cells = [1, 1])]
+    for (message, change) in refused
+        @test_throws message RKBRMI(grouped_shares((; good..., change...)))
+    end
+    rk = RKBRMI(grouped_shares(good))
+    plan = rk_bound_plan(rk)
+    entry = cpp_entry(rk.model, plan; want = :data, name = :totals_data)
+    COMPILER === nothing && @test_skip "a C++17 compiler is needed to call the entries"
+    COMPILER === nothing || mktempdir() do dir
+        library = compile(dir, "totals_data", entry.source)
+        try
+            raw, prepared = tables(plan)
+            status(raw) = begin
+                inputs, keep = record(values(raw))
+                outs, buffers = outputs(prepared)
+                GC.@preserve keep buffers outs call(Libdl.dlsym(library, :totals_data), inputs, outs)
+            end
+            @test status(raw) == 0
+            for (_, change) in refused
+                column, replacement = only(pairs(change))
+                name = only(k for k in keys(raw) if startswith(string(k), "x_shares_$column"))
+                @test status(merge(raw, NamedTuple{(name,)}((replacement,)))) != 0
+            end
+        finally
+            Libdl.dlclose(library)
         end
     end
 end

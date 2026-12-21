@@ -844,6 +844,20 @@ function _rk_grouped_share_weights_template(n, weight)
     end)
 end
 
+# One part of a non-centered completion's grouped-entry layout
+# (`_brm_grouped_shares_layout`), read by name: RK's emitters select a field of
+# mixed types by its name, not by a number the definition takes. A `function`
+# is an ordinary function to RKPPL; the short form would be a submodel.
+function _rk_grouped_shares_layout_call!(definitions, taken, part, ends, residuals)
+    name = Symbol(:brm_grouped_shares_, part)
+    template = :(function $name(ends, residuals)
+        return BayesianRegressionModels._brm_grouped_shares_layout(ends, residuals).$part
+    end)
+    doc = @_rk_definition_doc(string("Part `", part, "` of the index layout of grouped missing ",
+        "entries whose groups end at `ends` (data only, prepared once)."))
+    _rk_ast_statistical_call!(definitions, taken, name, ends, residuals; template, doc)
+end
+
 function _rk_emit_mi_grouped!(definitions, taken, block, part, grouped_rows, data)
     if part.noncentered
         sampled = _rk_block_local!(block, :z_shares)
@@ -853,11 +867,11 @@ function _rk_emit_mi_grouped!(definitions, taken, block, part, grouped_rows, dat
         # Values per entry and terms per group (`_brm_grouped_shares_layout`),
         # the law's arguments broadcast onto the entries by a named dotted value
         # each, so every read is a gather at the cell's rows.
-        layout = map(enumerate((:entry_coords, :entry_slot, :entry_total, :entry_ones,
-                :group_entries, :group_coords, :entry_ids, :group_ids, :entry_group))) do (k, name)
+        layout = map((:entry_coords, :entry_slot, :entry_total, :entry_ones,
+                :group_entries, :group_coords, :entry_ids, :group_ids, :entry_group)) do name
             value = _rk_block_local!(block, name)
-            push!(block.statements, Expr(:(=), value, _rk_ast_statistical_call!(definitions,
-                taken, :brm_grouped_shares_layout, part.ends, part.residuals, k)))
+            push!(block.statements, Expr(:(=), value, _rk_grouped_shares_layout_call!(
+                definitions, taken, name, part.ends, part.residuals)))
             value
         end
         entry_coords, entry_slot, entry_total, entry_ones, group_entries, group_coords,
