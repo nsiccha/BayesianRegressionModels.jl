@@ -1236,6 +1236,12 @@ function _brm_julia_message(issues, locations)
         head * "\n" * join(("  $index. $line" for (index, line) in enumerate(lines)), "\n")
 end
 
+# The statements `_brm_julia_values` is about to read, `(key, file, line)` each.
+# `tools/syntax_harvest.jl` replaces this method to learn which written `@brm`
+# blocks a finished model reads, and so leaves `_brm_julia_values` itself, whose
+# keywords change with the pass, as it is here: keep this one argument.
+_brm_julia_values_reads(@nospecialize(locations)) = nothing
+
 """
     _brm_julia_values(brmi; locations=(), restricted=Dict()) -> BRMI
 
@@ -1249,6 +1255,7 @@ is being built from `brmi`, so that no read is left for a later merge to bind.
 """
 Base.@nospecializeinfer function _brm_julia_values(@nospecialize(brmi::BRMI); locations=(),
         final::Bool=false, restricted::Dict{Symbol,Any}=Dict{Symbol,Any}())
+    _brm_julia_values_reads(locations)
     previous = _brm_enter_task_local!(_BRM_BINDING_SYNTAX, !final)
     try
         return _brm_check_julia_values(brmi, locations, final, restricted)
