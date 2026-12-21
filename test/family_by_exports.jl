@@ -16,7 +16,7 @@ const FamilyByNB2 = BRM.NegativeBinomial2
 family_cpp_literal(x::Integer) = string(x)
 family_cpp_literal(x::AbstractFloat) = isinf(x) ? (x > 0 ? "INFINITY" : "-INFINITY") : repr(x)
 
-@stestset "family_by NB2 graph preserves its native input contract" begin
+@stestset "family_by NB2 graph and direct constructor checks" begin
     model = @rkppl begin
         y .~ FamilyByNB2.(mu, phi)
     end
@@ -29,11 +29,57 @@ family_cpp_literal(x::AbstractFloat) = isinf(x) ? (x > 0 ? "INFINITY" : "-INFINI
         expected = sum(logpdf.(NegativeBinomial2(1.2, 2.0), y))
         @test graph_density(1.2, 2.0, y) ≈ expected
     end
-    for (mu, phi) in ((0.0, 1.0), (-1.0, 1.0), (1.0, 0.0), (1.0, -1.0), (NaN, 1.0))
+    for bad in (0.0, -1.0, NaN, -Inf), (mu, phi) in ((bad, 1.0), (1.0, bad))
         @test_throws DomainError NegativeBinomial2(mu, phi)
-        @test_throws DomainError graph_density(mu, phi, [0, 1])
+        @test_throws ReactiveKernels.NumericalFailure graph_density(mu, phi, [0, 1])
         @test NegativeBinomial2(mu, phi; check_args=false) isa NegativeBinomial2
     end
+    @test_throws ReactiveKernels.NumericalFailure graph_density(Inf, 1.0, [0, 1])
+    @test_throws ReactiveKernels.NumericalFailure graph_density(1.0, Inf, [0, 1])
+end
+
+@stestset "NB2 rejects invalid proposals and recovers on the same sampler" begin
+    # family_by uses BRM's distribution graph. A plain NB2 response can
+    # instead use RKPPL's built-in law. At a or b = -1 we get 0/0.
+    data = (; y=[1, 3], code=[1, 2])
+    model = @brm data begin
+        a ~ Normal(0, 1)
+        b ~ Normal(0, 1)
+        mu = (1 + a) / (1 - a^2)
+        phi = (1 + b) / sqrt(1 + b)
+        y .~ family_by.(code, Poisson(1.0), NegativeBinomial2(mu, phi))
+    end
+    rk = RKBRMI(model)
+    names = coordinate_names(rk.model.layout)
+    point(a, b) = [n == :a ? a : b for n in names]
+    @test Set(names) == Set((:a, :b))
+    good = point(0.1, 0.3)
+    problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse), u0=zeros(2))
+    function oracle(u)
+        a, b = u[coordinate(names, :a)], u[coordinate(names, :b)]
+        shape = sqrt(1 + b)
+        mean = 1 / (1 - a)
+        sum(logpdf.(Normal(), u)) + logpdf(Poisson(1.0), data.y[1]) +
+            logpdf(NegativeBinomial(shape, shape / (shape + mean)), data.y[2])
+    end
+    expected = check_consumer_point(problem, good, oracle)
+    g = similar(good)
+    @test isequal(sampler_value_and_gradient!(problem, g, good), expected)
+    for bad in (point(-1.0, 0.0), point(1.0, 0.0), point(2.0, 0.0), point(0.0, -1.0))
+        before = copy(bad)
+        @test LogDensityProblems.logdensity(problem, bad) == -Inf
+        value, gradient = sampler_value_and_gradient!(problem, g, bad)
+        @test value == -Inf
+        @test gradient === g && all(isnan, g)
+        @test isequal(bad, before)
+        @test LogDensityProblems.logdensity(problem, good) ≈ first(expected)
+        @test isequal(sampler_value_and_gradient!(problem, g, good), expected)
+    end
+
+    # A domain error in the user's sqrt must still reach the caller.
+    outside = point(0.0, -2.0)
+    @test_throws DomainError LogDensityProblems.logdensity(problem, outside)
+    @test_throws DomainError sampler_value_and_gradient!(problem, g, outside)
 end
 
 # entry_data's public ordering is the C header's ordering. These models have

@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.117
+
+- When a trial gives BRM's `NegativeBinomial2` graph a nonpositive or
+  nonfinite mean or shape, the native RKBRMI sampler returns `-Inf` and
+  a gradient of `NaN`s. It can evaluate the next point. Direct construction
+  keeps its argument checks. Errors in model code still propagate.
+
 ## 0.3.116
 
 - `adaptive_centering_frame` describes the sampler's starting map on RKBRMI
