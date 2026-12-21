@@ -26,6 +26,27 @@ const scaled_model = @brm begin
     end
 end
 
+# The explicit spelling that replaces the deprecated `@observe` clause: the
+# parent passes its trajectory, and the member reads its own values in its own
+# subject plate.
+@brm function explicit_scaled_reading(config, walk)
+    gain ~ Normal(0, 1)
+    scale ~ LogNormal(-0.7, 1.0)
+    curve = gain .* config.x
+    @plate for s in eachindex(config.y)
+        config.y[s] .~ Normal.(walk[s] .+ curve[config.pick[s]], scale)
+    end
+    return (; curve, scale)
+end
+const explicit_scaled_model = @brm begin
+    @plate for s in eachindex(input)
+        shared[s] = 0.5 * input[s]
+    end
+    for c in sensors
+        channels[c.id] ~ explicit_scaled_reading(c, shared)
+    end
+end
+
 # A per-site vector in the parent's correlated block beside two scalars.
 @brm function site_reading(entry)
     offset ~ Normal(0.0, 1.0)
@@ -51,6 +72,29 @@ const site_model = @brm begin
         observe(channels, i, curve[i])
     end
 end
+@brm function explicit_site_reading(entry, trajectory)
+    offset ~ Normal(0.0, 1.0)
+    shift ~ 0 + (1 | parentblock(:p) | entry.site)
+    scale ~ LogNormal(-0.7, 1.0)
+    @plate for s in eachindex(entry.y)
+        entry.y[s] .~ Normal.(offset .+ shift[entry.rows[s]] .+
+            trajectory[s][entry.stack[s]], scale)
+    end
+    return (; offset, shift, scale)
+end
+const explicit_site_model = @brm begin
+    level ~ 1 + (1 | p | site)
+    effect(level, Intercept) ~ Normal(0.0, 1.0)
+    sd(:, p) ~ Exponential(0.3333333333333333)
+    cor(:, p) ~ LKJCholesky(n_margins, 2.0)
+    @plate for i in eachindex(level)
+        path = exp(level[i]) .* exp.(-0.1 .* read_time[i])
+        curve[i] = path
+    end
+    for entry in records
+        channels[entry.id] ~ explicit_site_reading(entry, curve)
+    end
+end
 # The same model without components.
 const site_twin = @brm begin
     level ~ 1 + (1 | p | site)
@@ -71,7 +115,8 @@ end
     sensors = [(; id=:b, x=[2., 3.], pick=[[1], [2]], y=[[.3], [.2]]),
                (; id=:a, x=[4., 7., 8.], pick=[[2, 3], Int[]], y=[[.6, .8], Float64[]])]
     input = [3., 1.]
-    m = scaled_model((; sensors, input))
+    @testset "$spelling" for (spelling, builder) in (("legacy", scaled_model), ("explicit", explicit_scaled_model))
+    m = builder((; sensors, input))
     rk, problem = strict(() -> consumer_problem(m))
     names = coordinate_names(rk.model.layout)
     # Members are fitted in key order: a, then b.
@@ -91,7 +136,7 @@ end
         value
     end
     sb = SBBRMI(m; mod=@__MODULE__, total_groups=())
-    stan = consumer_stan(m, "named-curve-and-scale"; mod=@__MODULE__)
+    stan = consumer_stan(m, "named-curve-and-scale-" * spelling; mod=@__MODULE__)
     desc = brm_descriptor(sb)
     snames = BridgeStan.param_unc_names(stan.model)
     # Stan position of each RK coordinate, by the member's keyed address.
@@ -108,6 +153,7 @@ end
         @test stan_value ≈ value
         @test stan_gradient[stan_at] ≈ gradient
     end
+    end
 end
 
 @stestset "A named return reads a parent-block vector beside two scalars" begin
@@ -116,7 +162,8 @@ end
         site=collect(1:4), rows=[fill(s, length(reads[s])) for s in eachindex(reads)])
     records = [entry(:ast, -0.3), entry(:alt, 0.2)]   # supplied out of key order
     read_time = [[2.0, 12.0, 48.0], [1.0, 9.0, 30.0], [3.0, 14.0, 50.0], [2.5, 11.0, 40.0]]
-    m = site_model((; site=collect(1:4), read_time, records, n_margins=3))
+    @testset "$spelling" for (spelling, builder) in (("legacy", site_model), ("explicit", explicit_site_model))
+    m = builder((; site=collect(1:4), read_time, records, n_margins=3))
     rk, problem = strict(() -> consumer_problem(m))
     flat(record) = (; rows=reduce(vcat, record.rows), y=reduce(vcat, record.y),
         decay=reduce(vcat, [exp.(-0.1 .* read_time[s][record.stack[s]]) for s in eachindex(reads)]))
@@ -135,7 +182,7 @@ end
     n = length(names)
     points = (zeros(n), collect(range(-0.37, 0.31; length=n)), [0.3sin(1.7i) for i in 1:n])
     sb = SBBRMI(m; mod=@__MODULE__, total_groups=())
-    stan = consumer_stan(m, "named-parent-block-vector"; mod=@__MODULE__)
+    stan = consumer_stan(m, "named-parent-block-vector-" * spelling; mod=@__MODULE__)
     transport = brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
     for u in points
         v = similar(u); v[to_twin] = u
@@ -147,6 +194,7 @@ end
         stan_value, stan_gradient = BridgeStan.log_density_gradient(stan.model, stan_u; propto=false)
         @test value ≈ brm_stan_logdensity_to_rk(transport, u, stan_value)
         @test gradient ≈ brm_stan_gradient_to_rk(transport, u, stan_gradient)
+    end
     end
 end
 
@@ -181,6 +229,46 @@ end
     end
     return (; offset, shift, curve, scale)
 end
+@brm function explicit_site_curve(entry, trajectory)
+    offset ~ Normal(0.0, 1.0)
+    shift ~ 0 + (1 | parentblock(:p) | entry.site)
+    scale ~ LogNormal(-0.7, 1.0)
+    if entry.fitted
+        gain ~ Normal(0.0, 1.0)
+        curve = gain .* entry.x
+    else
+        curve = entry.baseline
+    end
+    @plate for s in eachindex(entry.y)
+        entry.y[s] .~ Normal.(offset .+ shift[entry.subject_rows[s]] .+
+            curve[entry.pick[s]] .+ trajectory[s][entry.stack[s]], scale)
+    end
+    return (; offset, shift, curve, scale)
+end
+@brm function explicit_site_baseline(entry, trajectory)
+    offset ~ Normal(0.0, 1.0)
+    shift ~ 0 + (1 | parentblock(:p) | entry.site)
+    scale ~ LogNormal(-0.7, 1.0)
+    curve = entry.baseline
+    @plate for s in eachindex(entry.y)
+        entry.y[s] .~ Normal.(offset .+ shift[entry.subject_rows[s]] .+
+            curve[entry.pick[s]] .+ trajectory[s][entry.stack[s]], scale)
+    end
+    return (; offset, shift, curve, scale)
+end
+const explicit_curve_parent = quote
+    level ~ 1 + (1 | p | site)
+    effect(level, Intercept) ~ Normal(0.0, 1.0)
+    sd(:, p) ~ Exponential(0.3333333333333333)
+    cor(:, p) ~ LKJCholesky(n_margins, 2.0)
+    @plate for i in eachindex(level)
+        path = exp(level[i]) .* exp.(-0.1 .* read_time[i])
+        decay[i] = path
+    end
+    for entry in records
+        channels[entry.id] ~ COMPONENT(entry, decay)
+    end
+end
 const curve_parent = quote
     level ~ 1 + (1 | p | site)
     effect(level, Intercept) ~ Normal(0.0, 1.0)
@@ -197,9 +285,12 @@ const curve_parent = quote
 end
 with_component(x, component) = x === :COMPONENT ? component :
     x isa Expr ? Expr(x.head, (with_component(a, component) for a in x.args)...) : x
-parent_of(component) = brm(with_component(curve_parent, component); mod=@__MODULE__)
+parent_of(component; parent=curve_parent) =
+    brm(with_component(parent, component); mod=@__MODULE__)
 const curve_model = parent_of(:site_curve)
 const baseline_model = parent_of(:site_baseline)
+const explicit_curve_model = parent_of(:explicit_site_curve; parent=explicit_curve_parent)
+const explicit_baseline_model = parent_of(:explicit_site_baseline; parent=explicit_curve_parent)
 # The same models without components: each member's curve read is a data
 # column, or a fitted gain times one.
 const curve_twin = @brm begin
@@ -360,17 +451,19 @@ end
         b_site=collect(1:4), b_rows=b.rows, b_decay=b.decay, b_curve=b.curve, yb=b.y,
         c_site=collect(1:4), c_rows=c.rows, c_decay=c.decay, c_x=c.curve, yc=c.y)
     records = [ast, bil, alt]
+    @testset "$spelling" for (spelling, builder) in (("legacy", curve_model), ("explicit", explicit_curve_model))
     # Members with equal declarations share one plate (`channels_member_0`:
     # alt, then ast; `channels_member_1`: bil).
-    sb = curve_parity(curve_model, curve_twin, design(records), twin_design,
-        merge(member_names(0, :a, :b), member_names(1, :c)), "named-data-curve")
+    sb = curve_parity(builder, curve_twin, design(records), twin_design,
+        merge(member_names(0, :a, :b), member_names(1, :c)), "named-data-curve-" * spelling)
     # Replay on new curves binds them, as a fresh build on that data does.
     moved = [(; r..., baseline=r.baseline .+ 0.25) for r in records]
     replay = reprocess(sb, design(moved))
-    fresh = SBBRMI(curve_model(design(moved)); mod=@__MODULE__, total_groups=())
+    fresh = SBBRMI(builder(design(moved)); mod=@__MODULE__, total_groups=())
     @test stan_code(replay) == stan_code(sb)
     @test stan_data(replay) == stan_data(fresh)
     @test stan_data(replay) != stan_data(sb)
+    end
 end
 
 @stestset "An unguarded named return holds each member's data vector" begin
@@ -381,9 +474,11 @@ end
     twin_design = (; site=collect(1:4), n_margins=3,
         a_site=collect(1:4), a_rows=a.rows, a_decay=a.decay, a_curve=a.curve, ya=a.y,
         b_site=collect(1:4), b_rows=b.rows, b_decay=b.decay, b_curve=b.curve, yb=b.y)
-    curve_parity(baseline_model, baseline_twin,
+    @testset "$spelling" for (spelling, builder) in (("legacy", baseline_model), ("explicit", explicit_baseline_model))
+    curve_parity(builder, baseline_twin,
         (; site=collect(1:4), read_time=curve_times, records=[ast, alt], n_margins=3),
-        twin_design, member_names(:all, :a, :b), "unguarded-data-curve")
+        twin_design, member_names(:all, :a, :b), "unguarded-data-curve-" * spelling)
+    end
 end
 
 @brm function measured_grid(record)
