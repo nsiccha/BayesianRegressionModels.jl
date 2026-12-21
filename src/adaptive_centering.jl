@@ -3266,6 +3266,12 @@ _adaptive_block_cov_chol(x::AbstractVector, block::R2D2AdaptiveCenteringBlock) =
 
 Wrap a BRM `problem` in WarmupHMC's strictly-online adaptive-centering
 transform. Compiled models use BRM's WarmupHMC extension.
+
+For `RKBRMI`, random-effect locations include population coefficients under
+both joint and whole-predictor R2D2 budgets. For example, in
+`1 + x + (1 + x | g)`, the fully centered slope is the population slope
+plus the group deviation. Setting `population = false` omits the separate
+population cells and leaves these locations unchanged.
 """
 function adaptive_centering_problem end
 
