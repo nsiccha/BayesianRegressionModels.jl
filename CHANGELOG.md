@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.125
+
+- A frozen `reprocess` of an `RKBRMI` with a `cdar(step; by = g)` or `rw(t)`
+  walk keeps the fitted grid and path. Each row reads the walk at its own step
+  and group, so a design on the fitted calendar may change responses, repeat,
+  reorder or omit cells. A `brm_smc_update` can reveal evidence in order this
+  way. A fitted state records the grid (fits `(:walk_grid, <column>)`), so a
+  data-free replay `RKBRMI(model, state)` also reads the stored walk. A step
+  or level the fit lacked is refused, naming the column. Forecasting past
+  the last fitted step and `resample_groups` over a walk's `by` column remain
+  SBBRMI-only. An exact `gp`, `ar`/`dar` path, `me` term or structured field
+  is still refused on a frozen RK replay.
+
 ## 0.3.124
 
 - SVI device runners receive the learned field map, padded owner visits,

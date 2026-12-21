@@ -5662,7 +5662,8 @@ end
 # The priors follow the SB declarations: the marginal SD `sigma` keeps its
 # `lower=0` kernel
 # (`restricted(Normal(0, s), 0, Inf)`), the persistence `rho` its
-# `lower=0, upper=1` one. A replay is refused (`_rk_check_replay_terms`).
+# `lower=0, upper=1` one. A frozen replay keeps the fitted grid: its rows read
+# the fitted walk at their own group and step (`_brm_walk_grid`).
 function _rk_cdar_rho_prior(prior, target::Symbol, source::Symbol)
     prefix = "RK backend"
     where = "predictor `$target` `cdar($source)` persistence"
@@ -5726,7 +5727,8 @@ end
 # levels the program computes (`brm_fit_levels`) and looks each row's step up in,
 # so the number of steps is an input (user principle `0ikeidi`). `order` and
 # `sum_to_zero` select the law, as on SB; the scale keeps SB's `lower=0` kernel
-# (`restricted(Normal(0, s), 0, Inf)`). A replay is refused (`_rk_check_replay_terms`).
+# (`restricted(Normal(0, s), 0, Inf)`). A frozen replay keeps the fitted steps, as
+# for `cdar` (`_brm_walk_grid`).
 function _rk_plan_rw_term!(prepared::_BRMPreparedTerm{typeof(rw)},
         target::Symbol, data::AbstractDict, columns::Dict{Symbol,AbstractVector},
         taken::Set{Symbol}; derived::Vector{_RKDerivedSpec})

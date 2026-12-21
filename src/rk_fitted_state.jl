@@ -1362,7 +1362,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
             for name in fieldnames(BRMFittedState))...)
     end
     _rk_check_replay_priors(emitted, plan, state.scalars, new_data; prefix)
-    _rk_check_replay_terms(plan; prefix)
+    _rk_check_replay_terms(plan, groups; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
     _rk_check_member_replay_groups(template, records, state.fitted.values, new_data, groups; prefix)
     plan, emitted, state
