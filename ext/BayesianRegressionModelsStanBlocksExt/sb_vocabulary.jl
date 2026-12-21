@@ -28,6 +28,8 @@ end
 
 _brm_stan_value_family_label(callable::StanBlocks.ValueFamily) = callable.label
 
+_brm_stan_submodel(::Union{StanBlocks.SlicModel,StanBlocks.SubmodelFn}) = true
+
 # SLIC's own sampling dispatch: a registered family resolves `lpxf_expr` to a
 # method more specific than the generic fallback, which no formula term does.
 _brm_stan_observation_family(f::Function) =

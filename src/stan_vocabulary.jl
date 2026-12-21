@@ -48,6 +48,15 @@ that name, and `nothing` for any other value.
 _brm_stan_family(callable) = nothing
 
 """
+    _brm_stan_submodel(value)
+
+Whether `value` is a StanBlocks `@slic` submodel: a `SlicModel`, or the
+`SubmodelFn` a named `@slic f(args...)` defines. Without StanBlocks no value
+is one.
+"""
+_brm_stan_submodel(value) = false
+
+"""
     _brm_stan_value_family_label(callable)
 
 The label of a SLIC value family (`StanBlocks.ValueFamily`, a family

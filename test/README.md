@@ -3599,6 +3599,16 @@ latent by name on both backends, and frozen replay onto the fit's cells and
 its refusal for new cells, the refusals, and one known gap: a law reading a
 top-level vector parameter at the cell (`b[i]`), which BRM's RK preparation
 refuses as a per-subject linear predictor.
+`rk_cell_latent_stan_spellings.jl` checks a cell latent written in StanBlocks'
+language on RKBRMI, where a cell body is Julia. An `@slic` submodel call
+(`z ~ toy_effects(; m = n_groups)`) and a SLIC token sized by its `n` keyword
+(`z ~ std_normal(; n = n_groups)`, `normal(0.0, 2.0; n = …)`, `lognormal(…; n = …)`)
+are refused with their Julia declaration in the message. The two declarations
+then bind: the declared cell vector `z[1:n_groups] .~ Normal.(0.0, 1.0)`, and a
+BRM component holding the submodel's body in Julia, called as
+`z ~ toy_component(n_groups)`. Over two cells of unequal length, each has one
+coordinate per entry per cell. Density and gradient match an independent
+Distributions reading of the stated priors and likelihood.
 `cell_latent_dirichlet.jl` checks a simplex per `@plate` cell
 (`theta ~ Dirichlet(K, a)`, `theta ~ Dirichlet(alpha)`) on both backends. It
 compares the density of the cell's coordinates with an independent reading,
