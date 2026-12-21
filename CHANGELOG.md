@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.126
+
+- RKBRMI fits `weighted(law, fweights(n))` and `weighted(law, weights(w))`
+  when `law` is an `Ordinal`, `OrderedLogistic` or `CategoricalLogit` whose
+  location is a model value, including an `Ordinal` with the thresholds the
+  model gives and one inside `coarsened`. Each row's log probability is
+  multiplied by its weight, zero included, and the thresholds and levels are
+  those of the unweighted law. These models previously stopped with
+  "ordinal keywords () are not a prepared ordinal record".
+
 ## 0.3.125
 
 - `tools/syntax_harvest.jl` builds models again. From 0.3.59 to 0.3.124 every
