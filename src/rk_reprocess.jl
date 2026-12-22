@@ -31,9 +31,8 @@
 Bind `new_data` to the fitted RK model `rk` with the TRAINING fit's
 preprocessing and its translated program. The replay reuses the fit's
 executable graph (`rk.model`) when the design generates the program that graph
-was built from, and otherwise builds one graph of its own, with the same
-coordinates: a column of another element type does that, and so do outcome
-tables that go from equal to unequal row counts. The
+was built from, whatever its row counts, and otherwise builds one graph of its
+own, with the same coordinates, as for a column of another element type. The
 returned backend evaluates the same draws on the new rows: densities through
 [`rk_logdensity_problem`](@ref), authored values through
 `ReactiveKernels.prepare(rk2.model.spec; have, want, bound=rk_bound_data(rk2))`,
@@ -228,12 +227,11 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     end
     if isempty(covariates)
         own_kernel && !_rk_fit_graph_serves(rk, replay) || return replay
-        # The fit's graph refuses a design that generates another program: one
-        # whose array inputs have other element types or ranks (an `mm(...)`
-        # member column that holds `missing` for absent members; snag
-        # `rkppl-fitted-gra-9f428b0c`), or whose outcome tables have unequal
-        # row counts where the fit's were equal, or the reverse (the first row
-        # of one empty table among several; snag `prepare-the-firs-2a9a383d`).
+        # The fit's graph refuses a design that generates another program, such
+        # as one whose array inputs have other element types or ranks (an
+        # `mm(...)` member column that holds `missing` for absent members; snag
+        # `rkppl-fitted-gra-9f428b0c`). Row counts alone do not change the
+        # program from RKPPL 0.2.127 (snag `prepare-the-firs-2a9a383d`).
         # Build the kernel for this binding, sharing the fit's translated
         # program. Its coordinates are the ones checked above, so the fit's
         # draws keep their meaning where they did.
@@ -364,9 +362,8 @@ function _rk_rebuild_model end
 function _rk_build_backend end
 
 # Whether `fit`'s graph evaluates `replay`'s binding: the binding generates the
-# program that graph was built from. RKPPL decides (rkppl-use §14, "Rebinding"),
-# since row counts can change the program too. Differing input types answer
-# without generating a program.
+# program that graph was built from. RKPPL decides (rkppl-use §14, "Rebinding").
+# Differing input types answer without generating a program.
 Base.@nospecializeinfer _rk_fit_graph_serves(@nospecialize(fit::RKBRMI), @nospecialize(replay::RKBRMI)) =
     _rk_same_input_types(fit, replay) && _rk_generates_program(replay, fit.model)
 # Whether a backend's binding generates the program `model` was built from
