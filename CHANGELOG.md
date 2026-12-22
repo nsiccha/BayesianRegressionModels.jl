@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.139
+
+- For a predictor such as `logit(w) ~ 1 + z`, RKBRMI now uses the built-in
+  ReactiveKernelsPPL `logistic` in the bound program, just as in the printed
+  `w = logistic.(logit_w)`. This also applies when `w` supplies mixture weights.
+  Explicit calls still use the caller's function. If a data column or model
+  value occupies `logistic`, the link keeps a separate name. Fitted states
+  saved with the old inverse-link binding replay with the built-in link.
+
 ## 0.3.138
 
 - RKBRMI fits a `MixtureModel` whose components share the `Gamma` or `Beta`

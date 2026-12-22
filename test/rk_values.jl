@@ -361,7 +361,7 @@ blend_values(p, q, r, rows) = p[rows] .+ q[rows] .+ r[rows]
 end
 
 # Caller data occupy both the elementary function name and the generated
-# callable stem. The emitted inverse link must retain its exact callable.
+# callable stem. Neither column should change the inverse link.
 inverse_link_collision_reader(p, q, r, rows, logistic, brm_value_function) =
     p[rows] .+ q[rows] .+ r[rows] .+ logistic .+ brm_value_function
 
@@ -390,11 +390,16 @@ inverse_link_collision_reader(p, q, r, rows, logistic, brm_value_function) =
             backend = check_rk_source_roundtrip(RKBRMI(brmi);
                 ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
             emitted = BRM._rk_emit_ast(backend.plan)
-            binding = only(filter(pair -> last(pair) === BRM.logistic, emitted.bindings))
-            @test first(binding) ∉ keys(data)
-            ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
-            definitions = ext._rk_definitions(emitted)
-            @test definitions[first(binding)] === BRM.logistic
+            if haskey(data, :logistic)
+                binding = only(filter(pair -> last(pair) === BRM.logistic, emitted.bindings))
+                @test first(binding) ∉ keys(data)
+                ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
+                @test ext._rk_definitions(emitted)[first(binding)] === BRM.logistic
+            else
+                @test :(p = logistic.(logit_p)) in emitted.main.args
+                @test !any(pair -> last(pair) === BRM.logistic, emitted.bindings)
+                @test !any(pair -> last(pair) === BRM.logistic, rk_bound_plan(backend).draw_source.bindings)
+            end
             names = coordinate_names(backend.model.layout)
             # The three linked targets share `hcat(1, x)`: one joint block, one
             # coefficient column per target in formula order.
