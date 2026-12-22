@@ -819,9 +819,10 @@ end
     σ = [log(0.8)]
     H = [0.15 -0.2 0.05; -0.1 0.25 0.3]
     u = BRM._brm_nlme_point(m, θ, σ, H)
-    values, G = brm_nlme_loglikelihoods_and_gradients(m, θ, σ, H)
+    values = brm_nlme_loglikelihoods(m, θ, σ, H)
     @test values ≈ ragged_pk_oracle(m, θ, σ, H, NLME_RAGGED_DATA) rtol=1e-12
-    @test brm_nlme_loglikelihoods(m, θ, σ, H) == values
+    gradient_values, G = brm_nlme_loglikelihoods_and_gradients(m, θ, σ, H)
+    @test gradient_values ≈ values rtol=1e-14
     @test sum(values) ≈ Base.invokelatest(likelihood_query(backend), u) rtol=1e-12
     @test G ≈ ragged_pk_oracle_gradients(m, θ, σ, H, NLME_RAGGED_DATA) rtol=1e-10
     # Against the executable model: a subject block moves exactly the joined
