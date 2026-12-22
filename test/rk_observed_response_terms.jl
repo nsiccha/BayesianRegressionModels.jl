@@ -144,7 +144,8 @@ end
 
 @stestset "the law may stand above or below the formula" begin
     above, problem = consumer_problem(OR.law_above(TRAIN))
-    below = RKBRMI(OR.law_below(TRAIN))
+    brmi_below = OR.law_below(TRAIN)
+    below = RKBRMI(brmi_below)
     names = coordinate_names(above.model.layout)
     @test sort(names) == sort(coordinate_names(below.model.layout))
     order = [coordinate(coordinate_names(below.model.layout), name) for name in names]
@@ -172,14 +173,14 @@ end
     @test density(below)(v) ≈ value rtol=1e-13
 
     # SBBRMI groups by a response only with its law below the formula.
-    sb = SBBRMI(OR.law_below(TRAIN); mod=@__MODULE__, total_groups=())
-    stan = consumer_stan(OR.law_below(TRAIN), "observed-response-terms")
-    transport = brm_coordinate_transport(above, sb,
+    sb = SBBRMI(brmi_below; mod=@__MODULE__, total_groups=())
+    stan = consumer_stan(brmi_below, "observed-response-terms")
+    transport = brm_coordinate_transport(below, sb,
         String.(BridgeStan.param_unc_names(stan.model)))
     stan_value, stan_gradient = BridgeStan.log_density_gradient(stan.model,
-        brm_rk_point_to_stan(transport, u); propto=false, jacobian=true)
+        brm_rk_point_to_stan(transport, v); propto=false, jacobian=true)
     @test value ≈ stan_value rtol=2e-11
-    @test gradient ≈ brm_stan_gradient_to_rk(transport, u, stan_gradient) rtol=2e-10
+    @test gradient ≈ brm_stan_gradient_to_rk(transport, v, stan_gradient)[order] rtol=2e-10
 end
 
 @stestset "an integer response is a factor in either order" begin
