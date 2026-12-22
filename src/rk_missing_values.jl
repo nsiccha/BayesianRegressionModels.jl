@@ -160,33 +160,46 @@ function _rk_model_value_axis(value::ExprColumn, context)
         return _rk_model_value_axis(only(getargs(value)), context)
     _rk_elementwise_call(getf(value)) && isempty(getkwargs(value)) ||
         return _rk_is_scalar_data_call(value) ? () : nothing
-    axes = map(argument -> _rk_model_value_axis(argument, context), getargs(value))
+    axes = map(argument -> _rk_operand_axis(argument, context), getargs(value))
     any(isnothing, axes) && return nothing
     rows = filter(a -> !_rk_scalar_axis(a), axes)
     isempty(rows) && return _rk_axis_reductions((), axes)
     shape = Base.Broadcast.broadcast_shape(((row.nrows,) for row in rows)...)
-    axis = rows[findfirst(row -> row.nrows == only(shape), rows)]
+    declaring = findfirst(row -> row.nrows == only(shape) && !haskey(row, :undeclared), rows)
+    declaring === nothing && return nothing
+    axis = rows[declaring]
     scalar_cells = Tuple(unique(Iterators.flatten(get(row, :scalar_cells, ()) for row in rows)))
     _rk_axis_reductions(isempty(scalar_cells) ? axis : (; axis..., scalar_cells), axes)
 end
+# The axis of an operand in row-by-row arithmetic. The length of a vector that a
+# call on data alone returns (`cumsum(w)`, `M[:, 1]`) declares no rows, but the
+# vector broadcasts against an operand that does: `lx .+ cumsum(w)` has `lx`'s rows.
+function _rk_operand_axis(x, context)
+    axis = _rk_model_value_axis(x, context)
+    axis === nothing || return axis
+    result = _rk_data_call_result(x)
+    result isa Real ? () : result isa AbstractVector{<:Real} ?
+        (; source=nothing, nrows=length(result), undeclared=true) : nothing
+end
 # A call on whole arrays that reads data alone (`dot(w, w)`, `M * w`), as the
 # graph computes a data-only assignment (`_rk_lower_data_assignment`): its
-# expression over the columns `names`. The value of an `ExprColumn` with this head
-# is the expression's over its arguments' values.
+# expression over the columns `names`, and the `call` it was written as. The value
+# of an `ExprColumn` with this head is the expression's over its arguments' values.
 struct _RKDataValue
     expression::Any
     names::Vector{Symbol}
+    call::ExprColumn
 end
 _brm_data_call(call::_RKDataValue, args::Tuple, ::NamedTuple{()}) = _rk_eval_dotted(
     call.expression, Dict{Symbol,Any}(zip(call.names, args)), _RKDerivedSpec[], Dict{Symbol,Any}())
 function _rk_data_value_call(x::ExprColumn)
     getf(x) isa _RKDataValue && return x
     _rk_reads_data_alone(x) || return nothing
-    raw = Dict{Symbol,Any}()
-    expression = _rk_lower_data_assignment(_rk_base_constants(x), Dict{Symbol,Any}(),
+    raw, written = Dict{Symbol,Any}(), _rk_base_constants(x)
+    expression = _rk_lower_data_assignment(written, Dict{Symbol,Any}(),
         Dict{Symbol,Any}(), raw, Symbol[])
     names = sort!(collect(keys(raw)))
-    ExprColumn(_RKDataValue(expression, names),
+    ExprColumn(_RKDataValue(expression, names, written),
         (NamedColumn(key, DataColumn(raw[key])) for key in names)...)
 end
 _rk_reads_data_alone(_x) = true
@@ -200,19 +213,26 @@ function _rk_reads_data_alone(x::NamedColumn)
     backing isa DataColumn && !(parent(backing) isa _BRMAbsentResponse) &&
         _rk_mi_predictor_plan(x) === nothing
 end
+# `x` as written, with the names of Base's constants as their values.
 _rk_base_constants(x) = x
-_rk_base_constants(x::ExprColumn) = _rk_map_arguments(_rk_base_constants, x)
+_rk_base_constants(x::ExprColumn) = getf(x) isa _RKDataValue ? getf(x).call :
+    _rk_map_arguments(_rk_base_constants, x)
 function _rk_base_constants(x::NamedColumn)
     backing = parent(x)
     backing isa MissingColumn && return getfield(Base, name(x))
     backing isa ExprColumn{typeof(assign)} ? _rk_base_constants(last(getargs(backing))) : x
 end
-# Whether that call's value is one number, which adds no row axis. The length of
-# an array it returns is no row declaration (see the gather below).
-function _rk_is_scalar_data_call(x::ExprColumn)
+# What that call returns, or `nothing` for any other value.
+_rk_data_call_result(_x) = nothing
+_rk_data_call_result(x::NamedColumn) = parent(x) isa ExprColumn{typeof(assign)} ?
+    _rk_data_call_result(last(getargs(parent(x)))) : nothing
+function _rk_data_call_result(x::ExprColumn)
     call = _rk_data_value_call(x)
-    call !== nothing && _brm_data_call(getf(call), map(a -> parent(parent(a)), getargs(call)), (;)) isa Real
+    call === nothing ? nothing :
+        _brm_data_call(getf(call), map(a -> parent(parent(a)), getargs(call)), (;))
 end
+# One number adds no row axis.
+_rk_is_scalar_data_call(x::ExprColumn) = _rk_data_call_result(x) isa Real
 # A replay can know the entry type of an omitted response without knowing
 # its length. This proves scalar reductions and scalar indexing, but gives
 # no row count to a formula. A nested response can have vector entries.
@@ -400,8 +420,8 @@ end
 
 _rk_no_observed_rows(term) = throw(ArgumentError(
     "RK backend: `$term` cannot fit its anchors to observed rows: a value it reads is " *
-    "not computed row by row. Compute one that reads data alone in an assignment of its " *
-    "own; a matrix product or a transform of a completed covariate has no observed-only value"))
+    "not computed row by row. A call on a whole completed covariate, such as a matrix " *
+    "product, or another transform of one has no observed-only value"))
 
 # The key a transform's observed-only fit is recorded under: a completed
 # covariate's column, or the term's label.
@@ -473,7 +493,7 @@ end
 
 # The entries of `x` (`_rk_data_value`) at the row positions `index`.
 function _rk_observed_entries(x, index, data, completed, training, context)
-    axis = _rk_model_value_axis(x, context)
+    axis = _rk_operand_axis(x, context)
     data_alone = !_sb_term_refs_mi(x)
     # A number, and data with one entry, broadcast over the rows.
     single = axis !== nothing && (_rk_scalar_axis(axis) || data_alone && axis.nrows == 1)
@@ -543,7 +563,7 @@ function _rk_completed_value!(value, target, data, columns, derived, taken)
     function shaped(x::NamedColumn)
         parent(x) isa DataColumn && return x
         push!(models, name(x))
-        axis = _rk_model_value_axis(x, nothing)
+        axis = _rk_operand_axis(x, nothing)
         _rk_data_leaf!(shapes, name(x), axis !== nothing && _rk_scalar_axis(axis) ? 1.0 : [1.0])
     end
     lowered, _ = _rk_lower_data_expr(shaped(value), target, "term `$value`", shapes,

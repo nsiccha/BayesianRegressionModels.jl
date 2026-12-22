@@ -82,9 +82,18 @@ named_vector(data) = @brm data begin
     mu ~ 1 + standardize(x)
     y .~ Normal.(mu, 1.0)
 end
-inline_vector(data) = @brm data begin
+inline_vectors(data) = @brm data begin
     mi(lx) .~ Normal.(0.0, 1.0)
-    x = lx .+ cumsum(z)
+    x = lx .+ (cumsum(z) .* 2) .* z
+    v = M[:, 1] .* lx
+    q = lx .* (z' * z)
+    mu ~ 1 + standardize(x) + center(v) + zscale(q) + x
+    y .~ Normal.(mu, 1.0)
+end
+# `cumsum(z)` alone declares no rows, and a matrix is no vector of them.
+beside_matrix(data) = @brm data begin
+    mi(lx) .~ Normal.(0.0, 1.0)
+    x = lx .+ M .* 2
     mu ~ 1 + standardize(x)
     y .~ Normal.(mu, 1.0)
 end
@@ -296,13 +305,28 @@ end
         @test graph_value(replay, :zscale_c) ≈ anchored(at_origin(new).c, fit.c)
         @test graph_value(replay, :center_exp_b) ≈ exp.(at_origin(new).b) .- mean(exp.(fit.b))
     end
-    # A vector from a caller's function declares no rows where it is written
-    # inline. In an assignment of its own, as the refusal says, it does.
-    @test_throws "in an assignment of its own" RKBRMI(CT.inline_vector(TRAIN))
     total = cumsum(TRAIN.z)
     rows = findall(!ismissing, TRAIN.lx)
     @test graph_value(RKBRMI(CT.named_vector(TRAIN)), :standardize_x) ≈
         anchored(coalesce.(TRAIN.lx, 0.0) .+ total, TRAIN.lx[rows] .+ total[rows])
+end
+
+@stestset "a vector computed from data alone takes the covariate's rows" begin
+    with_matrix(data, scale) = (; data..., M=[(i == j ? 1.0 : 0.1 * i) * scale for i in 1:6, j in 1:6])
+    train, new = with_matrix(TRAIN, 1.0), with_matrix(NEW, 0.5)
+    terms(d) = (; x=d.lx .+ 2 .* cumsum(d.z) .* d.z, v=d.M[:, 1] .* d.lx, q=d.lx .* sum(abs2, d.z))
+    observed(d) = map(v -> Float64.(collect(skipmissing(v))), terms(d))
+    at_origin(d) = terms((; d..., lx=coalesce.(d.lx, 0.0)))
+    fitted = RKBRMI(CT.inline_vectors(train))
+    @test rk_bound_plan(fitted) !== nothing
+    for (rk, d, fit) in ((fitted, train, observed(train)), (reprocess(fitted, new), new, observed(train)),
+            (reprocess(fitted, new; freeze_constants=false), new, observed(new)))
+        @test graph_value(rk, :x) ≈ at_origin(d).x
+        @test graph_value(rk, :standardize_x) ≈ anchored(at_origin(d).x, fit.x)
+        @test graph_value(rk, :center_v) ≈ at_origin(d).v .- mean(fit.v)
+        @test graph_value(rk, :zscale_q) ≈ anchored(at_origin(d).q, fit.q)
+    end
+    @test_throws "not computed row by row" RKBRMI(CT.beside_matrix(train))
 end
 
 @stestset "a transform without observed-only anchors is refused" begin

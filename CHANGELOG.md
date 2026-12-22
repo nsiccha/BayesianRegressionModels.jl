@@ -28,13 +28,12 @@ instead of failing at run time.
     interactions (`lx & z`, `center(x) & z`), read by an index
     (`standardize(lx)[r]`) and in `offset(standardize(x))`.
   - An assignment may call any function on data alone: `x = lx .* dot(w, w)`,
-    `x = (M * w) .* lx`, `s = f(w; by=2)` with `x = lx .+ s`, `x = lx .+ w[2]`.
-    The plain term `mu ~ 1 + x` was refused with `x = lx .* dot(w, w)` too.
-    Such a call that returns a vector, other than `M * w`, needs an assignment of
-    its own (`c = cumsum(w)`).
+    `x = (M * w) .* lx`, `x = lx .+ cumsum(w)`, `x = M[:, 1] .* lx`,
+    `s = f(w; by=2)` with `x = lx .+ s`. The plain term `mu ~ 1 + x` was refused
+    with `x = lx .* dot(w, w)` too.
   - A transform without fixed anchors is refused with the reason: one that reads
-    a sampled value (`x = b .* lx`), a matrix product or another transform of a
-    completed covariate.
+    a sampled value (`x = b .* lx`), a call on a whole completed covariate
+    (`x = M * lx`) or another transform of one.
 - `mu ~ 1 + lx + z & g`, a completed covariate beside a categorical interaction,
   no longer stops RKBRMI with an internal error.
 - `brm_transform_constants` reads the fit of a transform of a completed

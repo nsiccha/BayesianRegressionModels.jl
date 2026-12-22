@@ -3401,7 +3401,7 @@ select the standalone blocks. It uses the same native closure listed above.
 `rk_completed_transform_terms.jl` checks formula terms computed from completed
 `mi()` covariates on RKBRMI: transforms of named and inline expressions, bare
 expressions, a random slope, `&` operands, indexed reads, offsets and calls that
-read data alone (`dot(w, w)`, `M * w`). Each
+read data alone (`dot(w, w)`, `M * w`, `cumsum(w)`). Each
 density and its native Reverse gradient is compared with a hand-written law, and
 one model of every shape SBBRMI compiles with Stan. It also checks the
 observed-only anchors against `mean`/`std`, one program for any missing mask,
