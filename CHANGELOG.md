@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.141
+
+- With `[ReactiveKernels] branch_arms = "all"`, a model whose outcome tables
+  grow keeps one density type: a frozen `reprocess`, and so each
+  `brm_smc_update`, compiles no new density when a table goes from no rows to
+  one and on to several, or when its rows reach other ordinal categories or
+  ranges. Before, a table of exactly one row, and a `coarsened` ordinal row
+  whose range starts at the lowest category, each gave another type. The
+  gradient can still compile again when a table gets its first row or a row
+  first reaches a category. Requires ReactiveKernels 0.2.219. The setting stays
+  opt-in.
+
 ## 0.3.140
 
 - A model with several outcome tables keeps the fit's graph when only the

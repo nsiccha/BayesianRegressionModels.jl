@@ -683,7 +683,10 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # RK 0.2.196 exports the Matérn correlation and slope from Bessels.jl.
 # 6ba283b1 (0.2.208) reads a dotted call's slice of a reshaped view in place,
 # as a correlated block's cross-term features need (test/rk_centering_cells.jl).
-rev = "6ba283b16ebef80efb9aefcb02c93cae96bfedb2"
+# RK 0.2.218 / 0.2.219 (e5dc872a): under branch_arms = "all" a table of one
+# row, and rows whose bound conditions skip a failing lookup, keep the density
+# type of any other binding (test/rk_growing_tables.jl).
+rev = "e5dc872ad865334ca6b1cc495e70a894ca3cccc5"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -707,7 +710,7 @@ subdir = "lib/EnzymeCore"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "6ba283b16ebef80efb9aefcb02c93cae96bfedb2"
+rev = "e5dc872ad865334ca6b1cc495e70a894ca3cccc5"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -785,7 +788,7 @@ rev = "790f0a47d07b4c87e67a166fb4d5b29b78a527c2"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "6ba283b16ebef80efb9aefcb02c93cae96bfedb2"
+rev = "e5dc872ad865334ca6b1cc495e70a894ca3cccc5"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

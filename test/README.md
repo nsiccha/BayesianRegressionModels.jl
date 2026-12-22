@@ -3746,6 +3746,14 @@ default for data taking the same arms, under `branch_arms = :all` for data
 taking others, with values and gradients against the law written out by hand.
 It fails on ReactiveKernels 0.1.289, where every build got a new type (snag
 `rk-logdensity-pr-b8b1cc36`; fixed in ReactiveKernels 0.1.307 and 0.1.308).
+`rk_growing_tables.jl` checks that a model with three outcome tables (ordinal
+ranges, events, censored durations) keeps one density type under
+`branch_arms = :all` while its replays go from empty tables through one row to
+several and reach every category, with values and gradients against the laws
+written out by hand (snag `time-full-histor-84dce609`; needs ReactiveKernels
+0.2.219 and ReactiveKernelsPPL 0.2.127). Its one broken test is the gradient's
+type, which still follows the tables and categories that have rows (snag
+`ReactiveKernels/snags/branch-arms-all-ad1e2d74`).
 `rk_nonfinite_gradient_recovery.jl` checks that one evaluation of an
 `rk_logdensity_problem` whose answer is not finite, or that throws, leaves the
 next gradient at a good point bit for bit what it was before, also in a
