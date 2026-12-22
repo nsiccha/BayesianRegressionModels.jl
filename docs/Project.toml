@@ -48,7 +48,7 @@ rev = "6ba283b16ebef80efb9aefcb02c93cae96bfedb2"
 [sources.ReactiveKernelsPPL]
 # RKPPL's own repository; same commit as test/Project.toml.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "8ca4519cdfc720d502f25925b8b69db7222c3f9a"
+rev = "0b9c766b4ac8b0a06e89b2bf4eb9857af877eb2c"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl.git"

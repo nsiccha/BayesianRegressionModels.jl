@@ -122,7 +122,11 @@ the summed probability of its categories. Declare the levels on a
 Truncation conditions on being inside a sampling interval. Censoring records
 a limit in place of an unobserved value. An interval-censored response is the
 lower endpoint, and the likelihood is the probability of the interval
-`(response, upper]`. These are different observations of the same base law.
+`(response, upper]`. A row open below gives `-Inf` as its response and
+contributes `P(Y <= upper)`; a row open above gives `Inf` as its upper end and
+contributes `P(Y > response)`. One response can mix those rows with closed
+intervals, as classed data with an open lowest and highest class does. These
+are different observations of the same base law.
 
 | Observation | Declaration | Predictive quantity |
 | :--- | :--- | :--- |
