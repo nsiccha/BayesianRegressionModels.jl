@@ -1415,35 +1415,23 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
     end
 end
 
-# A native field's scalar roles and joint state. State positions are paired
-# by fitted vertex/channel/time identities, never by the observation order.
-function _brm_transport_gmrf_axes(term)
-    args = _brm_gmrf_arguments(term)
-    (name.(args.axes)..., (args.time === nothing ? () : (name(args.time),))...,
-        (args.channel === nothing ? () : (name(args.channel),))...)
-end
-function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
-        ::Val{:gmrf}, record, rk, d, stan, stan_pos)
+# A GMRF term's SB entry, the fitted state it was prepared with, and the
+# identity its pairs carry.
+function _brm_transport_gmrf_term(record, d, kind::Symbol)
     entry = _brm_term_entry(d, record.predictor,
         e -> getf(e.value) === gmrf && _brm_transport_gmrf_axes(e.value) == record.axes,
         "`gmrf$(record.axes)`")
-    base = (; kind=:gmrf, predictor=record.predictor, term=entry.term)
     target = _brm_lp_emitted_name(record.predictor, entry.link)
     prepared = only(e.const_.prepared for e in values(d.plan.preproc)
         if e.kind === :gmrf && e.const_.prepared.state.target === target &&
             e.const_.prepared.source == record.axes)
-    state = prepared.state
-    for key in (:vertices, :cells)
-        isequal(only(rk.plan.columns[getproperty(record.mesh_inputs, key)]),
-            getproperty(state, key)) || _brm_transport_error(:parameterization_mismatch,
-            "brm_coordinate_transport: GMRF $(base) has different fitted mesh $key")
-    end
-    layout = _BRMGMRFStateLayout(record.state_axes.nvertices,
-        record.state_axes.channels, record.state_axes.times)
-    layout.nvertices == state.layout.nvertices &&
-        Set(layout.channels) == Set(state.channels) && Set(layout.times) == Set(state.times) ||
-        _brm_transport_error(:parameterization_mismatch,
-            "brm_coordinate_transport: GMRF $(base) has different fitted state axes")
+    (; entry, base=(; kind, predictor=record.predictor, term=entry.term), state=prepared.state)
+end
+
+# Pair a GMRF term's sampled scales and its `n` field coordinates.
+# `field_state(j)` gives RK field coordinate `j`'s identity and the position of
+# the same state in the SB field.
+function _brm_transport_gmrf_pairs!(field_state, pairs, record, d, stan, entry, base, n)
     for (parameter, local_name) in ((:sd, :sigma), (:spatial_length, :spatial_length),
             (:temporal_length, :temporal_length), (:field, :field))
         # A spatial field's temporal length is a constant of both programs.
@@ -1455,15 +1443,10 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
             (; base..., parameter))
         declaration = Symbol(record.declaration, ".", getproperty(record.locals, local_name))
         if parameter === :field
-            length(names) == layout.ncoordinates || error(
+            length(names) == n || _brm_transport_error(:parameterization_mismatch,
                 "brm_coordinate_transport: GMRF $(base) field coordinate count disagrees")
-            time_index = Dict(t => i for (i, t) in enumerate(state.times))
-            channel_index = Dict(c => i for (i, c) in enumerate(state.channels))
-            for j in 1:layout.ncoordinates
-                coordinate = _brm_gmrf_state_coordinate(layout, j)
-                k = coordinate.vertex + layout.nvertices *
-                    ((channel_index[coordinate.channel] - 1) + length(state.channels) *
-                        (time_index[coordinate.time] - 1))
+            for j in 1:n
+                coordinate, k = field_state(j)
                 push!(pairs, BRMCoordinatePair((; base..., parameter, coordinate...),
                     Symbol(declaration, ".", j), names[k], declaration, (j,), :identity))
             end
@@ -1475,19 +1458,42 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
     nothing
 end
 
+# A native field's scalar roles and joint state. State positions are paired
+# by fitted vertex/channel/time identities, never by the observation order.
+function _brm_transport_gmrf_axes(term)
+    args = _brm_gmrf_arguments(term)
+    (name.(args.axes)..., (args.time === nothing ? () : (name(args.time),))...,
+        (args.channel === nothing ? () : (name(args.channel),))...)
+end
+function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
+        ::Val{:gmrf}, record, rk, d, stan, stan_pos)
+    (; entry, base, state) = _brm_transport_gmrf_term(record, d, :gmrf)
+    for key in (:vertices, :cells)
+        isequal(only(rk.plan.columns[getproperty(record.mesh_inputs, key)]),
+            getproperty(state, key)) || _brm_transport_error(:parameterization_mismatch,
+            "brm_coordinate_transport: GMRF $(base) has different fitted mesh $key")
+    end
+    layout = _BRMGMRFStateLayout(record.state_axes.nvertices,
+        record.state_axes.channels, record.state_axes.times)
+    layout.nvertices == state.layout.nvertices &&
+        Set(layout.channels) == Set(state.channels) && Set(layout.times) == Set(state.times) ||
+        _brm_transport_error(:parameterization_mismatch,
+            "brm_coordinate_transport: GMRF $(base) has different fitted state axes")
+    time_index = Dict(t => i for (i, t) in enumerate(state.times))
+    channel_index = Dict(c => i for (i, c) in enumerate(state.channels))
+    _brm_transport_gmrf_pairs!(pairs, record, d, stan, entry, base, layout.ncoordinates) do j
+        coordinate = _brm_gmrf_state_coordinate(layout, j)
+        coordinate, coordinate.vertex + layout.nvertices *
+            ((channel_index[coordinate.channel] - 1) + length(state.channels) *
+                (time_index[coordinate.time] - 1))
+    end
+end
+
 # A footprint field's states follow from its rows and neighbour count alone, so
 # both backends hold them in one order; the channel axis is paired by label.
 function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         ::Val{:gmrf_footprint}, record, rk, d, stan, stan_pos)
-    entry = _brm_term_entry(d, record.predictor,
-        e -> getf(e.value) === gmrf && _brm_transport_gmrf_axes(e.value) == record.axes,
-        "`gmrf$(record.axes)`")
-    base = (; kind=:gmrf_footprint, predictor=record.predictor, term=entry.term)
-    target = _brm_lp_emitted_name(record.predictor, entry.link)
-    prepared = only(e.const_.prepared for e in values(d.plan.preproc)
-        if e.kind === :gmrf && e.const_.prepared.state.target === target &&
-            e.const_.prepared.source == record.axes)
-    state = prepared.state
+    (; entry, base, state) = _brm_transport_gmrf_term(record, d, :gmrf_footprint)
     footprint = state.footprint
     record.neighbors == state.neighbors && record.state_axes.times == state.times &&
         Set(record.state_axes.channels) == Set(state.channels) ||
@@ -1495,33 +1501,12 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
             "brm_coordinate_transport: GMRF $(base) has a different fitted footprint")
     C = length(state.channels)
     channel_index = Dict(c => i for (i, c) in enumerate(state.channels))
-    for (parameter, local_name) in ((:sd, :sigma), (:spatial_length, :spatial_length),
-            (:temporal_length, :temporal_length), (:field, :field))
-        # A spatial field's temporal length is a constant of both programs.
-        parameter === :temporal_length && _brm_gmrf_spatial_term(entry.value) && continue
-        isnothing(_brm_term_assigned_value(d.plan.parent, record.predictor,
-            entry.value, parameter)) || continue
-        names = _brm_transport_elements(
-            _brm_term_parameter_output(d, record.predictor, entry, parameter), stan,
-            (; base..., parameter))
-        declaration = Symbol(record.declaration, ".", getproperty(record.locals, local_name))
-        if parameter === :field
-            length(names) == footprint.ncoordinates || error(
-                "brm_coordinate_transport: GMRF $(base) field coordinate count disagrees")
-            for j in 1:footprint.ncoordinates
-                state_position = (j - 1) ÷ C
-                label = record.state_axes.channels[j - C * state_position]
-                coordinate = _brm_vecchia_coordinate(footprint, record.state_axes.channels, j)
-                k = channel_index[label] + C * state_position
-                push!(pairs, BRMCoordinatePair((; base..., parameter, coordinate...),
-                    Symbol(declaration, ".", j), names[k], declaration, (j,), :identity))
-            end
-        else
-            push!(pairs, BRMCoordinatePair((; base..., parameter, index=1),
-                declaration, only(names), declaration, (), :identity))
-        end
+    _brm_transport_gmrf_pairs!(pairs, record, d, stan, entry, base, footprint.ncoordinates) do j
+        state_position = (j - 1) ÷ C
+        label = record.state_axes.channels[j - C * state_position]
+        _brm_vecchia_coordinate(footprint, record.state_axes.channels, j),
+            channel_index[label] + C * state_position
     end
-    nothing
 end
 
 # Independent cell fields (`field ~ 0 + gmrf(...)` in a `@plate` cell): RK
@@ -2942,15 +2927,7 @@ end
 # channel labels, and the times retained by that innovation's readers.
 function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         ::Val{:gmrf_multiresolution}, record, rk, d, stan, stan_pos)
-    entry = _brm_term_entry(d, record.predictor,
-        e -> getf(e.value) === gmrf && _brm_transport_gmrf_axes(e.value) == record.axes,
-        "`gmrf$(record.axes)`")
-    base = (; kind=:gmrf_multiresolution, predictor=record.predictor, term=entry.term)
-    target = _brm_lp_emitted_name(record.predictor, entry.link)
-    prepared = only(e.const_.prepared for e in values(d.plan.preproc)
-        if e.kind === :gmrf && e.const_.prepared.state.target === target &&
-            e.const_.prepared.source == record.axes)
-    state = prepared.state
+    (; entry, base, state) = _brm_transport_gmrf_term(record, d, :gmrf_multiresolution)
     f, columns = record.fit, rk.plan.columns
     native = brm_gmrf_multiresolution_support(columns[f.east], columns[f.north],
         columns[f.time], columns[f.channel], record.multiresolution).geometry
@@ -2966,29 +2943,8 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
             "brm_coordinate_transport: GMRF $(base) has different shared OU coordinates")
     C = length(state.channels)
     channel_index = Dict(c => i for (i, c) in enumerate(state.channels))
-    for (parameter, local_name) in ((:sd, :sigma), (:spatial_length, :spatial_length),
-            (:temporal_length, :temporal_length), (:field, :field))
-        # A spatial field's temporal length is a constant of both programs.
-        parameter === :temporal_length && _brm_gmrf_spatial_term(entry.value) && continue
-        isnothing(_brm_term_assigned_value(d.plan.parent, record.predictor,
-            entry.value, parameter)) || continue
-        names = _brm_transport_elements(
-            _brm_term_parameter_output(d, record.predictor, entry, parameter), stan,
-            (; base..., parameter))
-        declaration = Symbol(record.declaration, ".", getproperty(record.locals, local_name))
-        if parameter === :field
-            length(names) == g.ncoordinates || _brm_transport_error(:parameterization_mismatch,
-                "brm_coordinate_transport: GMRF $(base) field coordinate count disagrees")
-            for j in 1:g.ncoordinates
-                coordinate = _brm_multiresolution_coordinate(native, record.state_axes.channels, j)
-                k = channel_index[coordinate.channel] + C * ((j - 1) ÷ C)
-                push!(pairs, BRMCoordinatePair((; base..., parameter, coordinate...),
-                    Symbol(declaration, ".", j), names[k], declaration, (j,), :identity))
-            end
-        else
-            push!(pairs, BRMCoordinatePair((; base..., parameter, index=1),
-                declaration, only(names), declaration, (), :identity))
-        end
+    _brm_transport_gmrf_pairs!(pairs, record, d, stan, entry, base, g.ncoordinates) do j
+        coordinate = _brm_multiresolution_coordinate(native, record.state_axes.channels, j)
+        coordinate, channel_index[coordinate.channel] + C * ((j - 1) ÷ C)
     end
-    nothing
 end
