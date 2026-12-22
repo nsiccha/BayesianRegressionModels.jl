@@ -6,9 +6,11 @@
 # Run: julia --project=test test/rk_completed_transform_terms.jl [filter ...]
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using Statistics: mean, std
+using LinearAlgebra: dot
 
 module CompletedTransforms
 using BayesianRegressionModels, Distributions
+using LinearAlgebra: dot
 softly(x) = x / (1 + abs(x))
 derived(data) = @brm data begin
     lx_loc ~ Normal(0.0, 0.5)
@@ -58,6 +60,31 @@ sampled_inner(data) = @brm data begin
     b ~ Normal(0, 1)
     mi(lx) .~ Normal.(0.0, 1.0)
     x = b .* lx
+    mu ~ 1 + standardize(x)
+    y .~ Normal.(mu, 1.0)
+end
+# Calls that read data alone have their own meaning in an assignment: `dot(z, z)`
+# is one number, `M * z` a value per row, `z[2]` one entry.
+weighted(z; by=1.0) = by * sum(abs2, z)
+data_calls(data) = @brm data begin
+    mi(lx) .~ Normal.(0.0, 1.0)
+    a = (M * z) .* lx
+    level = dot(z, M[:, 2]) + z[2]
+    b = lx .* level .+ single
+    c = lx .+ weighted(z; by=0.5)
+    mu ~ 1 + standardize(a) + center(exp(b)) + zscale(c) + b
+    y .~ Normal.(mu, 1.0)
+end
+named_vector(data) = @brm data begin
+    mi(lx) .~ Normal.(0.0, 1.0)
+    total = cumsum(z)
+    x = lx .+ total
+    mu ~ 1 + standardize(x)
+    y .~ Normal.(mu, 1.0)
+end
+inline_vector(data) = @brm data begin
+    mi(lx) .~ Normal.(0.0, 1.0)
+    x = lx .+ cumsum(z)
     mu ~ 1 + standardize(x)
     y .~ Normal.(mu, 1.0)
 end
@@ -236,6 +263,46 @@ end
     end
     refit = reprocess(rk, NEW; freeze_constants=false)
     @test graph_value(refit, :standardize_x) ≈ anchored(x(NEW), observed(NEW))
+end
+
+@stestset "calls that read data alone are evaluated as an assignment does" begin
+    with_matrix(data, scale) = (; data..., single=[scale],
+        M=[(i == j ? 1.0 : 0.1 * i) * scale for i in 1:6, j in 1:6])
+    train, new = with_matrix(TRAIN, 1.0), with_matrix(NEW, 0.5)
+    terms(d, lx) = let level = dot(d.z, d.M[:, 2]) + d.z[2]
+        (; a=(d.M * d.z) .* lx, b=lx .* level .+ only(d.single), c=lx .+ 0.5 * sum(abs2, d.z))
+    end
+    observed(d) = (i = findall(!ismissing, d.lx); map(v -> Float64.(v[i]), terms(d, d.lx)))
+    fits = observed(train)
+    backend, problem = consumer_problem(CT.data_calls(train))
+    names = coordinate_names(backend.model.layout)
+    @test length(names) == 6
+    imis = at(names, "lx.y_mis.1")
+    function oracle(u)
+        lx = [i == 2 ? u[imis] : TRAIN.lx[i] for i in 1:6]
+        v, beta = terms(train, lx), population(names, u, 5)
+        mu = beta[1] .+ beta[2] .* anchored(v.a, fits.a) .+
+            beta[3] .* (exp.(v.b) .- mean(exp.(fits.b))) .+
+            beta[4] .* anchored(v.c, fits.c) .+ beta[5] .* v.b
+        sum(logpdf.(Normal(), lx)) + sum(logpdf.(Normal(), beta)) +
+            sum(logpdf.(Normal.(mu, 1), TRAIN.y))
+    end
+    check_consumer_point(problem, collect(range(-0.3, 0.4; length=6)), oracle)
+    at_origin(d) = terms(d, coalesce.(d.lx, 0.0))
+    free = RKBRMI(CT.data_calls(new), brm_fitted_state(backend))
+    for (replay, fit) in ((reprocess(backend, new), fits), (free, fits),
+            (reprocess(backend, new; freeze_constants=false), observed(new)))
+        @test graph_value(replay, :standardize_a) ≈ anchored(at_origin(new).a, fit.a)
+        @test graph_value(replay, :zscale_c) ≈ anchored(at_origin(new).c, fit.c)
+        @test graph_value(replay, :center_exp_b) ≈ exp.(at_origin(new).b) .- mean(exp.(fit.b))
+    end
+    # A vector from a caller's function declares no rows where it is written
+    # inline. In an assignment of its own, as the refusal says, it does.
+    @test_throws "in an assignment of its own" RKBRMI(CT.inline_vector(TRAIN))
+    total = cumsum(TRAIN.z)
+    rows = findall(!ismissing, TRAIN.lx)
+    @test graph_value(RKBRMI(CT.named_vector(TRAIN)), :standardize_x) ≈
+        anchored(coalesce.(TRAIN.lx, 0.0) .+ total, TRAIN.lx[rows] .+ total[rows])
 end
 
 @stestset "a transform without observed-only anchors is refused" begin

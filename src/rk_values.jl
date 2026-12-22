@@ -1372,7 +1372,7 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
     append!(vectors, components.vectors)
     # What priors read from data arrays, before the columns are copied below: a
     # design column a prior reads adds its fit-role copy to them.
-    inputs = _rk_predictor_inputs(context.data, components.predictors)
+    inputs = _rk_predictor_inputs(context.data, components.predictors, derived)
     prior_reads = _rk_prior_read_values!(derived, columns, inputs, taken, prepared,
         context.data, components.priors)
     # Regression columns each keep their own row axis. The PPL binder checks

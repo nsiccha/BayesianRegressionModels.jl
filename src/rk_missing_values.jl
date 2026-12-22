@@ -158,7 +158,8 @@ function _rk_model_value_axis(value::ExprColumn, context)
     # A transform has one value per entry of its column.
     isnothing(_brm_transform_kind(getf(value))) || length(getargs(value)) != 1 ||
         return _rk_model_value_axis(only(getargs(value)), context)
-    _rk_elementwise_call(getf(value)) && isempty(getkwargs(value)) || return nothing
+    _rk_elementwise_call(getf(value)) && isempty(getkwargs(value)) ||
+        return _rk_is_scalar_data_call(value) ? () : nothing
     axes = map(argument -> _rk_model_value_axis(argument, context), getargs(value))
     any(isnothing, axes) && return nothing
     rows = filter(a -> !_rk_scalar_axis(a), axes)
@@ -167,6 +168,50 @@ function _rk_model_value_axis(value::ExprColumn, context)
     axis = rows[findfirst(row -> row.nrows == only(shape), rows)]
     scalar_cells = Tuple(unique(Iterators.flatten(get(row, :scalar_cells, ()) for row in rows)))
     _rk_axis_reductions(isempty(scalar_cells) ? axis : (; axis..., scalar_cells), axes)
+end
+# A call on whole arrays that reads data alone (`dot(w, w)`, `M * w`), as the
+# graph computes a data-only assignment (`_rk_lower_data_assignment`): its
+# expression over the columns `names`. The value of an `ExprColumn` with this head
+# is the expression's over its arguments' values.
+struct _RKDataValue
+    expression::Any
+    names::Vector{Symbol}
+end
+_brm_data_call(call::_RKDataValue, args::Tuple, ::NamedTuple{()}) = _rk_eval_dotted(
+    call.expression, Dict{Symbol,Any}(zip(call.names, args)), _RKDerivedSpec[], Dict{Symbol,Any}())
+function _rk_data_value_call(x::ExprColumn)
+    getf(x) isa _RKDataValue && return x
+    _rk_reads_data_alone(x) || return nothing
+    raw = Dict{Symbol,Any}()
+    expression = _rk_lower_data_assignment(_rk_base_constants(x), Dict{Symbol,Any}(),
+        Dict{Symbol,Any}(), raw, Symbol[])
+    names = sort!(collect(keys(raw)))
+    ExprColumn(_RKDataValue(expression, names),
+        (NamedColumn(key, DataColumn(raw[key])) for key in names)...)
+end
+_rk_reads_data_alone(_x) = true
+_rk_reads_data_alone(x::ExprColumn) = isnothing(_brm_transform_kind(getf(x))) &&
+    !_brm_is_term_head(getf(x)) && all(_rk_reads_data_alone, getargs(x)) &&
+    all(_rk_reads_data_alone, values(getkwargs(x)))
+function _rk_reads_data_alone(x::NamedColumn)
+    backing = parent(x)
+    backing isa ExprColumn{typeof(assign)} && return _rk_reads_data_alone(last(getargs(backing)))
+    backing isa MissingColumn && return _rk_base_real_constant(name(x))
+    backing isa DataColumn && !(parent(backing) isa _BRMAbsentResponse) &&
+        _rk_mi_predictor_plan(x) === nothing
+end
+_rk_base_constants(x) = x
+_rk_base_constants(x::ExprColumn) = _rk_map_arguments(_rk_base_constants, x)
+function _rk_base_constants(x::NamedColumn)
+    backing = parent(x)
+    backing isa MissingColumn && return getfield(Base, name(x))
+    backing isa ExprColumn{typeof(assign)} ? _rk_base_constants(last(getargs(backing))) : x
+end
+# Whether that call's value is one number, which adds no row axis. The length of
+# an array it returns is no row declaration (see the gather below).
+function _rk_is_scalar_data_call(x::ExprColumn)
+    call = _rk_data_value_call(x)
+    call !== nothing && _brm_data_call(getf(call), map(a -> parent(parent(a)), getargs(call)), (;)) isa Real
 end
 # A replay can know the entry type of an omitted response without knowing
 # its length. This proves scalar reductions and scalar indexing, but gives
@@ -392,8 +437,11 @@ end
 _rk_data_value(x, _term) = x
 function _rk_data_value(x::ExprColumn, term)
     f = getf(x)
-    _rk_elementwise_call(f) || f === getindex ||
-        _brm_is_whole_reduction(f, getargs(x), getkwargs(x)) || _rk_no_observed_rows(term)
+    # `x[i]` at one position (`w[2]`) is no gather onto rows (`_brm_data_call`).
+    gather = f === getindex && length(getargs(x)) == 2 && !_rk_scalar_axis(
+        something(_rk_model_value_axis(last(getargs(x)), nothing), (; nrows=0)))
+    _rk_elementwise_call(f) || gather || _brm_is_whole_reduction(f, getargs(x), getkwargs(x)) ||
+        return @something(_rk_data_value_call(x), _rk_no_observed_rows(term))
     _rk_map_arguments(a -> _rk_data_value(a, term), x)
 end
 function _rk_data_value(x::NamedColumn, term)
@@ -426,10 +474,12 @@ end
 # The entries of `x` (`_rk_data_value`) at the row positions `index`.
 function _rk_observed_entries(x, index, data, completed, training, context)
     axis = _rk_model_value_axis(x, context)
-    scalar = axis !== nothing && _rk_scalar_axis(axis)
-    if scalar || x isa NamedColumn || !_sb_term_refs_mi(x)
+    data_alone = !_sb_term_refs_mi(x)
+    # A number, and data with one entry, broadcast over the rows.
+    single = axis !== nothing && (_rk_scalar_axis(axis) || data_alone && axis.nrows == 1)
+    if single || x isa NamedColumn || data_alone
         whole = _rk_training_column(x, data, completed, training)
-        return scalar ? whole : ExprColumn(getindex, whole, index)
+        return single ? whole : ExprColumn(getindex, whole, index)
     end
     entries(a, at=index) = _rk_observed_entries(a, at, data, completed, training, context)
     getf(x) === getindex || return _rk_map_arguments(entries, x)

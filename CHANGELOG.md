@@ -27,6 +27,11 @@ instead of failing at run time.
   - The same terms work as random slopes (`(1 + standardize(x) | g)`), in `&`
     interactions (`lx & z`, `center(x) & z`), read by an index
     (`standardize(lx)[r]`) and in `offset(standardize(x))`.
+  - An assignment may call any function on data alone: `x = lx .* dot(w, w)`,
+    `x = (M * w) .* lx`, `s = f(w; by=2)` with `x = lx .+ s`, `x = lx .+ w[2]`.
+    The plain term `mu ~ 1 + x` was refused with `x = lx .* dot(w, w)` too.
+    Such a call that returns a vector, other than `M * w`, needs an assignment of
+    its own (`c = cumsum(w)`).
   - A transform without fixed anchors is refused with the reason: one that reads
     a sampled value (`x = b .* lx`), a matrix product or another transform of a
     completed covariate.

@@ -3043,6 +3043,8 @@ function _rk_lower_data_expr(node, target::Symbol, origin::String,
     f = getf(node)
     kwargs = getkwargs(node)
     args = getargs(node)
+    # A call on whole arrays that reads data alone is lowered already.
+    f isa _RKDataValue && return f.expression, !_rk_is_scalar_data_call(node)
     f === getindex && length(args) == 2 && isempty(kwargs) && return _rk_lower_indexed(
         args..., target, origin, data, columns, derived, taken), true
     if _brm_is_term_head(f) || f === (&) || f === (|) || f === factor ||
@@ -3392,7 +3394,7 @@ function _rk_fit_input!(derived::Vector{_RKDerivedSpec},
         spec.label === label && return spec.name
     end
     name = _rk_fit_name!(derived, columns, taken, vname)
-    columns[name] = values
+    values isa valtype(columns) && (columns[name] = values)
     push!(derived, _RKDerivedSpec(name, Expr(:_rk_fit_input, values), label))
     name
 end
@@ -8265,9 +8267,15 @@ _rk_data_scalar(name::Symbol, data::AbstractDict) = _rk_scalar_value(get(data, n
 _rk_scalar_inputs(data::AbstractDict) = Dict{Symbol,Any}(key => value
     for (key, value) in data if _rk_scalar_value(value))
 
-# Whole matrices read by population components travel with the other named inputs.
-function _rk_predictor_inputs(data, predictors)
+# Whole matrices read by population components, and fit-role copies of matrices,
+# travel with the other named inputs.
+function _rk_predictor_inputs(data, predictors, derived)
     inputs = _rk_scalar_inputs(data)
+    for spec in derived
+        Meta.isexpr(spec.expression, :_rk_fit_input, 1) || continue
+        values = only(spec.expression.args)
+        values isa AbstractVector || (inputs[spec.name] = values)
+    end
     for predictor in predictors, term in predictor.terms
         if _rk_model_offset(term)
             for source in term.columns
@@ -10237,7 +10245,7 @@ Base.@nospecializeinfer function _brm_rk_prepared_plan(@nospecialize(brmi::BRMI)
     _rk_gate_name_hygiene!(predictor_specs, parameters, assignments,
         derived, columns, response_specs,
         [vector_specs; implicit_vectors; components.vectors])
-    inputs = _rk_predictor_inputs(context.data, predictor_specs)
+    inputs = _rk_predictor_inputs(context.data, predictor_specs, derived)
     prior_reads = _rk_prior_read_values!(derived, columns, inputs, taken, prepared,
         context.data, prior_specs)
     _RKStructuralPlan(response_specs, predictor_specs, prior_specs,
