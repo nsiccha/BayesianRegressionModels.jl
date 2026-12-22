@@ -478,17 +478,27 @@ function _brm_data_assignment_value(x::ExprColumn, state, inputs, observed)
     for arg in Iterators.flatten((args, values(kwargs)))
         arg isa _BRMAbsentResponse && return arg
     end
-    kept = isempty(kwargs) && (f === getindex || f === Base.vect)
-    elementwise = isempty(kwargs) && _brm_is_elementwise_builtin(f)
-    kept || elementwise || hasmethod(f, Tuple{map(typeof, args)...}, keys(kwargs)) ||
-        return nothing
-    try
-        kept ? f(args...) : elementwise ? broadcast(f, args...) :
-            Base.invokelatest(f, args...; kwargs...)
+    value = try
+        _brm_assigned_call(f, args, kwargs)
     catch err
         error("$(state.prefix): evaluating the data-only call `$x` failed: ",
             sprint(showerror, err))
     end
+    value === nothing ? nothing : something(value)
+end
+
+# What a call in an assignment computes from the values of its operands, in
+# `Some`, or `nothing` when `f` has no Julia method for them. The plain node of
+# an operator or math function is its entrywise call, indexing and vector
+# literals keep their own meaning, and any other call takes whole arrays. A
+# formula's calls apply to each entry instead (`_brm_data_call`).
+function _brm_assigned_call(f, args::Tuple, kwargs::NamedTuple)
+    if isempty(kwargs)
+        (f === getindex || f === Base.vect) && return Some(f(args...))
+        _brm_is_elementwise_builtin(f) && return Some(broadcast(f, args...))
+    end
+    hasmethod(f, Tuple{map(typeof, args)...}, keys(kwargs)) || return nothing
+    Some(Base.invokelatest(f, args...; kwargs...))
 end
 
 # The assignment an operation declares: the assignment itself, or the one an
