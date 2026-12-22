@@ -16,7 +16,7 @@ rev = "125ea24d8f19fed66312a54174791e191d00629b"
 
 [sources.ReparametrizableDistributions]
 url = "https://github.com/nsiccha/ReparametrizableDistributions.jl.git"
-rev = "1724b6454d3c1e4b81a441aa759d88a1f5e12bbf"
+rev = "8d58a9337328cc8c9bf2508c039c132cfa3535ed"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl.git"

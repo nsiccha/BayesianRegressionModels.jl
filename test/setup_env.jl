@@ -71,7 +71,7 @@ const PINS = [
     ("SciMLOperators", "https://github.com/SciML/SciMLOperators.jl", "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"),
     ("SparseConnectivityTracer", "https://github.com/JuliaDiff/SparseConnectivityTracer.jl", "5470bb186f9ea73efa2807a9fafd11b866d832f8"),
     ("Optimization", "https://github.com/nsiccha/Optimization.jl", "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"),
-    ("ReparametrizableDistributions", "https://github.com/nsiccha/ReparametrizableDistributions.jl.git", "1724b6454d3c1e4b81a441aa759d88a1f5e12bbf"),  # 0.3.4: JAX source for the log-space Dirichlet simplex, integer stick stability and RK 0.2 compat
+    ("ReparametrizableDistributions", "https://github.com/nsiccha/ReparametrizableDistributions.jl.git", "8d58a9337328cc8c9bf2508c039c132cfa3535ed"),  # 0.4.0: JAX and C++ source for the log-space Dirichlet simplex with one concentration per component (0.3.6; 0.3.5's C++ is broken)
     ("PowerScaling", "https://github.com/nsiccha/PowerScaling.jl.git", "125ea24d8f19fed66312a54174791e191d00629b"),  # 0.1.1: offset columns, small components and extreme-support corrections
     ("HTMX", "https://github.com/nsiccha/HTMX.jl.git", "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"), # 1.4.7, dev
     ("HTMXObjects", "https://github.com/nsiccha/HTMXObjects.jl.git", "5dd6bf59efd241883d90f6d01bcc2c04842de01e"), # 0.1.311, devibe
@@ -181,8 +181,9 @@ const PINS = [
     # adaptive-centeri-7c452666). 0.3.46 / 0.3.47: whole-chain innovation
     # comparison for `MarkovChain` and `scale_centering = true` widening on
     # chains with the Enzyme guard on every Julia (snag
-    # markovchain-leve-166430a8). Published on WarmupHMC dev.
-    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "4688ada805d3d282df80e023e83fa60daf2cb568"),
+    # markovchain-leve-166430a8). 0.3.51 is the first version that admits
+    # ReparametrizableDistributions 0.4. Published on WarmupHMC dev.
+    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "9761cb2f1771942394c793ae2a0c4a3f299b80db"),
     # Current Pathfinder dogfood retains bounded save_trace=false diagnostics.
     ("Pathfinder", "https://github.com/nsiccha/Pathfinder.jl.git", "2bca4aa6468290fb0e542da41faccc9f3039c46f"),
     # RecipesBase 1.4 lives in this monorepo. Its public dogfood revision

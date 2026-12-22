@@ -91,7 +91,7 @@ rev = "36a242687ea8c7634c3d89431e7c5b2aba017191"
 
 [sources.WarmupHMC]
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"
-rev = "4688ada805d3d282df80e023e83fa60daf2cb568"
+rev = "9761cb2f1771942394c793ae2a0c4a3f299b80db"
 
 [extras]
 Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"

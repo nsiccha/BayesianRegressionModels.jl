@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.140
+
+- BRM accepts ReparametrizableDistributions 0.4 as well as 0.3.2 and later 0.3
+  versions. 0.4 removes `lkj_cholesky!`, `simplex!` and `advance!!`, which BRM
+  does not call. An environment that also contains WarmupHMC needs WarmupHMC
+  0.3.51 to select 0.4, because earlier versions admit only 0.3. BRM's own
+  sources now name ReparametrizableDistributions 0.4.0 and WarmupHMC 0.3.51.
+
 ## 0.3.139
 
 - A `coarsened` response can be left out of the data for prior draws. Write
