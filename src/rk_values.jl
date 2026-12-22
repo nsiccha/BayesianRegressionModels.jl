@@ -41,10 +41,23 @@ _rk_generated_input_entries(plan::_RKValuePlan) = _rk_generated_input_entries(pl
 brm_invprobit(x) = 0.5erfc(-x / sqrt(2))
 brm_invcloglog(x) = -expm1(-exp(x))
 
+# Only for comparing a saved program or checkpoint that captured the
+# inverse link as a Julia function.
+const _RK_LEGACY_LOGIT_BINDING = gensym(:legacy_logit_binding)
+_rk_legacy_logit_binding() = get(task_local_storage(), _RK_LEGACY_LOGIT_BINDING, false)::Bool
+_rk_with_legacy_logit(f) = task_local_storage(f, _RK_LEGACY_LOGIT_BINDING, true)
+
 function _rk_value_link!(bindings, link, lhs, taken)
     link === :identity && return lhs
-    head = link === :log ? :exp : link === :logit ? _rk_value_callee!(bindings, logistic, taken) :
-        link === :probit ? :brm_invprobit :
+    if link === :logit
+        # A bare head selects RKPPL's primitive and reserves its spelling
+        # in _rk_name_callable_bindings. A data column or model value of
+        # that name shadows the primitive, so keep a fresh binding there.
+        head = :logistic in taken || _rk_legacy_logit_binding() ?
+            _rk_value_callee!(bindings, logistic, taken) : :logistic
+        return _rk_ast_dotted(head, lhs)
+    end
+    head = link === :log ? :exp : link === :probit ? :brm_invprobit :
         link === :cloglog ? :brm_invcloglog : link === :atanh ? :tanh :
         error("RK backend: unknown link `$link`")
     _rk_ast_dotted(head, lhs)

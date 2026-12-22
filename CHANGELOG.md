@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.141
+## 0.3.142
 
 - `brm_smc_update` compiles the SMC bridge and its NUTS moves once per process.
   Before, they compiled again for every pair of density types, so an update
@@ -20,16 +20,15 @@ instead of failing at run time.
   one. A new density still compiles itself and its gradient. Results are
   unchanged. Requires ReactiveKernelsPPL 0.2.130 at `c92b375f` or later.
 - With `[ReactiveKernels] branch_arms = "all"`, a model whose outcome tables
-  grow keeps one density type: a frozen `reprocess`, and so each
-  `brm_smc_update`, compiles no new density when a table goes from no rows to
-  one and on to several, or when its rows reach other ordinal categories or
-  ranges. Before, a table of exactly one row, and a `coarsened` ordinal row
-  whose range starts at the lowest category, each gave another type. The
-  gradient can still compile again when a table gets its first row or a row
-  first reaches a category. Requires ReactiveKernels 0.2.219. The setting stays
-  opt-in.
+  grow keeps one density type and one gradient type: a frozen `reprocess`, and
+  so each `brm_smc_update`, compiles neither again when a table goes from no
+  rows to one and on to several, or when its rows reach other ordinal
+  categories or ranges. Before, a table of exactly one row, a table's first
+  row, a newly reached category, and a `coarsened` ordinal row whose range
+  starts at the lowest category each gave another type. Requires
+  ReactiveKernels 0.2.235. The setting stays opt-in.
 
-## 0.3.140
+## 0.3.141
 
 - A model with several outcome tables keeps the fit's graph when only the
   tables' row counts change, the first rows of empty tables included:
@@ -37,6 +36,15 @@ instead of failing at run time.
   `brm_fitted_state` return `replay.model === rk.model`. Since 0.3.132 a
   change between equal and unequal row counts built a second graph. Requires
   ReactiveKernelsPPL 0.2.127, which generates one program for all row counts.
+
+## 0.3.140
+
+- For a predictor such as `logit(w) ~ 1 + z`, RKBRMI now uses the built-in
+  ReactiveKernelsPPL `logistic` in the bound program, just as in the printed
+  `w = logistic.(logit_w)`. This also applies when `w` supplies mixture weights.
+  Explicit calls still use the caller's function. If a data column or model
+  value occupies `logistic`, the link keeps a separate name. Fitted states
+  saved with the old inverse-link binding replay with the built-in link.
 
 ## 0.3.139
 

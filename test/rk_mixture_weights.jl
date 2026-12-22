@@ -2,6 +2,53 @@
 # cases retain the authored laws and check every unconstrained coordinate.
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
+mixture_query(backend, preset, u) = Base.invokelatest(
+    prepare_query(backend.model, rk_bound_plan(backend), preset), u)
+
+@stestset "a modeled mixture weight uses the built-in logistic" begin
+    data = (; x=[-0.4, 0.2, 0.9], z=[0.7, -0.1, 0.4], y=[0.1, 1.3, -0.4],
+        s=0.6, tau=1.3)
+    brmi = @brm data begin
+        logit(w) ~ 1 + z
+        mu ~ 1 + x
+        y .~ MixtureModel.(vcat.(Normal.(mu, s), Normal.(mu, tau)), vcat.(1 .- w, w))
+    end
+    backend, problem = consumer_problem(brmi)
+    @test occursin("w = logistic.(logit_w)", BRM.rkppl_source(backend))
+    @test :logistic ∉ first.(BRM._rk_retained_program(backend).bindings)
+    @test !any(pair -> last(pair) === BRM.logistic, BRM.rk_bound_plan(backend).draw_source.bindings)
+    function oracle(u)
+        nt = constrain(backend.model.layout, u)
+        a, b = nt.pop_logit_w.beta_pop
+        c, d = nt.pop_mu.beta_pop
+        sum(logpdf.(Normal(), u)) + sum(eachindex(data.y)) do i
+            w = LogExpFunctions.logistic(a + b * data.z[i])
+            mu = c + d * data.x[i]
+            logpdf(MixtureModel([Normal(mu, data.s), Normal(mu, data.tau)], [1-w, w]), data.y[i])
+        end
+    end
+    u = [0.3, -0.6, -0.2, 0.4]
+    check_consumer_point(problem, u, oracle)
+
+    # A fit and checkpoint written with the former binding are recognised
+    # by the whole program. Re-exporting the fit uses the current spelling.
+    state = brm_fitted_state(backend)
+    old, old_binding = BRM._rk_with_legacy_logit() do
+        previous = RKBRMI(brmi)
+        brm_fitted_state(previous), BRM._brm_rk_binding_parts(previous)
+    end
+    @test "binding: logistic" in old.program
+    @test filter(!=("binding: logistic"), old.program) == state.program
+    @test old_binding != BRM._brm_rk_binding_parts(backend)
+    @test BRM._rk_older_identity(BRM._brm_rk_binding_parts, backend;
+        accept=isequal(old_binding)) !== nothing
+    replay = RKBRMI(brmi, old)
+    @test brm_fitted_state(replay).program == state.program
+    @test mixture_query(replay, :sampler, u) ≈ oracle(u)
+    old.program[findfirst(contains("w = logistic.("), old.program)] = "statement: w = exp.(logit_w)"
+    @test_throws "changes the fitted RK program" RKBRMI(brmi, old)
+end
+
 const hierarchical_mixture = @brm begin
     logit(w) ~ 1 + (1 | analyte)
     mu ~ 1 + (1 | sample)
@@ -31,9 +78,6 @@ function mixture_group(nt, backend, group)
     suffix = bucket.id === nothing ? string(bucket.group) : string(bucket.id, "_", bucket.group)
     getproperty(nt, Symbol("b_", suffix))
 end
-
-mixture_query(backend, preset, u) = Base.invokelatest(
-    prepare_query(backend.model, rk_bound_plan(backend), preset), u)
 
 function hierarchy_parts(backend, data, u)
     nt = constrain(backend.model.layout, u)

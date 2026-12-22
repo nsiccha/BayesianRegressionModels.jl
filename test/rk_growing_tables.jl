@@ -1,14 +1,14 @@
-# test/rk_growing_tables.jl: outcome tables that grow keep one density type.
+# test/rk_growing_tables.jl: outcome tables that grow keep one prepared type.
 #
 # A cumulative analysis replays its fit on tables that start empty and gain a
 # few rows at a time (`brm_smc_update`). Under ReactiveKernels'
-# `branch_arms = "all"` every such replay prepares the same density type, so the
-# density compiles once: with no row, exactly one row (ReactiveKernels 0.2.218)
+# `branch_arms = "all"` every such replay prepares the same density and gradient
+# types, so both compile once: with no row, exactly one row (ReactiveKernels 0.2.218)
 # or several, with equal or unequal row counts (ReactiveKernelsPPL 0.2.127), and
 # whichever categories and censoring the rows reach (0.2.219: an ordinal range
-# from the lowest category looks up no lower cutpoint). The Enzyme gradient's
-# type still follows which tables and arms have rows, the `@test_broken` below
-# (snag `ReactiveKernels/snags/branch-arms-all-ad1e2d74`). Snag
+# from the lowest category looks up no lower cutpoint; 0.2.235: the Enzyme
+# gradient's type no longer follows which tables and arms have rows, snag
+# `ReactiveKernels/snags/branch-arms-all-ad1e2d74`). Snag
 # `time-full-histor-84dce609`. Oracle for the values: the laws written out by
 # hand. Synthetic data only.
 #
@@ -70,7 +70,7 @@ growth = [
     "equal rows" => tables([(3, 3), (3, 3)], [0, 0], [(1.0, 1.0), (3.0, Inf)]),
 ]
 
-@testset "growing tables keep one density type" begin
+@testset "growing tables keep one prepared type" begin
     ad = AutoEnzyme(; mode=Enzyme.Reverse)
     u = [0.3, -0.4, 0.7, -0.1]
     # The `[ReactiveKernels] branch_arms = "all"` preference, scoped to this set.
@@ -81,7 +81,7 @@ growth = [
         end
         reference = last(last(first(prepared)))
         @testset "$name" for (name, (data, problem)) in prepared
-            @test typeof(problem.query.kernel) === typeof(reference.query.kernel)
+            @test typeof(problem) === typeof(reference)
             value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
             @test value ≈ oracle(data, u) rtol=1e-11
             step = 1e-5
@@ -91,7 +91,5 @@ growth = [
             end
             @test gradient ≈ slopes atol=1e-7 rtol=1e-7
         end
-        # Once this passes, compare whole types above and drop this line.
-        @test_broken allequal(typeof(problem) for (_, (_, problem)) in prepared)
     end
 end

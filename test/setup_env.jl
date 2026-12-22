@@ -758,10 +758,11 @@ const PINS = [
     # 6ba283b1 (main, 0.2.208) reads a dotted call's slice of a reshaped view in
     # place, so a correlated block's cross-term feature allocates nothing in a
     # prepared program (test/rk_centering_cells.jl).
-    # 0.2.218 / 0.2.219 (e5dc872a, main): under branch_arms = "all" a table of one
-    # row, and rows whose bound conditions skip a failing lookup, keep the
-    # density type of any other binding (test/rk_growing_tables.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "e5dc872ad865334ca6b1cc495e70a894ca3cccc5"),
+    # 0.2.218 / 0.2.219: under branch_arms = "all" a table of one row, and rows
+    # whose bound conditions skip a failing lookup, keep the density type of any
+    # other binding. 0.2.235 (8283f4e8, main): so does the gradient's type
+    # (test/rk_growing_tables.jl).
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "8283f4e8bee4ccf286239605c7b2bd98813f3a78"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
