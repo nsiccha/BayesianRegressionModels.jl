@@ -93,6 +93,19 @@ component_copied(data) = @brm data begin
     mu ~ level(rawc)
     y .~ Normal.(mu, 1.0)
 end
+# Terms that read an observed response beside a completed covariate.
+completed(data) = @brm data begin
+    raw .~ LogNormal.(0.0, 1.0)
+    mi(w) .~ Normal.(0.0, 1.0)
+    mu ~ 1 + standardize(exp(w) * raw) + w & raw
+    y .~ Normal.(mu, 1.0)
+end
+completed_copied(data) = @brm data begin
+    raw .~ LogNormal.(0.0, 1.0)
+    mi(w) .~ Normal.(0.0, 1.0)
+    mu ~ 1 + standardize(exp(w) * rawc) + w & rawc
+    y .~ Normal.(mu, 1.0)
+end
 # Fragments that observe and read `raw`, merged in either order.
 observing = @brm begin
     raw .~ LogNormal.(0.0, 1.0)
@@ -106,7 +119,8 @@ const OR = ObservedResponseTerms
 
 const TRAIN = (; raw=[0.6, 1.1, 0.9, 1.7, 1.2, 0.4], z=[0.3, -0.2, 0.5, 0.9, -1.0, 0.1],
     g=[1, 1, 2, 2, 3, 3], k=[1, 2, 1, 3, 2, 3], y=[0.1, 0.2, 0.5, 0.9, 0.3, 0.4])
-const COPIED = (; TRAIN..., rawc=copy(TRAIN.raw), kc=copy(TRAIN.k))
+const COPIED = (; TRAIN..., rawc=copy(TRAIN.raw), kc=copy(TRAIN.k),
+    w=[0.2, missing, 0.5, -0.3, missing, 0.9])
 const NEW = (; TRAIN..., raw=[1.6, 0.1, 0.8, 0.7, 2.2, 0.3])
 
 # An authored value of `rk`'s graph on its own bound data, at the origin.
@@ -199,7 +213,8 @@ end
 
 @stestset "every shape is the term a plain copy of the column gives" begin
     for (observed, plain) in ((OR.shapes, OR.copied), (OR.component, OR.component_copied),
-            (OR.levels_component, OR.levels_component_copied))
+            (OR.levels_component, OR.levels_component_copied),
+            (OR.completed, OR.completed_copied))
         rk, reference = RKBRMI(observed(COPIED)), RKBRMI(plain(COPIED))
         n = rk.model.layout.total
         @test n == reference.model.layout.total
