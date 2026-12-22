@@ -3871,6 +3871,13 @@ reprocessing. It also covers weight-only predictors, more than two components,
 named and tuple expressions, computed shared weights, shared and row-valued
 probability data, invalid rows and logistic endpoints.
 Run it directly with `julia --project=test test/rk_mixture_weights.jl`.
+`rk_shape_scale_mixtures.jl` checks mixtures of one family whose components
+state their own shape and scale, `Gamma(shape, scale)` or `Beta(a, b)`, shared
+or per row, against Distributions and compiled Stan: density, Reverse,
+pointwise values, membership and changed-data reprocessing. A Gamma mixture
+under `censored`, `truncated`, `interval_censored` and `fweights` has the
+density, Reverse and pointwise checks only. The mean spellings keep the formula
+route.
 `rk_mixture_membership.jl` checks RKBRMI's mixture membership
 (`brm_output_draws(rk, …; role=:membership)`, computed from unconstrained
 draws in the RK graph) against Distributions' component posteriors and

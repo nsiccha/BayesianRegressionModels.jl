@@ -12,6 +12,21 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.137
+
+- RKBRMI fits a `MixtureModel` whose components share the `Gamma` or `Beta`
+  family and state their own shape and scale, such as
+  `v .~ MixtureModel([Gamma(1.0, s), Gamma(1.0, 0.25)], w)`, a scale per row
+  in `MixtureModel.(vcat.(Gamma.(2.0, scale), Gamma.(2.0, 0.25)), Ref(w))`, or
+  `MixtureModel([Beta(a, 2.0), Beta(5.0, 1.0)], w)`. Before, RKBRMI read these
+  components only as `Gamma(alpha, mu / alpha)` and
+  `Beta(mu * kappa, (1 - mu) * kappa)`, and refused any other spelling.
+  Mixtures written in those mean spellings are unchanged. This needs
+  ReactiveKernelsPPL 0.2.122.
+- On RKBRMI, `censored`, `truncated`, `interval_censored` and
+  `weighted(…, fweights(n))` also work around these mixtures, with fixed or
+  simplex component weights. Around the mean spellings they are still refused.
+
 ## 0.3.136
 
 - `RKBRMI` accepts `-Inf` as an `interval_censored` response: the row is open

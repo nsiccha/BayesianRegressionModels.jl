@@ -779,13 +779,15 @@ Base.@nospecializeinfer function _rk_needs_value_plan(@nospecialize(program), @n
         _brm_is_censored_delay(head) && return true
         # Heterogeneous and custom mixtures retain each component's ordinary
         # value and source-graph boundary. The legacy formula planner has a
-        # fixed location/scale record and cannot carry these signatures.
+        # fixed location/scale record and cannot carry these signatures, nor a
+        # Gamma or Beta component outside its mean spelling.
         if head === MixtureModel
             components = first(getargs(family))
             if components isa Union{AbstractVector,Tuple} && !isempty(components) &&
                 all(component -> component isa ExprColumn, components) &&
                     (!allequal(map(getf, components)) ||
-                     any(component -> getf(component) isa Function, components))
+                     any(component -> getf(component) isa Function, components) ||
+                     !all(_rk_mixture_mean_spelling, components))
                 return true
             end
         end
@@ -836,6 +838,32 @@ Base.@nospecializeinfer function _rk_needs_value_plan(@nospecialize(program), @n
         first(args) isa NamedColumn && name(first(args)) in assignments && return true
     end
     false
+end
+
+# The formula route reads a Gamma or Beta mixture component only in its mean
+# spelling, `Gamma(alpha, mu/alpha)` or `Beta(mu*kappa, (1-mu)*kappa)` (either
+# factor order), as `_rk_classify_mixture_component` does. Any other spelling,
+# such as `Gamma(shape, scale)` or `Beta(a, b)`, is an ordinary value law of the
+# native mixture. Other families, and arities the classifier reports, stay put.
+function _rk_mixture_mean_spelling(component)
+    head, cargs = getf(component), getargs(component)
+    head in (Gamma, Beta) && length(cargs) == 2 || return true
+    if head === Gamma
+        scale = cargs[2]
+        return scale isa ExprColumn && getf(scale) === (/) && isempty(getkwargs(scale)) &&
+            length(getargs(scale)) == 2 && _rk_gamma_same_alpha(cargs[1], getargs(scale)[2])
+    end
+    shapes = map(_rk_mixture_beta_factors, cargs)
+    any(isnothing, shapes) && return false
+    orders((a, b)) = ((a, b), (b, a))
+    any(orders(shapes[1])) do (mu, kappa)
+        any(orders(shapes[2])) do (complement, other)
+            complement isa ExprColumn && getf(complement) === (-) &&
+                length(getargs(complement)) == 2 && isequal(first(getargs(complement)), 1) &&
+                _rk_gamma_same_alpha(mu, last(getargs(complement))) &&
+                _rk_gamma_same_alpha(kappa, other)
+        end
+    end
 end
 
 # Shared literals, simplexes and sampled complements retain their structural
