@@ -10,6 +10,7 @@ const scale_alias = addprop
 cell_decay(t, dose, k) = dose .* exp.(-k .* t)
 # Caller-owned, unlike RKPPL's built-in reduction of the same spelling.
 mean(v) = 2 .* v
+logistic(x) = x + 0.25
 const anonymous_shift = (v, s) -> v .+ s
 
 reader(data) = @brm data begin
@@ -26,6 +27,12 @@ fixed(data) = @brm data begin
     a ~ Normal(0, 1)
     reads = anonymous_shift(mean(x), a)
     y .~ Normal.(reads, 0.7)
+end
+
+linked(data) = @brm data begin
+    logit(p) ~ 1 + x
+    shifted = logistic.(p)
+    y .~ Normal.(shifted, 0.7)
 end
 end
 
@@ -86,6 +93,23 @@ end
     for u in ([0.0], [0.35], [-0.6])
         check_consumer_point(problem, u, oracle)
     end
+end
+
+@stestset "generated and caller-defined logistic in the same model" begin
+    data = (; x=[-0.4, 0.2, 0.9], y=[0.1, 0.4, -0.2])
+    backend, problem = consumer_problem(PublicCallableNames.linked(data))
+    emitted = BRM._rk_emit_ast(backend.plan)
+    @test :(p = logistic.(logit_p)) in emitted.main.args
+    @test :(shifted = logistic_.(p)) in emitted.main.args
+    @test (:logistic_ => PublicCallableNames.logistic) in emitted.bindings
+    bindings = rk_bound_plan(backend).draw_source.bindings
+    @test any(pair -> last(pair) === PublicCallableNames.logistic, bindings)
+    @test !any(pair -> last(pair) === BRM.logistic, bindings)
+    function oracle(u)
+        p = LogExpFunctions.logistic.(u[1] .+ u[2] .* data.x)
+        sum(logpdf.(Normal(), u)) + sum(logpdf.(Normal.(p .+ 0.25, 0.7), data.y))
+    end
+    check_consumer_point(problem, [0.35, -0.6], oracle)
 end
 
 @stestset "callable naming reserves fixed RK source meanings" begin
