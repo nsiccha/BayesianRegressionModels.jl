@@ -352,6 +352,32 @@ end
     @test roles(truncation)[:m] === :prior
 end
 
+# A bound may read data through a function written for Stan alone, as
+# `research/seal/grey_seal_brm.jl` does. Julia cannot run it, so the check above
+# cannot measure the bound and leaves it to Stan (Docs run 51102542280).
+StanBlocks.@deffun stan_only_floor(n::int)::real = 0.1 * n
+through_julia(n) = stan_only_floor(n) + 0.0
+@testset "a bound may call a function written for Stan alone" begin
+    d = (; y=[0.1, 0.2], n=3)
+    direct = @brm d begin
+        phi ~ restricted(Uniform(0.0, 1.0); lower=stan_only_floor(n))
+        y .~ Normal.(phi, 1.0)
+    end
+    arithmetic = @brm d begin
+        phi ~ restricted(Uniform(0.0, 1.0); lower=(stan_only_floor(n) - 0.2) / 2.0)
+        y .~ Normal.(phi, 1.0)
+    end
+    for model in (direct, arithmetic)
+        code = StanBlocks.stan_code(SBBRMI(model; mod=@__MODULE__))
+        @test occursin(r"lower=[^;]*stan_only_floor\(n\)", code)
+    end
+    wrapped = @brm d begin
+        phi ~ restricted(Uniform(0.0, 1.0); lower=(through_julia(n) - 0.2) / 2.0)
+        y .~ Normal.(phi, 1.0)
+    end
+    @test SBBRMI(wrapped; mod=@__MODULE__) isa SBBRMI
+end
+
 # `coarsened(law; upper)` is a law like any other wrapper: a range per row is
 # one law per row, and Julia's broadcast passes the keyword whole, so the
 # per-row upper end is its second argument.

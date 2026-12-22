@@ -1,8 +1,10 @@
-# Mixtures of one family whose components state their own shape and scale:
-# `Gamma(shape, scale)` or `Beta(a, b)` beside another component of the same
-# family (snag rkbrmi-gamma-mix-40f5fbc7). RKBRMI writes the native
-# `MixtureModel` law for them, as for components of different families; a
-# mixture in the mean spellings `Gamma(alpha, mu / alpha)` and
+# Mixtures of one family on RKBRMI's value route, which writes the native
+# `MixtureModel` law as for components of different families:
+# - `Gamma(shape, scale)` or `Beta(a, b)` beside another component of the same
+#   family (snag rkbrmi-gamma-mix-40f5fbc7);
+# - LogNormal, Exponential, Weibull, Cauchy and TDist components, and a response
+#   wrapper around the mean spellings below (todo 0yhvrq1).
+# An unwrapped mixture in the mean spellings `Gamma(alpha, mu / alpha)` and
 # `Beta(mu * kappa, (1 - mu) * kappa)` keeps the formula route. Densities,
 # Enzyme gradients, pointwise values and memberships are compared with
 # Distributions' `MixtureModel` and with compiled Stan.
@@ -33,7 +35,7 @@ end
 # `row(law, y, data, i)` is row `i`'s log likelihood: under a response wrapper,
 # the evidence that row holds. Memberships are checked for plain densities.
 function check_shape_scale_mixture(builder, data, response, label; prior, mixture,
-        row=nothing, rebind=())
+        row=nothing, rebind=(), coarse=(), coarse_atol=0.)
     brmi = builder(data)
     backend, problem = consumer_problem(brmi)
     @test backend.plan isa BRM._RKValuePlan
@@ -54,7 +56,7 @@ function check_shape_scale_mixture(builder, data, response, label; prior, mixtur
     for u in points
         check_consumer_point(problem, u, oracle(data))
         check_consumer_stan(problem, stan, mapping, backend, u;
-            density_offset=transport.logdensity_offset)
+            density_offset=transport.logdensity_offset, coarse, coarse_atol)
         @test getproperty(pointwise(u), response) ≈ rows(data, u) atol=2e-11
     end
 
@@ -199,7 +201,297 @@ end
         row=(law, y, d, i) -> d.n[i] * logpdf(law, y))
 end
 
-# The formula route reads these spellings itself, in either factor order.
+# Families the formula route has no component record for. `s` is one sampled
+# value every row shares.
+shared_prior(at) = positive_term(Exponential(1.0), at(:s)) +
+    simplex_term(19.0, 1.0, at(Symbol("w.1")))
+
+@stestset "LogNormal components shared by every row" begin
+    builder = @brm begin
+        s ~ Exponential(1.0)
+        w ~ Dirichlet([19.0, 1.0])
+        v .~ MixtureModel([LogNormal(0.1, s), LogNormal(1.0, 0.25)], w)
+    end
+    check_shape_scale_mixture(builder, (; shape_scale_data.v), :v, "lognormal-shared";
+        prior=shared_prior,
+        mixture=(at, d, i) -> MixtureModel([LogNormal(0.1, exp(at(:s))), LogNormal(1.0, 0.25)],
+            weights(at(Symbol("w.1")))),
+        rebind=((; v=[0.02, 0.4, 3.1, 7.5]),))
+end
+
+@stestset "Exponential components shared by every row" begin
+    builder = @brm begin
+        s ~ Exponential(1.0)
+        w ~ Dirichlet([19.0, 1.0])
+        v .~ MixtureModel([Exponential(s), Exponential(0.25)], w)
+    end
+    check_shape_scale_mixture(builder, (; shape_scale_data.v), :v, "exponential-shared";
+        prior=shared_prior,
+        mixture=(at, d, i) -> MixtureModel([Exponential(exp(at(:s))), Exponential(0.25)],
+            weights(at(Symbol("w.1")))),
+        rebind=((; v=[0.02, 0.4, 3.1, 7.5]),))
+end
+
+@stestset "Weibull components shared by every row" begin
+    builder = @brm begin
+        s ~ Exponential(1.0)
+        w ~ Dirichlet([19.0, 1.0])
+        v .~ MixtureModel([Weibull(1.5, s), Weibull(2.0, 0.25)], w)
+    end
+    check_shape_scale_mixture(builder, (; shape_scale_data.v), :v, "weibull-shared";
+        prior=shared_prior,
+        mixture=(at, d, i) -> MixtureModel([Weibull(1.5, exp(at(:s))), Weibull(2.0, 0.25)],
+            weights(at(Symbol("w.1")))),
+        rebind=((; v=[0.02, 0.4, 3.1, 7.5]),))
+end
+
+# Responses on both sides of zero.
+const real_data = (; v=shape_scale_data.v .- 0.7, shape_scale_data.g)
+
+@stestset "Cauchy components shared by every row" begin
+    builder = @brm begin
+        s ~ Exponential(1.0)
+        w ~ Dirichlet([19.0, 1.0])
+        v .~ MixtureModel([Cauchy(0.1, s), Cauchy(1.0, 0.25)], w)
+    end
+    check_shape_scale_mixture(builder, (; real_data.v), :v, "cauchy-shared";
+        prior=shared_prior,
+        mixture=(at, d, i) -> MixtureModel([Cauchy(0.1, exp(at(:s))), Cauchy(1.0, 0.25)],
+            weights(at(Symbol("w.1")))),
+        rebind=((; v=[-4.0, 0.4, 3.1, 7.5]),))
+end
+
+@stestset "TDist components shared by every row" begin
+    builder = @brm begin
+        s ~ Exponential(1.0)
+        w ~ Dirichlet([19.0, 1.0])
+        v .~ MixtureModel([TDist(s), TDist(5.0)], w)
+    end
+    check_shape_scale_mixture(builder, (; real_data.v), :v, "tdist-shared";
+        prior=shared_prior,
+        mixture=(at, d, i) -> MixtureModel([TDist(exp(at(:s))), TDist(5.0)],
+            weights(at(Symbol("w.1")))),
+        rebind=((; v=[-4.0, 0.4, 3.1, 7.5]),))
+end
+
+# One linear predictor `m ~ 1 + (1 | g)` gives row `i` its own component.
+row_group(name) = Symbol("b_m__g_g.", name)
+row_value(at, d, i) = at(:m_Intercept) + exp(at(row_group("tau.1"))) * at(row_group("z.$(d.g[i]).1"))
+row_prior(at) = logpdf(Normal(), at(:m_Intercept)) +
+    positive_term(Exponential(1), at(row_group("tau.1"))) +
+    sum(k -> logpdf(Normal(), at(row_group("z.$k.1"))), 1:4) +
+    simplex_term(19.0, 1.0, at(Symbol("w.1")))
+row_mixture(law) = (at, d, i) -> MixtureModel([law(row_value(at, d, i)), law(nothing)],
+    weights(at(Symbol("w.1"))))
+const positive_rows = (; shape_scale_data.v, shape_scale_data.g)
+const row_rebind = ((; v=[0.4, 1.7, 0.2], g=[4, 1, 3]),)
+
+@stestset "LogNormal components with a location per row" begin
+    builder = @brm begin
+        m ~ 1 + (1 | g)
+        effect(m, Intercept) ~ Normal(0, 1)
+        sd(m, g) ~ Exponential(1)
+        w ~ Dirichlet([19.0, 1.0])
+        v .~ MixtureModel.(vcat.(LogNormal.(m, 0.5), LogNormal.(1.0, 0.25)), Ref(w))
+    end
+    check_shape_scale_mixture(builder, positive_rows, :v, "lognormal-rows"; prior=row_prior,
+        mixture=row_mixture(eta -> eta === nothing ? LogNormal(1.0, 0.25) : LogNormal(eta, 0.5)),
+        rebind=row_rebind)
+end
+
+@stestset "Exponential components with a mean per row" begin
+    builder = @brm begin
+        log(m) ~ 1 + (1 | g)
+        effect(m, Intercept) ~ Normal(0, 1)
+        sd(m, g) ~ Exponential(1)
+        w ~ Dirichlet([19.0, 1.0])
+        v .~ MixtureModel.(vcat.(Exponential.(m), Exponential.(0.25)), Ref(w))
+    end
+    check_shape_scale_mixture(builder, positive_rows, :v, "exponential-rows"; prior=row_prior,
+        mixture=row_mixture(eta -> Exponential(eta === nothing ? 0.25 : exp(eta))),
+        rebind=row_rebind)
+end
+
+@stestset "Weibull components with a scale per row" begin
+    builder = @brm begin
+        log(m) ~ 1 + (1 | g)
+        effect(m, Intercept) ~ Normal(0, 1)
+        sd(m, g) ~ Exponential(1)
+        w ~ Dirichlet([19.0, 1.0])
+        v .~ MixtureModel.(vcat.(Weibull.(1.5, m), Weibull.(2.0, 0.25)), Ref(w))
+    end
+    check_shape_scale_mixture(builder, positive_rows, :v, "weibull-rows"; prior=row_prior,
+        mixture=row_mixture(eta -> eta === nothing ? Weibull(2.0, 0.25) : Weibull(1.5, exp(eta))),
+        rebind=row_rebind)
+end
+
+@stestset "Cauchy components with a location per row" begin
+    builder = @brm begin
+        m ~ 1 + (1 | g)
+        effect(m, Intercept) ~ Normal(0, 1)
+        sd(m, g) ~ Exponential(1)
+        w ~ Dirichlet([19.0, 1.0])
+        v .~ MixtureModel.(vcat.(Cauchy.(m, 0.5), Cauchy.(1.0, 0.25)), Ref(w))
+    end
+    check_shape_scale_mixture(builder, real_data, :v, "cauchy-rows"; prior=row_prior,
+        mixture=row_mixture(eta -> eta === nothing ? Cauchy(1.0, 0.25) : Cauchy(eta, 0.5)),
+        rebind=row_rebind)
+end
+
+@stestset "TDist components with degrees of freedom per row" begin
+    builder = @brm begin
+        log(m) ~ 1 + (1 | g)
+        effect(m, Intercept) ~ Normal(0, 1)
+        sd(m, g) ~ Exponential(1)
+        w ~ Dirichlet([19.0, 1.0])
+        v .~ MixtureModel.(vcat.(TDist.(m), TDist.(5.0)), Ref(w))
+    end
+    check_shape_scale_mixture(builder, real_data, :v, "tdist-rows"; prior=row_prior,
+        mixture=row_mixture(eta -> TDist(eta === nothing ? 5.0 : exp(eta))),
+        rebind=row_rebind)
+end
+
+# The same four wrappers around a mixture in the mean spellings, which without a
+# wrapper keeps the formula route.
+mean_gamma_prior(at) = positive_term(Exponential(1.0), at(:a)) +
+    positive_term(Exponential(1.0), at(:m)) + simplex_term(3.0, 2.0, at(Symbol("w.1")))
+mean_gamma_mixture(at, d, i) = (a = exp(at(:a)); MixtureModel([Gamma(a, exp(at(:m)) / a),
+    Gamma(a, 0.25 / a)], weights(at(Symbol("w.1")))))
+# `m ~ Beta(2, 2)` is read as `logistic(u)`.
+function unit_term(prior, u)
+    x = LogExpFunctions.logistic(u)
+    logpdf(prior, x) + log(x) + log1p(-x)
+end
+mean_beta_prior(at) = unit_term(Beta(2, 2), at(:m)) + positive_term(Exponential(1.0), at(:k)) +
+    simplex_term(3.0, 2.0, at(Symbol("w.1")))
+function mean_beta_mixture(at, d, i)
+    m, k = LogExpFunctions.logistic(at(:m)), exp(at(:k))
+    MixtureModel([Beta(m * k, (1 - m) * k), Beta(0.3 * k, (1 - 0.3) * k)],
+        weights(at(Symbol("w.1"))))
+end
+const wrapped_unit = (; p=[0.2, 0.35, 0.8, 0.94, 0.2, 0.62], hi=[0.3, 0.6, 0.85, 0.98, 0.9, 0.7],
+    n=[1, 2, 1, 3, 1, 2])
+censored_row(law, y, d, i) = y == 0.2 ? log(cdf(law, 0.2)) : logpdf(law, y)
+truncated_row(law, y, d, i) = logpdf(law, y) - log1p(-cdf(law, 0.05))
+interval_row(law, y, d, i) = log(cdf(law, d.hi[i]) - cdf(law, y))
+weighted_row(law, y, d, i) = d.n[i] * logpdf(law, y)
+
+# Above the median Stan reads the interval from `gamma_lccdf`, whose derivative
+# in the shape sums a series only to 1e-6 (`grad_reg_inc_gamma`). That leaves
+# Stan's derivative in `a` 4e-5 off here, where RKBRMI's agrees with a 50-digit
+# evaluation to 1e-14. `check_consumer_point` still compares `a` with
+# Distributions.
+stan_shape_tail(label) = label == "interval" ? (; coarse=(:a,), coarse_atol=1e-4) : (;)
+
+@stestset "response wrappers over a mean-spelled Gamma mixture" begin
+    for (label, builder, data, row) in (
+        ("censored", (@brm begin
+            a ~ Exponential(1.0)
+            m ~ Exponential(1.0)
+            w ~ Dirichlet([3.0, 2.0])
+            v .~ censored.(MixtureModel([Gamma(a, m / a), Gamma(a, 0.25 / a)], w), 0.2, nothing)
+        end), (; wrapped_data.v), censored_row),
+        ("truncated", (@brm begin
+            a ~ Exponential(1.0)
+            m ~ Exponential(1.0)
+            w ~ Dirichlet([3.0, 2.0])
+            v .~ truncated.(MixtureModel([Gamma(a, m / a), Gamma(a, 0.25 / a)], w), 0.05, nothing)
+        end), (; wrapped_data.v), truncated_row),
+        ("interval", (@brm begin
+            a ~ Exponential(1.0)
+            m ~ Exponential(1.0)
+            w ~ Dirichlet([3.0, 2.0])
+            v .~ interval_censored.(MixtureModel([Gamma(a, m / a), Gamma(a, 0.25 / a)], w), hi)
+        end), (; wrapped_data.v, wrapped_data.hi), interval_row),
+        ("weighted", (@brm begin
+            a ~ Exponential(1.0)
+            m ~ Exponential(1.0)
+            w ~ Dirichlet([3.0, 2.0])
+            v .~ weighted.(MixtureModel([Gamma(a, m / a), Gamma(a, 0.25 / a)], w), fweights(n))
+        end), (; wrapped_data.v, wrapped_data.n), weighted_row))
+        @testset "$label" begin
+            check_shape_scale_mixture(builder, data, :v, "gamma-mean-" * label;
+                prior=mean_gamma_prior, mixture=mean_gamma_mixture, row,
+                stan_shape_tail(label)...)
+        end
+    end
+end
+
+@stestset "response wrappers over a mean-spelled Beta mixture" begin
+    for (label, builder, data, row) in (
+        ("censored", (@brm begin
+            m ~ Beta(2, 2)
+            k ~ Exponential(1.0)
+            w ~ Dirichlet([3.0, 2.0])
+            p .~ censored.(MixtureModel([Beta(m * k, (1 - m) * k),
+                Beta(0.3 * k, (1 - 0.3) * k)], w), 0.2, nothing)
+        end), (; wrapped_unit.p), censored_row),
+        ("truncated", (@brm begin
+            m ~ Beta(2, 2)
+            k ~ Exponential(1.0)
+            w ~ Dirichlet([3.0, 2.0])
+            p .~ truncated.(MixtureModel([Beta(m * k, (1 - m) * k),
+                Beta(0.3 * k, (1 - 0.3) * k)], w), 0.05, nothing)
+        end), (; wrapped_unit.p), truncated_row),
+        ("interval", (@brm begin
+            m ~ Beta(2, 2)
+            k ~ Exponential(1.0)
+            w ~ Dirichlet([3.0, 2.0])
+            p .~ interval_censored.(MixtureModel([Beta(m * k, (1 - m) * k),
+                Beta(0.3 * k, (1 - 0.3) * k)], w), hi)
+        end), (; wrapped_unit.p, wrapped_unit.hi), interval_row),
+        ("weighted", (@brm begin
+            m ~ Beta(2, 2)
+            k ~ Exponential(1.0)
+            w ~ Dirichlet([3.0, 2.0])
+            p .~ weighted.(MixtureModel([Beta(m * k, (1 - m) * k),
+                Beta(0.3 * k, (1 - 0.3) * k)], w), fweights(n))
+        end), (; wrapped_unit.p, wrapped_unit.n), weighted_row))
+        @testset "$label" begin
+            check_shape_scale_mixture(builder, data, :p, "beta-mean-" * label;
+                prior=mean_beta_prior, mixture=mean_beta_mixture, row)
+        end
+    end
+end
+
+@stestset "response wrappers over the other one-family mixtures" begin
+    prior(at) = positive_term(Exponential(1.0), at(:s)) + simplex_term(3.0, 2.0, at(Symbol("w.1")))
+    for (label, builder, data, pair, row) in (
+        ("lognormal-censored", (@brm begin
+            s ~ Exponential(1.0)
+            w ~ Dirichlet([3.0, 2.0])
+            v .~ censored.(MixtureModel([LogNormal(0.1, s), LogNormal(1.0, 0.25)], w), 0.2, nothing)
+        end), (; wrapped_data.v), s -> [LogNormal(0.1, s), LogNormal(1.0, 0.25)], censored_row),
+        ("exponential-truncated", (@brm begin
+            s ~ Exponential(1.0)
+            w ~ Dirichlet([3.0, 2.0])
+            v .~ truncated.(MixtureModel([Exponential(s), Exponential(0.25)], w), 0.05, nothing)
+        end), (; wrapped_data.v), s -> [Exponential(s), Exponential(0.25)], truncated_row),
+        ("weibull-interval", (@brm begin
+            s ~ Exponential(1.0)
+            w ~ Dirichlet([3.0, 2.0])
+            v .~ interval_censored.(MixtureModel([Weibull(1.5, s), Weibull(2.0, 0.25)], w), hi)
+        end), (; wrapped_data.v, wrapped_data.hi), s -> [Weibull(1.5, s), Weibull(2.0, 0.25)],
+            interval_row),
+        ("cauchy-censored", (@brm begin
+            s ~ Exponential(1.0)
+            w ~ Dirichlet([3.0, 2.0])
+            v .~ censored.(MixtureModel([Cauchy(0.1, s), Cauchy(1.0, 0.25)], w), 0.2, nothing)
+        end), (; wrapped_data.v), s -> [Cauchy(0.1, s), Cauchy(1.0, 0.25)], censored_row),
+        ("tdist-weighted", (@brm begin
+            s ~ Exponential(1.0)
+            w ~ Dirichlet([3.0, 2.0])
+            v .~ weighted.(MixtureModel([TDist(s), TDist(5.0)], w), fweights(n))
+        end), (; wrapped_data.v, wrapped_data.n), s -> [TDist(s), TDist(5.0)], weighted_row))
+        @testset "$label" begin
+            check_shape_scale_mixture(builder, data, :v, label; prior, row,
+                mixture=(at, d, i) -> MixtureModel(pair(exp(at(:s))), weights(at(Symbol("w.1")))))
+        end
+    end
+end
+
+# Without a wrapper the formula route reads these spellings itself, in either
+# factor order.
 @stestset "mean spellings keep the formula route" begin
     for (builder, data) in (
         (@brm(begin
