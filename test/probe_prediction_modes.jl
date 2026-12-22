@@ -136,6 +136,26 @@ end
     @test length(emitted) == 28 # twelve established layouts + generic centered/noncentered + scalar slope + two Student-t + three marginalized |ID| (active, centered active, completion) + known scale/correlation, their two Student-t forms and their two centered forms + two centered Student-t
 end
 
+# The readers of a block's scales (adaptive centering, the description, the
+# coordinate transport) branch on this one classification of the table.
+@testset "every tabled family has its scale kind" begin
+    kinds = Dict(f => BayesianRegressionModels._ranef_scale_kind(f)
+                 for f in keys(BayesianRegressionModels._RANEF_FAMILIES))
+    of(kind) = Set(f for (f, k) in kinds if k === kind)
+    @test of(:log_scale) == Set((:ranef_intercept, :ranef_intercept_centered,
+        :ranef_intercept_draws))
+    @test of(:r2d2) == Set((:ranef_intercept_r2d2, :ranef_correlated_r2d2,
+        :ranef_correlated_draws_r2d2))
+    @test of(:stratified) == Set((:ranef_correlated_by, :ranef_correlated_by_draws,
+        :ranef_correlated_by_draws_generic))
+    @test of(:known) == Set(f for f in keys(kinds) if occursin("_known_", String(f)))
+    # Every other family samples `<binding>_tau`.
+    rest = setdiff(keys(kinds), of(:log_scale), of(:r2d2), of(:stratified), of(:known))
+    @test rest == of(:tau)
+    @test all(f -> BayesianRegressionModels._RANEF_FAMILIES[f].tau === :tau, rest)
+    @test BayesianRegressionModels._ranef_scale_kind(:rw_walk) === nothing
+end
+
 # The centered families are the reason `noncentered` is reported rather than
 # assumed. `centered_groups=` ships, so a consumer may be handed one. Both
 # replay operations support them: `population_draws` zeroes the effect

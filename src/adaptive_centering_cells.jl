@@ -53,7 +53,7 @@ _adaptive_cdar_predictors(blocks, coordinates) = coordinates === :level ?
     Set{Symbol}(b.logical for b in blocks) : Set{Symbol}()
 
 _adaptive_midpoint_family(family) =
-    !(family in _ADAPTIVE_R2D2_FAMILIES || family in (:rw_walk, :pop))
+    !(_ranef_scale_kind(family) === :r2d2 || family in (:rw_walk, :pop))
 
 # Margin labels `(; predictor, coefficient)` by block binding.
 _adaptive_cell_margins(rk::RKBRMI, layout) = _rk_adaptive_margins(rk, layout.members)

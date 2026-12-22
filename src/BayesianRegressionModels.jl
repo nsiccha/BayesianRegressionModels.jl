@@ -495,9 +495,7 @@ export _sb_term_group_block, _sb_emit_group_block_term!
 # and SBBRMI qualifies the ones its emitted bodies call. The Stan functions
 # below stay exported for models whose cells call them.
 export brm_stan_submodel
-export ranef_correlated_draws_effect,
-       ranef_correlated_draws_centered_effect,
-       brm_scatter_margins,
+export brm_scatter_margins,
        brm_col_variances, brm_r2d2_scale, brm_cat_variances, brm_member_effects,
        multi_membership_intercept, multi_membership_correlated,
        _sb_s, _sb_t2,

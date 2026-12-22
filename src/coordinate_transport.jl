@@ -1007,7 +1007,7 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
     # A residual scale is deterministic on both sides. Pair the budget
     # inputs at their own declarations, once even if multiple groups use them.
     derived = record.kind === :r2d2_ranef
-    derived == (block.family in _ADAPTIVE_R2D2_FAMILIES) ||
+    derived == (_ranef_scale_kind(block.family) === :r2d2) ||
         _brm_transport_error(:parameterization_mismatch,
             "brm_coordinate_transport: block `$(block.binding)` derives its " *
             "scales from R2D2 on only one backend")

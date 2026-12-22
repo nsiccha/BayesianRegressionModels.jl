@@ -108,50 +108,6 @@ select_ranef_centeredness(unit_effects::AbstractMatrix, log_scales::AbstractMatr
     select_hsgp_centeredness(unit_effects, log_scales;
                              candidates, underflow_log)
 
-const _ADAPTIVE_CORRELATED_FAMILIES = Set((
-    :ranef_correlated,
-    :ranef_slope,
-    :ranef_correlated_draws,
-    :ranef_correlated_draws_effect,
-    :ranef_correlated_draws_generic,
-    :ranef_correlated_centered,
-    :ranef_correlated_draws_centered,
-    :ranef_correlated_draws_centered_effect,
-    :ranef_correlated_draws_centered_generic,
-    # The sampled active margins of a marginalized `|ID|` block; its generated
-    # completion has no coordinates and stays outside every set.
-    :ranef_correlated_draws_marginal,
-    :ranef_correlated_draws_centered_marginal,
-))
-
-const _ADAPTIVE_INTERCEPT_FAMILIES = Set((
-    :ranef_intercept,
-    :ranef_intercept_centered,
-    # Multi-membership intercepts sample `log_scale` exactly like an ordinary
-    # `(1 | g)`; only the downstream gather differs, and it is linear in the
-    # draws, so the scalar `u = s^c * z` path is exact here (snag
-    # adaptive-centeri-953d87e0).
-    :ranef_intercept_draws,
-))
-
-const _ADAPTIVE_STRATIFIED_FAMILIES = Set((
-    :ranef_correlated_by,
-    :ranef_correlated_by_draws,
-    :ranef_correlated_by_draws_generic,
-))
-
-# R2D2 blocks DERIVE their marginal scales (`tau[j] = reference_scale[j] *
-# sqrt(phi[j] * R2 / (1 - R2))`) instead of sampling them, so the compiled
-# model has no unconstrained `tau`/`log_scale` coordinates. They become
-# `R2D2AdaptiveCenteringBlock`s whose scales are compiled from the emitted
-# assignment (`_adaptive_r2d2_block`), never silently left fixed (snag
-# adaptive-centeri-953d87e0).
-const _ADAPTIVE_R2D2_FAMILIES = Set((
-    :ranef_intercept_r2d2,
-    :ranef_correlated_r2d2,
-    :ranef_correlated_draws_r2d2,
-))
-
 """
     AbstractAdaptiveCenteringBlock
 
@@ -758,12 +714,11 @@ function _adaptive_log_scale_program(expr, ctx, owner)
     )
 end
 
-const _ADAPTIVE_R2D2_SCALE_KEYWORD = Dict(
-    :ranef_intercept_r2d2 => :scale,
-    :ranef_correlated_r2d2 => :tau,
-    :ranef_correlated_draws_r2d2 => :tau,
-)
-
+# An R2D2 block derives its marginal scales (`tau[j] = reference_scale[j] *
+# sqrt(phi[j] * R2 / (1 - R2))`) instead of sampling them, so the compiled model
+# has no unconstrained scale coordinates for it. Its scales are compiled from the
+# assignment the declaration passes as `scale=` (a scalar block) or `tau=`; the
+# block is never silently left fixed (snag adaptive-centeri-953d87e0).
 function _adaptive_r2d2_block(ranef::RanefBlock, unc_names, pos, ctx)
     binding = ranef.binding
     decls = [d for d in ctx.plan.declarations
@@ -771,7 +726,7 @@ function _adaptive_r2d2_block(ranef::RanefBlock, unc_names, pos, ctx)
     length(decls) == 1 || error(
         "BRM adaptive centering: R2D2 block `$binding` has $(length(decls)) ",
         "prior declarations in the emitted body; expected exactly one.")
-    key = _ADAPTIVE_R2D2_SCALE_KEYWORD[ranef.family]
+    key = isnothing(_RANEF_FAMILIES[ranef.family].tau) ? :scale : :tau
     sym = get(only(decls).keywords, key, nothing)
     sym isa Symbol && haskey(ctx.assignments, sym) || error(
         "BRM adaptive centering: R2D2 block `$binding` passes `$key=$(repr(sym))`, ",
@@ -791,8 +746,7 @@ function _adaptive_r2d2_block(ranef::RanefBlock, unc_names, pos, ctx)
     catch err
         err isa _AdaptiveScaleRefusal ? error(err.msg) : rethrow()
     end
-    cholesky_names = ranef.family === :ranef_intercept_r2d2 ? String[] :
-        ["$(binding)_L.$i" for i in 1:(K * (K - 1) ÷ 2)]
+    cholesky_names = ["$(binding)_L.$i" for i in 1:(K * (K - 1) ÷ 2)]
     R2D2AdaptiveCenteringBlock(
         ranef,
         ranef.noncentered ? 0.0 : 1.0,
@@ -821,9 +775,10 @@ end
 # One block's frame: the same name spells the whole-file loop uses, factored
 # so centered replay (prediction.jl) resolves ONE block's hyperparameters
 # without tripping over a sibling this contract skips or refuses. Returns
-# `nothing` for a family outside every set below. A stratified block has one
-# frame per stratum, which `_adaptive_stratified_blocks` resolves; it raises
-# here rather than being read as one frame. An R2D2 block needs the emitted
+# `nothing` for a generated block, which has no sampler coordinate. A
+# stratified block has one frame per stratum, which
+# `_adaptive_stratified_blocks` resolves; it raises here rather than being read
+# as one frame. An R2D2 block needs the emitted
 # model's scale context `r2d2` (`_adaptive_r2d2_context`), which only
 # `adaptive_centering_blocks` builds: R2D2 blocks are never centered, so the
 # replay caller never reaches one. A known-value block needs its binding
@@ -833,7 +788,8 @@ end
 # in derived-scale form with its mixing weights.
 function _adaptive_block(ranef::RanefBlock, unc_names, pos; r2d2=nothing,
                          known=nothing, effects=nothing)
-    ranef.family in _ADAPTIVE_STRATIFIED_FAMILIES && error(
+    kind = _ranef_scale_kind(ranef.family)
+    kind === :stratified && error(
         "BRM adaptive centering: stratified block `$(ranef.binding)` ",
         "(`$(ranef.family)`, group `$(ranef.group)`, by `$(ranef.by)`) has one ",
         "scale/Cholesky frame per stratum, not one frame; resolve it through ",
@@ -863,29 +819,29 @@ function _adaptive_block(ranef::RanefBlock, unc_names, pos; r2d2=nothing,
         return _adaptive_derived_block(frame; ranef,
             mixing=_ranef_mixing_coordinates(ranef, unc_names))
     end
-    if get(get(_RANEF_FAMILIES, ranef.family, (;)), :known, false)
+    if kind === :known
         isnothing(known) && error(
             "BRM adaptive centering: known-value block `$(ranef.binding)` ",
             "needs its binding record; resolve it through ",
             "`adaptive_centering_blocks(model, unc_names)`.")
         return _adaptive_known_block(ranef, unc_names, pos, known; effects)
     end
-    if ranef.family in _ADAPTIVE_R2D2_FAMILIES
+    if kind === :r2d2
         isnothing(r2d2) && error(
             "BRM adaptive centering: R2D2 block `$(ranef.binding)` derives its ",
             "scales from the emitted model; resolve it through ",
             "`adaptive_centering_blocks(model, unc_names)`.")
         return _adaptive_r2d2_block(ranef, unc_names, pos, r2d2)
     end
-    is_intercept = ranef.family in _ADAPTIVE_INTERCEPT_FAMILIES
-    is_correlated = ranef.family in _ADAPTIVE_CORRELATED_FAMILIES
-    (is_intercept || is_correlated) || return nothing
+    # The completion of a marginalized `|ID|` block is such a block.
+    ranef.generated && return nothing
     K = ranef.n_terms
-    n_cholesky = K * (K - 1) ÷ 2
     binding = ranef.binding
-    cholesky_names = is_intercept ? String[] :
-        ["$(binding)_L.$i" for i in 1:n_cholesky]
-    scale_names = is_intercept ? ["$(binding)_log_scale"] :
+    # A scalar block has one term, so no correlation coordinates. That covers a
+    # multi-membership intercept: only its downstream gather differs, and it is
+    # linear in the draws, so the scalar `u = s^c * z` path is exact.
+    cholesky_names = ["$(binding)_L.$i" for i in 1:(K * (K - 1) ÷ 2)]
+    scale_names = kind === :log_scale ? ["$(binding)_log_scale"] :
         ["$(binding)_tau.$i" for i in 1:K]
     target_c = ranef.noncentered ? 0.0 : 1.0
     AdaptiveCenteringBlock(
@@ -900,7 +856,7 @@ end
 # The binding record of a known-value block in `plan` (its `known_scales` and
 # `known_cor`), or `nothing` for any other block.
 _adaptive_known_record(plan, ranef::RanefBlock) =
-    get(get(_RANEF_FAMILIES, ranef.family, (;)), :known, false) ?
+    _ranef_scale_kind(ranef.family) === :known ?
         plan.bindings[ranef.binding] : nothing
 
 # A known-value block (`sd(...) = value`, `cor(:, ID) = R`;
@@ -1084,11 +1040,11 @@ function adaptive_centering_blocks(model, unc_names)
     plan = _ranef_plan(model)
     # A generated block has no sampler coordinate; see the docstring.
     ranefs = filter(r -> !r.generated, ranef_blocks(plan))
-    r2d2 = any(r -> r.family in _ADAPTIVE_R2D2_FAMILIES, ranefs) ?
+    r2d2 = any(r -> _ranef_scale_kind(r.family) === :r2d2, ranefs) ?
         _adaptive_r2d2_context(model, pos) : nothing
     out = AbstractAdaptiveCenteringBlock[]
     for ranef in ranefs
-        if ranef.family in _ADAPTIVE_STRATIFIED_FAMILIES
+        if _ranef_scale_kind(ranef.family) === :stratified
             append!(out, _adaptive_stratified_blocks(ranef, unc_names, pos, plan))
             continue
         end
@@ -3249,7 +3205,7 @@ _adaptive_block_correlation(x::AbstractVector, block::R2D2AdaptiveCenteringBlock
 # by centered replay (prediction.jl); the WarmupHMC online path calls
 # `_adaptive_block_cholesky` directly and never reaches the intercept branch.
 function _adaptive_block_cov_chol(x::AbstractVector, block::AdaptiveCenteringBlock)
-    if block.ranef.family in _ADAPTIVE_INTERCEPT_FAMILIES
+    if _ranef_scale_kind(block.ranef.family) === :log_scale
         block.ranef.n_terms == 1 || error(
             "BRM adaptive centering: intercept block `$(block.ranef.binding)` ",
             "has $(block.ranef.n_terms) terms; the scalar scale path needs one.")
