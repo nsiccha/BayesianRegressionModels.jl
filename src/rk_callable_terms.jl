@@ -72,6 +72,10 @@ function _rk_ast_data_expr!(defs, statements, bindings, taken, value; fitted=not
             fitted), value.args[2:end])
         recipe = first(value.args)
         call = _rk_ast_data_preparation!(defs, taken, Val(recipe), inputs...)
+        # A training column with gaps is an intermediate of the observed
+        # calculation. Keep it inside the call so that only concrete arrays
+        # (values, mask and observed outputs) are bound or saved for replay.
+        recipe === :brm_training_covariate && return call
         return _rk_ast_fitted_value!(statements, taken, fitted, recipe, call)
     end
     if value.head === :call && first(value.args) isa _RKDataCall

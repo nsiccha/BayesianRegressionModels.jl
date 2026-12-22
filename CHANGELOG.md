@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.143
+
+- RKBRMI accepts a cumulative sum, cumulative product or joined slices of
+  an imputed covariate as a predictor. For example, after `mi(lx) .~ ...`,
+  write `x = cumsum(lx)` or `x = vcat(lx[1:3], w[4:6])`, then
+  `mu ~ 1 + x` or `mu ~ 1 + standardize(x)`. The fixed constants for
+  `center`, `zscale` and `standardize` use the known outputs of the
+  assignment with training gaps still in place. Each draw uses the full
+  result with the imputed values. For a custom function, declare the
+  predictor rows with an index, as in `a = f(lx)` followed by `x = a[pos]`.
+
 ## 0.3.142
 
 - RKBRMI fits a formula term computed from a completed `mi(...)` covariate, as
