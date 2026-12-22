@@ -212,9 +212,10 @@ end
     σ = 0.2 .* randn(rng, length(m.sigma))
     H = 0.4 .* randn(rng, 1, length(m.view.levels))
     u = BRM._brm_nlme_point(m, θ, σ, H)
-    values, G = brm_nlme_loglikelihoods_and_gradients(m, θ, σ, H)
-    @test brm_nlme_loglikelihoods(m, θ, σ, H) == values
+    values = brm_nlme_loglikelihoods(m, θ, σ, H)
     @test all(isfinite, values)
+    # The gradient code computes the same values up to rounding.
+    @test brm_nlme_loglikelihoods_and_gradients(m, θ, σ, H)[1] ≈ values rtol=1e-14
     # The conditionals are the likelihood: the latents' laws stay in the prior.
     @test sum(values) ≈ Base.invokelatest(likelihood_query(backend), u) rtol=1e-12
     # Moving one cell's latent moves exactly its unit's conditional.
