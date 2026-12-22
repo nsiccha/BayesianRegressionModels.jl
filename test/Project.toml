@@ -783,8 +783,10 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # (test/rk_interval_open_below.jl).
 # 0.2.127 generates one program whatever the outcome tables' row counts
 # (test/rk_reprocess_rows.jl).
+# 0.2.130 (c92b375f) compiles the SMC bridge and moves once for every density
+# type (test/smc.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "790f0a47d07b4c87e67a166fb4d5b29b78a527c2"
+rev = "c92b375ffe26a5c103a754c3a52e884ea8911adb"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"

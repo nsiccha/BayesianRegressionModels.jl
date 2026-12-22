@@ -14,6 +14,11 @@ instead of failing at run time.
 
 ## 0.3.141
 
+- `brm_smc_update` compiles the SMC bridge and its NUTS moves once per process.
+  Before, they compiled again for every pair of density types, so an update
+  whose data gave a new density paid for the sampler too, and so did the next
+  one. A new density still compiles itself and its gradient. Results are
+  unchanged. Requires ReactiveKernelsPPL 0.2.130 at `c92b375f` or later.
 - With `[ReactiveKernels] branch_arms = "all"`, a model whose outcome tables
   grow keeps one density type: a frozen `reprocess`, and so each
   `brm_smc_update`, compiles no new density when a table goes from no rows to

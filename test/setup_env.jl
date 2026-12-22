@@ -838,7 +838,9 @@ const PINS = [
     # (test/rk_interval_open_below.jl).
     # 0.2.127 generates one program whatever the outcome tables' row counts
     # (test/rk_reprocess_rows.jl).
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "790f0a47d07b4c87e67a166fb4d5b29b78a527c2"),  # master
+    # 0.2.130 (c92b375f) compiles the SMC bridge and moves once for every
+    # density type (test/smc.jl).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "c92b375ffe26a5c103a754c3a52e884ea8911adb"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now
