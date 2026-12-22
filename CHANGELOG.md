@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.150
+
+- `brm_svi_fit` no longer reads rounding error as drift. A parameter that had
+  settled exactly and only changed in its last digits could fail the iterate
+  check (`stationarity=true`, the default), so the fit ran to `max_iterations`
+  and reported `converged = false`. Such a parameter now counts as settled, and
+  the fit can stop earlier. Fits whose parameters move by more than rounding
+  error are unchanged.
+
 ## 0.3.149
 
 - `rk_centering_cells(rk; population=true)` also gives chart cells to the

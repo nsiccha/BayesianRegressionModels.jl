@@ -21,6 +21,8 @@ GaussianUnits(globals, units, plan) =
     GaussianUnits(globals, units, plan, [plan], [nothing])
 include("svi_arithmetic_support.jl")
 
+# Settling's step ladder labels the globals it compares; this target has no names.
+_brm_svi_ladder_names(::GaussianUnits) = identity
 _brm_svi_global_term(::GaussianUnits, g) = (-sum(abs2, g) / 2, -g)
 function _brm_svi_unit_term!(gg, gz, t::GaussianUnits, i, g, z, plan, work)
     fill!(gg, 0.0)
