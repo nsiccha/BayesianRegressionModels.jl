@@ -3221,8 +3221,15 @@ end
 # marker must never be mistaken for a materialized data design.
 _brm_random_effect_geometry_column(column) =
     isnothing(column.source) || column.values isa AbstractVector{<:Real} ||
-    (!isnothing(column.preprocess) && column.preprocess.kind === :model_value &&
+    (_brm_reads_model_column(column.preprocess) &&
         column.values isa AbstractVector{<:Union{Missing,Real}})
+
+# Whether a column is a model value, a transform of a completed covariate, or an
+# interaction with one of them.
+_brm_reads_model_column(::Nothing) = false
+_brm_reads_model_column(preprocess) = preprocess.kind === :model_value ||
+    _sb_term_refs_mi(preprocess.raw_ref) ||
+    any(column -> _brm_reads_model_column(column.preprocess), preprocess.dependencies)
 
 _brm_population_column_is_categorical(column) =
     !isnothing(column.preprocess) &&
