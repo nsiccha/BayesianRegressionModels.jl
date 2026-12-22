@@ -72,7 +72,7 @@ const PINS = [
     ("SparseConnectivityTracer", "https://github.com/JuliaDiff/SparseConnectivityTracer.jl", "5470bb186f9ea73efa2807a9fafd11b866d832f8"),
     ("Optimization", "https://github.com/nsiccha/Optimization.jl", "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"),
     ("ReparametrizableDistributions", "https://github.com/nsiccha/ReparametrizableDistributions.jl.git", "8d58a9337328cc8c9bf2508c039c132cfa3535ed"),  # 0.4.0: JAX and C++ source for the log-space Dirichlet simplex with one concentration per component (0.3.6; 0.3.5's C++ is broken)
-    ("PowerScaling", "https://github.com/nsiccha/PowerScaling.jl.git", "125ea24d8f19fed66312a54174791e191d00629b"),  # 0.1.1: offset columns, small components and extreme-support corrections
+    ("PowerScaling", "https://github.com/nsiccha/PowerScaling.jl.git", "f86504dee4c472511035c5ba25811bd02fc50a47"),  # 0.1.3: stable CJS distances, centered log weights and a stricter reliability check for small samples
     ("HTMX", "https://github.com/nsiccha/HTMX.jl.git", "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"), # 1.4.7, dev
     ("HTMXObjects", "https://github.com/nsiccha/HTMXObjects.jl.git", "5dd6bf59efd241883d90f6d01bcc2c04842de01e"), # 0.1.311, devibe
     ("DynamicObjects", "https://github.com/nsiccha/DynamicObjects.jl.git", "b40fbb507691843445e5b8000b9e036f0739576b"), # 0.5.75, pre-inference
