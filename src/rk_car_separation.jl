@@ -196,7 +196,7 @@ end
 # a lowering without `car_units`.
 function _rk_fitted_car_units(plan)
     fits = Dict{Tuple{Symbol,Symbol},Any}()
-    for predictor in _rk_replay_predictors(plan), term in predictor.terms
+    for predictor in _rk_regression(plan).predictors, term in predictor.terms
         term.kind === :car && haskey(term.options, :separation) || continue
         fits[(predictor.name, term.options.source)] = term.options.separation.fit
     end

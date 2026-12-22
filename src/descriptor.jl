@@ -1075,16 +1075,12 @@ _brm_output_leaves!(_found, _x, _candidates) = nothing
 # own `outer=` keyword, and the promoted carrier's name is compiler-owned —
 # exactly the name a consumer is forbidden to parse, and the reason this exists.
 #
-# A cell value IS a named BRM-level quantity: the author bound it, and it is
-# saved in every posterior draw. Nothing extra is required to say so, which is
-# why this reads the body rather than an annotation (decision `1tpze5q`).
-# Top-level `name = ...` only — a slice parameter is an argument, and an in-cell
-# `~` is an observation already addressable through its own column's twins.
-#
-# Same walk shape as `_sb_collect_id_buckets` (sbimpl.jl): an operation is a
-# `NamedColumn` over a `~` `ExprColumn`, whose second argument is the RHS term.
-function _brm_kernel_cell_values(brmi)
-    cells = Pair{Symbol,Vector{Symbol}}[]
+# The authored cell of every `target ~ kernel(cell, ...)` statement: the name it
+# declares, the cell's statements, and the module scope they resolve in. An
+# operation is a `NamedColumn` over a `~` `ExprColumn`, whose second argument is
+# the RHS term.
+function _brm_kernel_cell_bodies(brmi)
+    cells = @NamedTuple{target::Symbol, stmts::Vector{Any}, scope::Any}[]
     for (target, op_nc) in pairs(brmi.operations)
         op = _as_expr_column(parent(op_nc)); isnothing(op) && continue
         getf(op) === (~) || continue
@@ -1097,6 +1093,19 @@ function _brm_kernel_cell_values(brmi)
         (lam isa Expr && length(lam.args) >= 2) || continue
         body = lam.args[2]
         stmts = Meta.isexpr(body, :block) ? body.args : Any[body]
+        push!(cells, (; target, stmts, scope=_brm_inline_scope(first(args))))
+    end
+    cells
+end
+
+# A cell value IS a named BRM-level quantity: the author bound it, and it is
+# saved in every posterior draw. Nothing extra is required to say so, which is
+# why this reads the body rather than an annotation (decision `1tpze5q`).
+# Top-level `name = ...` only — a slice parameter is an argument, and an in-cell
+# `~` is an observation already addressable through its own column's twins.
+function _brm_kernel_cell_values(brmi)
+    cells = Pair{Symbol,Vector{Symbol}}[]
+    for (; target, stmts, scope) in _brm_kernel_cell_bodies(brmi)
         # `unique` because a cell may rebind one name; both assignments are the
         # same binding downstream, so it is one quantity, claimed once.
         # A cell may bind the SAME name as its collected plate result. The
@@ -1112,7 +1121,7 @@ function _brm_kernel_cell_values(brmi)
                                   s.args[1] !== target])
         # A latent in total coordinates is a cell local bound to the mapped
         # coordinates (cell_total_coordinates.jl).
-        for (name, kind) in _brm_cell_total_latents(stmts, _brm_inline_scope(first(args)))
+        for (name, kind) in _brm_cell_total_latents(stmts, scope)
             name in names || push!(names, name)
             # Only the stick frame emits this transformed parameter. Its
             # per-cell values let brm_start invert the map at the given start.
@@ -1121,7 +1130,7 @@ function _brm_kernel_cell_values(brmi)
         # The shifted geometry's excess is a sampled-value transform used by
         # the cell itself and by the inverse for `brm_start`. Its difference
         # from the completed values gives the current bounds, even when live.
-        for name in keys(_brm_cell_total_latents(stmts, _brm_inline_scope(first(args));
+        for name in keys(_brm_cell_total_latents(stmts, scope;
                 lower_bounded_only=true))
             push!(names, Symbol(name, :_shares_excess))
         end

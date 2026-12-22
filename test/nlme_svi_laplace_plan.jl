@@ -107,7 +107,7 @@ end
     @testset "stratified effects direct=$direct" for direct in (false,true)
         f = gaussian_certificate_fixture(;direct, extra=[:(preview ~ 1 + (1 | gr(probe, by=arm)))])
         roles = authored_roles(rk_bound_plan(f.backend))
-        reg = BRM._brm_nlme_regression(f.backend.plan)
+        reg = BRM._rk_regression(f.backend.plan)
         @test :preview in roles.generated
         @test :preview in reg.inactive
         b = only(filter(b -> b.grouping.form === :gr, reg.ranef_buckets))

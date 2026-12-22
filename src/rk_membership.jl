@@ -9,9 +9,6 @@
 # §14 "Discrete latents") is `w_ik f_k(y_i) / sum_j w_ij f_j(y_i)`. BRM computes
 # nothing of its own here (principles `rkppl_in_graph`, `brm_emits_rkppl`).
 
-# The heads `MixtureModel` may sit inside on an observation's right-hand side.
-const _BRM_RESPONSE_WRAPPERS = (weighted, censored, truncated, interval_censored, coarsened)
-
 # The `MixtureModel` responses of a declaration, in program order, each with
 # its component count, read from the observation statements as written.
 Base.@nospecializeinfer function _brm_mixture_responses(@nospecialize(brmi::BRMI))
@@ -26,10 +23,7 @@ Base.@nospecializeinfer function _brm_mixture_responses(@nospecialize(brmi::BRMI
         args = getargs(expression)
         length(args) == 2 || continue
         lhs, family = args
-        while family isa ExprColumn && getf(family) in _BRM_RESPONSE_WRAPPERS &&
-                !isempty(getargs(family))
-            family = first(getargs(family))
-        end
+        family = _brm_unwrapped_response_law(family)
         family isa ExprColumn && getf(family) === MixtureModel || continue
         response = _brm_observation_name(lhs)
         isnothing(response) && continue

@@ -57,6 +57,32 @@ end
     @test BRM._brm_svi_stationarity_check(BRM._BRMSVIIterates(0)).passed
 end
 
+@stestset "a row that only moves by rounding error is settled, a small real drift is not" begin
+    check(row) = BRM._brm_svi_stationarity_check(svi_iterate_history(reshape(row, 1, :)))
+    ramp = range(0.0, 1.0; length=512)
+    # Last-bit steps around a settled value, whose ranks trend: at 1, near 0 (where
+    # they are large against the value itself), and at a large value.
+    for (centre, step) in ((1.0, eps(1.0)), (0.0, eps(1.0)), (5000.0, eps(5000.0)))
+        row = centre .+ step .* round.(6 .* ramp)
+        @test !allequal(row)
+        @test check(row).passed
+        @test BRM._brm_svi_iterate_rhats(reshape(row, 1, :)) == [1.0]
+        summary = BRM._brm_svi_history_summary(svi_iterate_history(reshape(row, 1, :)), 512, 1)
+        @test summary.se2 == [0.0] && summary.dof == [Inf]
+    end
+    # The same trends a little above rounding error are drifts.
+    for (centre, span) in ((1.0, 1e-11), (0.0, 1e-11), (5000.0, 1e-7))
+        report = check(centre .+ span .* ramp)
+        @test !report.passed && report.reason === :not_stationary
+    end
+    # One settled row does not hide a drifting one, and a non-finite one still fails.
+    settled = 1.0 .+ eps(1.0) .* round.(6 .* ramp)
+    both(row) = BRM._brm_svi_stationarity_check(svi_iterate_history(permutedims(hcat(settled, row))))
+    @test !both(collect(ramp)).passed
+    @test !both(vcat(fill(1.0, 511), NaN)).passed
+    @test !both(vcat(fill(1.0, 511), Inf)).passed
+end
+
 function svi_stationary_ar(rng, d, n, rho)
     x = randn(rng, d, n)
     for j in 2:n

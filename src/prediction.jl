@@ -260,6 +260,25 @@ for family in _SB_LEVEL_CORRELATED_RANEF_BASES
         merge(_RANEF_FAMILIES[family], (; level_correlation = :L_level))
 end
 
+# How a family parameterises its block's scales, read off its table entry:
+#   `:stratified`  one sampled scale vector per stratum (`stratum_tau`);
+#   `:known`       scales or a correlation the model fixes (`known`);
+#   `:r2d2`        scales derived from an R2D2 budget, which have no
+#                  coordinates of their own;
+#   `:log_scale`   the one sampled `<binding>_log_scale` of a scalar block;
+#   `:tau`         the sampled per-margin vector `<binding>_tau`.
+# `nothing` for a name that is no tabled random-effect family. A Student-t or
+# level-correlated family has the kind of the family it is derived from.
+function _ranef_scale_kind(family::Symbol)
+    spec = get(_RANEF_FAMILIES, family, nothing)
+    isnothing(spec) && return nothing
+    haskey(spec, :stratum_tau) && return :stratified
+    get(spec, :known, false) && return :known
+    scale = get(spec, :scale, nothing)
+    (spec.tau === :r2d2_tau || scale === :keyword) && return :r2d2
+    scale === :log_scale ? :log_scale : :tau
+end
+
 # Whether a block's levels are correlated with each other.
 _ranef_level_correlated(family::Symbol) =
     haskey(get(_RANEF_FAMILIES, family, (;)), :level_correlation)

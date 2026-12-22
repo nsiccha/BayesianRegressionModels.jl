@@ -890,7 +890,7 @@ end
         names = layout_names(rk)
         b = only(adaptive_centering_blocks(rk))
         @test b isa R2D2AdaptiveCenteringBlock && b.ranef.n_terms == 2
-        @test b.ranef.family in BRM._ADAPTIVE_R2D2_FAMILIES
+        @test BRM._ranef_scale_kind(b.ranef.family) === :r2d2
         @test !any(r -> r.kind === :r2d2_ranef, BRM._rk_coordinate_records(rk.plan))
         # A budget split over both margins reads their shares as simplex atoms
         # (Stan's transform on RK since ReactiveKernelsPPL 0.1.377). A partial

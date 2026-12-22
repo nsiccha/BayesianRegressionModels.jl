@@ -115,13 +115,13 @@ end
 # The check above can only reach families that `ranef_blocks` SUCCEEDS on, so an
 # emission with no table row is invisible to it — `ranef_blocks` raises before
 # the loop ever sees the block. That is the shape of the drift, so close it
-# directly: compare the table's keys against the `ranef_*` submodels the package
-# actually exports. Needs no model, no data and no BridgeStan.
+# directly: compare the table's keys against the `ranef_*` submodels the StanBlocks
+# extension defines. Needs no model, no data and no BridgeStan.
 @testset "_RANEF_FAMILIES covers every emitted ranef_* submodel" begin
-    emitted = Set(nm for nm in names(BayesianRegressionModels; all = true)
-                  if startswith(String(nm), "ranef_") &&
-                     isdefined(BayesianRegressionModels, nm) &&
-                     getproperty(BayesianRegressionModels, nm) isa StanBlocks.SlicModel)
+    ext = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsStanBlocksExt)
+    emitted = Set(nm for nm in names(ext; all = true)
+                  if startswith(String(nm), "ranef_") && isdefined(ext, nm) &&
+                     getproperty(ext, nm) isa StanBlocks.SlicModel)
     tabled = Set(keys(BayesianRegressionModels._RANEF_FAMILIES))
     # Families derived from a base submodel when a block needs them (a
     # level-correlated block, a stratified block its `sd`/`cor` statements
@@ -134,6 +134,26 @@ end
     # Pin the count too: both setdiffs stay empty if a submodel and its row are
     # deleted together, which is fine, but a silent DROP should still be read.
     @test length(emitted) == 28 # twelve established layouts + generic centered/noncentered + scalar slope + two Student-t + three marginalized |ID| (active, centered active, completion) + known scale/correlation, their two Student-t forms and their two centered forms + two centered Student-t
+end
+
+# The readers of a block's scales (adaptive centering, the description, the
+# coordinate transport) branch on this one classification of the table.
+@testset "every tabled family has its scale kind" begin
+    kinds = Dict(f => BayesianRegressionModels._ranef_scale_kind(f)
+                 for f in keys(BayesianRegressionModels._RANEF_FAMILIES))
+    of(kind) = Set(f for (f, k) in kinds if k === kind)
+    @test of(:log_scale) == Set((:ranef_intercept, :ranef_intercept_centered,
+        :ranef_intercept_draws))
+    @test of(:r2d2) == Set((:ranef_intercept_r2d2, :ranef_correlated_r2d2,
+        :ranef_correlated_draws_r2d2))
+    @test of(:stratified) == Set((:ranef_correlated_by, :ranef_correlated_by_draws,
+        :ranef_correlated_by_draws_generic))
+    @test of(:known) == Set(f for f in keys(kinds) if occursin("_known_", String(f)))
+    # Every other family samples `<binding>_tau`.
+    rest = setdiff(keys(kinds), of(:log_scale), of(:r2d2), of(:stratified), of(:known))
+    @test rest == of(:tau)
+    @test all(f -> BayesianRegressionModels._RANEF_FAMILIES[f].tau === :tau, rest)
+    @test BayesianRegressionModels._ranef_scale_kind(:rw_walk) === nothing
 end
 
 # The centered families are the reason `noncentered` is reported rather than

@@ -396,7 +396,7 @@ end
 # (`group_fit_source`) passes nothing unless another part of the member reads it.
 function _rk_drop_unread_level_twins!(fit_inputs, plan, emitted)
     read = _rk_source_symbols!(Set{Symbol}(), emitted.main)
-    for predictor in _rk_replay_predictors(plan), term in predictor.terms
+    for predictor in _rk_regression(plan).predictors, term in predictor.terms
         twin = get(term.options, :group_fit_source, nothing)
         term.kind === :hsgp && haskey(term.options, :collection_levels) &&
             twin !== nothing && !(twin in read) && delete!(fit_inputs, twin)
@@ -421,7 +421,7 @@ function _rk_component_input_labels(plan, instance, constants)
         labels[name] = (; transform=nothing, derived=true)
     end
     # A record member's own level table (`_rk_collection_smooth_inputs!`).
-    for predictor in _rk_replay_predictors(plan), term in predictor.terms
+    for predictor in _rk_regression(plan).predictors, term in predictor.terms
         levels = get(term.options, :collection_levels, nothing)
         levels === nothing || (labels[levels] = (; transform=:levels, derived=false))
     end

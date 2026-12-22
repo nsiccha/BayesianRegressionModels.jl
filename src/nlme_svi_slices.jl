@@ -63,7 +63,7 @@ end
 function _brm_svi_label_keyed_groups(m::BRMNLMEModel)
     groups = Symbol[m.view.group, keys(m.view.nested_groups)...]
     records = _brm_nlme_records(m.backend)
-    regression = _brm_nlme_regression(m.backend.plan)
+    regression = _rk_regression(m.backend.plan)
     for g in m.view.shared_groups
         positional = any(records) do record
             record.kind in (:ranef, :stratified_ranef) && return false

@@ -299,7 +299,7 @@ function _brm_rk_start_prior_records!(add, plan, records, values; scalars)
     # depends on the joint draw. Keep it neutral. The intercept and columns
     # with individual priors have no share and retain their scalar medians.
     allocated = Set((p.predictor, coefficient)
-        for p in _brm_nlme_regression(plan).r2d2_priors
+        for p in _rk_regression(plan).r2d2_priors
         for (coefficient, shares) in p.allocation if any(!iszero, shares))
     for r in records
         r.kind in (:population, :population_block) &&

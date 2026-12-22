@@ -466,11 +466,11 @@ end
 # the predictors RKPPL found inactive when planning the two stages. Neither
 # the draw nor the design values can decide whether a margin is upstream.
 function _brm_cut_check_block_margins(upstream::RKBRMI, joint::RKBRMI; prefix)
-    buckets = _rk_replay_buckets(upstream.plan)
+    buckets = _rk_regression(upstream.plan).ranef_buckets
     isempty(buckets) && return
-    inactive = _rk_plan_inactive(upstream.plan)
+    inactive = _rk_regression(upstream.plan).inactive
     isempty(inactive) && return
-    joint_inactive = _rk_plan_inactive(joint.plan)
+    joint_inactive = _rk_regression(joint.plan).inactive
     for bucket in buckets
         any(m -> m.predictor ∉ inactive, bucket.margins) || continue
         downstream = unique(m.predictor for m in bucket.margins

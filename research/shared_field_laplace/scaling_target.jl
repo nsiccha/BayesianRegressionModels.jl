@@ -13,7 +13,7 @@ function scaling_native_fixture(;groups,rows,temporal,spatial=2)
     records=BRM._rk_coordinate_records(rk.plan)
     record=only(r for r in records if r.kind===:population &&
         BRM._brm_nlme_owned(view.coordinates[beta],r.declaration))
-    plan=BRM._brm_nlme_regression(rk.plan)
+    plan=BRM._rk_regression(rk.plan)
     prior=only(r for r in plan.population_priors if
         r.predictor===record.predictor && r.addressee===record.coefficient)
     prior.family===:Normal && prior.args==(0,1) ||

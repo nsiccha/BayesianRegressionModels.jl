@@ -93,7 +93,7 @@ end
 const SEP_TWO_UNITS = (; area=:subject, area_b=:subject_b)
 const SEP_TWO_GROUPS = (; subject_group=:subject, nested_groups=(subject_b=:subject_b,))
 
-car_terms(rk) = [t for p in BRM._rk_replay_predictors(rk.plan) for t in p.terms
+car_terms(rk) = [t for p in BRM._rk_regression(rk.plan).predictors for t in p.terms
     if t.kind === :car]
 car_term(rk) = only(car_terms(rk))
 car_term(rk, area::Symbol) = only(t for t in car_terms(rk) if t.options.source === area)

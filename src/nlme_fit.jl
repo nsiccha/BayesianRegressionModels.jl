@@ -253,7 +253,7 @@ function brm_nlme_estimates(m::BRMNLMEModel, θ::AbstractVector, σ::AbstractVec
     end
     # Predictors and their coefficients in formula order; records arrive in
     # emission order.
-    specs = _brm_nlme_regression(backend.plan).predictors
+    specs = _rk_regression(backend.plan).predictors
     order = Dict(p.name => i for (i, p) in enumerate(specs))
     terms = Dict(p.name => Dict(t.addressee => j for (j, t) in enumerate(p.terms))
         for p in specs)

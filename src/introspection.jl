@@ -248,6 +248,20 @@ Base.@nospecializeinfer function linear_predictors(@nospecialize(brmi::BRMI))
     out
 end
 
+# The address and right-hand side of a prior statement `effect(address...) ~ rhs`
+# (the carrier the macro normalises every prior head onto), or `nothing` for any
+# other operation.
+Base.@nospecializeinfer function _brm_effect_prior_statement(@nospecialize(op_nc))
+    op = _named_op(op_nc)
+    isnothing(op) && return nothing
+    getf(op) === (~) || return nothing
+    lhs, rhs = getargs(op, 2)
+    lhs_e = _as_expr_column(lhs)
+    isnothing(lhs_e) && return nothing
+    getf(lhs_e) === effect || return nothing
+    (; address=getargs(lhs_e), rhs)
+end
+
 # Match a normalized hyper-predictor `~` operation: LHS `log(effect(...))`
 # with a term-hyper address (`:term_length_scale` / `:term_sd`, normalised
 # by the macro onto the same address vectors prior statements use).
@@ -315,14 +329,9 @@ matching no parameter at all.
 Base.@nospecializeinfer function effect_priors(@nospecialize(brmi::BRMI))
     out = NamedTuple[]
     for op_nc in _brm_operation_values(brmi)
-        op = _named_op(op_nc)
-        isnothing(op) && continue
-        getf(op) === (~) || continue
-        lhs, rhs = getargs(op, 2)
-        lhs_e = _as_expr_column(lhs)
-        isnothing(lhs_e) && continue
-        getf(lhs_e) === effect || continue
-        address = getargs(lhs_e)
+        statement = _brm_effect_prior_statement(op_nc)
+        isnothing(statement) && continue
+        (; address, rhs) = statement
         !isempty(address) && first(address) in _NON_EFFECT_CLASSES && continue
         rhs_e = _as_expr_column(rhs)
         isnothing(rhs_e) && error(
@@ -379,14 +388,9 @@ end
 # The `ranef_effect_priors` entry of one operation, or `nothing` when it is not
 # a random-effect `sd`/`cor`/`ranef` statement.
 Base.@nospecializeinfer function _brm_ranef_effect_prior(@nospecialize(op_nc))
-    op = _named_op(op_nc)
-    isnothing(op) && return nothing
-    getf(op) === (~) || return nothing
-    lhs, rhs = getargs(op, 2)
-    lhs_e = _as_expr_column(lhs)
-    isnothing(lhs_e) && return nothing
-    getf(lhs_e) === effect || return nothing
-    address = getargs(lhs_e)
+    statement = _brm_effect_prior_statement(op_nc)
+    isnothing(statement) && return nothing
+    (; address, rhs) = statement
     isempty(address) && return nothing
     class = first(address)
     class in (:sd, :cor, :ranef) || return nothing
@@ -463,14 +467,9 @@ a prior would duplicate or confound the model-scale parameter above
 Base.@nospecializeinfer function term_priors(@nospecialize(brmi::BRMI))
     out = NamedTuple[]
     for op_nc in _brm_operation_values(brmi)
-        op = _named_op(op_nc)
-        isnothing(op) && continue
-        getf(op) === (~) || continue
-        lhs, rhs = getargs(op, 2)
-        lhs_e = _as_expr_column(lhs)
-        isnothing(lhs_e) && continue
-        getf(lhs_e) === effect || continue
-        address = getargs(lhs_e)
+        statement = _brm_effect_prior_statement(op_nc)
+        isnothing(statement) && continue
+        (; address, rhs) = statement
         isempty(address) && continue
         class = first(address)
         class in _TERM_PRIOR_CLASSES || continue
@@ -519,14 +518,9 @@ one labelled coefficient.
 Base.@nospecializeinfer function r2d2_priors(@nospecialize(brmi::BRMI))
     out = NamedTuple[]
     for op_nc in _brm_operation_values(brmi)
-        op = _named_op(op_nc)
-        isnothing(op) && continue
-        getf(op) === (~) || continue
-        lhs, rhs = getargs(op, 2)
-        lhs_e = _as_expr_column(lhs)
-        isnothing(lhs_e) && continue
-        getf(lhs_e) === effect || continue
-        address = getargs(lhs_e)
+        statement = _brm_effect_prior_statement(op_nc)
+        isnothing(statement) && continue
+        (; address, rhs) = statement
         !isempty(address) && first(address) in _NON_EFFECT_CLASSES && continue
         rhs_e = _as_expr_column(rhs)
         isnothing(rhs_e) && error(
@@ -558,15 +552,7 @@ end
 # A scalar declaration like `sigma ~ Exponential(1)` has a bare-name LHS, so it
 # is NOT a prior op -- it declares a parameter and counts as model, matching
 # brms.
-function _is_effect_prior_op(op_nc)
-    op = _named_op(op_nc)
-    isnothing(op) && return false
-    getf(op) === (~) || return false
-    lhs, _ = getargs(op, 2)
-    lhs_e = _as_expr_column(lhs)
-    isnothing(lhs_e) && return false
-    getf(lhs_e) === effect
-end
+_is_effect_prior_op(op_nc) = !isnothing(_brm_effect_prior_statement(op_nc))
 
 # Rebuild a BRMI from the operations that satisfy `keep`, preserving formula
 # order. The `(; pairs...)` splat keeps the NamedTuple key order, so each

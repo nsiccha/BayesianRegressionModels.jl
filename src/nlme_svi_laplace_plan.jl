@@ -229,9 +229,7 @@ independent of the integrated block; their priors need not be Gaussian.
 The certificate covers initial whole-window inference, not streaming carry.
 """
 function _brm_svi_gaussian_certificate(backend::RKBRMI, view::BRMNLMEView)
-    plan = backend.plan
-    _brm_svi_gaussian_require(plan isa Union{_RKValuePlan,_RKStructuralPlan}, "UnsupportedPlan: expected initial regression plan")
-    reg = _brm_nlme_regression(plan)
+    reg = _rk_regression(backend.plan)
     # Frozen fitting twins are bound data, emitted without any sampler
     # expression. HSGP axes/coordinates/group levels need these even in the
     # direct affine model. Other derived-expression routes remain uncertified.
@@ -280,7 +278,7 @@ function _brm_svi_gaussian_certificate(backend::RKBRMI, view::BRMNLMEView)
                 "UncertifiedUnitDesign: requires fixed intercept or continuous column")
         end
     end
-    conditional = _brm_svi_gaussian_observations(plan, predictors, parameters,
+    conditional = _brm_svi_gaussian_observations(backend.plan, predictors, parameters,
         unfitted, Set(roles.observed))
     records = _rk_coordinate_records(backend)
     prior = Dict{Int,Tuple{Float64,Float64}}()

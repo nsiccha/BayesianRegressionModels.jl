@@ -190,12 +190,6 @@ function _brm_transform_sites!(sites, x::ExprColumn{typeof(getindex)})
 end
 _brm_transform_sites!(sites, _x) = sites
 
-_rk_plan_derived(plan::_RKStructuralPlan) = plan.derived
-_rk_plan_derived(plan::_RKValuePlan) = plan.regression.derived
-_rk_plan_derived(plan) = error(
-    "brm_transform_constants: an RK $(nameof(typeof(plan))) evaluates no " *
-    "fitted predictor transforms")
-
 # The anchors of an emitted transform (`_rk_transform_defexpr`, and the
 # completed-covariate form of `_rk_model_population_column`):
 # `v .- mean(fit)`, `(v .- mean(fit)) ./ sd(fit)` or `(v .- mean(fit)) ./ 1.0`.
@@ -232,7 +226,7 @@ function _rk_member_transform_plan(plan, instance)
     frozen = _brm_frozen_replay()
     saved = isnothing(frozen) || isnothing(frozen.fits) ? nothing :
         _BRMFrozenReplay(Dict{Symbol,Any}(), frozen.resample, frozen.fits, nothing)
-    (; sites, derived=_rk_plan_derived(plan), frozen=saved)
+    (; sites, derived=_rk_regression(plan).derived, frozen=saved)
 end
 
 function brm_transform_constants(rk::RKBRMI; submodel=nothing)
@@ -251,7 +245,7 @@ function brm_transform_constants(rk::RKBRMI; submodel=nothing)
         state = rk.fitted.state
         _BRMFrozenReplay(state.scalars, Set{Symbol}(rk.fitted.resample), state.fits, nothing)
     end
-    _rk_transform_records(_brm_transform_sites(parent(rk)), _rk_plan_derived(rk.plan), frozen)
+    _rk_transform_records(_brm_transform_sites(parent(rk)), _rk_regression(rk.plan).derived, frozen)
 end
 
 _rk_transform_records(sites, derived, ::Nothing) = _rk_transform_records(sites, derived)

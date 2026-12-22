@@ -224,8 +224,7 @@ function _rk_adaptive_population_cells(rk::RKBRMI, layout)
     blocks = R2D2AdaptiveCenteringBlock[]
     unsupported = NamedTuple[]
     constants = NamedTuple[]
-    plan = _rk_cpp_unwrap_structural(rk.plan)
-    isnothing(plan) && return (; blocks, unsupported, constants)
+    plan = _rk_regression(rk.plan)
     emitted = _rk_retained_program(rk)
     assignments = Dict{Symbol,Any}()
     ambiguous = Set{Symbol}()

@@ -348,7 +348,7 @@ end
 # draws): the edges, and per connected component its areas and the precision
 # λ = 1/(0.001 n)² of its soft sum-to-zero, from the plan's `car` term.
 function _brm_spl_car_graph(backend::RKBRMI, r)
-    terms = [t for predictor in _brm_slap_predictors(backend.plan) for t in predictor.terms
+    terms = [t for predictor in _rk_regression(backend.plan).predictors for t in predictor.terms
         if t.kind === :car && t.options.value === r.declaration]
     length(terms) == 1 || _brm_nlme_error("brm_laplace_problem: internal: " *
         "$(length(terms)) `car` terms define `$(r.declaration)`")

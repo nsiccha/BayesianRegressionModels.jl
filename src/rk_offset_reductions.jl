@@ -17,9 +17,6 @@ function _rk_offset_value_expr!(bindings, value::Expr, taken)
     Expr(value.head, (_rk_offset_value_expr!(bindings, arg, taken) for arg in value.args)...)
 end
 
-_rk_offset_predictors(plan::_RKStructuralPlan) = plan.predictors
-_rk_offset_predictors(plan::_RKValuePlan) = plan.regression.predictors
-
 # Callable aliases differ across component scopes. Compare their actual
 # bindings, keeping variable names local to the selected scope.
 function _rk_reduction_key(value, bindings)
@@ -97,7 +94,7 @@ end
 
 function _rk_offset_scalar_reductions!(defs, statements, bindings, taken, plan,
         cells=Dict{Symbol,Symbol}())
-    proofs = [proof for predictor in _rk_offset_predictors(plan) for term in predictor.terms
+    proofs = [proof for predictor in _rk_regression(plan).predictors for term in predictor.terms
         if _rk_model_offset(term) for proof in _rk_scalar_reductions(term.options.axis)]
     isempty(proofs) && return nothing
     callee = _rk_shared_definition!(defs, taken, _RK_OFFSET_SCALAR_KERNEL; kernel=true,

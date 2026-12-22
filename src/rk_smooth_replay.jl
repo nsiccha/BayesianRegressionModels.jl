@@ -19,7 +19,7 @@ _rk_older_smooth_program(program) = any(statement ->
 
 # Whether a plan holds a term the two spellings write differently.
 _rk_has_smooth_terms(plan) = any(term -> term.kind in (:hsgp, :spline),
-    (term for predictor in _rk_replay_predictors(plan) for term in predictor.terms))
+    (term for predictor in _rk_regression(plan).predictors for term in predictor.terms))
 
 # `name`'s place among `older`'s main-block definitions `name = f(…)`, by what
 # it reads.
@@ -168,8 +168,8 @@ function _rk_current_smooth_state(state, older_plan, older, plan, emitted, progr
         nothing
     end
     converted = Dict{Symbol,Any}()
-    for (old_predictor, predictor) in zip(_rk_replay_predictors(older_plan),
-            _rk_replay_predictors(plan))
+    for (old_predictor, predictor) in zip(_rk_regression(older_plan).predictors,
+            _rk_regression(plan).predictors)
         for (old, term) in zip(old_predictor.terms, predictor.terms)
             term.kind in (:hsgp, :spline) || continue
             old.kind === term.kind || error("$prefix: internal: the older and the " *
@@ -296,7 +296,7 @@ function _rk_older_spellings(rk::RKBRMI)
         end
     end
     _rk_has_smooth_terms(rk.plan) && push!(spellings, _rk_with_legacy_smooth)
-    if any(p -> p.link === :logit, _rk_replay_predictors(rk.plan))
+    if any(p -> p.link === :logit, _rk_regression(rk.plan).predictors)
         return Function[_RKCapturedLogit(nothing), _RKCapturedLogit.(spellings)...]
     end
     spellings
@@ -342,8 +342,8 @@ end
 # The smooth terms' ids in the older spelling's plan, paired with the current ones.
 function _rk_smooth_term_ids(older_plan, plan)
     ids = Dict{Symbol,Symbol}()
-    for (old_predictor, predictor) in zip(_rk_replay_predictors(older_plan),
-            _rk_replay_predictors(plan))
+    for (old_predictor, predictor) in zip(_rk_regression(older_plan).predictors,
+            _rk_regression(plan).predictors)
         for (old, term) in zip(old_predictor.terms, predictor.terms)
             term.kind in (:hsgp, :spline) && old.kind === term.kind &&
                 (ids[old.options.id] = term.options.id)

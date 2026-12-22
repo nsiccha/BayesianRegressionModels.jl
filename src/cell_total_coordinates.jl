@@ -463,19 +463,8 @@ end
 # name => bijection; a simplex in the stick frame reads `:stick_simplex`.
 function _brm_total_latent_kinds(brmi)
     found = Dict{Symbol,Symbol}()
-    for (_, op_nc) in pairs(brmi.operations)
-        op = _as_expr_column(parent(op_nc)); isnothing(op) && continue
-        getf(op) === (~) || continue
-        _, rhs_raw = getargs(op, 2)
-        rhs = _as_expr_column(rhs_raw); isnothing(rhs) && continue
-        getf(rhs) === kernel || continue
-        args = getargs(rhs)
-        isempty(args) && continue
-        lam = _brm_inline_expr(first(args))
-        (lam isa Expr && length(lam.args) >= 2) || continue
-        body = lam.args[2]
-        stmts = Meta.isexpr(body, :block) ? body.args : Any[body]
-        merge!(found, _brm_cell_total_latents(stmts, _brm_inline_scope(first(args))))
+    for (; stmts, scope) in _brm_kernel_cell_bodies(brmi)
+        merge!(found, _brm_cell_total_latents(stmts, scope))
     end
     any(==(:simplex), values(found)) || return found
     lowered, _ = _brm_resolve_data_assignments(brmi; prefix="BRM")

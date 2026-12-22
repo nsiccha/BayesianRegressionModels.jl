@@ -361,8 +361,6 @@ end
 _brm_nlme_block_identity(record) = (; group=record.group, id=record.id,
     predictor=record.id === nothing ? first(first(record.margins)) : nothing)
 
-_brm_nlme_regression(plan::_RKStructuralPlan) = plan
-_brm_nlme_regression(plan::_RKValuePlan) = plan.regression
 
 # Read the same scalar design columns that the RK affine emitter multiplies by
 # its population coefficients. Other coefficient families need a separate
@@ -400,7 +398,7 @@ end
 # and η absorbs `design / eta_scale`.
 function _brm_nlme_mu_references(backend, block_margins, population, rows, nrows;
         known=(), eta_scales=Dict{Any,Float64}())
-    plan = _brm_nlme_regression(backend.plan)
+    plan = _rk_regression(backend.plan)
     references = NamedTuple[]
     for ((predictor, coefficient), position) in sort!(collect(population); by=x -> last(x))
         column = _brm_nlme_population_column(plan, predictor, coefficient, nrows)
@@ -1011,6 +1009,46 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
     subject_margins = [NamedTuple[] for _ in 1:n]
     subject_families = [Int[] for _ in 1:n]
     families = NamedTuple[]
+    # Claim a group block's standardized draws `z.g.k` for the subject owning
+    # each level `g`, one margin `k` per predictor coefficient.
+    function claim_group_draws!(record, block, family)
+        local levels, owners = group_levels[record.group], owner[record.group]
+        for (k, (predictor, coefficient)) in enumerate(record.margins)
+            push!(block_margins, (; block, predictor, coefficient))
+            for g in eachindex(levels)
+                i = coordinate(Symbol(record.z, ".", g, ".", k))
+                claim!(i, :subject_effect)
+                subject[i] = owners[g]
+            end
+        end
+        for g in eachindex(levels)
+            i = owners[g]
+            push!(subject_families[i], family)
+            for (k, (predictor, coefficient)) in enumerate(record.margins)
+                push!(blocks[i], coordinate(Symbol(record.z, ".", g, ".", k)))
+                push!(subject_margins[i], (; block, predictor, coefficient,
+                    level=levels[g]))
+            end
+        end
+    end
+    # Claim one term's unit draws `stem.g.j` for `units[g]`, the subject owning
+    # level `g`.
+    function claim_unit_draws!(record, stem, units, coefficients, block, family)
+        for coefficient in coefficients
+            push!(block_margins, (; block, predictor=record.predictor, coefficient))
+        end
+        for (g, i) in enumerate(units)
+            push!(subject_families[i], family)
+            for (j, coefficient) in enumerate(coefficients)
+                c = coordinate(Symbol(stem, ".", g, ".", j))
+                claim!(c, :subject_effect)
+                subject[c] = i
+                push!(blocks[i], c)
+                push!(subject_margins[i], (; block, predictor=record.predictor,
+                    coefficient, level=record.levels[g]))
+            end
+        end
+    end
     population = Dict{Tuple{Symbol,Symbol},Int}()
     for record in records
         kind = record.kind
@@ -1032,23 +1070,7 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
             K = length(record.margins)
             push!(families, (; block, record, stratum=nothing, size=K,
                 scales=Int[], factor=Int[], fixed=Matrix{Float64}(I, K, K)))
-            for (k, (predictor, coefficient)) in enumerate(record.margins)
-                push!(block_margins, (; block, predictor, coefficient))
-                for g in eachindex(group_levels[record.group])
-                    i = coordinate(Symbol(record.z, ".", g, ".", k))
-                    claim!(i, :subject_effect)
-                    subject[i] = owner[record.group][g]
-                end
-            end
-            for g in eachindex(group_levels[record.group])
-                i = owner[record.group][g]
-                push!(subject_families[i], family)
-                for (k, (predictor, coefficient)) in enumerate(record.margins)
-                    push!(blocks[i], coordinate(Symbol(record.z, ".", g, ".", k)))
-                    push!(subject_margins[i], (; block, predictor, coefficient,
-                        level=group_levels[record.group][g]))
-                end
-            end
+            claim_group_draws!(record, block, family)
         elseif kind === :ranef
             family = length(families) + 1
             block = _brm_nlme_block_identity(record)
@@ -1064,23 +1086,7 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
             push!(families, (; block, record, stratum=nothing, size=length(record.margins),
                 scales, factor, fixed=nothing))
             mixing = get(record, :mixing, nothing)
-            for (k, (predictor, coefficient)) in enumerate(record.margins)
-                push!(block_margins, (; block, predictor, coefficient))
-                for g in eachindex(group_levels[record.group])
-                    i = coordinate(Symbol(record.z, ".", g, ".", k))
-                    claim!(i, :subject_effect)
-                    subject[i] = owner[record.group][g]
-                end
-            end
-            for g in eachindex(group_levels[record.group])
-                i = owner[record.group][g]
-                push!(subject_families[i], family)
-                for (k, (predictor, coefficient)) in enumerate(record.margins)
-                    push!(blocks[i], coordinate(Symbol(record.z, ".", g, ".", k)))
-                    push!(subject_margins[i], (; block, predictor, coefficient,
-                        level=group_levels[record.group][g]))
-                end
-            end
+            claim_group_draws!(record, block, family)
             if !isnothing(mixing)
                 record.group === group || _brm_nlme_error(
                     "brm_nlme_view: nested Student-t random effects are not covered")
@@ -1221,20 +1227,7 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
                     scales=Int[], factor=Int[], fixed=Matrix{Float64}(I, M, M)))
                 coefficients = [Symbol("hsgp(", join(record.axes, ", "), ")[", j, "]")
                     for j in 1:M]
-                for coefficient in coefficients
-                    push!(block_margins, (; block, predictor=record.predictor, coefficient))
-                end
-                for (g, i) in enumerate(units)
-                    push!(subject_families[i], family)
-                    for (j, coefficient) in enumerate(coefficients)
-                        c = coordinate(Symbol(weights, ".", g, ".", j))
-                        claim!(c, :subject_effect)
-                        subject[c] = i
-                        push!(blocks[i], c)
-                        push!(subject_margins[i], (; block, predictor=record.predictor,
-                            coefficient, level=record.levels[g]))
-                    end
-                end
+                claim_unit_draws!(record, weights, units, coefficients, block, family)
                 # Hyperparameters and hyper-predictor intercepts.
                 for (i, name) in enumerate(names)
                     role[i] === :unclaimed && _brm_nlme_owned(name, record.declaration) &&
@@ -1261,20 +1254,7 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
                     scales=Int[], factor=Int[], fixed=Matrix{Float64}(I, W, W)))
                 coefficients = [Symbol("cdar(", record.step, ")[", step, "]")
                     for step in record.steps]
-                for coefficient in coefficients
-                    push!(block_margins, (; block, predictor=record.predictor, coefficient))
-                end
-                for (g, i) in enumerate(units)
-                    push!(subject_families[i], family)
-                    for (w, coefficient) in enumerate(coefficients)
-                        c = coordinate(Symbol(eta, ".", g, ".", w))
-                        claim!(c, :subject_effect)
-                        subject[c] = i
-                        push!(blocks[i], c)
-                        push!(subject_margins[i], (; block, predictor=record.predictor,
-                            coefficient, level=record.levels[g]))
-                    end
-                end
+                claim_unit_draws!(record, eta, units, coefficients, block, family)
                 for (i, name) in enumerate(names)
                     role[i] === :unclaimed && _brm_nlme_owned(name, record.declaration) &&
                         claim!(i, :shared_latent)
@@ -1829,7 +1809,7 @@ end
 # The unit label of each of a separated `car` field's unit terms, when `name`
 # is the placeholder they observe (`_rk_car_separated_options`), else `nothing`.
 function _brm_nlme_car_term_units(plan, name)
-    for predictor in _rk_replay_predictors(plan), term in predictor.terms
+    for predictor in _rk_regression(plan).predictors, term in predictor.terms
         term.kind === :car || continue
         separation = get(term.options, :separation, nothing)
         separation === nothing || separation.terms !== name || return separation.term_units

@@ -17,7 +17,7 @@ function affine_gaussian_block(rk,data,p,view)
     beta = only(population)
     record = only(r for r in BRM._rk_coordinate_records(rk.plan)
         if r.kind===:population && BRM._brm_nlme_owned(view.coordinates[beta],r.declaration))
-    plan = BRM._brm_nlme_regression(rk.plan)
+    plan = BRM._rk_regression(rk.plan)
     prior = only(r for r in plan.population_priors
         if r.predictor===record.predictor && r.addressee===record.coefficient)
     prior.family===:Normal || error("authored population prior is not Gaussian: $(prior.family)")

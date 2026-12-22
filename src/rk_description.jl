@@ -23,7 +23,7 @@ function _rk_description_context(rk, descriptor, program)
     outputs = NamedTuple[]
     bindings = Dict{Symbol,NamedTuple}()
     preproc = Dict{Symbol,NamedTuple}()
-    predictors = _rk_replay_predictors(rk.plan)
+    predictors = _rk_regression(rk.plan).predictors
     names = Tuple(p.name for p in predictors)
     for p in predictors
         for term in p.terms
@@ -63,7 +63,7 @@ end
 
 function _rk_description_groups(rk)
     blocks = _rk_report_blocks(rk)
-    buckets = _rk_replay_buckets(rk.plan)
+    buckets = _rk_regression(rk.plan).ranef_buckets
     length(blocks) == length(buckets) || throw(ArgumentError(
         "brm_description: incomplete RK random-effect inventory"))
     groups = NamedTuple[]

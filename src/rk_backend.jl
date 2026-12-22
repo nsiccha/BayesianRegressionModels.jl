@@ -564,6 +564,11 @@ _RKStructuralPlan(responses, predictors, population_priors, parameters, assignme
         derived, columns, n_obs, ranef_buckets, vector_parameters, r2d2_priors,
         horseshoe_priors, inputs, prior_reads, _rk_planned_inactive())
 
+# The formula part of a plan: a `_RKStructuralPlan` is one, and a `_RKValuePlan`
+# holds one beside its assignments and observations. Its predictors, group
+# blocks, derived columns and activity decision are read from here in either.
+_rk_regression(plan::_RKStructuralPlan) = plan
+
 # The activity decision a planning pass works under (`_brm_rk_plan`'s
 # `inactive`). Each pass sets its own, so a model planned inside another never
 # inherits one.
@@ -1007,6 +1012,23 @@ function _rk_strip_logistic(arg, candidates::AbstractVector{Symbol})
         return nothing
     isempty(getkwargs(arg)) || return nothing
     name(only(args))
+end
+
+# The identity-link predictor a `Bernoulli`/`Binomial` probability wraps in
+# `logistic`; any other probability is an error.
+function _rk_logistic_location(arg, candidates::AbstractVector{Symbol},
+        predictor_link, response)
+    prefix = "RK backend"
+    location = _rk_strip_logistic(arg, candidates)
+    location === nothing && error(
+        "$prefix: response `$response` probability must be " *
+        "$(_rk_probability_phrase(candidates)); admitted " *
+        "spellings: $_RK_ADMITTED_SPELLINGS")
+    predictor_link[location] === :identity || error(
+        "$prefix: response `$response` applies `logistic` on top of a " *
+        "$(predictor_link[location])-link predictor (double link); use an " *
+        "identity-link predictor")
+    location
 end
 
 # Returns `(scale, scale_predictor)` with exactly one side non-nothing: a
@@ -1459,15 +1481,7 @@ function _rk_classify_response(rhs::ExprColumn, candidates::Vector{Symbol},
                 "with an identity predictor or `Bernoulli(p)` with a " *
                 "`logit(p)`/`probit(p)`/`cloglog(p)` predictor")
         end
-        stripped = _rk_strip_logistic(arg, candidates)
-        stripped === nothing || predictor_link[stripped] === :identity || error(
-            "$prefix: response `$response` applies `logistic` on top of a " *
-            "$(predictor_link[stripped])-link predictor (double link); use an " *
-            "identity-link predictor")
-        stripped === nothing && error(
-            "$prefix: response `$response` probability must be " *
-            "$(_rk_probability_phrase(candidates)); admitted " *
-            "spellings: $_RK_ADMITTED_SPELLINGS")
+        stripped = _rk_logistic_location(arg, candidates, predictor_link, response)
         return (; family=:bernoulli_logit, link=:logit, scale=nothing,
             scale_predictor=nothing, trials=nothing, location=stripped)
     elseif head === Poisson
@@ -1580,15 +1594,7 @@ function _rk_classify_response(rhs::ExprColumn, candidates::Vector{Symbol},
                 "with a `logit(p)`/`probit(p)`/`cloglog(p)` predictor or " *
                 "`Binomial(n, logistic(eta))` with an identity predictor")
         end
-        stripped = _rk_strip_logistic(arg, candidates)
-        stripped === nothing || predictor_link[stripped] === :identity || error(
-            "$prefix: response `$response` applies `logistic` on top of a " *
-            "$(predictor_link[stripped])-link predictor (double link); use an " *
-            "identity-link predictor")
-        stripped === nothing && error(
-            "$prefix: response `$response` probability must be " *
-            "$(_rk_probability_phrase(candidates)); admitted " *
-            "spellings: $_RK_ADMITTED_SPELLINGS")
+        stripped = _rk_logistic_location(arg, candidates, predictor_link, response)
         return (; family=:binomial_logit, link=:logit, scale=nothing,
             scale_predictor=nothing, trials, location=stripped)
     elseif head === BetaBinomial2
@@ -8547,6 +8553,25 @@ function _rk_gate_response_values!(family::Symbol, values::AbstractVector,
     values
 end
 
+# A count response's trials on every row: a literal repeats, and a column must
+# hold non-negative integers.
+function _rk_trials_rows(spec, columns::Dict{Symbol,AbstractVector}, n_obs::Int)
+    prefix, trials = "RK backend", spec.trials
+    n = if trials isa Int
+        fill(trials, n_obs)
+    else
+        raw = columns[trials]
+        eltype(raw) <: Integer || error(
+            "$prefix: response `$(spec.response)` trials column " *
+            "`$trials` must hold integers")
+        raw
+    end
+    all(>=(0), n) || error(
+        "$prefix: response `$(spec.response)` trials must be " *
+        "non-negative every row")
+    n
+end
+
 # Binomial trials validation once columns cross: integer trials, no
 # missing (covered by the crossed-columns gate for columns; literals
 # are validated at classification), and y <= n every row.
@@ -8558,18 +8583,7 @@ function _rk_gate_trials_values!(specs::AbstractVector,
             :binomial_cloglog, :beta_binomial_logit) ||
             (spec.family === :mixture && spec.trials !== nothing) || continue
         trials = spec.trials
-        n = if trials isa Int
-            fill(trials, n_obs)
-        else
-            raw = columns[trials]
-            eltype(raw) <: Integer || error(
-                "$prefix: response `$(spec.response)` trials column " *
-                "`$trials` must hold integers")
-            raw
-        end
-        all(>=(0), n) || error(
-            "$prefix: response `$(spec.response)` trials must be " *
-            "non-negative every row")
+        n = _rk_trials_rows(spec, columns, n_obs)
         y = columns[spec.response]
         noun = spec.family === :beta_binomial_logit ? "BetaBinomial2" :
             "Binomial"
@@ -8588,18 +8602,7 @@ function _rk_gate_multinomial_trials!(specs::AbstractVector,
     for spec in specs
         spec.family === :multinomial || continue
         trials = spec.trials
-        n = if trials isa Int
-            fill(trials, n_obs)
-        else
-            raw = columns[trials]
-            eltype(raw) <: Integer || error(
-                "$prefix: response `$(spec.response)` trials column " *
-                "`$trials` must hold integers")
-            raw
-        end
-        all(>=(0), n) || error(
-            "$prefix: response `$(spec.response)` trials must be " *
-            "non-negative every row")
+        n = _rk_trials_rows(spec, columns, n_obs)
         counts = [columns[c] for c in [spec.response; spec.count_columns...]]
         sums = [sum(row) for row in zip(counts...)]
         bad = findfirst(i -> sums[i] != n[i], 1:length(sums))

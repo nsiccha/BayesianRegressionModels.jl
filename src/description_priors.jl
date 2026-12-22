@@ -236,17 +236,13 @@ function _brmd_ranef_priors!(priors,d,groups,anchors,notation,texts)
         end
         # R2D2 derives these scales. Its emitted hyperpriors are inventoried
         # below; never substitute an independent half-normal prior for them.
-        logscale = group.block.family in (:ranef_intercept,:ranef_intercept_draws,:ranef_intercept_centered)
-        derived = group.block.family in (:ranef_intercept_r2d2,
-            :ranef_correlated_r2d2,:ranef_correlated_draws_r2d2,
-            :ranef_correlated_by,:ranef_correlated_by_draws,
-            :ranef_correlated_by_draws_generic)
-        if logscale
+        kind = _ranef_scale_kind(group.block.family)
+        if kind === :log_scale
             push!(priors,_brmd_prior(d,(group.key...,:log_scale),_brmd_default_normal(),NamedTuple(),
                 (;kind=:default,transformed_quantity=:sd,transform=:exp),anchors,notation,texts))
             push!(priors,_brmd_prior(d,(group.key...,:sd,1),ExprColumn(LogNormal,0.0,1.0),
                 (;lower=0.0),(;kind=:induced,from=(group.key...,:log_scale)),anchors,notation,texts))
-        elseif !derived
+        elseif !(kind in (:r2d2, :stratified))
             for i in 1:group.block.n_terms
                 expression = isnothing(cfg) ? nothing : cfg.sd_prior[i]
                 margin = i <= length(group.margins) ? group.margins[i] : (; index=i)

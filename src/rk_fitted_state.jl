@@ -139,7 +139,7 @@ Base.@nospecializeinfer function _rk_fitted_value_names(@nospecialize(rk::RKBRMI
         spelled=identity)
     _rk_design_checked(rk.plan) || error(
         "$prefix: a $(nameof(typeof(rk.plan))) program has no fitted-state export")
-    for predictor in _rk_replay_predictors(rk.plan), term in predictor.terms
+    for predictor in _rk_regression(rk.plan).predictors, term in predictor.terms
         reason = _rk_fitted_state_boundary(term)
         reason === nothing || error("$prefix: $reason; replay this model with " *
             "`reprocess(rk, new_data)` on the training fit")
@@ -238,13 +238,13 @@ Base.@nospecializeinfer function _rk_recorded_fits(@nospecialize(rk::RKBRMI))
         template = brm_source(rk)
         _rk_fitted_replay_plan(template, _rk_brmi_data(template), rk.fitted.state;
             resample_groups=rk.fitted.resample,
-            record, prefix="brm_fitted_state", inactive=_rk_plan_inactive(rk.plan))
+            record, prefix="brm_fitted_state", inactive=_rk_regression(rk.plan).inactive)
         return record
     end
     training = _rk_frozen_training(parent(rk))
     constants = _rk_fitted_constants(rk)
     _brm_with_frozen_replay(_RKFrozenPlanning(parent(rk),
-        constants, nothing, _rk_plan_inactive(rk.plan)),
+        constants, nothing, _rk_regression(rk.plan).inactive),
         _BRMFrozenReplay(training, Set{Symbol}(), nothing, record))
     record
 end
@@ -1586,7 +1586,7 @@ function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix
     end
     literals = Dict{Symbol,Any}()
     by_input = Dict{Symbol,Symbol}()
-    for predictor in _rk_replay_predictors(plan), term in predictor.terms
+    for predictor in _rk_regression(plan).predictors, term in predictor.terms
         opts = term.options
         term.kind === :hsgp && haskey(opts, :group_fit_source) &&
             !haskey(opts, :collection_levels) || continue
@@ -2084,7 +2084,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     # A replay of a data-free backend keeps the roles that backend was stated in.
     plan, emitted, state = _rk_fitted_replay_plan(template, new_data, state;
         resample_groups=groups, prefix,
-        inactive=previous === nothing ? nothing : _rk_plan_inactive(previous.plan))
+        inactive=previous === nothing ? nothing : _rk_regression(previous.plan).inactive)
     groups = Tuple(sort!(collect(groups)))
     frozen = _rk_frozen_subset(state, _rk_resampled_fit_inputs(state, groups))
     program, bound, model = _rk_fitted_build(emitted, plan, frozen, previous;

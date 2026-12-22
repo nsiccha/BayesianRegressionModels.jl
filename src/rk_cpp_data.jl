@@ -341,10 +341,6 @@ function _rk_cpp_axis_setting_recipe(src, n_axes::Int, scalar_fn::Symbol,
     _RKFirstFitRecipe(Expr(:ref, elem_type, elems...), Tuple(deps))
 end
 
-_rk_cpp_unwrap_structural(plan::_RKStructuralPlan) = plan
-_rk_cpp_unwrap_structural(plan::_RKValuePlan) = plan.regression
-_rk_cpp_unwrap_structural(_plan) = nothing
-
 function _rk_cpp_raw_decl_columns(brmi::BRMI)
     columns = Dict{Symbol,Any}()
     foreach(op -> _rk_raw_data_columns!(columns, op), _brm_operation_values(brmi))
@@ -726,9 +722,7 @@ function _rk_first_fit_data_plan(rk::RKBRMI, raw_inputs::NamedTuple,
     rk.fitted === nothing || throw(ArgumentError(
         "first-fit C++ data entry: `rk` is a data-free frozen replay (`BRMFittedState`); " *
         "use `replay=true` for frozen replay or export from a first-fit `RKBRMI`"))
-    reg = _rk_cpp_unwrap_structural(rk.plan)
-    reg === nothing && throw(ArgumentError(
-        "first-fit C++ data entry: unsupported plan type `$(typeof(rk.plan))`"))
+    reg = _rk_regression(rk.plan)
     decl_raw = _rk_cpp_raw_decl_columns(brm_source(rk))
     recipes = Dict{Symbol,_RKFirstFitRecipe}()
     serial = Ref(0)

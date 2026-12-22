@@ -291,7 +291,7 @@ _brm_grid_columns(d::BRMDescriptor) = d.columns
 _brm_grid_columns(rk::RKBRMI) = brm_descriptor(rk).columns
 _brm_grid_lps(d::BRMDescriptor) = Tuple(o.logical for o in brm_outputs(d; role=:linear_predictor)
     if !isnothing(o.logical))
-_brm_grid_lps(rk::RKBRMI) = Tuple(p.name for p in _rk_replay_predictors(rk.plan))
+_brm_grid_lps(rk::RKBRMI) = Tuple(p.name for p in _rk_regression(rk.plan).predictors)
 
 # ---- outcome-anchored response means ----------------------------------------
 #

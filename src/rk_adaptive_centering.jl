@@ -709,9 +709,9 @@ end
 
 # The plan term of a `car` or `cdar` component declaration. A model with
 # ordinary value statements plans an `_RKValuePlan`, whose regression formulas
-# sit in its `regression` plan: `_rk_replay_predictors` reads either kind.
+# sit in its `regression` plan: `_rk_regression` reads either kind.
 function _rk_adaptive_term(rk::RKBRMI, kind, declaration)
-    for predictor in _rk_replay_predictors(rk.plan), term in predictor.terms
+    for predictor in _rk_regression(rk.plan).predictors, term in predictor.terms
         term.kind === kind && term.options.value === declaration && return term
     end
     error("BRM adaptive centering on RKBRMI: internal: no `$kind` term declares ",
@@ -838,7 +838,7 @@ end
 # The plan term of an `hsgp` declaration, on a structural or a value plan
 # (`_rk_adaptive_term`).
 function _rk_adaptive_hsgp_term(rk, declaration)
-    for predictor in _rk_replay_predictors(rk.plan), term in predictor.terms
+    for predictor in _rk_regression(rk.plan).predictors, term in predictor.terms
         term.kind === :hsgp && term.options.id === declaration && return term
     end
     error("BRM adaptive centering on RKBRMI: internal: no `hsgp` term declares ",

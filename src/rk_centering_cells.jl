@@ -478,8 +478,6 @@ function _rk_centering_joint_column_in(assignments, calls, records, s::Symbol)
         return nothing
     _rk_centering_component_in(calls, records, joint, Int(t))
 end
-_rk_centering_joint_column(cx::_RKCenteringContext, s::Symbol) =
-    _rk_centering_joint_column_in(cx.assignments, cx.calls, cx.records, s)
 
 # The component of the population call `call ~ f(X, ncoef, ...)` (`column`
 # `nothing`), or of predictor `column`'s column of a joint block `call ~ f(X,
@@ -2192,7 +2190,7 @@ function _rk_centering_rows(cx::_RKCenteringContext; hsgp, hsgp_levels, fields, 
     native = _adaptive_centering_cells(rk, names; hsgp, hsgp_levels, fields,
         cdar_coordinates=:innovations, chart_only, population)
     isempty(chart_only) && isempty(cx.walks) && return native
-    assigned = [t.options for p in _rk_replay_predictors(rk.plan) for t in p.terms
+    assigned = [t.options for p in _rk_regression(rk.plan).predictors for t in p.terms
         if t.kind === :rw && !t.options.sum_to_zero &&
            _brm_is_derived_term_value(t.options.sigma_param)]
     isempty(chart_only) && isempty(assigned) && return native

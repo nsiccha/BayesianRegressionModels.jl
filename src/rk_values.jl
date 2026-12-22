@@ -34,6 +34,7 @@ end
 
 _RKValuePlan(regression, assignments, observations, columns) =
     _RKValuePlan(regression, assignments, observations, columns, ())
+_rk_regression(plan::_RKValuePlan) = plan.regression
 _rk_extent_bindings(plan::_RKValuePlan) = _rk_extent_bindings(plan.regression)
 _rk_input_bindings(plan::_RKValuePlan) = _rk_input_bindings(plan.regression)
 _rk_generated_input_entries(plan::_RKValuePlan) = _rk_generated_input_entries(plan.regression)
@@ -777,11 +778,7 @@ Base.@nospecializeinfer function _rk_needs_value_plan(@nospecialize(program), @n
         # A scalar family can consume constants or sampled values without a
         # regression formula. It uses the same ordinary value observation as
         # an authored array reader; no population intercept is synthesized.
-        family = rhs
-        while family isa ExprColumn && getf(family) in
-                (weighted, censored, truncated, interval_censored, coarsened) && !isempty(getargs(family))
-            family = first(getargs(family))
-        end
+        family = _brm_unwrapped_response_law(rhs)
         head = family isa ExprColumn ? getf(family) : nothing
         # `family_by`: one value observation through its density (rk_family_by.jl).
         head === family_by && return true
@@ -1346,11 +1343,7 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
     # Admission is independent of why this planner was selected: an earlier
     # deterministic assignment may already have required the value route.
     for observation in observations
-        family = observation.rhs
-        while family isa ExprColumn && getf(family) in
-                (weighted, censored, truncated, interval_censored, coarsened) && !isempty(getargs(family))
-            family = first(getargs(family))
-        end
+        family = _brm_unwrapped_response_law(observation.rhs)
         family isa ExprColumn && getf(family) === MixtureModel || continue
         components = first(getargs(family))
         components isa Union{AbstractVector,Tuple} && !isempty(components) &&

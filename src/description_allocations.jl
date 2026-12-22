@@ -75,7 +75,7 @@ function _brmd_allocation_components(d,priors,constants,notation,texts,groups)
             nothing,(_brmd_snapshot(a),),kwargs))
     end
     for group in groups
-        group.block.family in (:ranef_intercept_r2d2,:ranef_correlated_r2d2,:ranef_correlated_draws_r2d2) || continue
+        _ranef_scale_kind(group.block.family) === :r2d2 || continue
         env=_brmd_environment(d,group.key,:prior_allocation,priors,constants,notation,texts)
         raw=get(group.declaration.keywords,:tau,get(group.declaration.keywords,:scale,nothing))
         isnothing(raw) && continue

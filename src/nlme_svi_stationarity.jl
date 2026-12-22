@@ -126,15 +126,28 @@ function _brm_svi_record_iterates!(run, indices, c)
     foreach(i -> _brm_svi_record_unit!(h.units[i], run.q, i), indices)
 end
 
+# Whether a row of recorded iterates moves by more than rounding error. Split-Rhat
+# compares ranks, so it reads a mean that settled exactly and now only flips its last
+# bits as a drift. Those flips scale with the numbers an update adds, a mean and a
+# draw around it, not with a mean that happens to be near zero: hence the floor of 1.
+# The allowance (2e-13 at that scale) is far below any width a factor resolves.
+const _BRM_SVI_ROUNDING_ULPS = 1024
+function _brm_svi_moves(row)
+    allequal(row) && return false
+    lo, hi = extrema(row)
+    # Negated, so that a row with a NaN still counts as moving.
+    !(hi - lo <= _BRM_SVI_ROUNDING_ULPS * eps(max(1.0, abs(lo), abs(hi))))
+end
+
 # Compute in bounded coordinate chunks: rank normalization must not allocate a
-# second whole-model history. Constants are stable only after real observations.
+# second whole-model history. A settled row is stable only after real observations.
 function _brm_svi_iterate_diagnostics(values)
     n, d = size(values, 2), size(values, 1)
     rhat, ess = 1.0, Float64(n)
     for first in 1:256:d
         rows = first:min(first + 255, d)
         all(isfinite, view(values, rows, :)) || return (; rhat=Inf, ess=0.0)
-        active = filter(j -> !allequal(view(values, j, :)), rows)
+        active = filter(j -> _brm_svi_moves(view(values, j, :)), rows)
         isempty(active) && continue
         x = permutedims(values[active, :])
         all(isfinite, x) || return (; rhat=Inf, ess=0.0)
@@ -341,7 +354,7 @@ _brm_svi_drift_enabled(c) = _brm_svi_stationarity_enabled(c) &&
     get(c, :exploration_drift, false) && _brm_svi_settle_windows(c) > 0
 _brm_svi_drift_cap(c) = c.max_iterations ÷ 2
 
-# Each row's rank-normalized split-Rhat (1 for a constant row, Inf for a non-finite
+# Each row's rank-normalized split-Rhat (1 for a settled row, Inf for a non-finite
 # one), computed in the same bounded chunks as `_brm_svi_iterate_diagnostics`.
 function _brm_svi_iterate_rhats(values)
     n, d = size(values, 2), size(values, 1)
@@ -350,7 +363,7 @@ function _brm_svi_iterate_rhats(values)
         rows = first:min(first + 255, d)
         bad = filter(j -> !all(isfinite, view(values, j, :)), rows)
         rhat[bad] .= Inf
-        active = filter(j -> !(j in bad) && !allequal(view(values, j, :)), rows)
+        active = filter(j -> !(j in bad) && _brm_svi_moves(view(values, j, :)), rows)
         isempty(active) && continue
         x = permutedims(values[active, :])
         stats = _brm_rank_ess_rhat(reshape(x, n, 1, length(active)))
@@ -499,7 +512,7 @@ function _brm_svi_history_summary(h::_BRMSVIIterates, n, rows; last=0)
     dof = fill(Inf, rows)
     for first in 1:256:rows
         chunk = first:min(first + 255, rows)
-        active = filter(j -> !allequal(view(x, j, :)), chunk)
+        active = filter(j -> _brm_svi_moves(view(x, j, :)), chunk)
         isempty(active) && continue
         stats = _brm_rank_ess_rhat(reshape(permutedims(x[active, :]), n, 1, length(active)))
         for (k, j) in enumerate(active)

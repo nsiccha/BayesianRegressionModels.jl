@@ -138,15 +138,8 @@ function select_total_centeredness(model,draws::AbstractMatrix,names;
         criterion,gradients,grid)
 end
 
-# The pilot scorer in the mean-located frame the WarmupHMC wrapper samples
-# (`_TotalCenteringColumns`): each cell is scored alone, the other cells of its
-# column kept at the compiled c = 1. Cell `j` of a column with design `W`,
-# leverage `h = w_j' (W'W) \ w_j` and `a = tau^(1-c)` has coordinate
-# `loc_j + (T_j - loc_j) / a` (`loc` the least-squares fit of the draw's totals
-# on `W`), log-Jacobian `log a - log(1 + (a - 1) h)` to the totals, and
-# gradient `a * g_j / (1 + (a - 1) h)`.
-function _select_mean_total_centeredness(cols,draws::AbstractMatrix,names;
-        criterion=:position,gradients=nothing,grid=0.:0.1:1.)
+# The grid of a centering pilot, with its draws, criterion and gradients checked.
+function _centering_candidates(draws,names,criterion,gradients,grid)
     criterion in (:position,:gradient) || throw(ArgumentError("criterion must be :position or :gradient"))
     size(draws,2) == length(names) && size(draws,1) > 2 ||
         throw(DimensionMismatch("expected at least three draws, with one column per model coordinate"))
@@ -157,6 +150,19 @@ function _select_mean_total_centeredness(cols,draws::AbstractMatrix,names;
     candidates = Float64.(collect(grid))
     !isempty(candidates) && all(c->isfinite(c) && 0<=c<=1,candidates) ||
         throw(ArgumentError("centering grid must contain finite values in [0,1]"))
+    candidates
+end
+
+# The pilot scorer in the mean-located frame the WarmupHMC wrapper samples
+# (`_TotalCenteringColumns`): each cell is scored alone, the other cells of its
+# column kept at the compiled c = 1. Cell `j` of a column with design `W`,
+# leverage `h = w_j' (W'W) \ w_j` and `a = tau^(1-c)` has coordinate
+# `loc_j + (T_j - loc_j) / a` (`loc` the least-squares fit of the draw's totals
+# on `W`), log-Jacobian `log a - log(1 + (a - 1) h)` to the totals, and
+# gradient `a * g_j / (1 + (a - 1) h)`.
+function _select_mean_total_centeredness(cols,draws::AbstractMatrix,names;
+        criterion=:position,gradients=nothing,grid=0.:0.1:1.)
+    candidates = _centering_candidates(draws,names,criterion,gradients,grid)
     centeredness,losses = Float64[],Vector{Float64}[]
     for col in eachindex(cols.scales)
         cells = cols.starts[col]:cols.starts[col+1]-1
@@ -262,16 +268,7 @@ end
 # `c*mu + (x - t*mu)*exp((c-t)*ell)`, whose log-Jacobian is `(c-t)*ell`.
 function _select_scalar_centeredness(cells,draws::AbstractMatrix,names;
         criterion=:position,gradients=nothing,grid=0.:0.1:1.)
-    criterion in (:position,:gradient) || throw(ArgumentError("criterion must be :position or :gradient"))
-    size(draws,2) == length(names) && size(draws,1) > 2 ||
-        throw(DimensionMismatch("expected at least three draws, with one column per model coordinate"))
-    if criterion === :gradient
-        gradients isa AbstractMatrix && size(gradients) == size(draws) ||
-            throw(DimensionMismatch("gradient criterion needs matching compiled-frame gradients"))
-    end
-    candidates = Float64.(collect(grid))
-    !isempty(candidates) && all(c->isfinite(c) && 0<=c<=1,candidates) ||
-        throw(ArgumentError("centering grid must contain finite values in [0,1]"))
+    candidates = _centering_candidates(draws,names,criterion,gradients,grid)
     centeredness,losses = Float64[],Vector{Float64}[]
     for (index,scale,mu,t) in zip(cells.indices,cells.scales,cells.locations,cells.targets)
         ell = view(draws,:,scale)
