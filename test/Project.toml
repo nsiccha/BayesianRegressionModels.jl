@@ -775,6 +775,7 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # 0.2.117 exports indexed queries to JAX. 0.2.118 exports compact LKJ factors.
 # 0.2.122 lowers mixtures of one family's shape-scale components, such as
 # `Gamma.(1.0, s)` beside `Gamma.(1.0, 0.25)` (test/rk_shape_scale_mixtures.jl).
+# 0.2.123 draws an omitted `Ordinal` response (test/omitted_coarsened_response.jl).
 # 0.2.124 reads a -Inf interval response as a row open below
 # (test/rk_interval_open_below.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"

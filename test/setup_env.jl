@@ -829,6 +829,8 @@ const PINS = [
     # 0.2.118 exposes the compact LKJ transform to JAX for field SVI.
     # 0.2.122 lowers mixtures of one family's shape-scale components, such as
     # `Gamma.(1.0, s)` beside `Gamma.(1.0, 0.25)` (test/rk_shape_scale_mixtures.jl).
+    # 0.2.123 draws an omitted `Ordinal` response, reading its tags as spelling
+    # (test/omitted_coarsened_response.jl).
     # 0.2.124 reads a -Inf interval response as a row open below
     # (test/rk_interval_open_below.jl).
     ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "0b9c766b4ac8b0a06e89b2bf4eb9857af877eb2c"),  # master

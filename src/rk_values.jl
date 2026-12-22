@@ -1211,8 +1211,12 @@ Base.@nospecializeinfer function _rk_value_leveled_responses(@nospecialize(obser
             !isempty(getargs(rhs)) ? rhs : nothing
         weighted_rhs === nothing || (rhs = first(getargs(weighted_rhs)))
         # `coarsened(Ordinal(...); upper)` codes its response as its base does.
+        # An omitted response draws from that base law (below), so its upper
+        # column may be omitted as well.
+        omitted = lhs isa NamedColumn &&
+            get(data, name(lhs), nothing) isa _BRMAbsentResponse
         range_plan = rhs isa ExprColumn && getf(rhs) === coarsened ?
-            _brm_response_modifier_plan(rhs; prefix="RK backend") : nothing
+            _brm_response_modifier_plan(rhs; prefix="RK backend", omitted) : nothing
         range_plan === nothing || (rhs = range_plan.base)
         rhs isa ExprColumn && getf(rhs) in _RK_VALUE_LEVELED_HEADS || continue
         lhs isa NamedColumn && parent(lhs) isa DataColumn || continue

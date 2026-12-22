@@ -12,6 +12,26 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.139
+
+- A `coarsened` response can be left out of the data for prior draws. Write
+  `lo .~ coarsened.(Ordinal.(structure, link, eta, Ref(thresholds)), hi)` and
+  omit `lo`. The statement is then an omitted response, as its base `Ordinal`
+  is: it draws single categories from the uncoarsened `Ordinal` and is
+  conditioned on neither endpoint, so `hi` is not read and may be omitted too.
+  The prior draws are the same whatever `hi` holds. In a `@plate` cell the
+  response may be omitted, but `hi` must still be bound. Before, both backends
+  read the statement as a formula predictor. RKBRMI stopped with "… which is
+  not a raw data column; slice 1 data expressions take raw data columns only"
+  and SBBRMI with "unsupported predictor-term function `coarsened`".
+- RKBRMI needs ReactiveKernelsPPL 0.2.123 or later for these draws, which
+  BRM's compat floor (0.2.124) already requires. 0.2.123 draws an omitted
+  explicit-threshold `Ordinal`, coarsened or not. With RKPPL 0.2.122 or
+  earlier, RKBRMI refused such a model with "generated quantity `lo` … reads
+  `Cumulative` and `LogitLink`".
+- With the response bound, each row still adds the log of the base law's mass
+  over `lo[i]:hi[i]`.
+
 ## 0.3.138
 
 - RKBRMI fits a `MixtureModel` whose components share the `Gamma` or `Beta`
