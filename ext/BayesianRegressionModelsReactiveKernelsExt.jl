@@ -531,27 +531,138 @@ end
 _rk_scope_binds((name, value)) =
     isdefined(_RKSourceScope, name) && getglobal(_RKSourceScope, name) === value
 
-function _rk_definitions(emitted::BRM._RKEmittedProgram, law_reads=BRM._rk_law_reads(emitted))
+# RKPPL compares a kernel that a program calls by its identity
+# (`kernel_revision`), so a graph refuses a program that calls another kernel of
+# the same source. Every translation of one emitted source therefore takes the
+# same kernels and helpers: a graph built from one data set evaluates another
+# data set's translation (`rk_translate_artifact`) of the same body (snag
+# `rk-data-shape-re-b6b4410a`). A definition is its source, up to generated
+# names, and the very values it reads. It holds those values and copies none.
+mutable struct _RKSharedDefinition
+    const kind::Symbol
+    const source::Expr
+    const reads::Vector{Pair{Symbol,Any}}
+    const revisions::Vector{Any}
+    const code::Bool    # reads nothing that can hold data
+    const value::Any
+    const revision::Any    # of `value`: an edited kernel is shared no further
+end
+
+# A definition is shared while a program that uses it is alive. A graph holds
+# only the identity of a kernel it calls, so a build kept without its program
+# (`RKBRMI(brmi, artifact.plan, built)`) needs the definition kept for it: the
+# most recent programs' definitions are, except one that reads a value which
+# can hold data. With such a leaf, keep the `RKBRMI`.
+const _RK_SHARED_DEFINITIONS = WeakRef[]
+const _RK_RECENT_SHARED = Vector{_RKSharedDefinition}[]
+const _RK_SHARED_LOCK = ReentrantLock()
+# The identities of graphs that a provider's module holds as a constant
+# (`_rk_record_provider_binding!`). The module keeps such a graph alive already.
+const _RK_MODULE_GRAPHS = WeakKeyDict{Any,Nothing}()
+
+_rk_revision(@nospecialize(x)) = x isa KernelSpec ? kernel_revision(x) : nothing
+_rk_code_value(@nospecialize(x)) =
+    x isa Union{Type,Module} || x isa Function && Base.issingletontype(typeof(x)) ||
+    x isa KernelSpec && haskey(_RK_MODULE_GRAPHS, kernel_revision(x).identity)
+
+# Source equality with exact leaves, where generated names correspond one to
+# one: a provider can generate the name of a leaf anew at every emission.
+function _rk_same_source(x, y, names)
+    x isa Symbol && y isa Symbol && Base.isgensym(x) && Base.isgensym(y) &&
+        return get!(names, (:left, x), y) === y && get!(names, (:right, y), x) === x
+    x isa QuoteNode && y isa QuoteNode && return _rk_same_source(x.value, y.value, names)
+    x isa Expr && y isa Expr || return x === y
+    x.head === y.head && length(x.args) == length(y.args) &&
+        all(i -> _rk_same_source(x.args[i], y.args[i], names), eachindex(x.args))
+end
+_rk_copy_source(x) = x
+_rk_copy_source(x::QuoteNode) = QuoteNode(_rk_copy_source(x.value))
+_rk_copy_source(x::Expr) = Expr(x.head, Any[_rk_copy_source(arg) for arg in x.args]...)
+
+function _rk_is_definition(entry::_RKSharedDefinition, kind, source, reads)
+    entry.kind === kind && length(entry.reads) == length(reads) &&
+        _rk_revision(entry.value) == entry.revision || return false
+    names = Dict{Tuple{Symbol,Symbol},Symbol}()
+    _rk_same_source(entry.source, source, names) || return false
+    all(zip(entry.reads, reads, entry.revisions)) do ((a, x), (b, y), revision)
+        _rk_same_source(a, b, names) && x === y && _rk_revision(y) == revision
+    end
+end
+function _rk_find_shared(kind, source, reads)
+    filter!(ref -> ref.value !== nothing, _RK_SHARED_DEFINITIONS)
+    for ref in _RK_SHARED_DEFINITIONS
+        entry = ref.value
+        entry isa _RKSharedDefinition && _rk_is_definition(entry, kind, source, reads) &&
+            return entry
+    end
+    nothing
+end
+# The definition is built outside the lock. Of two tasks building one source at
+# once, both take the first one recorded.
+function _rk_shared_definition(build, kind, source, reads, code)
+    found = lock(() -> _rk_find_shared(kind, source, reads), _RK_SHARED_LOCK)
+    found === nothing || return found
+    revisions = Any[_rk_revision(value) for (_, value) in reads]
+    value = build()
+    entry = _RKSharedDefinition(kind, _rk_copy_source(source), reads, revisions, code,
+        value, _rk_revision(value))
+    lock(_RK_SHARED_LOCK) do
+        found = _rk_find_shared(kind, source, reads)
+        found === nothing || return found
+        push!(_RK_SHARED_DEFINITIONS, WeakRef(entry))
+        entry
+    end
+end
+function _rk_keep_recent!(shared)
+    kept = filter(entry -> entry.code, shared)
+    isempty(kept) && return
+    lock(_RK_SHARED_LOCK) do
+        filter!(!=(kept), _RK_RECENT_SHARED)
+        push!(_RK_RECENT_SHARED, kept)
+        length(_RK_RECENT_SHARED) > BRM._RK_RECENT_LIMIT && popfirst!(_RK_RECENT_SHARED)
+    end
+    nothing
+end
+
+# The program's definitions as values, and the shared entries that hold its
+# kernels and helpers. A submodel is written into the program that calls it, so
+# each program has its own. A package image takes no entry of this process.
+function _rk_shared_definitions(emitted::BRM._RKEmittedProgram,
+        law_reads=BRM._rk_law_reads(emitted))
     values = filter(!_rk_scope_binds, emitted.bindings)
     positions = Dict(first(pair) => i for (i, pair) in enumerate(values))
+    shared = _RKSharedDefinition[]
+    code = Set{Symbol}(name for (name, value) in values if _rk_code_value(value))
+    sharing = BRM._brm_image_target() === nothing
     for (; name, kind, def, used) in BRM._rk_definition_order(emitted, law_reads)
-        indices = BRM._rk_read_indices(positions, used)
-        bindings = (; (values[i] for i in indices)...)
+        reads = Pair{Symbol,Any}[values[i] for i in BRM._rk_read_indices(positions, used)]
+        bindings = (; reads...)
         value = if kind === :rkppl
             # Keep the outer @doc as well as documentation in the body.
             ReactiveKernelsPPL.RKPPLSubmodel(BRM._rk_canonical_source_definition(def);
                 mod=_RKSourceScope, bindings)
         else
             body = BRM._rk_definition_body(def)
-            kind === :kernel ?
+            build() = kind === :kernel ?
                 ReactiveKernels.kernel_from_expr(body; mod=_RKSourceScope, bindings) :
                 ReactiveKernels.compile_helper(body; mod=_RKSourceScope, bindings)
+            if sharing
+                entry = _rk_shared_definition(build, kind, body, reads,
+                    all(pair -> first(pair) in code, reads))
+                push!(shared, entry)
+                entry.code && push!(code, name)
+                entry.value
+            else
+                build()
+            end
         end
         push!(values, name => value)
         positions[name] = length(values)
     end
-    (; values...)
+    _rk_keep_recent!(shared)
+    (; definitions=(; values...), shared)
 end
+_rk_definitions(emitted::BRM._RKEmittedProgram) = _rk_shared_definitions(emitted).definitions
 
 # A translated program retains its emitted source and local values.
 # Independent opens of a fitted declaration can share definitions,
@@ -559,6 +670,8 @@ end
 struct _RKProgram
     emitted::BRM._RKEmittedProgram
     definitions::NamedTuple
+    # Keeps the kernels and helpers of `definitions` shared (`_RKSharedDefinition`).
+    shared::Vector{_RKSharedDefinition}
     # The model as written (`rkppl_model`) and the target the backend samples,
     # that model with BRM's standard overlay applied (`_rk_target_model`).
     captured::BRM._RKOnce
@@ -571,7 +684,7 @@ end
 _rk_child_revisions(emitted) = Tuple(kernel_revision(value) for (_, value) in
     emitted.bindings if value isa KernelSpec)
 _RKProgram(emitted::BRM._RKEmittedProgram) =
-    _RKProgram(emitted, _rk_definitions(emitted), BRM._RKOnce(), BRM._RKOnce(),
+    _RKProgram(emitted, _rk_shared_definitions(emitted)..., BRM._RKOnce(), BRM._RKOnce(),
         BRM._RKSourceInputs(emitted), nothing, nothing, _rk_child_revisions(emitted))
 # A program is code, as a compiled function is: a copy of a backend (a
 # per-chain copy) shares it with the original, and its replays share it too.
@@ -607,12 +720,12 @@ _rk_constant_code_binding(@nospecialize(x)) = false
 # emitted program. An ad-hoc graph could close over fit data.
 function BRM._rk_record_provider_binding!(code, name, child::KernelSpec, provider_args)
     scope = which(BRM._rk_callable_source!, Base.typesof(provider_args...)).module
-    Base.PkgId(scope).uuid === nothing && return
     owns(sym) = isdefined(scope, sym) && isconst(scope, sym) &&
         !Base.isdeprecated(scope, sym) && getglobal(scope, sym) === child
-    if owns(name) || any(owns, names(scope; all=true, imported=true))
-        code[name] = child
-    end
+    owns(name) || any(owns, names(scope; all=true, imported=true)) || return
+    BRM._brm_image_target() === nothing &&
+        (_RK_MODULE_GRAPHS[kernel_revision(child).identity] = nothing)
+    Base.PkgId(scope).uuid === nothing || (code[name] = child)
     nothing
 end
 
@@ -656,12 +769,12 @@ function _rk_fitted_program(emitted, declaration, revisions)
     slot = BRM._rk_definition_slot(digest, emitted.bindings)
     code = lock(slot.lock) do
         if isnothing(slot.value) || slot.value.revisions != revisions
-            slot.value = (; definitions=_rk_definitions(emitted, law_reads), builds=KernelBuildCache(),
+            slot.value = (; _rk_shared_definitions(emitted, law_reads)..., builds=KernelBuildCache(),
                 plans=LoweringCache(), revisions)
         end
         slot.value
     end
-    _RKProgram(emitted, code.definitions, BRM._RKOnce(), BRM._RKOnce(), BRM._RKSourceInputs(emitted),
+    _RKProgram(emitted, code.definitions, code.shared, BRM._RKOnce(), BRM._RKOnce(), BRM._RKSourceInputs(emitted),
         code.builds, code.plans, revisions)
 end
 
@@ -836,7 +949,7 @@ Base.@nospecializeinfer BRM._rk_retained_program(@nospecialize(backend::BRM.RKBR
 Base.@nospecializeinfer function BRM._rk_literal_bound_data(@nospecialize(backend::BRM.RKBRMI),
         literal::BRM._RKEmittedProgram)
     own = _rk_program(backend)
-    program = _RKProgram(literal, own.definitions, BRM._RKOnce(), BRM._RKOnce(),
+    program = _RKProgram(literal, own.definitions, own.shared, BRM._RKOnce(), BRM._RKOnce(),
         BRM._RKSourceInputs(literal), nothing, nothing, own.child_revisions)
     _rk_bound_inputs(_rk_bind_program(program, backend.plan; frozen=_rk_frozen(backend),
         graph_plan=backend.model_plan))
@@ -889,6 +1002,12 @@ end
 Translate a v5 append artifact (`BRM.emit_rk_artifact` shape) through the
 production route, using the same definitions and data bindings as
 live `RKBRMI` builds. Fails closed on shape/version skew.
+
+A graph built from one data set (`RKBRMI(brmi).model`, or `build_kernel` of a
+translation) evaluates the translation of another data set of the same `@brm`
+body. Keep the `RKBRMI` while you use its graph if the model calls a function
+that holds data, such as a closure over a table: BRM does not keep that
+function alive for you.
 """
 function BRM.rk_translate_artifact(artifact)
     keys(artifact) == (:case_id, :ast, :defs, :bindings, :laws, :plan, :meta) || error(
