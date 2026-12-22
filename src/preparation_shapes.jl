@@ -590,9 +590,11 @@ end
 
 # A component's argument written as an expression (`z ~ effects(n_groups - 1)`)
 # reaches its body as an external value. Where such a value sizes a declaration
-# and holds only literals and data, the declaration takes the number, for every
-# reader on both backends. An extent the readers can compute stays as written,
-# and one holding a model value stays refused.
+# and holds only literals and data, the declaration reads it as the data value
+# it is, under the input's name, as it reads a plain argument (`effects(n)`).
+# That serves every reader on both backends, and a replay's new value. An extent
+# the readers can compute stays as written, and one holding a model value stays
+# refused.
 _brm_extent_value(x) = _brm_data_value(x)
 _brm_extent_value(x::ExprColumn) = _brm_data_value(_brm_extent_value, x)
 function _brm_extent_value(x::NamedColumn)
@@ -601,7 +603,20 @@ function _brm_extent_value(x::NamedColumn)
 end
 _brm_declared_extent_argument(x) = x
 _brm_declared_extent_argument(x::AbstractColumn) =
-    isnothing(_brm_data_value(x)) ? something(_brm_extent_value(x), x) : x
+    isnothing(_brm_data_value(x)) && !isnothing(_brm_extent_value(x)) ?
+        _brm_bind_data_inputs(!isnothing, x) : x
+
+# Bind the component inputs in `x` whose data value `binds` accepts.
+_brm_bind_data_inputs(_binds, x) = x
+function _brm_bind_data_inputs(binds, x::NamedColumn)
+    parent(x) isa _BRMComponentInput || return x
+    value = _brm_extent_value(x)
+    binds(value) ? NamedColumn(name(x), DataColumn(value)) : x
+end
+function _brm_bind_data_inputs(binds, x::ExprColumn)
+    bind(value) = _brm_bind_data_inputs(binds, value)
+    _brm_respelled(x, map(bind, getargs(x))...; map(bind, getkwargs(x))...)
+end
 ExprColumn(marker::typeof(_brm_vector_prior), n, law) =
     _brm_spelled_column(marker, (_brm_declared_extent_argument(n), law), (;), 0x00)
 ExprColumn(marker::_BRMMatrixMarker, m, n, law) = _brm_spelled_column(marker,

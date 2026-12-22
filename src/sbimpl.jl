@@ -3415,6 +3415,9 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         # or of an `mi(y)` column that sizes an intercept-only predictor.
         new_data[key] = _sb_reprocess_column_length(df, e.raw_ref, "row axis")
         new_preproc[key] = e
+    elseif e.kind === :declared_extent
+        new_data[key] = freeze ? e.const_ : _sb_refit_extent(key, e, df)
+        new_preproc[key] = PreprocEntry(:declared_extent, new_data[key], e.raw_ref, true)
     elseif e.kind === :kernel_subject_count
         if e.const_ isa NamedTuple && get(e.const_, :from_data_length, false)
             # No-random-effects panel: the subject count is the pre-grouped
@@ -3803,6 +3806,18 @@ function _sb_hook_scalar_columns!(out, x::NamedColumn, seen)
         _sb_hook_scalar_columns!(out, payload, seen)
     end
     out
+end
+
+# A declared length on a refit replay: its expression over the new data, where a
+# scalar field the new data omits keeps its fitted value.
+function _sb_refit_extent(key, e::PreprocEntry, df)
+    scalars = _sb_hook_scalar_columns!(Dict{Symbol,Any}(), e.raw_ref)
+    filter!(field -> !_brm_df_has_column(df, first(field)), scalars)
+    value = _brm_data_value(_brm_rebind_value(e.raw_ref, _BRMReplayData(df, scalars)))
+    value isa Real && isinteger(value) && value >= 0 || error(
+        "sbimpl: reprocess: the declared length `$key = $(e.raw_ref)` must be a " *
+        "nonnegative integer on the new data; got `$(repr(value))`.")
+    Int(value)
 end
 
 # Re-invoke one recorded consumer term (`_sb_claim_submodel!`) on the replay
@@ -5619,6 +5634,14 @@ function _sb_emit_vector_prior!(stmts, data, target, ::Type{<:MvNormal}, op)
     true
 end
 
+# A declared length read from the data sizes parameters, so a frozen replay keeps
+# it and a refit replay computes it again from the new data (`:declared_extent`).
+_sb_declare_extent!(data, key, n, _extent) = (data[key] = n; nothing)
+function _sb_declare_extent!(data, key, n, extent::AbstractColumn)
+    data[key] = n
+    _sb_record_preproc!(data, key, PreprocEntry(:declared_extent, n, extent, true))
+end
+
 # A declared vector, `x[1:n] .~ Family.(args...)` (decision `19ssmud`), is
 # Stan's `vector[n] x` with the scalar family vectorised over it:
 #
@@ -5639,7 +5662,7 @@ function _sb_emit_vector_prior!(stmts, data, target, ::typeof(_brm_vector_prior)
         "sbimpl: `$target[1:n] .~ ...` reserves data key `$n_key`, but that name is ",
         "already used. Rename the parameter.")
     n = _brm_declared_vector_length(target, _brm_data_value(len); prefix="sbimpl")
-    data[n_key] = n
+    _sb_declare_extent!(data, n_key, n, len)
     law isa ExprColumn || error(
         "sbimpl: `$target[1:n] .~ ...` needs a scalar distribution, got `$law`.")
     _sb_is_family_by(law) &&
@@ -5948,8 +5971,9 @@ function _sb_matrix_extent_keys!(data, target, op)
             "sbimpl: the declared matrix `$target` reserves data key `$key`, but that ",
             "name is already used. Rename the parameter.")
     end
-    data[keys[1]] = m
-    data[keys[2]] = n
+    for (key, value, extent) in zip(keys, (m, n), getargs(op))
+        _sb_declare_extent!(data, key, value, extent)
+    end
     (; m, n, keys)
 end
 
@@ -9835,9 +9859,9 @@ _sb_r2d2_prior_vector!(data, name, values::AbstractVector) =
 
 # ---- structured Horseshoe over population coefficients -----------------------
 #
-# `effect(lp, coef) ~ Horseshoe(...)` lowers each addressed `beta_pop` column
-# to its own bare-form triple (SB-literal per-coefficient tau: the structured
-# form over N columns is exactly N stacked bare scalars). The generic
+# `effect(lp, coef) ~ Horseshoe(...)` gives each addressed `beta_pop` column its
+# own draw and local scale. The global scale belongs to the predictor: several
+# such columns share one, as on RKBRMI, and a single column is the bare form. The generic
 # vector-prior path cannot compose it (a hierarchical prior has no
 # `<dist>_lpdf` triad), and StanBlocks rejects hierarchical RHS on indexed
 # targets, so each column gets a scalar temporary inside a generated `popefs`
@@ -9877,6 +9901,9 @@ function _sb_hs_structured_scale(value, target, key)
 end
 _sb_hs_scale_name(scale::Real) = scale
 _sb_hs_scale_name(scale::NamedTuple) = scale.name
+# The global scale several Horseshoe columns of one predictor share, inside its
+# population block.
+const _SB_HORSESHOE_TAU = :hs_tau
 
 function _sb_hs_literal_sibling_args!(expr, spelling)
     for arg in getargs(expr)

@@ -125,6 +125,7 @@ const HS_COLS = (;
     @test occursin("hs_2_x_raw ~ std_normal();", code)
     @test occursin("hs_2_x_lambda ~ cauchy(0.0, 1.0);", code)
     @test occursin("hs_2_x_tau ~ cauchy(0.0, 1.0);", code)
+    @test !occursin("pop_mu_hs_tau", code)
     @test occursin("b_1_Intercept ~ normal(0.0, 1.0);", code)
     # Sibling literals keep their formula types (ints stay ints), exactly as
     # the generic vector-prior path emits them.
@@ -150,11 +151,12 @@ end
         y .~ Normal.(mu, s)
     end
     code = StanBlocks.stan_code(SBBRMI(brmi; mod=@__MODULE__))
-    # Every column (intercept included) gets the configured triple.
+    # Every column (intercept included) gets the configured local scale, and
+    # they share the predictor's one global scale.
     @test occursin("hs_1_Intercept_lambda ~ cauchy(0.0, 0.5);", code)
-    @test occursin("hs_1_Intercept_tau ~ cauchy(0.0, 0.25);", code)
     @test occursin("hs_2_x_lambda ~ cauchy(0.0, 0.5);", code)
-    @test occursin("hs_3_z_tau ~ cauchy(0.0, 0.25);", code)
+    @test occursin("pop_mu_hs_tau ~ cauchy(0.0, 0.25);", code)
+    @test count("cauchy(0.0, 0.25)", code) == 1
     @test occursin(
         "beta_pop = [pop_mu_hs_1_Intercept, pop_mu_hs_2_x, pop_mu_hs_3_z]';",
         code)

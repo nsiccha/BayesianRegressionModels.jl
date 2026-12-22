@@ -491,7 +491,8 @@ function _brmd_constants(plan)
     Tuple((; input=key, kind=entry.kind, source=_brmd_snapshot(entry.raw_ref),
              value=_brmd_snapshot(entry.const_), dimension_coupled=entry.dim_coupled)
           for (key,entry) in sort!(collect(plan.preproc); by=p -> string(first(p)))
-          if !(entry.kind in (:submodel_hook, :collection_cells, :component_cell)))
+          if !(entry.kind in (:submodel_hook, :collection_cells, :component_cell,
+                              :declared_extent)))
 end
 
 _brmd_module(d) = d.plan.model.mod

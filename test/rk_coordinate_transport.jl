@@ -1670,6 +1670,78 @@ end
     @test isequal(RB6_DATA, saved)
 end
 
+@brm function shrunken_slopes(x, w)
+    value ~ 1 + x + w
+    effect(value, x) ~ Horseshoe()
+    effect(value, w) ~ Horseshoe()
+    return value
+end
+
+@stestset "coordinate transport Horseshoe coefficients" begin
+    data = merge(RB6_DATA, (; w=reverse(RB6_DATA.x), global_s=0.2))
+    # Two and three coefficients share their predictor's global scale, beside a
+    # Normal intercept and slope; one coefficient has the predictor's own.
+    equal = @brm data begin
+        sigma ~ Exponential(2)
+        mu ~ 1 + x + w
+        effect(mu, x) ~ Horseshoe(local_scale=0.5, global_scale=global_s)
+        effect(mu, w) ~ Horseshoe(global_scale=global_s)
+        y .~ Normal.(mu, sigma)
+    end
+    unequal = @brm data begin
+        sigma ~ Exponential(2)
+        mu ~ 1 + x + w + x & w
+        effect(mu, x) ~ Horseshoe(global_scale=0.1)
+        effect(mu, w) ~ Horseshoe(global_scale=0.3)
+        y .~ Normal.(mu, sigma)
+    end
+    single = @brm data begin
+        sigma ~ Exponential(2)
+        mu ~ 1 + x + w
+        effect(mu, w) ~ Horseshoe(local_scale=0.25, global_scale=0.1)
+        y .~ Normal.(mu, sigma)
+    end
+    # The predictor's only coefficient.
+    alone = @brm data begin
+        mu ~ 0 + x
+        effect(mu, x) ~ Horseshoe()
+        y .~ Normal.(mu, 1.0)
+    end
+    for (model, name, shrunk) in ((equal, "horseshoe_equal", (:x, :w)),
+            (unequal, "horseshoe_unequal", (:x, :w)), (single, "horseshoe_single", (:w,)),
+            (alone, "horseshoe_alone", (:x,)))
+        @testset "$name" begin
+            fixture = coordinate_transport_fixture(model, name)
+            paired = filter(p -> p.address.kind === :horseshoe, fixture.transport.pairs)
+            @test Set((get(p.address, :coefficient, nothing), p.address.part)
+                for p in paired) == Set((((c, part) for c in shrunk
+                    for part in (:raw, :lambda))..., (nothing, :tau)))
+            # One normalized half-Cauchy per coefficient and one for the predictor.
+            check_coordinate_transport(fixture; offset=log(2) * (length(shrunk) + 1))
+        end
+    end
+    # Inside a component call they are outside the documented coverage, and the
+    # error says which spellings are covered (snag i-checked-brm-us-0244ef82).
+    called = @brm data begin
+        sigma ~ Exponential(2)
+        mu ~ shrunken_slopes(x, w)
+        y .~ Normal.(mu, sigma)
+    end
+    rk = RKBRMI(called)
+    sb = SBBRMI(called; mod=@__MODULE__, total_groups=())
+    stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(),
+        "brm-coordinate-transport", "horseshoe_component.stan"))
+    err = try
+        brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
+    catch e
+        e
+    end
+    @test err isa BRMCoordinateTransportError
+    @test err.reason === :unsupported_coverage
+    @test occursin("`mu.value` of a component call has Horseshoe coefficients",
+        sprint(showerror, err))
+end
+
 @stestset "coordinate transport scalar Horseshoe parameters" begin
     saved = deepcopy(RB6_DATA)
     data = merge(RB6_DATA, (; local_s=0.25))
@@ -1701,37 +1773,5 @@ end
             check_coordinate_transport(fixture; offset=2log(2) * length(horseshoes))
         end
     end
-    # A Horseshoe prior on a population coefficient is outside the coverage
-    # `brm_coordinate_transport` documents, and the error says which of the two
-    # spellings is covered (snag i-checked-brm-us-0244ef82).
-    refusal(model, name) = begin
-        rk = RKBRMI(model)
-        sb = SBBRMI(model; mod=PublicCoordinateTransport, total_groups=())
-        stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(),
-            "brm-coordinate-transport", name * ".stan"))
-        err = try
-            brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
-        catch e
-            e
-        end
-        @test err isa BRMCoordinateTransportError
-        @test err.reason === :unsupported_coverage
-        sprint(showerror, err)
-    end
-    alone = refusal((@brm RB6_DATA begin
-            mu ~ 0 + x
-            effect(mu, x) ~ Horseshoe()
-            y .~ Normal.(mu, 1.0)
-        end), "horseshoe_coefficient")
-    covered, uncovered = split(alone, "Other constructs")
-    @test occursin("scalar `x ~ Horseshoe(...)` priors", covered)
-    @test occursin("`effect(mu, x) ~ Horseshoe(...)`", uncovered)
-    # Beside an ordinary coefficient, whose pairing reads the same Stan block.
-    beside = refusal((@brm RB6_DATA begin
-            mu ~ 1 + x
-            effect(mu, x) ~ Horseshoe()
-            y .~ Normal.(mu, 1.0)
-        end), "horseshoe_beside_intercept")
-    @test occursin("predictor `mu` has a Horseshoe prior on a population coefficient", beside)
     @test isequal(RB6_DATA, saved)
 end

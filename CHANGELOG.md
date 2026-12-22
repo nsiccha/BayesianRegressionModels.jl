@@ -12,6 +12,25 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.134
+
+- **Breaking:** on SBBRMI, two or more `effect(mu, x) ~ Horseshoe(...)`
+  coefficients of one predictor now share one global scale `tau`, as on RKBRMI.
+  Before, each had its own, so the two backends fitted different priors. The
+  posterior of such a model changes, and its Stan parameters
+  `pop_mu_hs_<j>_<x>_tau` become one `pop_mu_hs_tau`: refit it. Different
+  `global_scale`s multiply a shared scale of one. To keep a separate global
+  scale per coefficient, declare each one as a parameter (`b ~ Horseshoe()`)
+  and use it in an assignment. A predictor with one such coefficient, and a
+  scalar `b ~ Horseshoe()`, are unchanged.
+- `brm_coordinate_transport` pairs a predictor's `effect(mu, x) ~
+  Horseshoe(...)` coefficients at model scope, which 0.3.130 refused.
+- `reprocess(sb, new; freeze_constants = false)` computes a declared length
+  again from the new data: `loc[1:n_groups] .~ Normal.(0.0, 1.0)`, a declared
+  matrix, and either one in a component the model calls. Before, an SBBRMI kept
+  the fitted length, so rows of a new group read past the end of the vector. A
+  frozen replay still keeps it, and so does a refit whose data omit the field.
+
 ## 0.3.133
 
 - `rk_centering_cells(rk; cross_terms=true)` supplies the contribution of

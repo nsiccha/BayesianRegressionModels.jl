@@ -3030,6 +3030,14 @@ _sb_horseshoe_scaled = StanBlocks.@slic begin
     return raw * lambda * tau
 end
 
+# One of several Horseshoe coefficients of a predictor: its own draw and local
+# scale, over the global scale `tau` the predictor's coefficients share.
+_sb_horseshoe_column = StanBlocks.@slic begin
+    raw    ~ std_normal()
+    lambda ~ cauchy(0., local_scale; lower=0.)
+    return raw * lambda * tau
+end
+
 # Missing-data scatter. Builds a length-`n` vector by placing the observed
 # values at positions `Jobs` and the imputed parameters at positions `Jmis`.
 # Mutation is allowed inside `@deffun` bodies (top-level @slic blocks are
@@ -5849,20 +5857,30 @@ function _sb_emit_cat_cells!(stmts, col_name::Symbol, idx_name::Symbol,
         (:_sb_cat_cells, :_sb_cat_cells_normal, _sb_cat_cells_generic); mod)
 end
 
-# Construct a private `popefs` value from the column pattern. Scalar temporaries
-# reuse the bare `_sb_horseshoe[_scaled]` submodels verbatim (same unscaled /
-# scaled rule as `_sb_emit_prior!`), so the per-column Stan is the familiar
-# bare expansion; `beta_pop` assembles them in column order. No
-# `n_covariates`: the vector length is fixed by construction, not by data.
+# Construct a private `popefs` value from the column pattern. A predictor's only
+# Horseshoe column reuses the bare `_sb_horseshoe[_scaled]` submodel verbatim
+# (same unscaled / scaled rule as `_sb_emit_prior!`). Several share one global
+# scale, `hs_tau`, as on RKBRMI (`_rk_ast_horseshoe_block!`). `beta_pop`
+# assembles the columns in order. No `n_covariates`: the vector length is fixed
+# by construction, not by data.
 function _sb_horseshoe_popefs_model(specs, overrides)
     temps = Symbol[]
     body = Any[]
+    globals = [_sb_hs_scale_name(last(spec)) for spec in specs.hs if !isnothing(spec)]
+    shared = length(globals) > 1
+    # Different global scales are each column's ratio to a unit one.
+    common = allequal(globals) ? first(globals) : 1.0
+    shared && push!(body, :($_SB_HORSESHOE_TAU ~ cauchy(0.0, $common; lower=0.0)))
     for (i, (hspec, expr)) in enumerate(zip(specs.hs, overrides))
         infix = _sb_hs_temp_infix(specs.labels[i])
         if !isnothing(hspec)
             temp = Symbol(:hs_, i, :_, infix)
             local_scale, global_scale = map(_sb_hs_scale_name, hspec)
-            stmt = if local_scale == 1.0 && global_scale == 1.0
+            stmt = if shared
+                tau = global_scale == common ? _SB_HORSESHOE_TAU :
+                    :($global_scale * $_SB_HORSESHOE_TAU)
+                :($temp ~ _sb_horseshoe_column(; local_scale=$local_scale, tau=$tau))
+            elseif local_scale == 1.0 && global_scale == 1.0
                 :($temp ~ _sb_horseshoe())
             else
                 :($temp ~ _sb_horseshoe_scaled(;

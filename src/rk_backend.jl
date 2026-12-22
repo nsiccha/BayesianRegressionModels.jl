@@ -344,7 +344,7 @@ _RKR2D2Prior(predictor, r2, phi, tau, overrides) =
     _RKR2D2Prior(predictor, r2, phi, tau, overrides, Dict{Symbol,Vector{Int}}())
 
 # Per-coefficient structured Horseshoe (SB `effect(lp, coef) ~ Horseshoe(...)`
-# mirror, SB-literal per-coefficient tau). One per horseshoe addressee; an
+# mirror); a predictor's coefficients share one `tau`. One per horseshoe addressee; an
 # addressee carrying one has NO `_RKPopulationPrior` row (its prior mass
 # moves here, like the thin-layer `HorseshoePrior`). Scales are validated
 # positive-finite literals (the shared `_brm_horseshoe_spec` rule).

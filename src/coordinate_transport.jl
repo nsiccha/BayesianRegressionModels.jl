@@ -347,6 +347,8 @@ for RK's normalized half-normal prior. Fixed totals add nothing. Each scalar
 `x ~ Horseshoe(...)` adds `2 log(2)`: RK's `HalfCauchy` priors on its local and
 global scales are normalized on the positive half-line, while Stan's
 `cauchy(0, s)` with `lower=0` keeps the density of the whole line, half as large.
+For the same reason a predictor's `effect(mu, x) ~ Horseshoe(...)` coefficients add
+`log(2)` for each one's local scale and `log(2)` for the global scale they share.
 With a centered block, completion or field, points and gradients move differently:
 use [`brm_rk_point_to_stan`](@ref), [`brm_stan_point_to_rk`](@ref),
 [`brm_stan_gradient_to_rk`](@ref) and [`brm_stan_logdensity_to_rk`](@ref).
@@ -428,8 +430,9 @@ through matching dimensions.
 
 Covered in this version: scalar parameters, a scalar `x ~ Horseshoe(...)` (its
 standardized draw and its own local and global scales: RK `x.raw`, `x.lambda`
-and `x.tau` with Stan `x_raw`, `x_lambda` and `x_tau`; a Horseshoe prior on a
-population coefficient, `effect(mu, x) ~ Horseshoe(...)`, is not covered),
+and `x.tau` with Stan `x_raw`, `x_lambda` and `x_tau`), a predictor's
+`effect(mu, x) ~ Horseshoe(...)` coefficients at model scope (each one's
+standardized draw and local scale, and the global scale they share),
 vector parameters (a response's
 `OrderedLogistic` cutpoints and `Ordinal` cumulative or stopping-ratio
 thresholds, element by element under the shared ordered or unconstrained
@@ -626,7 +629,8 @@ function _brm_transport_validate(rk_names, stan, pairs, correlations, simplexes,
               "brm_coordinate_transport: the two lowerings do not pair " *
               "completely, so no transport is returned.\n  " * join(lines, "\n  ") *
               "\n  Covered: scalar parameters, scalar `x ~ Horseshoe(...)` " *
-              "priors, response cutpoints and " *
+              "priors, Horseshoe coefficients (`effect(mu, x) ~ Horseshoe(...)`), " *
+              "response cutpoints and " *
               "thresholds, `Ordinal` per-threshold coefficients, authored " *
               "`Dirichlet` simplexes, whole-predictor R2D2 budgets and " *
               "their residual groups, ordinary-prior " *
@@ -641,8 +645,8 @@ function _brm_transport_validate(rk_names, stan, pairs, correlations, simplexes,
               "non-centered RK draws `<column>.z_mis` / `.z_free` through their " *
               "law's location and scale), and `car(...)` fields, also " *
               "lowered by their unit border separator (`car_units`). Other " *
-              "constructs (joint R2D2M2 priors, Horseshoe priors on population " *
-              "coefficients (`effect(mu, x) ~ Horseshoe(...)`), smooths, GP, hyper-predicted " *
+              "constructs (joint R2D2M2 priors, Horseshoe coefficients inside a " *
+              "component call, smooths, GP, hyper-predicted " *
               "HSGP without `by=`, AR, measurement error, multi-membership " *
               "groups, exact-total SB emissions) " *
               "are not paired yet.")
@@ -739,20 +743,52 @@ function _brm_transport_population_binding(d, predictor::Symbol)
     key = only(keys_)
     binding = bindings[key]
     kind = hasproperty(binding, :prior_scheme) ? binding.prior_scheme.kind : :ordinary
-    # SBBRMI samples every coefficient of such a block apart, so it has no one
-    # carrier to count below.
-    kind === :horseshoe && _brm_transport_error(:unsupported_coverage,
-        "brm_coordinate_transport: predictor `$predictor` has a Horseshoe prior on " *
-        "a population coefficient (`effect($predictor, x) ~ Horseshoe(...)`), which " *
-        "is not paired yet. A scalar parameter's own `x ~ Horseshoe(...)` is.")
+    labels = Symbol[c.label for c in binding.design_columns]
+    # Each column is sampled on its own (`_brm_transport_horseshoe_column`).
+    kind === :horseshoe && return (; key, binding, kind, output=nothing, labels)
     idxs = _brm_carrier_indices(d.outputs,
         o -> o.role === :population_effect && !isnothing(o.declaration) &&
              o.declaration.target === key && o.name !== key)
     length(idxs) == 1 || error(
         "brm_coordinate_transport: SB population block `$key` owns " *
         "$(length(idxs)) coefficient carriers; expected one")
-    (; key, binding, kind, output=d.outputs[only(idxs)],
-       labels=Symbol[c.label for c in binding.design_columns])
+    (; key, binding, kind, output=d.outputs[only(idxs)], labels)
+end
+
+# The Stan name of column `coefficient` in a population block with Horseshoe
+# coefficients, whose columns are scalars of their own (LOCKSTEP:
+# `_sb_horseshoe_popefs_model` in the StanBlocks extension).
+function _brm_transport_horseshoe_column(block, coefficient)
+    j = findfirst(==(coefficient), block.labels)
+    shrunk = !isnothing(block.binding.prior_scheme.spec.hs[j])
+    string(block.key, shrunk ? "_hs_" : "_b_", j, "_", _sb_hs_temp_infix(coefficient))
+end
+
+# A Horseshoe coefficient's standardized draw and local scale.
+function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
+        ::Val{:horseshoe}, record, rk, d, stan, stan_pos)
+    block = _brm_transport_population_binding(d, record.predictor)
+    column = _brm_transport_horseshoe_column(block, record.coefficient)
+    for (part, local_name) in Base.pairs(record.locals)
+        address = (; kind=:horseshoe, record.predictor, record.coefficient, part)
+        rk_name = Symbol(record.declaration, ".", local_name)
+        push!(pairs, BRMCoordinatePair(address, rk_name,
+            _brm_stan_name(stan_pos, string(column, "_", part), address),
+            rk_name, (), :identity))
+    end
+end
+
+# The global scale of a predictor's Horseshoe coefficients: the one they share,
+# or a single coefficient's own.
+function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
+        ::Val{:horseshoe_scale}, record, rk, d, stan, stan_pos)
+    block = _brm_transport_population_binding(d, record.predictor)
+    shrunk = block.labels[findall(!isnothing, block.binding.prior_scheme.spec.hs)]
+    address = (; kind=:horseshoe, record.predictor, part=:tau)
+    name = length(shrunk) > 1 ? string(block.key, "_", _SB_HORSESHOE_TAU) :
+        string(_brm_transport_horseshoe_column(block, only(shrunk)), "_tau")
+    push!(pairs, BRMCoordinatePair(address, record.declaration,
+        _brm_stan_name(stan_pos, name, address), record.declaration, (), :identity))
 end
 
 function _brm_transport_population_stan(d, predictor, coefficient, stan, stan_pos)
@@ -763,6 +799,9 @@ function _brm_transport_population_stan(d, predictor, coefficient, stan, stan_po
     length(position) == 1 || error(
         "brm_coordinate_transport: coefficient `$coefficient` occurs " *
         "$(length(position)) times in SB population block `$(block.key)`")
+    block.kind === :horseshoe && return _brm_stan_name(stan_pos,
+        _brm_transport_horseshoe_column(block, coefficient),
+        (; kind=:population, predictor, coefficient))
     block.kind in (:ordinary, :r2d2) || _brm_transport_error(:unsupported_coverage,
         "brm_coordinate_transport: SB population block `$(block.key)` uses a " *
         "`$(block.kind)` prior scheme; expected ordinary or whole-predictor R2D2 priors")
@@ -2016,6 +2055,11 @@ function _brm_transport_component_records!(pairs, blocks, simplexes, centered, m
                 binding = _brm_transport_population_binding(local_descriptor, record.predictor)
                 binding === nothing && _brm_transport_error(:unsupported_coverage,
                     "component population predictor $(Tuple((path..., record.predictor))) has no SB binding")
+                binding.kind === :horseshoe && _brm_transport_error(:unsupported_coverage,
+                    "brm_coordinate_transport: predictor `$(join((path..., record.predictor), "."))` " *
+                    "of a component call has Horseshoe coefficients, which are not paired " *
+                    "yet. A model-scope predictor's `effect(mu, x) ~ Horseshoe(...)` " *
+                    "coefficients and a scalar `x ~ Horseshoe(...)` are.")
                 binding.kind === :ordinary || _brm_transport_error(:unsupported_coverage,
                     "component population predictor $(Tuple((path..., record.predictor))) uses a $(binding.kind) prior scheme")
                 # Resolve the sampled coefficient carrier locally, then add

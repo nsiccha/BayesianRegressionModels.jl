@@ -63,7 +63,7 @@ Covered emissions:
   R2D2 decomposition over `:contrasts`), compiled centred;
 - Horseshoe columns (`effect(lp, x) ~ Horseshoe(...)`), emitted non-centred as
   `raw * lambda * tau`: the cell is `raw`, with `target_c = 0` and the scale
-  `lambda * tau`.
+  `lambda * tau`, where several columns of one predictor share `tau`.
 """
 function _adaptive_population_cells(model, unc_names;
                                     descriptor=model isa BRMDescriptor ? model :
@@ -305,11 +305,10 @@ function _adaptive_design_columns(brmi, context, logical)
     out
 end
 
-# Horseshoe columns of population block `block`: SLIC scopes each column's
-# `_sb_horseshoe`/`_sb_horseshoe_scaled` call as `<block>_hs_<j>_<label>`, whose
-# `raw`, `lambda` and `tau` are sampled (LOCKSTEP: `_sb_horseshoe_popefs_model`
-# in the StanBlocks extension). The cell is `raw`, compiled non-centred; its
-# scale is `lambda * tau`.
+# Horseshoe columns of population block `block`: SLIC scopes column `j`'s
+# submodel call as `<block>_hs_<j>_<label>`, whose `raw` and `lambda` are sampled
+# (LOCKSTEP: `_sb_horseshoe_popefs_model` in the StanBlocks extension). The cell
+# is `raw`, compiled non-centred; its scale is `lambda` times the global scale.
 function _adaptive_horseshoe_cells!(blocks, unsupported, ctx, logical, labels, block)
     for (j, label) in enumerate(labels)
         prefix = string(block, "_hs_", j, "_")
@@ -320,8 +319,8 @@ function _adaptive_horseshoe_cells!(blocks, unsupported, ctx, logical, labels, b
         stem = only(stems)
         raw = get(ctx.pos, stem * "_raw", 0)
         raw == 0 && continue
-        lambda, tau = Symbol(stem, "_lambda"), Symbol(stem, "_tau")
-        haskey(ctx.parameters, lambda) && haskey(ctx.parameters, tau) || continue
+        lambda, tau = Symbol(stem, "_lambda"), _adaptive_horseshoe_tau(ctx, block, stem)
+        haskey(ctx.parameters, lambda) && !isnothing(tau) || continue
         program = try
             _adaptive_log_scale_program(:($lambda * $tau), ctx, Symbol(logical, :., label))
         catch err
@@ -334,6 +333,30 @@ function _adaptive_horseshoe_cells!(blocks, unsupported, ctx, logical, labels, b
                                                  raw, 0.0, 0.0, program))
     end
     blocks
+end
+
+# The global scale of the Horseshoe column `stem`: its own `tau`, or the
+# predictor's shared one, times the column's ratio to it when the block's call
+# of the column states one. `nothing` when the block samples neither.
+function _adaptive_horseshoe_tau(ctx, block, stem)
+    own = Symbol(stem, "_tau")
+    haskey(ctx.parameters, own) && return own
+    shared = Symbol(block, "_", _SB_HORSESHOE_TAU)
+    haskey(ctx.parameters, shared) || return nothing
+    column = Symbol(chop(stem; head=ncodeunits(String(block)) + 1, tail=0))
+    written = _adaptive_submodel_keyword(ctx.plan.model.model, block, column, :tau)
+    _rk_substitute(written, Dict{Symbol,Any}(_SB_HORSESHOE_TAU => shared))
+end
+
+# Keyword `key` of the submodel call `inner ~ f(; key = …)` inside the submodel
+# that the model statement `outer ~ …` calls.
+function _adaptive_submodel_keyword(body, outer::Symbol, inner::Symbol, key::Symbol)
+    call(statements, target) = only(st.args[3] for st in statements.args
+        if Meta.isexpr(st, :call, 3) && st.args[1] === :~ && st.args[2] === target)
+    within = first(call(body, outer).args).model
+    parameters = only(arg for arg in call(within, inner).args
+        if Meta.isexpr(arg, :parameters))
+    only(kw.args[2] for kw in parameters.args if kw.args[1] === key)
 end
 
 # The population cells a wrapper maps (`population = true`): every cell
