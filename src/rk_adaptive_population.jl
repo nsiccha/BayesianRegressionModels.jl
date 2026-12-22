@@ -204,14 +204,15 @@ function _rk_population_entry(ctx::_RKScaleContext, value, j, n)
 end
 
 """
-    _rk_adaptive_population_cells(rk::RKBRMI, layout) -> (; blocks, unsupported)
+    _rk_adaptive_population_cells(rk::RKBRMI, layout) -> (; blocks, unsupported, constants)
 
 The population-coefficient cells of an `RKBRMI` over `layout` (an
 `_RKAdaptiveLayout`), the RK counterpart of
 [`_adaptive_population_cells`](@ref) with the same block form and the same
-rules: a coefficient whose prior scale compiles to a constant gets no cell, and
-one whose prior does not compile is listed in `unsupported` and keeps its
-emitted frame. RK's plan terms say where each coefficient is drawn: in its
+rules: a coefficient whose prior scale compiles to a constant gets no cell and
+is listed in `constants` with its `coordinate`, `location` and `log_scale`, and
+one whose prior does not compile is listed in `unsupported` with its
+`coordinate` and keeps its emitted frame. RK's plan terms say where each coefficient is drawn: in its
 predictor's population component (an intercept or numeric column), as a factor
 block `<lp>_<term>[...] .~ Normal.(loc, scale)` (one coefficient per level
 column), as its own `<lp>_<term> ~ Normal(loc, scale)`, or in a Horseshoe block
@@ -222,8 +223,9 @@ cell.
 function _rk_adaptive_population_cells(rk::RKBRMI, layout)
     blocks = R2D2AdaptiveCenteringBlock[]
     unsupported = NamedTuple[]
+    constants = NamedTuple[]
     plan = _rk_cpp_unwrap_structural(rk.plan)
-    isnothing(plan) && return (; blocks, unsupported)
+    isnothing(plan) && return (; blocks, unsupported, constants)
     emitted = _rk_retained_program(rk)
     assignments = Dict{Symbol,Any}()
     ambiguous = Set{Symbol}()
@@ -277,7 +279,7 @@ function _rk_adaptive_population_cells(rk::RKBRMI, layout)
                 for (j, term) in enumerate(component)
                     coordinate = scalar("$carrier.$j")
                     coordinate == 0 && continue
-                    _rk_population_cell!(blocks, unsupported, ctx, logical,
+                    _rk_population_cell!(blocks, unsupported, constants, ctx, logical,
                         term.addressee, carrier, coordinate,
                         _rk_population_entry(ctx, loc_arg, j, n),
                         _rk_inline_definitions(_rk_population_entry(ctx, scale_arg, j, n),
@@ -297,7 +299,8 @@ function _rk_adaptive_population_cells(rk::RKBRMI, layout)
                     continue
                 loc_arg, scale_arg = law.args[2].args
                 for (j, label) in enumerate(labels)
-                    _rk_population_cell!(blocks, unsupported, ctx, logical, label, name,
+                    _rk_population_cell!(blocks, unsupported, constants, ctx, logical,
+                        label, name,
                         scalar("$name.$j"), _rk_population_entry(ctx, loc_arg, j, n),
                         _rk_inline_definitions(_rk_population_entry(ctx, scale_arg, j, n),
                                                definitions), scale_arg)
@@ -306,8 +309,8 @@ function _rk_adaptive_population_cells(rk::RKBRMI, layout)
                 law = calls[name]
                 if law.args[1] === :Normal && length(law.args) == 3
                     coordinate = scalar(name)
-                    coordinate == 0 || _rk_population_cell!(blocks, unsupported, ctx,
-                        logical, term.addressee, name, coordinate, law.args[2],
+                    coordinate == 0 || _rk_population_cell!(blocks, unsupported,
+                        constants, ctx, logical, term.addressee, name, coordinate, law.args[2],
                         _rk_inline_definitions(law.args[3], definitions), law.args[3])
                 elseif haskey(definitions, law.args[1])
                     _rk_horseshoe_cell!(blocks, unsupported, ctx,
@@ -317,7 +320,7 @@ function _rk_adaptive_population_cells(rk::RKBRMI, layout)
             end
         end
     end
-    (; blocks, unsupported)
+    (; blocks, unsupported, constants)
 end
 
 # The cell of a Horseshoe coefficient `name ~ f(args...)`: its standardized draw
@@ -336,7 +339,7 @@ function _rk_horseshoe_cell!(blocks, unsupported, ctx, (parameters, statements),
         _adaptive_log_scale_program(scale, ctx, Symbol(logical, :., label))
     catch err
         err isa _AdaptiveScaleRefusal || rethrow()
-        push!(unsupported, (; predictor=logical, coefficient=label,
+        push!(unsupported, (; predictor=logical, coefficient=label, coordinate=raw,
                             reason=_adaptive_scale_refusal_reason(err)))
         return nothing
     end
@@ -345,10 +348,10 @@ function _rk_horseshoe_cell!(blocks, unsupported, ctx, (parameters, statements),
     nothing
 end
 
-function _rk_population_cell!(blocks, unsupported, ctx, logical, label, carrier,
-                              coordinate, loc, scale, scale_arg)
+function _rk_population_cell!(blocks, unsupported, constants, ctx, logical, label,
+                              carrier, coordinate, loc, scale, scale_arg)
     refuse(reason) = (push!(unsupported, (; predictor=logical, coefficient=label,
-                                          reason)); nothing)
+                                          coordinate, reason)); nothing)
     scale isa _AdaptivePopulationSkip && return refuse(
         "its prior scale `$scale_arg` is not one expression per coefficient")
     program = try
@@ -357,9 +360,16 @@ function _rk_population_cell!(blocks, unsupported, ctx, logical, label, carrier,
         err isa _AdaptiveScaleRefusal || rethrow()
         return refuse(_adaptive_scale_refusal_reason(err))
     end
-    isempty(_adaptive_scale_coordinates(program)) && return nothing
     loc = loc isa Symbol ? _rk_scale_value(ctx, loc) : loc
-    loc isa Real && isfinite(loc) || return refuse(
+    constant = loc isa Real && isfinite(loc)
+    if isempty(_adaptive_scale_coordinates(program))
+        # No cell: a control would only rescale the draw.
+        constant && isfinite(program.constant) && push!(constants, (; predictor=logical,
+            coefficient=label, coordinate, location=Float64(loc),
+            log_scale=program.constant))
+        return nothing
+    end
+    constant || return refuse(
         "its prior location `$loc` is not a constant")
     push!(blocks, _adaptive_population_block(logical, label, carrier, coordinate,
                                              1.0, loc, program))
