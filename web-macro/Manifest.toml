@@ -183,7 +183,7 @@ uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 deps = ["Bessels", "CategoricalArrays", "DataStructures", "Distributions", "FixedEffects", "InverseFunctions", "Libdl", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "OrderedCollections", "PowerScaling", "Random", "ReparametrizableDistributions", "SHA", "Serialization", "SparseArrays", "SpecialFunctions", "StaticArrays", "Statistics", "StatsBase", "StatsFuns"]
 path = ".."
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
-version = "0.3.133"
+version = "0.3.138"
 
     [deps.BayesianRegressionModels.extensions]
     BayesianRegressionModelsAlgebraOfVegaExt = "AlgebraOfVega"
@@ -1164,12 +1164,12 @@ uuid = "85a6dd25-e78a-55b7-8502-1745935b8125"
 version = "0.2.4"
 
 [[deps.PowerScaling]]
-deps = ["PSIS"]
-git-tree-sha1 = "762ed496985ef3e8f68087ad3dff4b34888b0d4e"
-repo-rev = "125ea24d8f19fed66312a54174791e191d00629b"
+deps = ["LogExpFunctions", "PSIS"]
+git-tree-sha1 = "17a065daa6476eefae32b78788faf6d7feab9638"
+repo-rev = "f86504dee4c472511035c5ba25811bd02fc50a47"
 repo-url = "https://github.com/nsiccha/PowerScaling.jl.git"
 uuid = "ea5902b9-87b7-4ea4-9e46-f9c5bf9e0b31"
-version = "0.1.1"
+version = "0.1.3"
 
 [[deps.PreallocationTools]]
 deps = ["Adapt", "ArrayInterface", "PrecompileTools", "SciMLPublic"]
