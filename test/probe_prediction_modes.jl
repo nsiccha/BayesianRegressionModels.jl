@@ -115,13 +115,13 @@ end
 # The check above can only reach families that `ranef_blocks` SUCCEEDS on, so an
 # emission with no table row is invisible to it — `ranef_blocks` raises before
 # the loop ever sees the block. That is the shape of the drift, so close it
-# directly: compare the table's keys against the `ranef_*` submodels the package
-# actually exports. Needs no model, no data and no BridgeStan.
+# directly: compare the table's keys against the `ranef_*` submodels the StanBlocks
+# extension defines. Needs no model, no data and no BridgeStan.
 @testset "_RANEF_FAMILIES covers every emitted ranef_* submodel" begin
-    emitted = Set(nm for nm in names(BayesianRegressionModels; all = true)
-                  if startswith(String(nm), "ranef_") &&
-                     isdefined(BayesianRegressionModels, nm) &&
-                     getproperty(BayesianRegressionModels, nm) isa StanBlocks.SlicModel)
+    ext = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsStanBlocksExt)
+    emitted = Set(nm for nm in names(ext; all = true)
+                  if startswith(String(nm), "ranef_") && isdefined(ext, nm) &&
+                     getproperty(ext, nm) isa StanBlocks.SlicModel)
     tabled = Set(keys(BayesianRegressionModels._RANEF_FAMILIES))
     # Families derived from a base submodel when a block needs them (a
     # level-correlated block, a stratified block its `sd`/`cor` statements
