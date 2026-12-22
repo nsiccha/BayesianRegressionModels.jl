@@ -86,7 +86,7 @@ Enzyme_jll = "< 0.0.302, >= 0.0.303"
 # releases guard it (skill enzyme-use, OptimizationBase extension section).
 DiffEqBase = "7.21.6"
 OptimizationBase = "5.10.2"
-PowerScaling = "0.1.2"
+PowerScaling = "0.1.3"
 Revise = "3"
 SequentialMonteCarlo = "0.7.0"
 StanBlocks = "0.2.112"
@@ -110,7 +110,7 @@ rev = "e474d649249ab851ffef3e3aeff70f8f7d24533a"
 
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"
-rev = "c98431f4a56643e588d885dfd3f33057584cd419"
+rev = "f86504dee4c472511035c5ba25811bd02fc50a47"
 
 [sources.ReparametrizableDistributions]
 url = "https://github.com/nsiccha/ReparametrizableDistributions.jl"
