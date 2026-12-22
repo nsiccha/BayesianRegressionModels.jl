@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.148
+
+- `brm_smc_update` compiles the SMC bridge and its NUTS moves once per process.
+  Before, they compiled again for every pair of density types, so an update
+  whose data gave a new density paid for the sampler too, and so did the next
+  one. A new density still compiles itself and its gradient. Results are
+  unchanged. Requires ReactiveKernelsPPL 0.2.130 at `c92b375f` or later.
+- With `[ReactiveKernels] branch_arms = "all"`, a model whose outcome tables
+  grow keeps one density type and one gradient type: a frozen `reprocess`, and
+  so each `brm_smc_update`, compiles neither again when a table goes from no
+  rows to one and on to several, or when its rows reach other ordinal
+  categories or ranges. Before, a table of exactly one row, a table's first
+  row, a newly reached category, and a `coarsened` ordinal row whose range
+  starts at the lowest category each gave another type. Requires
+  ReactiveKernels 0.2.235. The setting stays opt-in.
+
 ## 0.3.147
 
 - `RKBRMI` computes a formula term from a column the model also observes,

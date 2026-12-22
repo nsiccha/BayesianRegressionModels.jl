@@ -207,6 +207,42 @@ end
     @test brm_smc_fit(resumed).state.positions == brm_smc_fit(partial).state.positions
 end
 
+# Rows that reach new categories give the density another type. The bridge and
+# the moves must not be typed on it, or every such update compiles the sampler
+# again (snag `time-full-histor-84dce609`).
+rating_model(d) = @brm d begin
+    mu ~ Normal(0, 1)
+    eta = base .+ mu
+    y .~ Ordinal.(Cumulative(), LogitLink(), eta, Ref(cuts))
+end
+
+@testset "BRM SMC updates on other density types share one sampler type" begin
+    cuts = [-0.8, 0.6]
+    rows(y) = (; base=fill(0.2, length(y)), y, cuts)
+    # Posterior mean and variance by a sum over a fine grid.
+    function exact(y)
+        logistic(v) = 1 / (1 + exp(-v))
+        grid = -8:0.001:8
+        weight = map(grid) do mu
+            below = (0.0, logistic(cuts[1] - 0.2 - mu), logistic(cuts[2] - 0.2 - mu), 1.0)
+            exp(-mu^2 / 2) * prod(k -> below[k+1] - below[k], y)
+        end
+        center = sum(grid .* weight) / sum(weight)
+        center, sum((grid .- center) .^ 2 .* weight) / sum(weight)
+    end
+    fit = brm_smc_fit(rating_model(rows([1])); rng=Xoshiro(71), particles=512, options)
+    states = [fit.state]
+    for y in ([1, 3], [1, 3, 3, 2])
+        fit = brm_smc_update(fit, rows(y))
+        push!(states, fit.state)
+        center, spread = exact(y)
+        @test weighted_mean(fit.state)[1] ≈ center atol=0.12
+        @test weighted_variance(fit.state)[1] ≈ spread atol=0.12
+    end
+    @test allunique(typeof(state.target) for state in states)
+    @test allequal(typeof(state) for state in states)
+end
+
 @testset "BRM SMC deterministic scan history" begin
     data = (; x=[1.0, 0.2, -0.3, 0.9], y=[0.7, 0.5, 0.2, 0.8])
     first_data = (; x=data.x[1:2], y=data.y[1:2])
