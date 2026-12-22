@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.137
+
+- A graph built from one data set evaluates another data set of the same
+  `@brm` body again: `prepare_sampler(retained.model,
+  rk_translate_artifact(artifact), u; backend)`. Since 0.3.107 this failed for
+  a model whose program calls a kernel, with "this binding generates a
+  different program than the one this graph was built from", because every
+  translation built its own copy of that kernel. Translations of one source
+  with identical bindings now share their kernels and helpers. For the same
+  reason, `reprocess` on `RKBRMI(brmi, artifact.plan, built)` keeps `built`
+  for such a model and no longer builds the graph again.
+
 ## 0.3.136
 
 - `RKBRMI` accepts `-Inf` as an `interval_censored` response: the row is open

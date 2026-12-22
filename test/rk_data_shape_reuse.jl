@@ -394,3 +394,180 @@ end
         @test isequal(scored, saved)
     end
 end
+
+module PublicSharedDefinitions
+using BayesianRegressionModels, Distributions
+import ReactiveKernels
+import BayesianRegressionModels: _rk_callable_source!
+
+# A graph provider whose leaf is named anew at every emission.
+leaf(x, rate) = exp(-rate * x)
+function decayed end
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(decayed))
+    name = gensym(:leaf)
+    push!(bindings, name => leaf)
+    push!(definitions, :(ReactiveKernels.@kernel $entry(x, rate) = begin
+        values = $name.(x, rate)
+        return values
+    end))
+    :done
+end
+
+# The same leaf read by an ordinary function.
+function helped end
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(helped))
+    name = gensym(:leaf)
+    push!(bindings, name => leaf)
+    push!(definitions, :(function $entry(x, rate)
+        return $name.(x, rate)
+    end))
+    :done
+end
+
+# A provider graph that calls another graph, which the test edits.
+const SHIFT = ReactiveKernels.KernelSpec(:(shift(x) = begin
+    shifted = x .+ 0.25
+    return shifted
+end); mod=@__MODULE__)
+function shifted end
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(shifted))
+    child = Symbol(entry, :_child)
+    push!(bindings, child => SHIFT)
+    push!(definitions, :(ReactiveKernels.@kernel $entry(x, rate) = begin
+        values = $child(x .* rate)
+        return values
+    end))
+    :done
+end
+
+# A leaf that holds data. The test drops the last reference to it.
+struct Table
+    values::Vector{Float64}
+end
+(table::Table)(x, rate) = x * rate + table.values[1]
+const TABLE = Ref{Any}(nothing)
+function tabled end
+function _rk_callable_source!(definitions, bindings, entry, ::typeof(tabled))
+    name = Symbol(entry, :_table)
+    push!(bindings, name => TABLE[])
+    push!(definitions, :(ReactiveKernels.@kernel $entry(x, rate) = begin
+        values = $name.(x, rate)
+        return values
+    end))
+    :done
+end
+
+decay(data) = @brm data begin
+    rate ~ Exponential(1)
+    loc = decayed(x, rate)
+    y .~ Normal.(loc, 1)
+end
+help(data) = @brm data begin
+    rate ~ Exponential(1)
+    loc = helped(x, rate)
+    y .~ Normal.(loc, 1)
+end
+shift(data) = @brm data begin
+    rate ~ Exponential(1)
+    loc = shifted(x, rate)
+    y .~ Normal.(loc, 1)
+end
+table(data) = @brm data begin
+    rate ~ Exponential(1)
+    loc = tabled(x, rate)
+    y .~ Normal.(loc, 1)
+end
+end
+
+# RKPPL compares the kernels a program calls by identity, so a graph evaluates
+# another translation of its body only if both call the same kernels (snag
+# `rk-data-shape-re-b6b4410a`).
+@stestset "translations of one body share its kernels" begin
+    P = PublicSharedDefinitions
+    ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
+    rows(n) = (; x=[0.3k for k in 1:n], y=[0.1k for k in 1:n])
+    translate(build, data) = rk_translate_artifact(BRM.emit_rk_artifact(build(data); case_id="shared"))
+    kernel(build, data) = begin
+        program = ext._RKProgram(BRM._rk_emit_ast(BRM._brm_rk_plan(build(data))))
+        only(value for value in values(program.definitions)
+            if value isa ReactiveKernels.KernelSpec && value !== P.SHIFT)
+    end
+    density(built, bound, u) = Base.invokelatest(prepare_query(built, bound, :sampler), u)
+    expected(f, data, u) = logpdf(Exponential(), exp(u[1])) + u[1] +
+        sum(logpdf.(Normal.(f.(data.x, exp(u[1])), 1), data.y))
+    offset(x, rate) = x * rate + 0.25
+    trained, scored, u = rows(3), rows(5), [0.2]
+
+    @testset "a leaf named anew at every emission" begin
+        @test kernel(P.decay, trained) === kernel(P.decay, scored)
+        for build in (P.decay, P.help)
+            built = build_kernel(translate(build, trained))
+            @test density(built, translate(build, scored), u) ≈ expected(P.leaf, scored, u)
+        end
+    end
+    @testset "a build kept without the program it came from" begin
+        for (build, f) in ((P.decay, P.leaf), (P.help, P.leaf), (P.shift, offset))
+            built = build_kernel(translate(build, trained))
+            GC.gc(true)
+            @test density(built, translate(build, scored), u) ≈ expected(f, scored, u)
+        end
+    end
+    @testset "a design replayed on an attached build" begin
+        artifact = BRM.emit_rk_artifact(P.shift(trained); case_id="shared")
+        built = build_kernel(rk_translate_artifact(artifact))
+        GC.gc(true)
+        fit = RKBRMI(P.shift(trained), artifact.plan, built)
+        replay = reprocess(fit, scored)
+        @test replay.model === built
+        @test density(replay.model, rk_bound_plan(replay), u) ≈ expected(offset, scored, u)
+    end
+    @testset "an edited child kernel" begin
+        before = kernel(P.shift, trained)
+        built = build_kernel(translate(P.shift, trained))
+        GC.gc(true)
+        original = P.SHIFT.ports[:shifted]
+        try
+            P.SHIFT.ports[:shifted] = P.SHIFT.ports[:x]
+            @test kernel(P.shift, trained) !== before
+            edited = translate(P.shift, scored)
+            @test density(build_kernel(edited), edited, u) ≈ expected(*, scored, u)
+            @test_throws "different program" density(built, edited, u)
+        finally
+            P.SHIFT.ports[:shifted] = original
+        end
+        @test density(built, translate(P.shift, scored), u) ≈ expected(offset, scored, u)
+    end
+    @testset "a leaf that holds data" begin
+        # Shared while its fit is alive, and not kept after it.
+        function open_table()
+            P.TABLE[] = P.Table([0.5])
+            fit = RKBRMI(P.table(trained))
+            GC.gc(true)
+            GC.@preserve fit begin
+                @test density(fit.model, translate(P.table, scored), u) ≈
+                    expected((x, r) -> x * r + 0.5, scored, u)
+                own = kernel(P.table, trained)
+                @test own === kernel(P.table, scored)
+                held = WeakRef(P.TABLE[].values)
+                P.TABLE[] = P.Table([-0.5])
+                @test kernel(P.table, trained) !== own
+            end
+            P.TABLE[] = nothing
+            held
+        end
+        held = open_table()
+        GC.gc(true)
+        GC.gc(true)
+        @test held.value === nothing
+    end
+    @testset "a redefined leaf" begin
+        before = density(build_kernel(translate(P.decay, trained)), translate(P.decay, scored), u)
+        Core.eval(P, :(leaf(x, rate) = 2 * exp(-rate * x)))
+        after = Base.invokelatest(() -> begin
+            bound = translate(P.decay, scored)
+            density(build_kernel(bound), bound, u)
+        end)
+        @test after ≈ Base.invokelatest(expected, P.leaf, scored, u)
+        @test !(after ≈ before)
+    end
+end
