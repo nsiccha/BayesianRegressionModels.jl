@@ -203,7 +203,7 @@ end
     @test names == coordinate_names(below.model.layout)
     @test length(names) == 3
     u = [0.3, -0.7, 0.4]
-    a, b... = population(names, u, 3)
+    a, b... = (u[at(names, name)] for name in ("mu_Intercept", "mu_k.1", "mu_k.2"))
     mu = a .+ [0.0, b...][TRAIN.k]
     expected = sum(logpdf.(Poisson(2), TRAIN.k)) + sum(logpdf.(Normal(), u)) +
         sum(logpdf.(Normal.(mu, 1), TRAIN.y))
