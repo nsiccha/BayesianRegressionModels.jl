@@ -19,9 +19,15 @@ instead of failing at run time.
   `raw .~ LogNormal.(0, 1)` above `mu ~ 1 + standardize(raw)` it failed with
   "`standardize()` needs a raw data column or data expression"; `center`,
   `zscale`, `log(raw)`, `raw * z`, `raw & z`, `factor(raw)`, `standardize(raw)[g]`
-  and a grouping by `raw` failed the same way, also on a component's argument.
+  and a grouping by `raw` were refused too, also on a component's argument.
   Each is now the term a column without a law gives, with the same fitted
   anchors as `SBBRMI`.
+- **Changed fit:** on `RKBRMI` an integer response read bare is a factor in
+  either order, as any integer column is. With `n .~ Poisson.(2.0)` above
+  `mu ~ 1 + n` the model got one slope on the count, without a warning; with the
+  law below it already got the K−1 contrasts. Write `mu ~ 1 + protect(1.0 * n)`
+  for the slope. A fitted state saved from the slope model does not fit the
+  factor model.
 
 ## 0.3.144
 

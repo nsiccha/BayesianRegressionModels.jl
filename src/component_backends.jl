@@ -270,7 +270,9 @@ function _brm_component_replay_scope(build, target, component, call; cell=nothin
     frozen = _brm_frozen_replay()
     frozen === nothing && return build()
     raw = Dict{Symbol,Any}()
-    args = _brm_component_arguments(component, call)
+    # The body's terms read an observed response passed here as its data column.
+    args = map(value -> _brm_rebind_value(value, _RKObservedInputs(Ref(false))),
+        _brm_component_arguments(component, call))
     foreach(value -> _rk_raw_data_columns!(raw, value), args)
     outer_training = frozen.training
     outer_resample = frozen.resample

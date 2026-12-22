@@ -208,9 +208,11 @@ end
 # above `mu ~ 1 + standardize(raw)`) reads the column that response's law
 # conditions on. With the two statements swapped the read is that data column
 # already (`_BRMForwardReads`), so the term is then the same in either order: its
-# anchors, levels or groups are planned from data. A term that is `raw` itself, or
-# an offset of it, stays the model value it names, which a formula reads by name; so
-# does a completed covariate (`mi(raw) .~ …`), whose missing entries are sampled.
+# anchors, levels or groups are planned from data. That includes a term that is an
+# integer or categorical response itself, which is a factor. Any other term that is
+# `raw` itself, or an offset of it, stays the model value it names, which a formula
+# reads by name; so does a completed covariate (`mi(raw) .~ …`), whose missing
+# entries are sampled.
 #
 # Only this backend's plan reads the terms so. The model keeps each read of the
 # response, by which SBBRMI's `resample_covariates` carries a fresh draw of the
@@ -235,6 +237,11 @@ function _brm_rebind_value(x::ExprColumn{typeof(~)}, pass::_RKObservedTermReads)
 end
 
 _rk_observed_terms(@nospecialize(term), _inputs) = term
+function _rk_observed_terms(@nospecialize(term::NamedColumn), inputs)
+    column = _brm_observed_column(parent(term))
+    column !== nothing && _brm_is_categorical_data(parent(column)) || return term
+    _brm_rebind_value(term, inputs)
+end
 function _rk_observed_terms(@nospecialize(term::ExprColumn), inputs)
     f = getf(term)
     # A component or a plate takes its arguments by name.
@@ -255,19 +262,11 @@ struct _RKObservedInputs <: _BRMRebindPass
     changed::Base.RefValue{Bool}
 end
 function _brm_rebind_value(x::NamedColumn, pass::_RKObservedInputs)
-    column = _rk_observed_column(parent(x))
+    column = _brm_observed_column(parent(x))
     column === nothing && return x
     pass.changed[] = true
     NamedColumn(name(x), column)
 end
-_rk_observed_column(@nospecialize(_declaration)) = nothing
-function _rk_observed_column(@nospecialize(declaration::ExprColumn{typeof(~)}))
-    lhs = first(getargs(declaration))
-    lhs isa NamedColumn && parent(lhs) isa DataColumn ? parent(lhs) : nothing
-end
-# A component's argument is what its caller passes.
-_rk_observed_column(input::_BRMComponentInput) =
-    input.value isa NamedColumn ? _rk_observed_column(parent(input.value)) : nothing
 
 Base.@nospecializeinfer function _brm_rk_role_plan(@nospecialize(brmi::BRMI),
         fitted_constants)

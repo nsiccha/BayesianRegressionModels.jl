@@ -18,41 +18,70 @@ end
 law_above(data) = @brm data begin
     loc ~ Normal(0, 1)
     raw .~ LogNormal.(loc, 1.0)
+    k .~ Poisson.(2.0)
     mu ~ 1 + raw + standardize(raw) + center(log(raw)) + standardize(raw) & z +
-        (0 + standardize(raw) | g)
+        (0 + standardize(raw) | g) + (1 | k)
     sd(:, g) ~ Exponential(1)
+    sd(:, k) ~ Exponential(1)
     y .~ Normal.(mu, 1.0)
 end
 law_below(data) = @brm data begin
     loc ~ Normal(0, 1)
     mu ~ 1 + raw + standardize(raw) + center(log(raw)) + standardize(raw) & z +
-        (0 + standardize(raw) | g)
+        (0 + standardize(raw) | g) + (1 | k)
     sd(:, g) ~ Exponential(1)
+    sd(:, k) ~ Exponential(1)
     raw .~ LogNormal.(loc, 1.0)
+    k .~ Poisson.(2.0)
     y .~ Normal.(mu, 1.0)
 end
-# Every other term shape, once over the responses `raw` and `n` and once over
-# copies of them (`rawc`, `nc`) that no statement observes.
+# Every other term shape, once over the responses `raw` and `k` and once over
+# copies of them (`rawc`, `kc`) that no statement observes.
 shapes(data) = @brm data begin
     raw .~ LogNormal.(0.0, 1.0)
-    n .~ Poisson.(2.0)
+    k .~ Poisson.(2.0)
     mu ~ 1 + log(raw) + raw * z + standardize(raw) & z + standardize(raw)[g] +
         offset(raw) + (1 + center(raw) | g)
-    eta ~ 1 + factor(n) + mo(n) + n & z + (1 | n) + hsgp(raw; k=4, c=1.5)
+    eta ~ 1 + factor(k) + mo(k) + k & z + (1 + k | g) + (1 | k) + hsgp(raw; k=4, c=1.5)
     y .~ Normal.(mu .+ eta, 1.0)
 end
 copied(data) = @brm data begin
     raw .~ LogNormal.(0.0, 1.0)
-    n .~ Poisson.(2.0)
+    k .~ Poisson.(2.0)
     mu ~ 1 + log(rawc) + rawc * z + standardize(rawc) & z + standardize(rawc)[g] +
         offset(rawc) + (1 + center(rawc) | g)
-    eta ~ 1 + factor(nc) + mo(nc) + nc & z + (1 | nc) + hsgp(rawc; k=4, c=1.5)
+    eta ~ 1 + factor(kc) + mo(kc) + kc & z + (1 + kc | g) + (1 | kc) + hsgp(rawc; k=4, c=1.5)
     y .~ Normal.(mu .+ eta, 1.0)
+end
+# An integer response read bare is a factor, as any integer column is.
+levels_above(data) = @brm data begin
+    k .~ Poisson.(2.0)
+    mu ~ 1 + k
+    y .~ Normal.(mu, 1.0)
+end
+levels_below(data) = @brm data begin
+    mu ~ 1 + k
+    y .~ Normal.(mu, 1.0)
+    k .~ Poisson.(2.0)
 end
 # A component's argument, read bare and through a transform.
 @brm function level(v)
     out ~ 1 + v + standardize(v)
     return out
+end
+@brm function levels(v)
+    out ~ 1 + v
+    return out
+end
+levels_component(data) = @brm data begin
+    k .~ Poisson.(2.0)
+    mu ~ levels(k)
+    y .~ Normal.(mu, 1.0)
+end
+levels_component_copied(data) = @brm data begin
+    k .~ Poisson.(2.0)
+    mu ~ levels(kc)
+    y .~ Normal.(mu, 1.0)
 end
 component(data) = @brm data begin
     raw .~ LogNormal.(0.0, 1.0)
@@ -76,8 +105,8 @@ end
 const OR = ObservedResponseTerms
 
 const TRAIN = (; raw=[0.6, 1.1, 0.9, 1.7, 1.2, 0.4], z=[0.3, -0.2, 0.5, 0.9, -1.0, 0.1],
-    g=[1, 1, 2, 2, 3, 3], n=[1, 2, 1, 3, 2, 3], y=[0.1, 0.2, 0.5, 0.9, 0.3, 0.4])
-const COPIED = (; TRAIN..., rawc=copy(TRAIN.raw), nc=copy(TRAIN.n))
+    g=[1, 1, 2, 2, 3, 3], k=[1, 2, 1, 3, 2, 3], y=[0.1, 0.2, 0.5, 0.9, 0.3, 0.4])
+const COPIED = (; TRAIN..., rawc=copy(TRAIN.raw), kc=copy(TRAIN.k))
 const NEW = (; TRAIN..., raw=[1.6, 0.1, 0.8, 0.7, 2.2, 0.3])
 
 # An authored value of `rk`'s graph on its own bound data, at the origin.
@@ -120,17 +149,21 @@ end
     @test sort(names) == sort(coordinate_names(below.model.layout))
     order = [coordinate(coordinate_names(below.model.layout), name) for name in names]
     raw, z = TRAIN.raw, TRAIN.z
-    iloc, itau = at(names, "loc"), at(names, "b_mu__g_g.tau.1")
-    iz = [at(names, "b_mu__g_g.z.$j.1") for j in 1:3]
+    iloc = at(names, "loc")
+    itau, itau_k = at(names, "b_mu__g_g.tau.1"), at(names, "b_mu__k_k.tau.1")
+    iz, iz_k = ([at(names, "b_mu__$(g)_$g.z.$j.1") for j in 1:3] for g in (:g, :k))
     function oracle(u)
-        beta, tau = population(names, u, 5), exp(u[itau])
+        beta, tau, tau_k = population(names, u, 5), exp(u[itau]), exp(u[itau_k])
         standard = anchored(raw, raw)
         mu = beta[1] .+ beta[2] .* raw .+ beta[3] .* standard .+
             beta[4] .* (log.(raw) .- mean(log.(raw))) .+ beta[5] .* standard .* z .+
-            tau .* u[iz][TRAIN.g] .* standard
+            tau .* u[iz][TRAIN.g] .* standard .+ tau_k .* u[iz_k][TRAIN.k]
         logpdf(Normal(), u[iloc]) + sum(logpdf.(LogNormal(u[iloc], 1), raw)) +
-            sum(logpdf.(Normal(), beta)) + sum(logpdf.(Normal(), u[iz])) +
-            logpdf(Exponential(1), tau) + u[itau] + sum(logpdf.(Normal.(mu, 1), TRAIN.y))
+            sum(logpdf.(Poisson(2), TRAIN.k)) + sum(logpdf.(Normal(), beta)) +
+            sum(logpdf.(Normal(), u[iz])) + sum(logpdf.(Normal(), u[iz_k])) +
+            logpdf(Exponential(1), tau) + u[itau] +
+            logpdf(Exponential(1), tau_k) + u[itau_k] +
+            sum(logpdf.(Normal.(mu, 1), TRAIN.y))
     end
     u = collect(range(-0.4, 0.5; length=length(names)))
     value, gradient = check_consumer_point(problem, u, oracle)
@@ -138,8 +171,9 @@ end
     v[order] = u
     @test density(below)(v) ≈ value rtol=1e-13
 
-    sb = SBBRMI(OR.law_above(TRAIN); mod=@__MODULE__, total_groups=())
-    stan = consumer_stan(OR.law_above(TRAIN), "observed-response-terms")
+    # SBBRMI groups by a response only with its law below the formula.
+    sb = SBBRMI(OR.law_below(TRAIN); mod=@__MODULE__, total_groups=())
+    stan = consumer_stan(OR.law_below(TRAIN), "observed-response-terms")
     transport = brm_coordinate_transport(above, sb,
         String.(BridgeStan.param_unc_names(stan.model)))
     stan_value, stan_gradient = BridgeStan.log_density_gradient(stan.model,
@@ -148,14 +182,30 @@ end
     @test gradient ≈ brm_stan_gradient_to_rk(transport, u, stan_gradient) rtol=2e-10
 end
 
+@stestset "an integer response is a factor in either order" begin
+    above, below = RKBRMI(OR.levels_above(TRAIN)), RKBRMI(OR.levels_below(TRAIN))
+    names = coordinate_names(above.model.layout)
+    @test names == coordinate_names(below.model.layout)
+    @test length(names) == 3
+    u = [0.3, -0.7, 0.4]
+    a, b... = population(names, u, 3)
+    mu = a .+ [0.0, b...][TRAIN.k]
+    expected = sum(logpdf.(Poisson(2), TRAIN.k)) + sum(logpdf.(Normal(), u)) +
+        sum(logpdf.(Normal.(mu, 1), TRAIN.y))
+    @test density(above)(u) ≈ expected rtol=1e-13
+    @test density(below)(u) ≈ expected rtol=1e-13
+end
+
 @stestset "every shape is the term a plain copy of the column gives" begin
-    for (observed, plain) in ((OR.shapes, OR.copied), (OR.component, OR.component_copied))
+    for (observed, plain) in ((OR.shapes, OR.copied), (OR.component, OR.component_copied),
+            (OR.levels_component, OR.levels_component_copied))
         rk, reference = RKBRMI(observed(COPIED)), RKBRMI(plain(COPIED))
         n = rk.model.layout.total
         @test n == reference.model.layout.total
         value, expected = density(rk), density(reference)
         for u in (fill(0.2, n), collect(range(-0.5, 0.6; length=n)))
-            @test isfinite(value(u)) && value(u) ≈ expected(u) rtol=1e-13
+            @test isfinite(value(u))
+            @test value(u) ≈ expected(u) rtol=1e-13
         end
     end
 end
@@ -163,12 +213,14 @@ end
 @stestset "a component's anchors replay frozen" begin
     rk, reference = RKBRMI(OR.component(COPIED)), RKBRMI(OR.component_copied(COPIED))
     new = (; COPIED..., raw=NEW.raw, rawc=NEW.raw)
-    for (replay, expected) in ((reprocess(rk, new), reprocess(reference, new)),
-            (reprocess(rk, new; freeze_constants=false),
-             reprocess(reference, new; freeze_constants=false)))
-        u = [0.3, -0.4, 0.8]
-        @test density(replay)(u) ≈ density(expected)(u) rtol=1e-13
-    end
+    u = [0.3, -0.4, 0.8]
+    frozen, refit = map(freeze_constants -> density(reprocess(rk, new; freeze_constants))(u),
+        (true, false))
+    @test frozen ≈ density(reprocess(reference, new))(u) rtol=1e-13
+    @test refit ≈ density(reprocess(reference, new; freeze_constants=false))(u) rtol=1e-13
+    @test !isapprox(frozen, refit; rtol=1e-6)
+    restored = RKBRMI(OR.component(new), brm_fitted_state(rk))
+    @test density(restored)(u) ≈ frozen rtol=1e-13
 end
 
 @stestset "merged fragments read the response in either order" begin

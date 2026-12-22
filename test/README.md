@@ -1487,7 +1487,8 @@ likelihood of it. Snag `formula-covariat-5673c470`.
 `rk_observed_response_terms.jl` checks formula terms computed from a response
 the model observes (`raw .~ LogNormal.(0, 1)` beside `mu ~ 1 + standardize(raw)`):
 RKBRMI against a hand-written density and Stan, with the law above and below the
-formula; transforms, interactions, gathers, offsets, factors, groups, an HSGP and
+formula; a bare integer response as a factor in either order; transforms,
+interactions, gathers, offsets, factors, groups, an HSGP and
 a component's argument against the same model over a copy of the column; merged
 fragments; and frozen, restored and refitted anchors. Snag
 `bind-standardize-f5277b98`.

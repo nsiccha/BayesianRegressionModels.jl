@@ -36,10 +36,11 @@ does not insert a link and is not a standalone formula value.
 A column the model observes can also be a covariate: with
 `raw .~ LogNormal.(m, s)`, a term such as `standardize(raw)`, `log(raw)`,
 `raw & z`, `factor(raw)` or a grouping by `raw` is computed from the observed
-column, as for a column without a law. On `RKBRMI` the law may stand above or
+column, as for a column without a law; an integer response read bare is a
+factor. On `RKBRMI` the law may stand above or
 below the formula. `SBBRMI` needs it below the formula for `raw & z`,
 `factor(raw)`, `mo(raw)`, `hsgp(raw)` without a `domain`, an indexed term such as
-`standardize(raw)[g]` and a grouping by `raw`.
+`standardize(raw)[g]`, a grouping by `raw` and a bare integer response.
 
 ```@eval
 Main.BRMTermsReference.table(:columns)
