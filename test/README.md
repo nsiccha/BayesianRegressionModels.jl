@@ -1484,6 +1484,15 @@ read each other in either order, builders and built `BRMI`s alike; and a
 fragment that only reads a data column no longer replaces another fragment's
 likelihood of it. Snag `formula-covariat-5673c470`.
 
+`rk_observed_response_terms.jl` checks formula terms computed from a response
+the model observes (`raw .~ LogNormal.(0, 1)` beside `mu ~ 1 + standardize(raw)`):
+RKBRMI against a hand-written density and Stan, with the law above and below the
+formula; a bare integer response as a factor in either order; transforms,
+interactions, gathers, offsets, factors, groups, an HSGP and
+a component's argument against the same model over a copy of the column; merged
+fragments; and frozen, restored and refitted anchors. Snag
+`bind-standardize-f5277b98`.
+
 `repeated_names.jl` checks that a name has one declaration: two statements of a
 block, of `merge`d builders or of a component's body that declare one name are
 refused when the block is parsed, with both statements and their lines, for
@@ -2373,9 +2382,13 @@ fit is compared with NUTS too. Starts (prior medians, a packed point,
 `inits`) and their refusals are covered as well. It runs in the test
 environment above.
 
-`BRM_JAX_REQUIRE=1 julia --project=test test/run.jl nlme_svi_device_kernels nlme_svi_sparse_globals`
+`BRM_JAX_REQUIRE=1 julia --project=test test/run.jl nlme_svi_device_kernels nlme_svi_device_slopes nlme_svi_sparse_globals`
 checks the shared SVI equations in Julia and JIT-compiled JAX (set
-`RK_JAX_PYTHON` to an interpreter with JAX). The sparse window tests
+`RK_JAX_PYTHON` to an interpreter with JAX). `nlme_svi_device_slopes.jl`
+differentiates a kernel that calls `centering_control` and `carried_density`,
+natively with Enzyme and in JAX, and compares it with the slopes the native fit
+adds: dense and structured precisions, with and without coupling, and control
+logits of ±Inf. The sparse window tests
 cover ordered visits, the zero entropy correction, the provider's site
 layout and exact continuation after a state transfer.
 
@@ -3421,6 +3434,12 @@ test/rk_missing_value_predictors.jl`; trailing filters select individual
 blocks. These are public producer controls, not original application or
 performance acceptance.
 
+`rk_completed_vector_terms.jl` checks formula predictors built from cumulative
+sums and joined slices of completed covariates. It checks fitted constants
+against the observed outputs of the full calculation, including reordered
+and repeated indices, and compares densities and gradients with independent
+Julia calculations. Run `julia --project=test test/rk_completed_vector_terms.jl`.
+
 `rk_completed_covariate_axes.jl` checks a completed subject covariate feeding
 ragged kernel cells with their own likelihood, scalar covariate hyperpriors,
 and two correlated subject predictors. It compares normalized densities and
@@ -3451,6 +3470,17 @@ all-coordinate Reverse agreement (absolute/relative tolerance `2e-13`). A second
 an explicit transformed-coefficient prior without completion. Run
 `julia --project=test test/rk_modeled_transform_predictors.jl`; trailing filters
 select the standalone blocks. It uses the same native closure listed above.
+
+`rk_completed_transform_terms.jl` checks formula terms computed from completed
+`mi()` covariates on RKBRMI: transforms of named and inline expressions, bare
+expressions, a random slope, `&` operands, indexed reads, offsets and calls that
+read data alone (`dot(w, w)`, `M * w`, `cumsum(w)`). Each
+density and its native Reverse gradient is compared with a hand-written law, and
+one model of every shape SBBRMI compiles with Stan. It also checks the
+observed-only anchors against `mean`/`std`, one program for any missing mask,
+the frozen, refitted and data-free replays, and the refusals. Run
+`julia --project=test test/rk_completed_transform_terms.jl`; trailing filters
+select blocks. Snag `bind-a-brm-model-1e6d466f`.
 
 `rk_modeled_hsgp_axes.jl` checks HSGP terms over model-derived axes (an
 assignment such as `x = exp(eta)` and a log-link predictor) with a fixed
@@ -3893,13 +3923,15 @@ reprocessing. It also covers weight-only predictors, more than two components,
 named and tuple expressions, computed shared weights, shared and row-valued
 probability data, invalid rows and logistic endpoints.
 Run it directly with `julia --project=test test/rk_mixture_weights.jl`.
-`rk_shape_scale_mixtures.jl` checks mixtures of one family whose components
-state their own shape and scale, `Gamma(shape, scale)` or `Beta(a, b)`, shared
-or per row, against Distributions and compiled Stan: density, Reverse,
-pointwise values, membership and changed-data reprocessing. A Gamma mixture
-under `censored`, `truncated`, `interval_censored` and `fweights` has the
-density, Reverse and pointwise checks only. The mean spellings keep the formula
-route.
+`rk_shape_scale_mixtures.jl` compares densities and gradients with
+Distributions and compiled Stan, and pointwise values with Distributions.
+It checks membership and changed-data reprocessing for unwrapped mixtures,
+including shared and per-row LogNormal, Exponential, Weibull, Cauchy and TDist
+components. It tests censoring, truncation, interval censoring and frequency
+weights on `Gamma(shape, scale)` mixtures and on Gamma and Beta mixtures
+written in terms of their means, plus one wrapper per new family.
+Unwrapped Gamma and Beta mixtures written in terms of their means keep
+the formula route.
 `rk_mixture_membership.jl` checks RKBRMI's mixture membership
 (`brm_output_draws(rk, …; role=:membership)`, computed from unconstrained
 draws in the RK graph) against Distributions' component posteriors and

@@ -792,15 +792,16 @@ Base.@nospecializeinfer function _rk_needs_value_plan(@nospecialize(program), @n
         _brm_is_censored_delay(head) && return true
         # Heterogeneous and custom mixtures retain each component's ordinary
         # value and source-graph boundary. The legacy formula planner has a
-        # fixed location/scale record and cannot carry these signatures, nor a
-        # Gamma or Beta component outside its mean spelling.
+        # fixed location/scale record and cannot carry these signatures, nor the
+        # components `_rk_mixture_value_component` names.
         if head === MixtureModel
             components = first(getargs(family))
             if components isa Union{AbstractVector,Tuple} && !isempty(components) &&
                 all(component -> component isa ExprColumn, components) &&
                     (!allequal(map(getf, components)) ||
                      any(component -> getf(component) isa Function, components) ||
-                     !all(_rk_mixture_mean_spelling, components))
+                     any(component -> _rk_mixture_value_component(component,
+                         family !== rhs), components))
                 return true
             end
         end
@@ -851,6 +852,21 @@ Base.@nospecializeinfer function _rk_needs_value_plan(@nospecialize(program), @n
         first(args) isa NamedColumn && name(first(args)) in assignments && return true
     end
     false
+end
+
+# Families a mixture's components may share that the formula route has no
+# component record for (`_rk_classify_mixture_component`).
+const _RK_MIXTURE_VALUE_FAMILIES = (LogNormal, Exponential, Weibull, Cauchy, TDist)
+
+# Whether a component of a one-family mixture needs the value route: its family
+# has no record on the formula route, or it is a Gamma or Beta outside the mean
+# spelling. That route's evidence and weights have no Gamma or Beta mixture, so
+# under a response wrapper every spelling of the two takes this one.
+function _rk_mixture_value_component(component, wrapped::Bool)
+    head = getf(component)
+    head in _RK_MIXTURE_VALUE_FAMILIES && return true
+    wrapped && head in (Gamma, Beta) && length(getargs(component)) == 2 && return true
+    !_rk_mixture_mean_spelling(component)
 end
 
 # The formula route reads a Gamma or Beta mixture component only in its mean
@@ -1417,7 +1433,7 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
     append!(vectors, components.vectors)
     # What priors read from data arrays, before the columns are copied below: a
     # design column a prior reads adds its fit-role copy to them.
-    inputs = _rk_predictor_inputs(context.data, components.predictors)
+    inputs = _rk_predictor_inputs(context.data, components.predictors, derived)
     prior_reads = _rk_prior_read_values!(derived, columns, inputs, taken, prepared,
         context.data, components.priors)
     # Regression columns each keep their own row axis. The PPL binder checks

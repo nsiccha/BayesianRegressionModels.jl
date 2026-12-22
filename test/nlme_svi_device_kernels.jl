@@ -49,6 +49,9 @@ const BRM = BayesianRegressionModels
     packed = prepare(kernels.sweep_row)([w; 0.0], 0.49, 2, L, 3)
     @test [packed[1:8]; packed[end]] ≈ expected_row
     @test all(iszero, packed[9:end-1])
+    # The slopes of a carried prior are checked in nlme_svi_device_slopes.jl.
+    carried = (; mean=μ, precision, root, log_scale=nothing, loading=nothing,
+        coupling=(; rows=[2, 1], weights=B, center=[-0.5]))
     cases = [
         :sweep_row => ([w; 0.0], 0.49, 2, L, 3),
         :global_draw => (μ, ρ, B, ε, [0.3]),
@@ -143,6 +146,10 @@ const BRM = BayesianRegressionModels
         :streaming_global => (Float64[], Float64[], 0.0),
         :carried_shift => (B, [0.8], [-0.5]),
         :carried_gradient => (B, ε),
+        :carried_term => (ε, [0.8], carried),
+        :carried_term => (ε, nothing, merge(carried, (; coupling=nothing))),
+        :carried_density => (ε, [0.8], carried),
+        :carried_density => (ε, nothing, merge(carried, (; coupling=nothing))),
         :narrow_geometry => (ρ, B),
         :narrow_geometry => (ρ, zeros(2, 0)),
         :narrow_geometry => ([0.0, log(1e-10)], B),
@@ -316,6 +323,7 @@ const BRM = BayesianRegressionModels
         :structured_sqrt_action => (exp.(ρ), B, [0.2], ε, true),
         :structured_sqrt_action => (exp.(ρ), B, [0.2], ε, false))
     @test Set(first.(cases)) == Set(keys(kernels))
+    record(x) = x isa NamedTuple ? map(record, Tuple(x)) : x
     run_jax = brm_jax_require_python()
     mktempdir() do dir
         script = joinpath(dir, "check.py")
@@ -358,7 +366,9 @@ const BRM = BayesianRegressionModels
                         types=NamedTuple{ports}(typeof.(args)))
                     mod = "kernel_$i"
                     write(joinpath(dir, mod * ".py"), source)
-                    println(io, "check(", repr(mod), ", ", _py(args), ", ", _py(expected), ")")
+                    # Records are tuples in an emitted module.
+                    inputs = map(record, args)
+                    println(io, "check(", repr(mod), ", ", _py(inputs), ", ", _py(expected), ")")
                     if name === :field_lkj
                         L, J = BRM._rk_svi_lkj_value_jacobian(args[1], length(args[2]))
                         @test L == expected

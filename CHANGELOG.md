@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.142
+## 0.3.148
 
 - `brm_smc_update` compiles the SMC bridge and its NUTS moves once per process.
   Before, they compiled again for every pair of density types, so an update
@@ -27,6 +27,90 @@ instead of failing at run time.
   row, a newly reached category, and a `coarsened` ordinal row whose range
   starts at the lowest category each gave another type. Requires
   ReactiveKernels 0.2.235. The setting stays opt-in.
+
+## 0.3.147
+
+- `RKBRMI` computes a formula term from a column the model also observes,
+  with the law above the formula as well as below it. With
+  `raw .~ LogNormal.(0, 1)` above `mu ~ 1 + standardize(raw)` it failed with
+  "`standardize()` needs a raw data column or data expression"; `center`,
+  `zscale`, `log(raw)`, `raw * z`, `raw & z`, `factor(raw)`, `standardize(raw)[g]`
+  and a grouping by `raw` were refused too, also on a component's argument.
+  Each is now the term a column without a law gives, with the same fitted
+  anchors as `SBBRMI`.
+- **Changed fit:** on `RKBRMI` an integer response read bare is a factor in
+  either order, as any integer column is. With `n .~ Poisson.(2.0)` above
+  `mu ~ 1 + n` the model got one slope on the count, without a warning; with the
+  law below it already got the K−1 contrasts. Write `mu ~ 1 + protect(1.0 * n)`
+  for the slope. A fitted state saved from the slope model does not fit the
+  factor model.
+
+## 0.3.146
+
+- The kernels a GPU runtime gets for `brm_svi_fit(...; device=:gpu)` now carry
+  BRM's own slopes where automatic differentiation gives other numbers.
+  - A derivative through `centering_control(x)` is `c * (1 - c)` in its value
+    `c`. It is exactly zero at a logit of ±Inf, which fixes a cell.
+  - New `carried_density(point, coupled, prior)`: the log density of a returning
+    unit's carried prior, whose reverse-mode slopes in the unit's point and in
+    the coupled globals are the gradients the CPU fit adds. `carried_term`
+    returns the density with both slopes. The provider contract is in the
+    docstring of `brm_svi_device_runner`.
+
+## 0.3.145
+
+- RKBRMI accepts a cumulative sum, cumulative product or joined slices of
+  an imputed covariate as a predictor. For example, after `mi(lx) .~ ...`,
+  write `x = cumsum(lx)` or `x = vcat(lx[1:3], w[4:6])`, then
+  `mu ~ 1 + x` or `mu ~ 1 + standardize(x)`. The fixed constants for
+  `center`, `zscale` and `standardize` use the known outputs of the
+  assignment with training gaps still in place. Each draw uses the full
+  result with the imputed values. For a custom function, declare the
+  predictor rows with an index, as in `a = f(lx)` followed by `x = a[pos]`.
+
+## 0.3.144
+
+- SBBRMI again accepts a prior bound that calls a function written as a
+  StanBlocks `@deffun`, such as
+  `restricted(Uniform(0.0, 1.0); lower=(adult_floor(n) - 0.8) / 0.2)`. In 0.3.142
+  and 0.3.143, building such a model stopped with a `MethodError`.
+
+## 0.3.143
+
+- RKBRMI now fits a `MixtureModel` whose components share one of five more
+  families (`LogNormal`, `Exponential`, `Weibull`, `Cauchy` or `TDist`).
+  Component parameters can be shared across rows or vary by row.
+- RKBRMI accepts `censored`, `truncated`, `interval_censored` and
+  `weighted(..., fweights(n))` around these mixtures and around `Gamma` or
+  `Beta` mixtures written in terms of their means.
+
+## 0.3.142
+
+- RKBRMI fits a formula term computed from a completed `mi(...)` covariate, as
+  SBBRMI does. With `mi(lx) .~ …` and `x = exp.(lx)`, the terms
+  `standardize(x)`, `standardize(log(lx + 2))` and `exp(lx)` stopped with "needs
+  a raw data column or data expression" or "is not a raw data column". Only a
+  transform of the `mi()` column itself was accepted.
+  - The mean and SD of `center`, `zscale` and `standardize` are fitted to the
+    rows where every completed covariate the term reads is observed, never to an
+    imputed value. The transform then applies to the completed column. A frozen
+    `reprocess` and a data-free replay keep the fitted values, and
+    `freeze_constants=false` refits them.
+  - The same terms work as random slopes (`(1 + standardize(x) | g)`), in `&`
+    interactions (`lx & z`, `center(x) & z`), read by an index
+    (`standardize(lx)[r]`) and in `offset(standardize(x))`.
+  - An assignment may call any function on data alone: `x = lx .* dot(w, w)`,
+    `x = (M * w) .* lx`, `x = lx .+ cumsum(w)`, `x = M[:, 1] .* lx`,
+    `s = f(w; by=2)` with `x = lx .+ s`. The plain term `mu ~ 1 + x` was refused
+    with `x = lx .* dot(w, w)` too.
+  - A transform without fixed anchors is refused with the reason: one that reads
+    a sampled value (`x = b .* lx`), a call on a whole completed covariate
+    (`x = M * lx`) or another transform of one.
+- `mu ~ 1 + lx + z & g`, a completed covariate beside a categorical interaction,
+  no longer stops RKBRMI with an internal error.
+- `brm_transform_constants` reads the fit of a transform of a completed
+  covariate from a data-free RKBRMI replay, and of a data-only assignment that
+  calls a function on a whole column (`c = z ./ maximum(z)`).
 
 ## 0.3.141
 

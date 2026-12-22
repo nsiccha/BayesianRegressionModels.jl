@@ -1963,12 +1963,25 @@ _brm_group_id(value) = error(
     "BRM backend lowering: `gr(...; id=...)` expects a Symbol or String; " *
     "got $(typeof(value))")
 
-# A grouping is named by a data column or by an assignment: a data-only one is
-# resolved into a data column before any backend reads its values
-# (`_brm_resolve_data_assignments`), and a backend refuses any other where it
-# reads them (`_brm_group_values`).
+# A grouping is named by a data column, by a response the model observes or by an
+# assignment: a data-only one is resolved into a data column before any backend
+# reads its values (`_brm_resolve_data_assignments`), and a backend refuses any
+# other where it reads them (`_brm_group_values`).
 _brm_is_grouping_column(x) = x isa NamedColumn &&
-    (parent(x) isa DataColumn || parent(x) isa ExprColumn{typeof(assign)})
+    (parent(x) isa DataColumn || parent(x) isa ExprColumn{typeof(assign)} ||
+     !isnothing(_brm_observed_column(parent(x))))
+
+# The data column a declaration observes (`n .~ Poisson.(2.0)` with data `n`),
+# which a read of `n` below it stands for, or `nothing`. A completed covariate
+# (`mi(n) .~ …`) has sampled entries, so it is none.
+_brm_observed_column(@nospecialize(_declaration)) = nothing
+function _brm_observed_column(@nospecialize(declaration::ExprColumn{typeof(~)}))
+    lhs = first(getargs(declaration))
+    lhs isa NamedColumn && parent(lhs) isa DataColumn ? parent(lhs) : nothing
+end
+# A component's argument is what its caller passes.
+_brm_observed_column(input::_BRMComponentInput) =
+    input.value isa NamedColumn ? _brm_observed_column(parent(input.value)) : nothing
 
 # Labels read through positions (`kreis[gem_b]`, a level table's labels at a
 # part's rows) are a gather, which a grouping or term reads once it is named: a
@@ -3221,8 +3234,15 @@ end
 # marker must never be mistaken for a materialized data design.
 _brm_random_effect_geometry_column(column) =
     isnothing(column.source) || column.values isa AbstractVector{<:Real} ||
-    (!isnothing(column.preprocess) && column.preprocess.kind === :model_value &&
+    (_brm_reads_model_column(column.preprocess) &&
         column.values isa AbstractVector{<:Union{Missing,Real}})
+
+# Whether a column is a model value, a transform of a completed covariate, or an
+# interaction with one of them.
+_brm_reads_model_column(::Nothing) = false
+_brm_reads_model_column(preprocess) = preprocess.kind === :model_value ||
+    _sb_term_refs_mi(preprocess.raw_ref) ||
+    any(column -> _brm_reads_model_column(column.preprocess), preprocess.dependencies)
 
 _brm_population_column_is_categorical(column) =
     !isnothing(column.preprocess) &&

@@ -65,7 +65,10 @@ function check_consumer_point(problem, u, oracle)
     value, gradient
 end
 
-function check_consumer_stan(problem, stan, mapping, backend, u; density_offset=0.)
+# `coarse` names coordinates whose Stan derivative is itself inexact; they are
+# compared to `coarse_atol`, every other one tightly.
+function check_consumer_stan(problem, stan, mapping, backend, u; density_offset=0.,
+        coarse=(), coarse_atol=0.)
     permutation = BRM.resolve_sb_map(mapping, coordinate_names(backend.model.layout),
         BridgeStan.param_unc_names(stan.model); case_id="public-consumer")
     stan_u = BRM.apply_sb_map(u, permutation)
@@ -74,5 +77,8 @@ function check_consumer_stan(problem, stan, mapping, backend, u; density_offset=
         propto=false, jacobian=true)
     rk_value, rk_gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
     @test rk_value ≈ value+density_offset atol=2e-11 rtol=2e-11
-    @test rk_gradient ≈ BRM.unmap_sb_grad(gradient, permutation) atol=2e-10 rtol=2e-10
+    stan_gradient = BRM.unmap_sb_grad(gradient, permutation)
+    tight = [!(name in coarse) for name in coordinate_names(backend.model.layout)]
+    @test rk_gradient[tight] ≈ stan_gradient[tight] atol=2e-10 rtol=2e-10
+    all(tight) || @test rk_gradient[.!tight] ≈ stan_gradient[.!tight] atol=coarse_atol
 end

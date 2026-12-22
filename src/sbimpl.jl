@@ -4066,11 +4066,22 @@ function _sb_check_scalar_bounds(key, @nospecialize(rhs))
         # Only a bound with a known row axis: a scalar summary (`mean(lo)`), one
         # entry (`lo[1]`) or a value whose axis is not measured here is left to
         # the law's own checks, as before.
-        axis = bound isa AbstractColumn ? _rk_model_value_axis(bound, nothing) : nothing
+        axis = bound isa AbstractColumn ? _sb_bound_axis(bound) : nothing
         axis isa NamedTuple && haskey(axis, :source) || continue
         error("SBBRMI: " * _brm_vector_bound_message(key, side, sprint(show, bound)))
     end
     nothing
+end
+# The row axis of a bound, or `nothing` where it cannot be measured. Measuring runs
+# the calls that read data alone in Julia (`_rk_operand_axis`), but a bound may call
+# what only Stan can run, a `@deffun`. The law decides such a bound, so a failed
+# measurement refuses nothing (as in `_brm_quiet_probed_shape`).
+function _sb_bound_axis(bound)
+    try
+        _rk_model_value_axis(bound, nothing)
+    catch
+        nothing
+    end
 end
 # A law no parameter can be sampled from makes its sampled declaration an
 # observation with its response omitted. It emits the bound response's
