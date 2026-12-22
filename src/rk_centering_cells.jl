@@ -969,7 +969,7 @@ function _rk_centering_ranef(cx::_RKCenteringContext, rows, b, ids)
     level_indices = _rk_centering_level_indices(terms)
     (; kind=:ranef, b, ids, latent, record, log_scale, log_diagonal, mixing, table, terms,
        level_index=_rk_centering_common_level(level_indices), level_indices,
-       plate=nothing, sub=nothing, n_terms=K)
+       plate=nothing, sub=nothing, n_terms=K, featured=())
 end
 
 # The per-row level index each term of a block reads its levels through
@@ -1029,6 +1029,164 @@ function _rk_centering_cross_terms!(defs, cx, p, key)
     end
 end
 
+# Term `t`'s location at every level, as a program expression: its predictor's
+# population summands projected on each level's design (the weights are data-only
+# definitions), or its one matched coefficient. `nothing` for a term centred on 0.
+function _rk_centering_location_column!(define!, p, t, n_levels)
+    t.population === nothing && return t.matched === nothing ? nothing :
+        Expr(:call, :.+, Expr(:call, :zeros, n_levels), t.matched)
+    level = t.read.level
+    ones_column = Expr(:call, :ones, Expr(:call, :length, level))
+    design = t.read.column === nothing ? ones_column : t.read.column
+    # Several random-effect columns on the predictor: their joint design,
+    # the term's weights its column `m` of the joint fit.
+    joint = t.joint === nothing ? nothing : define!("centering_design",
+        Expr(:call, :hcat, (c === nothing ? ones_column : c for c in t.joint.columns)...),
+        "The random-effect design of `$(p.b.group)` on the predictor term $(t.k) of " *
+        "`$(p.latent)` enters (data-only): one column per random-effect term there.")
+    summands = Any[]
+    for c in t.population.components
+        population_design = _rk_centering_design_expr(c, level)
+        described = c.design === nothing ? "the constant intercept column" :
+            c.columns === nothing ? "`$(c.design)`'s columns" :
+            "`$(c.design)`'s data columns (a model value's column is zero)"
+        weights = define!("centering_weights", joint === nothing ?
+            Expr(:call, :brm_level_projection, level, design, population_design, n_levels) :
+            Expr(:call, :brm_level_joint_projection, level, joint, t.joint.m,
+                 population_design, n_levels),
+            "Least-squares weights of $described on each level's design " *
+            "(data-only), the weights of `$(p.latent)`'s cell locations.")
+        append!(summands, _rk_centering_component_summands(c, weights))
+    end
+    for f in t.population.factors
+        index = define!("centering_share_index",
+            Expr(:call, :brm_level_share_index, level, f.codes, n_levels),
+            "The codes of `$(f.declaration)` each level's rows hold (data-only).")
+        weights = define!("centering_share_weights", joint === nothing ?
+            Expr(:call, :brm_level_share_weights, level, design, f.codes, n_levels) :
+            Expr(:call, :brm_level_joint_share_weights, level, joint, t.joint.m,
+                 f.codes, n_levels),
+            "Least-squares weights of those codes on each level's design (data-only).")
+        # `V[index]` gathers the codes' coefficients in the index table's
+        # layout (a rank-2 gather; `jax_source` translates it from RK 0.1.463).
+        push!(summands, Expr(:call, :vec, Expr(:call, :sum,
+            Expr(:parameters, Expr(:kw, :dims, 2)),
+            Expr(:call, :.*, weights, Expr(:ref, f.vector, index)))))
+    end
+    length(summands) == 1 ? only(summands) : Expr(:call, :.+, summands...)
+end
+
+# A cell's endpoints may read shared parameters only, so a term whose location
+# reads a charted population coefficient has location 0 and that location as a
+# centre feature: the sampler charts the coefficients first, then the term about
+# its fitted multiple of the feature. One name per term, `nothing` for a term
+# whose location stays an endpoint. A one-term block's feature has the latent's
+# levels × 1 shape, a term of several one value per level.
+function _rk_centering_location_features!(defs, cx, p, key)
+    define!(base, rhs, doc) = _rk_centering_ranef_define!(defs, cx, p, key, base, rhs, doc)
+    n_levels = p.table === nothing ? nothing : Expr(:call, :length, p.table)
+    Tuple(map(enumerate(p.terms)) do (k, t)
+        k in p.featured || return nothing
+        column = _rk_centering_location_column!(define!, p, t, n_levels)
+        define!("centering_location_$k",
+            p.n_terms == 1 ? Expr(:call, :reshape, column, :(:), 1) : column,
+            "The location of term $k of `$(p.latent)` at each level, which reads " *
+            "population coefficients with chart cells of their own.")
+    end)
+end
+
+# The terms of block `p` whose location reads a coordinate in `charted`. Charted
+# latents are whole layout entries, so one coordinate of an entry stands for it.
+# A record member's locations read its own coefficients, which have no cells.
+function _rk_centering_featured_terms(rows, p, charted)
+    p.plate === nothing || return ()
+    Tuple(k for (k, t) in enumerate(p.terms) if
+        (t.population !== nothing && any(in(charted), keys(t.covered))) ||
+        any(id -> _rk_centering_reads_any(rows.cells[id].location, charted), t.ids))
+end
+_rk_centering_reads_any(location, charted) = location.coefficient in charted ||
+    any(term -> term.coordinate in charted, location.terms)
+
+# ---- Population coefficients -------------------------------------------------
+
+# The population latents holding a coefficient with a native row (rows `ids`), as
+# chart cells. A chart cell covers a whole latent (PreWarmupHMC's `Target` takes
+# every coordinate of a prior site), so a coefficient under a constant scale in
+# the same latent, such as an intercept beside R2D2 slopes, enters with its own
+# location and log scale. A latent that also holds a coefficient whose prior does
+# not compile has no cell. Returns the cells and `(id, coordinate, reason)` of
+# what is left out; `id` is 0 for a coefficient without a native row.
+function _rk_centering_populations(cx::_RKCenteringContext, rows, ids)
+    native = _rk_adaptive_population_cells(cx.rk, _rk_adaptive_layout(cx.rk, cx.names))
+    laws = Dict{Int,NamedTuple}()
+    for b in native.blocks
+        laws[only(b.effects)] = (; margin=(; predictor=b.ranef.binding,
+                coefficient=only(b.ranef.levels)), target=b.target_c,
+            location=only(b.offset), log_scale=_adaptive_cell_log_scale(only(b.scales)))
+    end
+    for c in native.constants
+        laws[c.coordinate] = (; margin=(; c.predictor, c.coefficient), target=1.0,
+            c.location, c.log_scale)
+    end
+    left_out = Tuple{Int,Int,String}[(0, u.coordinate, u.reason) for u in native.unsupported]
+    refused = Dict(u.coordinate => u.reason for u in native.unsupported)
+    latents = Symbol[]
+    members = Dict{Symbol,Vector{Int}}()
+    for id in ids
+        latent = _rk_centering_coordinate(cx, rows.cells[id].effect).entry
+        haskey(members, latent) || push!(latents, latent)
+        push!(get!(Vector{Int}, members, latent), id)
+    end
+    cells = NamedTuple[]
+    for latent in latents
+        p = _rk_centering_population_latent(cx, rows, latent, members[latent], laws, refused)
+        p isa AbstractString ?
+            append!(left_out, ((id, rows.cells[id].effect, p) for id in members[latent])) :
+            push!(cells, p)
+    end
+    cells, left_out
+end
+
+function _rk_centering_population_latent(cx::_RKCenteringContext, rows, latent::Symbol, ids, laws,
+                                         refused)
+    e = cx.entries[latent]
+    effects = collect(e.offset:(e.offset + e.size - 1))
+    _rk_centering_whole(cx, latent, effects) || return _RK_CENTERING_NOT_WHOLE
+    for i in effects
+        haskey(laws, i) || return "its latent `$latent` also holds `$(cx.names[i])`, " *
+            "which has no cell: " * get(refused, i, "its prior is not one Normal law with " *
+            "a constant location")
+    end
+    member_laws = [laws[i] for i in effects]
+    allequal(l.target for l in member_laws) ||
+        return "its latent `$latent` holds coefficients in different compiled frames"
+    log_scales = Any[]
+    for l in member_laws
+        ls = l.log_scale isa Real ? Float64(l.log_scale) :
+            _rk_centering_log_scale(cx, l.log_scale)
+        ls isa AbstractString && return ls
+        push!(log_scales, ls)
+    end
+    by_effect = Dict(rows.cells[id].effect => id for id in ids)
+    (; kind=:pop, latent, ids, effects, controls=[get(by_effect, i, nothing) for i in effects],
+       margins=Tuple(l.margin for l in member_laws), target=first(member_laws).target,
+       locations=Float64[l.location for l in member_laws], log_scales, plate=nothing)
+end
+
+# A population cell's endpoints: the constant the coefficients share, else a
+# definition of the value they share or of one entry per coefficient.
+function _rk_centering_population_definitions!(cx::_RKCenteringContext, p, key)
+    defs = Any[]
+    endpoint(base, values, doc) = allequal(values) && first(values) isa Real ?
+        Float64(first(values)) : _rk_centering_ranef_define!(defs, cx, p, key, base,
+            allequal(values) ? first(values) : Expr(:vect, values...), doc)
+    location = endpoint("centering_location", p.locations,
+        "The prior locations of `$(p.latent)`'s coefficients.")
+    log_scale = endpoint("centering_log_scale", p.log_scales,
+        "The log prior scales of `$(p.latent)`'s coefficients.")
+    defs, location, log_scale
+end
+
 # The definitions of a covered block: its weights (data-only), location and log
 # scale. Returns the definitions and the endpoint names (or the constant 0.0).
 # A walk's and a one-term Gaussian block's log scale is one shared value; a
@@ -1062,53 +1220,11 @@ function _rk_centering_ranef_definitions!(cx::_RKCenteringContext, p, key)
             "factor's diagonal entry" : "") * (p.mixing === nothing ? "" :
             ", and per level half the log of its Student-t mixing weight") * ".")
     end
-    columns = Any[]
-    for t in p.terms
-        if t.population === nothing
-            push!(columns, t.matched === nothing ? nothing :
-                Expr(:call, :.+, Expr(:call, :zeros, n_levels), t.matched))
-            continue
-        end
-        level = t.read.level
-        ones_column = Expr(:call, :ones, Expr(:call, :length, level))
-        design = t.read.column === nothing ? ones_column : t.read.column
-        # Several random-effect columns on the predictor: their joint design,
-        # the term's weights its column `m` of the joint fit.
-        joint = t.joint === nothing ? nothing : define!("centering_design",
-            Expr(:call, :hcat, (c === nothing ? ones_column : c for c in t.joint.columns)...),
-            "The random-effect design of `$(p.b.group)` on the predictor term $(t.k) of " *
-            "`$(p.latent)` enters (data-only): one column per random-effect term there.")
-        summands = Any[]
-        for c in t.population.components
-            population_design = _rk_centering_design_expr(c, level)
-            described = c.design === nothing ? "the constant intercept column" :
-                c.columns === nothing ? "`$(c.design)`'s columns" :
-                "`$(c.design)`'s data columns (a model value's column is zero)"
-            weights = define!("centering_weights", joint === nothing ?
-                Expr(:call, :brm_level_projection, level, design, population_design, n_levels) :
-                Expr(:call, :brm_level_joint_projection, level, joint, t.joint.m,
-                     population_design, n_levels),
-                "Least-squares weights of $described on each level's design " *
-                "(data-only), the weights of `$(p.latent)`'s cell locations.")
-            append!(summands, _rk_centering_component_summands(c, weights))
-        end
-        for f in t.population.factors
-            index = define!("centering_share_index",
-                Expr(:call, :brm_level_share_index, level, f.codes, n_levels),
-                "The codes of `$(f.declaration)` each level's rows hold (data-only).")
-            weights = define!("centering_share_weights", joint === nothing ?
-                Expr(:call, :brm_level_share_weights, level, design, f.codes, n_levels) :
-                Expr(:call, :brm_level_joint_share_weights, level, joint, t.joint.m,
-                     f.codes, n_levels),
-                "Least-squares weights of those codes on each level's design (data-only).")
-            # `V[index]` gathers the codes' coefficients in the index table's
-            # layout (a rank-2 gather; `jax_source` translates it from RK 0.1.463).
-            push!(summands, Expr(:call, :vec, Expr(:call, :sum,
-                Expr(:parameters, Expr(:kw, :dims, 2)),
-                Expr(:call, :.*, weights, Expr(:ref, f.vector, index)))))
-        end
-        push!(columns, length(summands) == 1 ? only(summands) : Expr(:call, :.+, summands...))
-    end
+    # A term in `p.featured` reads a charted population coefficient, so its
+    # location is a centre feature (`_rk_centering_location_features!`).
+    columns = Any[k in p.featured ? nothing :
+                  _rk_centering_location_column!(define!, p, t, n_levels)
+                  for (k, t) in enumerate(p.terms)]
     all(isnothing, columns) && return defs, 0.0, log_scale
     value = K == 1 ? Expr(:call, :reshape, only(columns), :(:), 1) :
         Expr(:call, :hcat, (c === nothing ? Expr(:call, :zeros, n_levels) : c
@@ -1800,7 +1916,7 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
     level_indices = _rk_centering_level_indices(terms)
     (; kind=:ranef, b=ref_b, ids, latent, record, log_scale, log_diagonal, mixing,
        table, local_table, terms, level_index=_rk_centering_common_level(level_indices),
-       level_indices, plate, sub, member_n_levels, active, n_terms=K)
+       level_indices, plate, sub, member_n_levels, active, n_terms=K, featured=())
 end
 
 function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key)
@@ -2067,15 +2183,14 @@ _rk_centering_key(latent::Symbol) = replace(String(latent), r"[^A-Za-z0-9_]" => 
 # HSGP or walk scale has no native recipe, but the chart reads the fitted
 # program's scale directly. Give these effects private planning positions
 # after the native rows. Never expose those positions as controls.
-# The native rows this bridge charts. Population coefficients keep their
-# emitted frame here (`population = false`): the charted module has no
-# population cells, and a random-effect cell's location reads a coefficient as
-# the program's value.
-function _rk_centering_rows(cx::_RKCenteringContext; hsgp, hsgp_levels, fields)
+# The native rows this bridge charts. Without `population`, coefficients keep
+# their emitted frame and a random-effect cell's location reads them as the
+# program's values.
+function _rk_centering_rows(cx::_RKCenteringContext; hsgp, hsgp_levels, fields, population)
     (; rk, names) = cx
     chart_only = NamedTuple[]
     native = _adaptive_centering_cells(rk, names; hsgp, hsgp_levels, fields,
-        cdar_coordinates=:innovations, chart_only, population=false)
+        cdar_coordinates=:innovations, chart_only, population)
     isempty(chart_only) && isempty(cx.walks) && return native
     assigned = [t.options for p in _rk_replay_predictors(rk.plan) for t in p.terms
         if t.kind === :rw && !t.options.sum_to_zero &&
@@ -2216,6 +2331,8 @@ function _rk_centering_check_scales!(kept, cx, rows, plates, skip!)
     end
 end
 
+_rk_centering_with_feature(features, name) = name === nothing ? features : (features..., name)
+
 function _rk_centering_coverage(total, design)
     seen = falses(total)
     for d in values(design), effect in d.effects
@@ -2227,7 +2344,7 @@ end
 
 """
     rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=false,
-                       cross_terms=false)
+                       cross_terms=false, population=false)
         -> (; model, plan, cells, design, skipped, coverage)
 
 What ReactiveKernelsPPL's `jax_source(built, plan; cells)` needs to emit `rk`'s
@@ -2310,10 +2427,31 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   `c.design[key].cross_terms` lists `nothing` for term one and the feature
   names thereafter. Check `c.skipped` for rejected blocks. Use the default
   `cross_terms=false` for the affine JAX module or older samplers.
+- For PreWarmupHMC 0.1.58 or later, `population=true` also charts the population
+  coefficients whose prior scale is sampled: slopes under an R2D2 budget and
+  Horseshoe draws, the `family = :pop` rows of `adaptive_centering_cells`. By
+  default they are shared coordinates of the chart. A random-effect cell's
+  location may still read them, which moves the group's cells and leaves the
+  coefficients in the model's own frame. A cell covers a whole latent, so a
+  coefficient with a constant prior scale in the same design, such as the
+  intercept, is charted with its own location and scale. Several coefficients in
+  one latent carry `coupled=true`: the data hold them only through the predictor.
+  A cell's endpoints may not read a charted effect, so a random-effect term whose
+  location reads one of these coefficients has location 0 and that location as a
+  centre feature. The chart comes in levels, the coefficients before the group.
+  `c.design[key].location_features` lists each term's feature, `nothing` where the
+  location is an endpoint. A coefficient that cannot be charted is in `skipped`.
+  The two keywords combine.
 - `design`: per covered latent, `effects` lists the indices in the model's
-  unconstrained vector in packed order. Each matching position of `rows` is a
-  row id of `adaptive_centering_cells` or `nothing` for a weight or innovation
-  with no native control. For a random-effect block `(; family = :ranef, rows, grouping, level_index,
+  unconstrained vector in packed order: read the coordinates here, not through
+  `rows`. Each matching position of `rows` is a row id of
+  `adaptive_centering_cells(rk; hsgp, hsgp_levels, fields, population,
+  cdar_coordinates=:innovations)` with the keyword values of this call, or
+  `nothing` for a weight, innovation or coefficient with no native control.
+  `adaptive_centering_cells` lists population rows by default and first, so
+  without `population=false` its ids are shifted against a default chart's. For
+  population coefficients `(; family = :pop, rows, margins, effects)`, with
+  each coefficient's `(; predictor, coefficient)` in `margins`. For a random-effect block `(; family = :ranef, rows, grouping, level_index,
   levels, column, n_terms, columns, level_indices, margins, mixing, correlation,
   effects)`: `level_index` the per-row level index (`g_level`) its terms read
   (`nothing` when they read several), `level_indices` that index per term (an
@@ -2334,15 +2472,17 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   order, levels within each basis function. The basis matrix itself has no
   program name: the program computes it inside the term's value kernel from
   `axes` and `basis`.
-- `skipped`: each uncovered native row, computed-scale basis weight or
-  computed-scale walk innovation, as
+- `skipped`: each uncovered native row, computed-scale basis weight,
+  computed-scale walk innovation or, with `population=true`, population
+  coefficient whose sampled prior scale does not compile, as
   `(; cell, family, block, name, reason, effect)`. The model coordinate
   `effect` stays in its original frame. Without a native control both `cell`
   and `block` are `nothing`.
 - `coverage`: counts of unconstrained model coordinates. `total` is the full
   dimension, `in_cells` counts distinct indices in the returned designs'
   `effects`, and `outside_cells` counts the rest. Even with an empty `skipped`,
-  parameters such as scales and per-observation latents can be outside the
+  parameters such as scales and per-observation latents, and without
+  `population=true` every population coefficient, can be outside the
   cells. With no cells, `outside_cells == total`.
 
 Covered: random-effect blocks, Gaussian or Student-t, of one term or
@@ -2373,10 +2513,9 @@ Not covered,
 each listed in `skipped` with its reason: random-effect columns the program
 reads in another form, cells centred on containing groupings or `rw` walks,
 stratified and multi-membership blocks, grouped HSGP level cells,
-`car` and `cdar` cells. Rows are read as `adaptive_centering_cells(rk;
-cdar_coordinates = :innovations, population = false)` gives them: the cdar
-level frame has no cells, and its walks stay in the emitted frame here, as do
-the population coefficients the native wrapper adapts.
+`car` and `cdar` cells. The cdar level frame has no cells, and its walks stay
+in the emitted frame here. Without `population=true` so do the population
+coefficients the native wrapper adapts, and `skipped` does not list them.
 Sum-to-zero walks have no innovation cells. Where a zero-start walk's
 assigned scale reads another charted effect, `skipped` lists each innovation
 with the reason.
@@ -2395,13 +2534,13 @@ forms) appear in `skipped` with their reason.
 `cells`) and the ReactiveKernels extension.
 """
 function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=false,
-                            cross_terms=false)
+                            cross_terms=false, population=false)
     names = String.(_rk_layout_coordinate_names(rk))
     # This chart leaves every cdar walk in its emitted frame (below), so read
     # the per-innovation rows: there, a block on the walk's predictor is a plain
     # random-effect row, not a contrast of the level frame.
     cx = _rk_centering_context(rk, names)
-    rows = _rk_centering_rows(cx; hsgp, hsgp_levels, fields)
+    rows = _rk_centering_rows(cx; hsgp, hsgp_levels, fields, population)
     skipped = NamedTuple[]
     skip!(ids, reason) = for id in ids
         c = rows.cells[id]
@@ -2409,11 +2548,20 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
         push!(skipped, (; c.cell, c.family, block, c.name, reason, c.effect))
     end
     covered = NamedTuple[]
+    if population
+        populations, left_out = _rk_centering_populations(cx, rows,
+            findall(c -> c.family === :pop, rows.cells))
+        append!(covered, populations)
+        for (id, effect, reason) in left_out
+            id == 0 ? push!(skipped, (; cell=nothing, family=:pop, block=nothing,
+                name=names[effect], reason, effect)) : skip!((id,), reason)
+        end
+    end
     plate_info = _rk_centering_plate_info(cx)
     plates = Set(keys(plate_info))
     all_plates = Set(r.declaration for r in cx.records if r.kind === :cell_component)
     for (b, ids) in zip(rows.blocks, _rk_centering_block_rows(rows, plate_info))
-        isempty(ids) && continue
+        (isempty(ids) || b.family === :pop) && continue
         part = b.family === :hsgp && b.kind === :basis ?
             _rk_centering_plate_part(b.term, plates) :
             b.family === :ranef ? _rk_centering_plate_part(b.binding, plates) : nothing
@@ -2472,11 +2620,23 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
     sort!(skipped; by=s -> (something(s.cell, typemax(Int)), s.effect))
     isempty(kept) && return (; model=rk.model, plan=rk_bound_plan(rk), cells=nothing,
         design=(;), skipped, coverage=_rk_centering_coverage(length(names), (;)))
+    charted = Set{Int}(i for p in kept if p.kind === :pop for i in p.effects)
     definitions = Any[]
     specs = Pair{Symbol,Any}[]
     designs = Pair{Symbol,Any}[]
     for p in kept
         key = _rk_centering_key(p.latent)
+        if p.kind === :pop
+            defs, location, log_scale = _rk_centering_population_definitions!(cx, p, key)
+            append!(definitions, defs)
+            cell = (; location, log_scale, p.target)
+            # The data hold several coefficients of one design only in combination.
+            push!(specs, p.latent => length(p.effects) > 1 ? (; cell..., coupled=true) : cell)
+            push!(designs, p.latent => (; family=:pop, rows=p.controls, p.margins, p.effects))
+            continue
+        end
+        population && p.kind === :ranef &&
+            (p = (; p..., featured=_rk_centering_featured_terms(rows, p, charted)))
         defs, location, log_scale = p.kind === :ranef && p.plate !== nothing ?
             _rk_centering_member_ranef_definitions!(cx, p, key) :
             p.kind in (:ranef, :rw) ?
@@ -2498,12 +2658,24 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
                basis=p.basis, spectral_scale=p.spectral, group=p.record.group,
                levels=p.table)
         design = (; design..., effects)
-        if cross_terms && p.kind === :ranef
-            features = _rk_centering_cross_terms!(definitions, cx, p, key)
-            design = (; design..., cross_terms=features)
-            if p.n_terms > 1
-                columns = map(f -> f === nothing ? (;) : (; centre_features=(f,)), features)
-                cell = (; cell..., columns)
+        if p.kind === :ranef && (cross_terms || population)
+            features = ntuple(Returns(()), p.n_terms)
+            if population
+                locations = _rk_centering_location_features!(definitions, cx, p, key)
+                design = (; design..., location_features=locations)
+                features = map(_rk_centering_with_feature, features, locations)
+            end
+            if cross_terms
+                crossed = _rk_centering_cross_terms!(definitions, cx, p, key)
+                design = (; design..., cross_terms=crossed)
+                features = map(_rk_centering_with_feature, features, crossed)
+            end
+            if p.n_terms == 1
+                isempty(only(features)) ||
+                    (cell = (; cell..., centre_features=only(features)))
+            elseif cross_terms || any(!isempty, features)
+                cell = (; cell..., columns=map(
+                    f -> isempty(f) ? (;) : (; centre_features=f), features))
             end
         end
         push!(specs, p.latent => (p.kind === :rw ? (; cell..., coupled=true) : cell))

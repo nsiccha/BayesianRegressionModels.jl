@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.149
+
+- `rk_centering_cells(rk; population=true)` also gives chart cells to the
+  population coefficients whose prior scale is a parameter, such as R2D2 and
+  Horseshoe slopes. A random effect whose prior location reads one of them
+  receives that location as a centre feature, listed in
+  `c.design[key].location_features`. This option needs PreWarmupHMC 0.1.58 or
+  later. The default cells are unchanged and leave these coefficients out.
+- The docstring of `rk_centering_cells` names the `adaptive_centering_cells`
+  call whose ids `c.design[key].rows` holds.
+
 ## 0.3.148
 
 - `brm_smc_update` compiles the SMC bridge and its NUTS moves once per process.

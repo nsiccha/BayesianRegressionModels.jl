@@ -147,6 +147,8 @@ function row_endpoints(rows, x)
             out[c.cell] = (loc, log_s)
         elseif c.family === :hsgp
             out[c.cell] = (0.0, hsgp_log_scale(c, x))
+        elseif c.family === :pop
+            out[c.cell] = (c.location.constant, atoms_log_scale(c.scale, x))
         end
     end
     out
@@ -993,6 +995,204 @@ function check_cross_terms(rk, rows, plain, points)
         end
     end
     c
+end
+
+# ---- population coefficients (snag identify-which-r-9a80767c) ----------------
+
+# The rows of a chart's design, looked up in an inventory, are its effects.
+rows_match(c, rows) = all(r === nothing || rows.cells[r].effect == i
+    for d in values(c.design) for (r, i) in zip(d.rows, d.effects))
+
+@stestset "design rows index the inventory read with the same population keyword" begin
+    data = centering_data(; seed=21)
+    rk = RKBRMI(@brm data begin
+        sigma ~ Exponential(1.0)
+        mu ~ 1 + x + t + (1 | g)
+        effect(mu, Intercept) ~ Normal(0, 2)
+        effect(mu, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+        y .~ Normal.(mu, sigma)
+    end)
+    inventory(population) =
+        adaptive_centering_cells(rk; cdar_coordinates=:innovations, population)
+    slopes = [r.effect for r in inventory(true).cells if r.family === :pop]
+    @test length(slopes) == 2
+    default = rk_centering_cells(rk)
+    @test rows_match(default, inventory(false))
+    # The slopes' rows come first in the native default inventory, so the ids of
+    # a chart without them name other coordinates there.
+    @test !rows_match(default, inventory(true))
+    @test isdisjoint(slopes, only(values(default.design)).effects)
+    charted = rk_centering_cells(rk; population=true)
+    @test rows_match(charted, inventory(true))
+    @test issubset(slopes, reduce(vcat, [d.effects for d in values(charted.design)]))
+    @test isempty(default.skipped) && isempty(charted.skipped)
+    @test charted.coverage.in_cells == default.coverage.in_cells + 3
+end
+
+# With `population = true` every population row is charted with its latent, the
+# endpoints are the rows' map, and a random-effect term whose location reads a
+# charted coefficient has that location as a centre feature. `constants` gives
+# the location and log scale of the coefficients without a row, by name.
+function check_population_cells(rk; constants=Dict{String,Tuple{Float64,Float64}}(),
+                                cross_terms=false)
+    rows = adaptive_centering_cells(rk)
+    names = String.(BRM._rk_layout_coordinate_names(rk))
+    before = rkppl_source(rk)
+    plain = rk_centering_cells(rk; cross_terms)
+    c = rk_centering_cells(rk; population=true, cross_terms)
+    @test rkppl_source(rk) == before
+    @test isempty(c.skipped)
+    @test rows_match(c, rows)
+    @test ReactiveKernelsPPL.coordinate_names(c.model.layout) ==
+          ReactiveKernelsPPL.coordinate_names(rk.model.layout)
+    @test sort!(Int[r for d in values(c.design) for r in d.rows if r !== nothing]) ==
+          1:length(rows.cells)
+    populations = Set(i for d in values(c.design) if d.family === :pop for i in d.effects)
+    @test Set(names[i] for d in values(c.design) if d.family === :pop
+              for (r, i) in zip(d.rows, d.effects) if r === nothing) == keys(constants)
+    values_of(cell) = (cell.location, cell.log_scale, get(cell, :centre_features, ())...,
+        (f for column in get(cell, :columns, ()) for f in get(column, :centre_features, ()))...)
+    wanted = Tuple(unique!(Symbol[v for cell in values(c.cells) for v in values_of(cell)
+                                  if v isa Symbol]))
+    points = centering_points(rk, rows)[1:2]
+    query = ReactiveKernelsPPL.prepare_query(c.model, c.plan, wanted; exemplars=(points[1],))
+    evaluate(x) = (vals = Base.invokelatest(query, x); length(wanted) == 1 ? (vals,) : vals)
+    for x in points
+        expected = row_endpoints(rows, x)
+        vals = evaluate(x)
+        value(v) = v isa Symbol ? vals[findfirst(==(v), wanted)] : v
+        # No endpoint moves with any charted effect.
+        shifted = copy(x)
+        for d in values(c.design)
+            shifted[d.effects] .+= 0.7
+        end
+        moved = evaluate(shifted)
+        for (key, d) in pairs(c.design)
+            cell, n = c.cells[key], length(d.effects)
+            loc, ls = flat(value(cell.location), n), flat(value(cell.log_scale), n)
+            for v in (cell.location, cell.log_scale)
+                v isa Symbol && @test moved[findfirst(==(v), wanted)] == value(v)
+            end
+            if d.family === :pop
+                want = [r === nothing ? constants[names[i]] : expected[r]
+                        for (r, i) in zip(d.rows, d.effects)]
+                @test loc ≈ first.(want) atol=1e-12
+                @test ls ≈ last.(want) atol=1e-12
+                @test length(d.margins) == n
+                @test get(cell, :coupled, false) == (n > 1)
+                continue
+            end
+            G = n ÷ d.n_terms
+            @test length(d.location_features) == d.n_terms
+            for (k, name) in enumerate(d.location_features)
+                at = (k - 1) * G .+ (1:G)
+                reads = any(d.rows[at]) do r
+                    l = rows.cells[r].location
+                    l.coefficient in populations ||
+                        any(t -> t.coordinate in populations, l.terms)
+                end
+                @test (name !== nothing) == reads
+                name === nothing && continue
+                @test iszero(loc[at])
+                loc[at] = flat(value(name), G)
+                declared = d.n_terms == 1 ? cell.centre_features :
+                    cell.columns[k].centre_features
+                @test first(declared) === name
+                cross_terms && d.n_terms > 1 &&
+                    @test declared == (name, (f for f in (d.cross_terms[k],) if f !== nothing)...)
+            end
+            @test loc ≈ [expected[r][1] for r in d.rows] rtol=1e-12 atol=1e-12
+            @test ls ≈ [expected[r][2] for r in d.rows] rtol=1e-12 atol=1e-12
+        end
+    end
+    # A random-effect cell keeps its rows and effects; only its spec changes.
+    for (key, d) in pairs(plain.design)
+        @test c.design[key].effects == d.effects
+    end
+    c
+end
+
+function population_cell_models(data)
+    (
+        # One term beside slopes under a whole-predictor budget.
+        whole=(RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            mu ~ 1 + x + t + (1 | g)
+            effect(mu, Intercept) ~ Normal(0, 2)
+            effect(mu, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+            y .~ Normal.(mu, sigma)
+        end), Dict("pop_mu.beta_pop.1" => (0.0, log(2.0)))),
+        # Correlated terms, each with a feature of its own, and a constant prior
+        # location in the latent.
+        correlated=(RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            mu ~ 1 + x + t + (1 + x | p | g)
+            effect(mu, Intercept) ~ Normal(0.5, 2)
+            sd(:, p) ~ r2d2(R2=Beta(1, 1), include=(:population, :contrasts))
+            y .~ Normal.(mu, sigma)
+        end), Dict("pop_mu.beta_pop.1" => (0.5, log(2.0)))),
+        # Contrasts are a latent of their own beside the design's coefficients.
+        contrasts=(RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            a ~ 1 + x + t + factor(h) + (1 | p | g)
+            b ~ 1 + x + (1 | p | g)
+            effect(a, Intercept) ~ Normal(0, 2)
+            effect(b, Intercept) ~ Normal(0, 2)
+            sd(:, p) ~ r2d2(mean_R2=0.4, prec_R2=3, concentration=1.2,
+                            reference_scale=sigma, include=(:population, :contrasts))
+            y .~ Normal.(a + b, sigma)
+        end), Dict("pop_a.beta_pop.1" => (0.0, log(2.0)),
+                   "pop_b.beta_pop.1" => (0.0, log(2.0)))),
+        # Standardized Horseshoe draws, compiled non-centred, and no groups.
+        horseshoe=(RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            mu ~ 1 + x + t
+            effect(mu, x) ~ Horseshoe()
+            effect(mu, t) ~ Horseshoe()
+            y .~ Normal.(mu, sigma)
+        end), Dict{String,Tuple{Float64,Float64}}()),
+    )
+end
+
+@stestset "population = true charts the coefficients with a sampled prior scale" begin
+    for (label, (rk, constants)) in pairs(population_cell_models(centering_data(; seed=22)))
+        @testset "$label" begin
+            c = check_population_cells(rk; constants)
+            label === :correlated && check_population_cells(rk; constants, cross_terms=true)
+            for (key, d) in pairs(c.design)
+                d.family === :pop &&
+                    @test c.cells[key].target == (label === :horseshoe ? 0.0 : 1.0)
+            end
+        end
+    end
+end
+
+# A chart cell covers a whole latent. The budget's scale of a column computed from
+# parameters divides by that column's variance per draw, which gives no row, so
+# the slope beside it stays outside too. Both are named with the reason.
+@stestset "a coefficient left out of a population latent is reported" begin
+    data = centering_data(; seed=23)
+    rk = RKBRMI(@brm data begin
+        a ~ Normal(0, 1)
+        w = a .* x .+ t
+        mu ~ 1 + x + w + (1 | g)
+        effect(mu, Intercept) ~ Normal(0, 2)
+        effect(mu, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
+        sigma ~ Exponential(1.0)
+        y .~ Normal.(mu, sigma)
+    end)
+    @test isempty(rk_centering_cells(rk).skipped)
+    c = rk_centering_cells(rk; population=true)
+    @test [d.family for d in values(c.design)] == [:ranef]
+    @test all(isnothing, only(values(c.design)).location_features)
+    slope, computed = sort(c.skipped; by=s -> s.effect)
+    @test (slope.family, computed.family) == (:pop, :pop)
+    @test (slope.name, computed.name) == ("pop_mu.beta_pop.2", "pop_mu.beta_pop.3")
+    row = adaptive_centering_cells(rk).cells[slope.cell]
+    @test (row.family, row.effect) == (:pop, slope.effect)
+    @test occursin("also holds `pop_mu.beta_pop.3`", slope.reason)
+    @test (computed.cell, computed.block) == (nothing, nothing)
+    @test occursin("brm_covariate_var", computed.reason)
 end
 
 # Measure the same buffered feature and seeded pullback that a sampler uses.
