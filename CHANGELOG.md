@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.145
+
+- `RKBRMI` computes a formula term from a column the model also observes,
+  with the law above the formula as well as below it. With
+  `raw .~ LogNormal.(0, 1)` above `mu ~ 1 + standardize(raw)` it failed with
+  "`standardize()` needs a raw data column or data expression"; `center`,
+  `zscale`, `log(raw)`, `raw * z`, `raw & z`, `factor(raw)`, `standardize(raw)[g]`
+  and a grouping by `raw` failed the same way, also on a component's argument.
+  Each is now the term a column without a law gives, with the same fitted
+  anchors as `SBBRMI`.
+
 ## 0.3.144
 
 - SBBRMI again accepts a prior bound that calls a function written as a

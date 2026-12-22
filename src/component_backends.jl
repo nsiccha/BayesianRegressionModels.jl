@@ -337,6 +337,7 @@ function _brm_component_rk_plan(component, call; member::Bool=false, collection_
     instance, constants = _brm_resolve_constants(instance;
         fitted=fitted_constant, prefix="BRM component")
     instance, assignments = _brm_resolve_data_assignments(instance; prefix="BRM component")
+    instance = _rk_read_observed_terms(instance)
     _rk_component_assigned_training!(frozen, assignments, constants)
     program = _rk_prepare_program(instance, assignments)
     submodels = _rk_prepare_submodel_values(program; collection_cell)

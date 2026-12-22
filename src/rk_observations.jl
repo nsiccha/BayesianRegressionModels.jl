@@ -201,6 +201,74 @@ Base.@nospecializeinfer function _brm_rk_plan(@nospecialize(brmi::BRMI);
         _brm_leave_task_local!(_RK_INACTIVE_PREDICTORS, previous)
     end
 end
+
+# ---- formula terms computed from an observed response ----------------------
+#
+# A formula term that computes from an observed response (`raw .~ LogNormal.(0, 1)`
+# above `mu ~ 1 + standardize(raw)`) reads the column that response's law
+# conditions on. With the two statements swapped the read is that data column
+# already (`_BRMForwardReads`), so the term is then the same in either order: its
+# anchors, levels or groups are planned from data. A term that is `raw` itself, or
+# an offset of it, stays the model value it names, which a formula reads by name; so
+# does a completed covariate (`mi(raw) .~ …`), whose missing entries are sampled.
+#
+# Only this backend's plan reads the terms so. The model keeps each read of the
+# response, by which SBBRMI's `resample_covariates` carries a fresh draw of the
+# covariate into the terms computed from it.
+struct _RKObservedTermReads <: _BRMRebindPass
+    rebuilt::_BRMRebuiltDeclarations
+    changed::Base.RefValue{Bool}
+end
+Base.@nospecializeinfer function _rk_read_observed_terms(@nospecialize(brmi::BRMI))
+    pass = _RKObservedTermReads(_BRMRebuiltDeclarations(), Ref(false))
+    rebound = _brm_rebind_brmi(brmi, pass)
+    pass.changed[] ? rebound : brmi
+end
+_brm_rebind_value(x::NamedColumn, pass::_RKObservedTermReads) =
+    parent(x) isa ExprColumn ? _brm_rebuild_declaration(x, pass, pass.rebuilt) : x
+function _brm_rebind_value(x::ExprColumn{typeof(~)}, pass::_RKObservedTermReads)
+    rebound = invoke(_brm_rebind_value, Tuple{ExprColumn,Any}, x, pass)
+    _brm_operation_role(rebound) === :predictor || return rebound
+    lhs, formula = getargs(rebound, 2)
+    ExprColumn(~, lhs, _rk_observed_terms(formula, _RKObservedInputs(pass.changed));
+        getkwargs(rebound)...)
+end
+
+_rk_observed_terms(@nospecialize(term), _inputs) = term
+function _rk_observed_terms(@nospecialize(term::ExprColumn), inputs)
+    f = getf(term)
+    # A component or a plate takes its arguments by name.
+    (f isa BRMComponent || f === kernel || f === offset) && return term
+    f === (+) && return _brm_respelled(term,
+        map(x -> _rk_observed_terms(x, inputs), getargs(term))...)
+    # The coefficients of `(1 + raw | g)` are terms; its group is read as data.
+    if _brm_is_grouped_term(term)
+        coefficients, groups... = getargs(term)
+        return _brm_respelled(term, _rk_observed_terms(coefficients, inputs),
+            map(x -> _brm_rebind_value(x, inputs), groups)...; getkwargs(term)...)
+    end
+    _brm_rebind_value(term, inputs)
+end
+
+# A term's inputs: each observed response as the column its law conditions on.
+struct _RKObservedInputs <: _BRMRebindPass
+    changed::Base.RefValue{Bool}
+end
+function _brm_rebind_value(x::NamedColumn, pass::_RKObservedInputs)
+    column = _rk_observed_column(parent(x))
+    column === nothing && return x
+    pass.changed[] = true
+    NamedColumn(name(x), column)
+end
+_rk_observed_column(@nospecialize(_declaration)) = nothing
+function _rk_observed_column(@nospecialize(declaration::ExprColumn{typeof(~)}))
+    lhs = first(getargs(declaration))
+    lhs isa NamedColumn && parent(lhs) isa DataColumn ? parent(lhs) : nothing
+end
+# A component's argument is what its caller passes.
+_rk_observed_column(input::_BRMComponentInput) =
+    input.value isa NamedColumn ? _rk_observed_column(parent(input.value)) : nothing
+
 Base.@nospecializeinfer function _brm_rk_role_plan(@nospecialize(brmi::BRMI),
         fitted_constants)
     # A frozen `reprocess` replay reads every `constant(...)` at its fitted value.
@@ -218,6 +286,7 @@ Base.@nospecializeinfer function _brm_rk_role_plan(@nospecialize(brmi::BRMI),
     # A data-only assignment is planned as a data column and computed in the
     # graph from its own inputs (user decision `1tb1jrg`).
     brmi, assignments = _brm_resolve_data_assignments(brmi; prefix="RK backend")
+    brmi = _rk_read_observed_terms(brmi)
     known_scalars = Ref{Any}(nothing)
     plan = _brm_rk_prepared_plan(brmi, known_scalars, assignments)
     _rk_attach_data_assignments!(plan, assignments, constants)
