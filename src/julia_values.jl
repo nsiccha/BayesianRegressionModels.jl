@@ -348,12 +348,10 @@ function _brm_julia_statement(payload::ExprColumn{typeof(~)}, state::_BRMJuliaVa
         ExprColumn(~, target, value; getkwargs(payload)...)
 end
 
-# Whether a statement's right side is a law. `coarsened(law; upper)` is one
-# whenever its base is, as `interval_censored(law; upper)` is, although it
-# declares nothing when its response is left out.
-_brm_julia_is_law(@nospecialize(rhs)) = rhs isa ExprColumn && (_brm_prior_expression(rhs) ||
-    getf(rhs) === coarsened && !isempty(getargs(rhs)) &&
-        _brm_prior_expression(first(getargs(rhs))))
+# Whether a statement's right side is a law. `coarsened(law; upper)` and
+# `interval_censored(law; upper)` are laws whenever their base is
+# (`_brm_prior_expression`).
+_brm_julia_is_law(@nospecialize(rhs)) = rhs isa ExprColumn && _brm_prior_expression(rhs)
 
 # A predictor formula is formula language throughout: its operators and its
 # calls on columns (`log(x)`, `offset(log(n))`) apply by row. Only what its

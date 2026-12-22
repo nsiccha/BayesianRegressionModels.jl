@@ -425,6 +425,11 @@ _brm_distribution_shape(::typeof(weighted), args) =
     _brm_distribution_shape(first(args))
 _brm_distribution_shape(::typeof(coarsened), args) =
     isempty(args) ? nothing : _brm_distribution_shape(first(args))
+# `coarsened` wraps only an observation's law, so with its response omitted it
+# is a sampled declaration (an omitted response), as its base law is; it never
+# names a formula predictor term.
+_brm_prior_expression(x::ExprColumn{typeof(coarsened)}) =
+    !isempty(getargs(x)) && _brm_prior_expression(first(getargs(x)))
 
 # `interval_censored` also names a predictor term over a data column. Only
 # its distribution-call form is a sampled declaration when the LHS is absent.

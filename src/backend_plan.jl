@@ -1284,8 +1284,11 @@ _brm_normalize_response_bound(x::NamedColumn) =
     _brm_is_nothing_column(x) ? nothing : x
 _brm_normalize_response_bound(x) = x
 
+# `omitted`: the response itself is omitted, so the statement draws from the
+# base law and no endpoint is conditioned on. A `coarsened` upper column is then
+# never read and may be omitted too; observed, it must be data.
 function _brm_response_modifier_plan(wrapper, args, kwargs::NamedTuple;
-                                     prefix="BRM backend lowering")
+                                     prefix="BRM backend lowering", omitted::Bool=false)
     kind = wrapper === truncated || wrapper === :truncated ? :truncated :
            wrapper === censored || wrapper === :censored ? :censored :
            wrapper === interval_censored || wrapper === :interval_censored ?
@@ -1302,7 +1305,8 @@ function _brm_response_modifier_plan(wrapper, args, kwargs::NamedTuple;
             "`Ordinal(structure, link, eta, thresholds[, discrimination])` base; got " *
             "`$(base isa ExprColumn ? nameof(getf(base)) : typeof(base))`")
         upper = _brm_normalize_response_bound(kwargs.upper)
-        upper isa NamedColumn && parent(upper) isa DataColumn || error(
+        upper isa NamedColumn && (parent(upper) isa DataColumn ||
+            omitted && parent(upper) isa MissingColumn) || error(
             "$prefix: `coarsened` `upper` must name an observed data column of " *
             "category labels")
         return _BRMResponseModifierPlan(:coarsened, base, nothing, upper)
@@ -1342,10 +1346,10 @@ function _brm_response_modifier_plan(wrapper, args, kwargs::NamedTuple;
 end
 
 function _brm_response_modifier_plan(rhs;
-                                     prefix="BRM backend lowering")
+                                     prefix="BRM backend lowering", omitted::Bool=false)
     rhs isa ExprColumn || return nothing
     _brm_response_modifier_plan(
-        getf(rhs), getargs(rhs), getkwargs(rhs); prefix)
+        getf(rhs), getargs(rhs), getkwargs(rhs); prefix, omitted)
 end
 
 function _brm_materialize_response_bound(bound, data::AbstractDict, n::Integer,

@@ -1956,6 +1956,22 @@ draw their bound twin's law, a continuous omitted response spells
 `logistic` as `inv_logit`, and a `@plate` cell's `BetaBinomial2` has the
 density of its `beta_binomial` spelling and lowers omitted.
 
+`omitted_coarsened_response.jl` checks a coarsened explicit-threshold `Ordinal`
+whose response is left out (snag `build-an-rkbrmi-caf6d77f`):
+- the statement is a sampled declaration, not a formula predictor;
+- with the response bound, each row adds its interval mass on SBBRMI and
+  RKBRMI;
+- SBBRMI's prior program is the same whether `hi` is bound or not, and its
+  draws are the same at one seed;
+- SBBRMI's predictive categories follow the uncoarsened law and are not capped
+  by `hi`;
+- RKBRMI emits the base `Ordinal`, reads no endpoint, and draws the same
+  parameters whatever `hi` holds;
+- a `@plate` cell's omitted response draws the joint prior on both backends.
+
+Requires ReactiveKernelsPPL 0.2.123, the version that draws an omitted
+`Ordinal`.
+
 `omitted_interval_response.jl` checks response-omitted interval observations:
 zero-dimensional joint prior draws, uncoarsened base-law moments, predictive
 twins, retained row reads and scalar/dense/ragged bound shapes. It also checks

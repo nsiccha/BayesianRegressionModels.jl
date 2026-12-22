@@ -4037,6 +4037,13 @@ function _sb_emit_sampled_declaration!(stmts, data, key, callable, rhs)
     # be sampled from (`_sb_observation_only_law`).
     (_sb_reads_grouped_value(rhs) || _sb_observation_only_law(callable, rhs)) &&
         return _sb_likelihood!(stmts, key, rhs, data)
+    # An omitted `coarsened` response draws single categories from its base
+    # `Ordinal`, as its fitted predictive draw does: no endpoint is conditioned
+    # on, so the upper column is not read and may be omitted too.
+    if callable === coarsened
+        base = _brm_response_modifier_plan(rhs; prefix="sbimpl: `$key`", omitted=true).base
+        return _sb_emit_sampled_declaration!(stmts, data, key, getf(base), base)
+    end
     _sb_emit_vector_prior!(stmts, data, key, callable, rhs) && return
     _sb_is_family_by(rhs) && return _sb_emit_family_by_scalar!(stmts, data, key, rhs)
     _sb_check_scalar_bounds(key, rhs)
