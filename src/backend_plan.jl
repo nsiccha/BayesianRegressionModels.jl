@@ -4188,16 +4188,10 @@ end
 Base.@nospecializeinfer function _brm_population_effect_operation_keys(@nospecialize(brmi::BRMI))
     out = Set{Symbol}()
     for (key, op_nc) in _brm_operation_entries(brmi)
-        op = _named_op(op_nc)
-        isnothing(op) && continue
-        getf(op) === (~) || continue
-        lhs, rhs = getargs(op, 2)
-        lhs_e = _as_expr_column(lhs)
-        rhs_e = _as_expr_column(rhs)
-        isnothing(lhs_e) && continue
-        isnothing(rhs_e) && continue
-        getf(lhs_e) === effect || continue
-        address = getargs(lhs_e)
+        statement = _brm_effect_prior_statement(op_nc)
+        isnothing(statement) && continue
+        (; address, rhs) = statement
+        isnothing(_as_expr_column(rhs)) && continue
         length(address) == 2 || continue
         first(address) in _NON_EFFECT_CLASSES && continue
         push!(out, key)
