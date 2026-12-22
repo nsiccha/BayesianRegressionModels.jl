@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.146
+
+- The kernels a GPU runtime gets for `brm_svi_fit(...; device=:gpu)` now carry
+  BRM's own slopes where automatic differentiation gives other numbers.
+  - A derivative through `centering_control(x)` is `c * (1 - c)` in its value
+    `c`. It is exactly zero at a logit of ±Inf, which fixes a cell.
+  - New `carried_density(point, coupled, prior)`: the log density of a returning
+    unit's carried prior, whose reverse-mode slopes in the unit's point and in
+    the coupled globals are the gradients the CPU fit adds. `carried_term`
+    returns the density with both slopes. The provider contract is in the
+    docstring of `brm_svi_device_runner`.
+
 ## 0.3.145
 
 - RKBRMI accepts a cumulative sum, cumulative product or joined slices of
