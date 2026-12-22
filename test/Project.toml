@@ -681,7 +681,9 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # each allocating its own copy, as they did from 0.2.175.
 # RK 0.2.187 selects the runtime inputs for the new-group entry.
 # RK 0.2.196 exports the Matérn correlation and slope from Bessels.jl.
-rev = "8f616d07134c300b902455d1bb008aa2cbbe4d6e"
+# 6ba283b1 (0.2.208) reads a dotted call's slice of a reshaped view in place,
+# as a correlated block's cross-term features need (test/rk_centering_cells.jl).
+rev = "6ba283b16ebef80efb9aefcb02c93cae96bfedb2"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -705,7 +707,7 @@ subdir = "lib/EnzymeCore"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "8f616d07134c300b902455d1bb008aa2cbbe4d6e"
+rev = "6ba283b16ebef80efb9aefcb02c93cae96bfedb2"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsPPL]
@@ -776,7 +778,7 @@ rev = "8ca4519cdfc720d502f25925b8b69db7222c3f9a"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "8f616d07134c300b902455d1bb008aa2cbbe4d6e"
+rev = "6ba283b16ebef80efb9aefcb02c93cae96bfedb2"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.133
+## 0.3.134
 
 - **Breaking:** on SBBRMI, two or more `effect(mu, x) ~ Horseshoe(...)`
   coefficients of one predictor now share one global scale `tau`, as on RKBRMI.
@@ -30,6 +30,13 @@ instead of failing at run time.
   matrix, and either one in a component the model calls. Before, an SBBRMI kept
   the fitted length, so rows of a new group read past the end of the vector. A
   frozen replay still keeps it, and so does a refit whose data omit the field.
+
+## 0.3.133
+
+- `rk_centering_cells(rk; cross_terms=true)` supplies the contribution of
+  earlier columns to each correlated random effect as a centre feature.
+  Inspect `c.design[key].cross_terms` for the feature names. This option
+  needs PreWarmupHMC 0.1.58 or later. The default cells are unchanged.
 
 ## 0.3.132
 
