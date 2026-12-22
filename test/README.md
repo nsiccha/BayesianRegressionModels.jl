@@ -3452,6 +3452,17 @@ an explicit transformed-coefficient prior without completion. Run
 `julia --project=test test/rk_modeled_transform_predictors.jl`; trailing filters
 select the standalone blocks. It uses the same native closure listed above.
 
+`rk_completed_transform_terms.jl` checks formula terms computed from completed
+`mi()` covariates on RKBRMI: transforms of named and inline expressions, bare
+expressions, a random slope, `&` operands, indexed reads, offsets and calls that
+read data alone (`dot(w, w)`, `M * w`, `cumsum(w)`). Each
+density and its native Reverse gradient is compared with a hand-written law, and
+one model of every shape SBBRMI compiles with Stan. It also checks the
+observed-only anchors against `mean`/`std`, one program for any missing mask,
+the frozen, refitted and data-free replays, and the refusals. Run
+`julia --project=test test/rk_completed_transform_terms.jl`; trailing filters
+select blocks. Snag `bind-a-brm-model-1e6d466f`.
+
 `rk_modeled_hsgp_axes.jl` checks HSGP terms over model-derived axes (an
 assignment such as `x = exp(eta)` and a log-link predictor) with a fixed
 `domain=`, and linear orthogonalization on model-derived and raw axes. The RK

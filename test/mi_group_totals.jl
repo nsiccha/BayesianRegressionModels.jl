@@ -44,9 +44,7 @@ totals_model(data) = @brm columns(data) begin
     m ~ 1 + log(v)
     y .~ Normal.(m, 0.5)
 end
-# The same model with the completion's log as an assignment, the spelling
-# RKBRMI takes (a formula transform of a completed column is refused there,
-# todo `2026-10-28T12-58-58-902-1m9civj`).
+# The same model with the completion's log as an assignment.
 totals_assigned(data) = @brm columns(data) begin
     sigma ~ Exponential(1)
     mu ~ 1 + x
@@ -422,7 +420,8 @@ end
 
 @stestset "RKBRMI agrees with SBBRMI: value, gradient, transport" begin
     data = totals_data()
-    for (model, label) in ((totals_assigned, "rk_lognormal"), (unread_model, "rk_unread"))
+    for (model, label) in ((totals_model, "rk_formula"), (totals_assigned, "rk_lognormal"),
+            (unread_model, "rk_unread"))
         check_against_stan(model(data), label)
     end
     # A Gamma law. Registered Enzyme (0.13.216) fails its native Reverse

@@ -275,11 +275,15 @@ function _rk_transform_records(sites, derived)
         # hold recorded fits from the training values.
         memo = Dict{Symbol,Any}()
         evaluate(anchor) = _rk_eval_dotted(anchor, Dict{Symbol,Any}(), derived, memo)
-        center = evaluate(anchors.mean)
-        scale = isnothing(anchors.sd) ? 1.0 : evaluate(anchors.sd)
+        fitted() = (; mean=evaluate(anchors.mean),
+            scale=isnothing(anchors.sd) ? 1.0 : evaluate(anchors.sd))
         site = sites[name]
-        push!(records, _brm_transform_record(name, site.kind, site.inner, center, scale,
-                                             !isnothing(_rk_mi_predictor_plan(site.inner))))
+        # An observed-only fit is recorded whole, under its own key.
+        observed_only = _sb_term_refs_mi(site.inner)
+        fit = observed_only ? _brm_fitted_value(fitted,
+            _rk_observed_fit_key(site.kind, site.inner)...) : fitted()
+        push!(records, _brm_transform_record(name, site.kind, site.inner, fit.mean, fit.scale,
+                                             observed_only))
     end
     Tuple(records)
 end
