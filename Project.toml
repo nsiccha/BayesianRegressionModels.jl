@@ -1,7 +1,7 @@
 name = "BayesianRegressionModels"
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
 authors = ["Nikolas Siccha <nikolassiccha@gmail.com>"]
-version = "0.3.151"
+version = "0.3.152"
 
 [deps]
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
@@ -123,7 +123,6 @@ Pathfinder = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
 SelectedInversion = "043bf095-3f01-458a-9f1c-8cf4448fe908"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
-SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
 OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
 SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
@@ -174,15 +173,11 @@ rev = "e97a101932d2ab172289f9d6f25814cb5ef84a22"
 
 [sources.WarmupHMC]
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"
-rev = "9761cb2f1771942394c793ae2a0c4a3f299b80db"
+rev = "18c18c30035da7f3c4c91469a5be64cd904f72ae"
 
 [sources.DocStringExtensions]
 url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
 rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
-
-[sources.SciMLBase]
-url = "https://github.com/nsiccha/SciMLBase.jl"
-rev = "2b957c12f4b7b48ab835bc1ce0f28435e146489f"
 
 [sources.OptimizationBase]
 url = "https://github.com/nsiccha/Optimization.jl"

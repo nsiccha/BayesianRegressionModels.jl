@@ -15,7 +15,6 @@ HTMXObjects = "0.1.311"
 [extras]
 RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
-SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
 OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
 SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
@@ -40,10 +39,6 @@ rev = "27d626b6ee13fc89bac5a318dba45071931c311f"
 subdir = "RecipesBase"
 url = "https://github.com/nsiccha/Plots.jl.git"
 
-[sources.SciMLBase]
-rev = "2b957c12f4b7b48ab835bc1ce0f28435e146489f"
-url = "https://github.com/nsiccha/SciMLBase.jl.git"
-
 [sources.SciMLOperators]
 rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"
 url = "https://github.com/SciML/SciMLOperators.jl.git"
@@ -53,5 +48,5 @@ rev = "5470bb186f9ea73efa2807a9fafd11b866d832f8"
 url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl.git"
 
 [sources.WarmupHMC]
-rev = "9761cb2f1771942394c793ae2a0c4a3f299b80db"
+rev = "18c18c30035da7f3c4c91469a5be64cd904f72ae"
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"

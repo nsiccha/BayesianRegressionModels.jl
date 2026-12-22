@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.152
+
+- BRM's own test, example, plot and web environments take SciMLBase from the
+  registry (3.60 or later) instead of our fork at 3.59.1, and use WarmupHMC
+  0.3.54. The version bounds BRM sets for your environment are unchanged. If
+  your environment pins `nsiccha/SciMLBase.jl`, drop that pin when you move to
+  WarmupHMC 0.3.53 or later, which excludes the fork's version.
+
 ## 0.3.151
 
 - BRM accepts ReparametrizableDistributions 0.4 as well as 0.3.2 and later 0.3
