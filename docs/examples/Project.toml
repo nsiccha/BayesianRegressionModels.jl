@@ -26,7 +26,7 @@ BridgeStan = "2.9"
 CEnum = "1"
 Enzyme = "0.13.222"
 PSIS = "0.9"
-PowerScaling = "0.1.1"
+PowerScaling = "0.1.2"
 WarmupHMC = "0.3.47"
 julia = "1.10"
 
@@ -35,7 +35,7 @@ path = "../.."
 
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"
-rev = "125ea24d8f19fed66312a54174791e191d00629b"
+rev = "c98431f4a56643e588d885dfd3f33057584cd419"
 
 [sources.StanBlocks]
 rev = "c997aa5e879554ac0f606614db5f970e9d403037"

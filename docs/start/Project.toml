@@ -12,7 +12,7 @@ path = "../.."
 
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl.git"
-rev = "125ea24d8f19fed66312a54174791e191d00629b"
+rev = "c98431f4a56643e588d885dfd3f33057584cd419"
 
 [sources.ReparametrizableDistributions]
 url = "https://github.com/nsiccha/ReparametrizableDistributions.jl.git"
