@@ -559,8 +559,8 @@ function translate_formula(formula, family, route)
         isempty(unsupported_auxiliary) ||
             return ("unsupported", "", "Gamma translation does not implement auxiliary predictors: $(join(sort(collect(unsupported_auxiliary)), ','))")
         shape_rhs = get(normalized_auxiliary, "shape", get(normalized_auxiliary, "alpha", "1"))
-        body = "log(mu) ~ $rhs\nlog(shape) ~ $shape_rhs\nrate = shape ./ mu\n$outcome .~ Gamma.(shape, rate)"
-        return ("ready", body, "mean/shape gamma model converted to Distributions shape/rate")
+        body = "log(mu) ~ $rhs\nlog(shape) ~ $shape_rhs\n$outcome .~ Gamma.(shape, mu ./ shape)"
+        return ("ready", body, "Gamma with mean mu and shape k uses scale mu / k in Distributions.jl")
     elseif family == "weibull"
         body = "log(scale) ~ $rhs\nlog(shape) ~ 1\n$outcome .~ Weibull.(shape, scale)"
         return ("ready", body, "explicit Weibull shape/scale likelihood; censoring remains unsupported")

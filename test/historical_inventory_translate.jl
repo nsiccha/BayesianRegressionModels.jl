@@ -1,12 +1,15 @@
 # test/historical_inventory_translate.jl — verify that every BRM model body
 # emitted by research/historical_model_inventory/translate.jl uses explicit
 # BRM 0.3.0 Julia broadcast syntax, builds via BayesianRegressionModels._brm,
-# and lowers cleanly through SBBRMI and stanc.
+# and lowers cleanly through SBBRMI and stanc. Check Gamma moments on RKBRMI.
 
 using BayesianRegressionModels
 using Distributions
 using Random
+import ReactiveKernels
+using ReactiveKernelsPPL: prepare_predictive, predictive_laws
 using StanBlocks
+using Statistics: mean, var
 using Test
 
 module InventoryTranslate
@@ -37,8 +40,10 @@ function _inventory_test_data()
     )
 end
 
+_inventory_model(body, data) = Core.eval(@__MODULE__, BayesianRegressionModels._brm(body; df=data))
+
 function _build_and_stanc(body::AbstractString, data; check_stanc::Bool=true)
-    brmi = Core.eval(@__MODULE__, BayesianRegressionModels._brm(body; df=data))
+    brmi = _inventory_model(body, data)
     sb = SBBRMI(brmi; mod=@__MODULE__)
     if check_stanc
         code = StanBlocks.stan_code(sb)
@@ -93,6 +98,30 @@ end
             eval_body = prepend_nu ? ("nu ~ Exponential(29)\n" * body) : body
             brmi = _build_and_stanc(eval_body, data; check_stanc)
             @test brmi isa BayesianRegressionModels.BRMI
+        end
+    end
+end
+
+@testset "translated Gamma preserves the mean and shape" begin
+    # Row 2 changes only the mean. Row 3 changes only the modeled shape.
+    data = (; yp=[2.0, 5.0, 4.0], x=[0.0, 1.0, 0.0], z=[0.0, 0.0, 1.0])
+    mu = (; Intercept=log(3.0), x=log(2.0))
+    expected_mean = [3.0, 6.0, 3.0]
+    varying = (; Intercept=log(2.0), z=log(2.0))
+    for (formula, shape, k) in (
+        ("yp ~ 1 + x", (; Intercept=log(2.0)), 2.0),
+        ("bf(yp ~ 1 + x, shape ~ 1 + z)", varying, [2.0, 2.0, 4.0]),
+        ("yp ~ 1 + x + alpha ~ 1 + z", varying, [2.0, 2.0, 4.0]),
+    )
+        @testset "$formula" begin
+            status, body, _ = InventoryTranslate.translate_formula(formula, "gamma", "ordinary_brm")
+            @test status == "ready"
+            rk = RKBRMI(_inventory_model(body, data))
+            u = brm_start(rk, (; mu, shape))
+            prediction = prepare_predictive(rk.model, rk_bound_plan(rk))
+            laws = predictive_laws(prediction, u).yp
+            @test mean.(laws) ≈ expected_mean
+            @test var.(laws) ≈ expected_mean .^ 2 ./ k
         end
     end
 end
