@@ -1176,6 +1176,15 @@ function _brm_observation_weight_plan(rhs, target::Symbol, response;
     _BRMObservationWeightPlan(kind, distribution, source, values, raw)
 end
 
+# The wrappers an observation's law may stand in, and the law inside them.
+const _BRM_RESPONSE_WRAPPERS = (weighted, censored, truncated, interval_censored, coarsened)
+Base.@nospecializeinfer function _brm_unwrapped_response_law(@nospecialize(law))
+    while law isa ExprColumn && getf(law) in _BRM_RESPONSE_WRAPPERS && !isempty(getargs(law))
+        law = first(getargs(law))
+    end
+    law
+end
+
 # The weight kind, the base distribution and the weight column of a
 # `weighted(distribution, constructor(column))` likelihood, read from its
 # syntax alone; `nothing` for any other likelihood.
