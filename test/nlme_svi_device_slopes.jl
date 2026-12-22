@@ -13,7 +13,8 @@ const carried_density = BRM._rk_svi_kernels().carried_density
 
 @kernel function svi_slope_caller(point, globals, logits, weights, columns, prior)
     coupled = isnothing(prior.coupling) ? nothing : globals[columns]
-    controls = centering_control.(logits)
+    # A dotted call would prepare the kernel at run time, which Enzyme refuses.
+    controls = [centering_control(x) for x in logits]
     result = sum(weights .* controls) + 2.0 * carried_density(point, coupled, prior)
     return result
 end
@@ -42,7 +43,7 @@ svi_slope_record(x) = x
     structured_units = (; M=[M], Λ=[BRM._BRMSVIUnitPrecision(factor)], U=[BRM._BRMSVIUnitRoot(factor)])
     coupling = (; c.rows, weights=c.W, c.center)
     caller = prepare(svi_slope_caller)
-    modules = Pair{String,String}[]
+    modules = Pair{String,Any}[]
     checks = IOBuffer()
     @testset "$precision precision, $(isnothing(carried) ? "no coupling" : "coupled")" for
             (precision, arrays, units) in (("dense", dense, dense_units),
