@@ -1432,6 +1432,18 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
     recognised, closest = _rk_recognised_fitted_state(state, plan, emitted, documentation;
         prefix, roles)
     recognised === nothing || return recognised
+    # An explicit call could share the generated binding. Compare the
+    # entire former program before converting it, including earlier
+    # spellings of its other terms.
+    if !_rk_legacy_logit_binding() && "binding: logistic" in state.program
+        previous = _rk_with_legacy_logit() do
+            old = _rk_emit_ast(plan; documentation)
+            _rk_checked_fitted_state(state, plan, old, documentation;
+                prefix, replan, older_plan, roles, refuse=false)
+        end
+        previous === nothing || return _rk_with_fitted_program(previous,
+            _rk_replay_statements(emitted, plan))
+    end
     # Through 0.3.0 a list of numbers was written `vcat.(a, b)` when one of them
     # was computed from a data column (`_brm_list_callable`). The saved program
     # is compared in that spelling, whole, and replays as this BRM's.

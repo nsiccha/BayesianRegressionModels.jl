@@ -271,12 +271,22 @@ end
 # backend once the coordinate names it holds follow (only smooth terms were
 # renamed).
 
+# The previous inverse-logit binding was also present in every earlier
+# law era. Rebuild the checkpoint's whole program under both settings.
+struct _RKCapturedLogit <: Function
+    earlier::Union{Nothing,Function}
+end
+function (spelling::_RKCapturedLogit)(f)
+    _rk_with_legacy_logit() do
+        spelling.earlier === nothing ? f() : spelling.earlier(f)
+    end
+end
+
 # The older spellings of `rk`'s program, newest first, each as the function that
 # emits it around its argument. A law era writes `rk`'s program as the newest
 # era of the laws `rk` states that it already stated: each distinct older
 # program is listed once, as that era (`_RKLawEra`), down to the non-centred
-# bodies (era 0). Nothing is listed when `rk` states no block as its law, and
-# the smooth-term spelling only when it has a smooth term.
+# bodies (era 0). The smooth-term spelling is listed only for a smooth term.
 function _rk_older_spellings(rk::RKBRMI)
     spellings = Function[]
     eras = _rk_program_law_eras(_rk_retained_program(rk))
@@ -286,6 +296,9 @@ function _rk_older_spellings(rk::RKBRMI)
         end
     end
     _rk_has_smooth_terms(rk.plan) && push!(spellings, _rk_with_legacy_smooth)
+    if any(p -> p.link === :logit, _rk_replay_predictors(rk.plan))
+        return Function[_RKCapturedLogit(nothing), _RKCapturedLogit.(spellings)...]
+    end
     spellings
 end
 
@@ -297,6 +310,9 @@ _rk_program_of_spelling(::typeof(_rk_with_legacy_smooth), program) =
     _rk_older_smooth_program(program)
 _rk_program_of_spelling(spelling::_RKLawEra, program) =
     _rk_program_law_era(program) == spelling.era && !_rk_older_smooth_program(program)
+_rk_program_of_spelling(spelling::_RKCapturedLogit, program) =
+    spelling.earlier === nothing ? "binding: logistic" in program :
+        _rk_program_of_spelling(spelling.earlier, program)
 
 # Whether `program`, a carry's stored preprocessing program, is of an older
 # spelling of `rk`'s.

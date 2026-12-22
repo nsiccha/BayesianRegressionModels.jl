@@ -914,9 +914,8 @@ Base.@nospecializeinfer function BRM._rk_fitted_build(emitted::BRM._RKEmittedPro
         # ReactiveKernels 0.2 declares a graph's data ports with the types of
         # the data it was built for and refuses other values there. A replay
         # that binds a column of another type (a resampled grouping's labels
-        # as strings, where the fit held a categorical column), or whose row
-        # counts generate another program, builds its own graph of the shared
-        # program.
+        # as strings, where the fit held a categorical column), or that
+        # generates another program, builds its own graph of the shared program.
         model = _rk_same_input_types(_rk_bound_inputs(_rk_translated(previous)),
             _rk_bound_inputs(bound)) && _rk_plan_generates_program(bound, previous.model) ?
             previous.model : build_kernel(bound; cache=program.builds)

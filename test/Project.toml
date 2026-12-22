@@ -779,8 +779,10 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 # 0.2.123 draws an omitted `Ordinal` response (test/omitted_coarsened_response.jl).
 # 0.2.124 reads a -Inf interval response as a row open below
 # (test/rk_interval_open_below.jl).
+# 0.2.127 generates one program whatever the outcome tables' row counts
+# (test/rk_reprocess_rows.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "0b9c766b4ac8b0a06e89b2bf4eb9857af877eb2c"
+rev = "790f0a47d07b4c87e67a166fb4d5b29b78a527c2"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"

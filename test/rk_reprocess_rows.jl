@@ -1,12 +1,11 @@
-# test/rk_reprocess_rows.jl: frozen replays whose row counts change the program.
+# test/rk_reprocess_rows.jl: frozen replays between equal and unequal row counts.
 #
-# RKPPL generates one program while every outcome table has the same number of
-# rows and another once the counts differ, because a predictor that adds a
-# scalar model value takes its rows differently. `reprocess` gives a replay
-# that crosses between the two a graph of its own (snag
-# `prepare-the-firs-2a9a383d`). The oracle is a fresh fit on the design: the
-# model freezes no value of an outcome table, so both have the same
-# coordinates, density and gradient.
+# A model with several outcome tables generates one program whatever the tables'
+# row counts (RKPPL 0.2.127), so every replay here evaluates on the fit's graph.
+# Before, equal and unequal counts gave two programs, and a replay that crossed
+# between them could not use that graph (snag `prepare-the-firs-2a9a383d`). The
+# oracle is a fresh fit on the design: the model freezes no value of an outcome
+# table, so both have the same coordinates, density and gradient.
 #
 # Run: julia --project=test test/rk_reprocess_rows.jl ["testset name part"]
 using Test, BayesianRegressionModels, Distributions
@@ -56,7 +55,7 @@ end
     fit = RKBRMI(two_outcomes(tables(NONE, NONE)))
     for design in (tables([1], NONE), tables(1:3, [2]))
         replay = reprocess(fit, design)
-        @test replay.model !== fit.model
+        @test replay.model === fit.model
         check_replay(replay, design, point(fit))
     end
 end
@@ -65,33 +64,38 @@ end
     equal, unequal = tables(1:2, 3:4), tables(1:3, 3:4)
     for (fitted, design) in ((equal, unequal), (unequal, equal))
         fit = RKBRMI(two_outcomes(fitted))
-        check_replay(reprocess(fit, design), design, point(fit))
+        replay = reprocess(fit, design)
+        @test replay.model === fit.model
+        check_replay(replay, design, point(fit))
     end
 end
 
-@stestset "a design with the fit's program keeps the fit's graph" begin
-    fit = RKBRMI(two_outcomes(tables(1:2, 3:4)))
-    @test reprocess(fit, tables(NONE, NONE)).model === fit.model
-    @test reprocess(fit, tables(1:4, 1:4)).model === fit.model
-    fit = RKBRMI(two_outcomes(tables(1:3, 3:4)))
-    @test reprocess(fit, tables([1], NONE)).model === fit.model
+@stestset "any row counts keep the fit's graph" begin
+    designs = (tables(NONE, NONE), tables([1], NONE), tables(NONE, 2:4),
+        tables(1:4, 1:4), tables(1:3, 3:4))
+    for fitted in (tables(1:2, 3:4), tables(1:3, 3:4))
+        fit = RKBRMI(two_outcomes(fitted))
+        @test all(design -> reprocess(fit, design).model === fit.model, designs)
+    end
 end
 
-@stestset "a design without its responses predicts across the change" begin
+@stestset "a design without its responses predicts on other row counts" begin
     fit = RKBRMI(two_outcomes(tables(1:2, 3:4)))
     u = point(fit)
     design = tables(1:3, 3:4)
     replay = reprocess(fit, Base.structdiff(design, NamedTuple{(:event,)}))
-    @test replay.model !== fit.model
+    @test replay.model === fit.model
     @test graph_value(replay, :eeta, u) ≈
         graph_value(RKBRMI(two_outcomes(design)), :eeta, u) rtol=1e-12
     @test_throws "event" value_and_gradient(replay, u)
 end
 
-@stestset "a stored fit replays across the change" begin
+@stestset "a stored fit replays on other row counts" begin
     design = tables([1], NONE)
     template = two_outcomes(tables(NONE, NONE))
     fit = RKBRMI(template)
     stored = RKBRMI(template, brm_fitted_state(fit))
-    check_replay(reprocess(stored, design), design, point(fit))
+    replay = reprocess(stored, design)
+    @test replay.model === stored.model
+    check_replay(replay, design, point(fit))
 end

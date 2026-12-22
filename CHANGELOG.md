@@ -12,13 +12,31 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.140
+## 0.3.142
 
 - BRM accepts ReparametrizableDistributions 0.4 as well as 0.3.2 and later 0.3
   versions. 0.4 removes `lkj_cholesky!`, `simplex!` and `advance!!`, which BRM
   does not call. An environment that also contains WarmupHMC needs WarmupHMC
   0.3.51 to select 0.4, because earlier versions admit only 0.3. BRM's own
   sources now name ReparametrizableDistributions 0.4.0 and WarmupHMC 0.3.51.
+
+## 0.3.141
+
+- A model with several outcome tables keeps the fit's graph when only the
+  tables' row counts change, the first rows of empty tables included:
+  `reprocess` on an `RKBRMI`, `brm_smc_update` and a replay from
+  `brm_fitted_state` return `replay.model === rk.model`. Since 0.3.132 a
+  change between equal and unequal row counts built a second graph. Requires
+  ReactiveKernelsPPL 0.2.127, which generates one program for all row counts.
+
+## 0.3.140
+
+- For a predictor such as `logit(w) ~ 1 + z`, RKBRMI now uses the built-in
+  ReactiveKernelsPPL `logistic` in the bound program, just as in the printed
+  `w = logistic.(logit_w)`. This also applies when `w` supplies mixture weights.
+  Explicit calls still use the caller's function. If a data column or model
+  value occupies `logistic`, the link keeps a separate name. Fitted states
+  saved with the old inverse-link binding replay with the built-in link.
 
 ## 0.3.139
 
