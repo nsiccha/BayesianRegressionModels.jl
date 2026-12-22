@@ -72,8 +72,13 @@ function _rk_model_value_axis(value::NamedColumn, backing::DataColumn, _context)
     raw isa AbstractVector{<:Union{Missing,Real}} || return nothing
     (source=name(value), nrows=length(raw))
 end
-_rk_model_value_axis(value::NamedColumn, backing::ExprColumn{typeof(assign)}, walk) =
-    _rk_model_value_axis(last(getargs(backing)), walk)
+function _rk_model_value_axis(value::NamedColumn, backing::ExprColumn{typeof(assign)}, walk)
+    axis = _rk_model_value_axis(last(getargs(backing)), walk)
+    # A range or concatenation can declare a new sequence, independent of
+    # every input. Its assignment names that sequence for predictor geometry.
+    axis !== nothing && !_rk_scalar_axis(axis) && axis.source === nothing ?
+        (; axis..., source=name(value)) : axis
+end
 function _rk_model_value_axis(value::NamedColumn, backing::ExprColumn{typeof(~)}, walk)
     lhs, rhs = getargs(backing)
     completion = _brm_missing_response_plan(lhs; prefix="RK backend")
@@ -153,6 +158,32 @@ function _rk_model_value_axis(value::ExprColumn{typeof(_brm_matvec)}, context)
     _brm_quiet_probed_shape(value) isa Tuple{Int,Int} && return nothing
     (; source=name(matrix), nrows=size(raw, 1))
 end
+# Prefix scans preserve their vector's positions. Their values need not
+# depend on just those positions (see the training calculation below).
+function _rk_model_value_axis(value::ExprColumn{<:Union{typeof(cumsum),typeof(cumprod)}}, context)
+    length(getargs(value)) == 1 && isempty(getkwargs(value)) || return nothing
+    _sb_term_refs_mi(value) || return nothing
+    axis = _rk_model_value_axis(only(getargs(value)), context)
+    axis === nothing || _rk_scalar_axis(axis) ? nothing : axis
+end
+
+# Ordered concatenation creates its own rows. Count only known scalar cells
+# and vectors, without probing a helper at invented parameter values.
+function _rk_model_value_axis(value::ExprColumn{typeof(vcat)}, context)
+    isempty(getkwargs(value)) || return nothing
+    _sb_term_refs_mi(value) || return nothing
+    n = 0
+    for arg in getargs(value)
+        axis = _rk_model_value_axis(arg, context)
+        axis === nothing && return nothing
+        (_rk_scalar_axis(axis) || isempty(get(axis, :scalar_cells, ()))) &&
+            isempty(_rk_scalar_reductions(axis)) ||
+            return nothing
+        n += _rk_scalar_axis(axis) ? 1 : axis.nrows
+    end
+    (; source=nothing, nrows=n)
+end
+
 function _rk_model_value_axis(value::ExprColumn, context)
     getf(value) in _RK_ASSIGNMENT_REDUCTIONS && return _rk_reduction_axis(value, context)
     # A transform has one value per entry of its column.
@@ -276,6 +307,11 @@ function _rk_model_value_axis(value::ExprColumn{typeof(getindex)}, context)
     args = getargs(value)
     length(args) == 2 && isempty(getkwargs(value)) || return nothing
     source, index = args
+    if index isa ExprColumn && getf(index) in ((:), Base.vect)
+        positions = _rk_data_call_result(index)
+        positions isa AbstractVector{<:Integer} && !(eltype(positions) <: Bool) &&
+            return (; source=nothing, nrows=length(positions))
+    end
     axis = _rk_model_value_axis(index, context)
     if axis !== nothing && _rk_scalar_axis(axis)
         _rk_absent_real_vector(source) && return axis
@@ -351,17 +387,17 @@ end
 # `standardize(x)` with `x = exp.(lx)` and `mi(lx) .~ ...`, `standardize(log(v))`,
 # `log(v)`, and each of them as a random slope or an `&` operand. The graph
 # computes the term's value from the completed values. A transform's anchors are
-# fitted to the training rows where every completed covariate it reads is
-# observed, never to an imputed value: the rows and values SBBRMI fits
+# fitted to the known outputs on the original training data, never to
+# an imputed value: the rows and values SBBRMI fits
 # (`_sb_mi_training_values`). The value's definition and the fit are written where
 # a predictor's terms are planned (`_rk_model_column_value!`).
 
 # The rows of `inner`, or `nothing` when it reads no completed covariate or
-# has no known row-by-row value.
+# has no known output rows.
 function _rk_completed_row_axis(inner, context)
     _sb_term_refs_mi(inner) || return nothing
     axis = _rk_model_value_axis(inner, context)
-    (axis === nothing || _rk_scalar_axis(axis)) && return nothing
+    (axis === nothing || _rk_scalar_axis(axis) || axis.source === nothing) && return nothing
     isempty(get(axis, :scalar_cells, ())) && isempty(_rk_scalar_reductions(axis)) || return nothing
     axis
 end
@@ -405,7 +441,7 @@ function _rk_completed_transform_column(kind::Symbol, inner, context)
     axis === nothing && _rk_no_observed_rows(term)
     label = _brm_wrapper_col_name(kind, inner)
     twin = _rk_observed_twin(label, term, inner, value, context)
-    observed = Float64.(twin.values[twin.data[twin.rows]])
+    observed = twin.observed
     make_error = message -> ArgumentError("RK backend: missing covariate transform: $message")
     fit = _brm_fitted_value(_rk_observed_fit_key(kind, inner)...) do
         kind === :center ? (; mean=_brm_fit_mean_numeric(observed, :predictor,
@@ -420,8 +456,9 @@ end
 
 _rk_no_observed_rows(term) = throw(ArgumentError(
     "RK backend: `$term` cannot fit its anchors to observed rows: a value it reads is " *
-    "not computed row by row. A call on a whole completed covariate, such as a matrix " *
-    "product, or another transform of one has no observed-only value"))
+    "not computed row by row and has no supported training calculation. For a " *
+    "vector returned by a helper, declare its rows with an explicit index, e.g. " *
+    "`a = f(lx)` followed by `x = a[pos]`"))
 
 # The key a transform's observed-only fit is recorded under: a completed
 # covariate's column, or the term's label.
@@ -431,43 +468,66 @@ function _rk_observed_fit_key(kind::Symbol, inner)
 end
 
 # What the anchors of `term`, a transform of `inner`, are fitted to: its value
-# over the fit's training columns (`_brm_fit_input_source`), at the rows where
-# every completed covariate it reads is observed. `expression` reads each
-# completed covariate at those rows alone. The other entries of its column hold a
-# placeholder (`_rk_presence_columns`), so one program serves any missing mask.
-# A reduction reads its column whole: over a covariate with a missing entry it
-# has no observed value, and the transform no observed row.
+# over the original training columns (`_brm_fit_input_source`), wherever the
+# output is known. Pointwise expressions can first select the known rows.
+# Whole-array calls must see the gaps in the original sequence.
 function _rk_observed_twin(label::Symbol, term, inner, value, context)
-    value = _rk_data_value(value, term)
+    whole = Ref(false)
+    expanded = _rk_data_value(value, term, whole)
+    # Keep assignment boundaries for whole-array calls: a formula call
+    # broadcasts, whereas an assignment calls the function on the vector.
+    whole[] || (value = expanded)
     columns = _rk_raw_data_columns!(Dict{Symbol,Any}(), value)
     training = Dict{Symbol,Any}(key => _brm_fit_input_source(key, column) for (key, column) in columns)
     values = _sb_mi_training_values(value, (; training...))
+    values isa AbstractVector && all(x -> x isa Union{Missing,Real}, values) ||
+        throw(ArgumentError("RK backend: `$term` needs one real value per predictor row " *
+            "or a missing training entry"))
     stem = Symbol(inner isa NamedColumn ? name(inner) : label, :_observed)
+    observed = Float64.(collect(skipmissing(values)))
+    data = Dict{Symbol,Any}()
+    completed = Dict{Symbol,Vector{Bool}}()
+    if whole[]
+        # A gather outside a scan selects its outputs. Pushing that gather
+        # through the call would change prefixes, repetitions and their order.
+        raw = _rk_training_column(_rk_base_constants(expanded), data, completed, training)
+        call = _rk_lower_data_assignment(raw, Dict{Symbol,Any}(), Dict{Symbol,Any}(),
+            data, Symbol[])
+        expression = Expr(:_rk_data_preparation, :brm_observed_outputs, call)
+        return (; stem, value, observed, data, expression, completed, rows=nothing)
+    end
     rows = Symbol(stem, :_rows)
-    data = Dict{Symbol,Any}(rows => findall(!ismissing, values))
-    completed = Set{Symbol}()
-    expression = _rk_observed_entries(value, _rk_data_leaf!(data, rows, data[rows]),
+    expression = _rk_observed_entries(value, _rk_data_leaf!(data, rows, findall(!ismissing, values)),
         data, completed, training, context)
-    (; stem, rows, value, values, data, completed, expression)
+    (; stem, value, observed, data, expression, completed, rows)
 end
+
+_rk_eval_data_preparation(::Val{:brm_training_covariate}, values, present) =
+    ifelse.(present, values, missing)
+_rk_eval_data_preparation(::Val{:brm_observed_outputs}, values) =
+    Float64.(collect(skipmissing(values)))
 
 # `x` as one expression over data and completed covariates, through the
 # assignments it reads. An observed response is the data its likelihood
 # conditions on.
-_rk_data_value(x, _term) = x
-function _rk_data_value(x::ExprColumn, term)
+_rk_data_value(x, _term, _whole) = x
+function _rk_data_value(x::ExprColumn, term, whole)
     f = getf(x)
     # `x[i]` at one position (`w[2]`) is no gather onto rows (`_brm_data_call`).
     gather = f === getindex && length(getargs(x)) == 2 && !_rk_scalar_axis(
         something(_rk_model_value_axis(last(getargs(x)), nothing), (; nrows=0)))
-    _rk_elementwise_call(f) || gather || _brm_is_whole_reduction(f, getargs(x), getkwargs(x)) ||
-        return @something(_rk_data_value_call(x), _rk_no_observed_rows(term))
-    _rk_map_arguments(a -> _rk_data_value(a, term), x)
+    if !(_rk_elementwise_call(f) || gather || _brm_is_whole_reduction(f, getargs(x), getkwargs(x)))
+        data = _rk_data_value_call(x)
+        data === nothing || return data
+        (f === _brm_matvec || !isnothing(_brm_transform_kind(f))) && _rk_no_observed_rows(term)
+        whole[] = true
+    end
+    _rk_map_arguments(a -> _rk_data_value(a, term, whole), x)
 end
-function _rk_data_value(x::NamedColumn, term)
+function _rk_data_value(x::NamedColumn, term, whole)
     (parent(x) isa DataColumn || _rk_mi_predictor_plan(x) !== nothing) && return x
     rhs = _sb_mi_assignment_rhs(x)
-    isnothing(rhs) || return _rk_data_value(rhs, term)
+    isnothing(rhs) || return _rk_data_value(rhs, term, whole)
     parent(x) isa MissingColumn && _rk_base_real_constant(name(x)) && return getfield(Base, name(x))
     op = parent(x)
     if op isa ExprColumn && getf(op) === (~)
@@ -487,8 +547,9 @@ _rk_training_column(x::ExprColumn, data, completed, training) =
 function _rk_training_column(x::NamedColumn, data, completed, training)
     plan = _rk_mi_predictor_plan(x)
     plan === nothing && return _rk_data_leaf!(data, name(x), training[name(x)])
-    push!(completed, plan.source)
-    _rk_data_leaf!(data, plan.source, first(_rk_presence_columns(training[plan.source])))
+    values, present = _rk_presence_columns(training[plan.source])
+    completed[plan.source] = present
+    _rk_data_leaf!(data, plan.source, values)
 end
 
 # The entries of `x` (`_rk_data_value`) at the row positions `index`.
@@ -581,19 +642,28 @@ function _rk_observed_twin!(twin, target::Symbol, columns, derived, taken)
     for spec in derived
         spec.label === label && return spec.name
     end
-    for source in (sort!(collect(twin.completed))..., twin.rows)
-        _rk_fit_input!(derived, columns, taken, source, twin.data[source])
+    # Share a concrete numeric input with pointwise transforms. Only a
+    # whole-array call needs the presence mask to restore missing entries.
+    restore = Dict{Symbol,Expr}()
+    for source in sort!(collect(keys(twin.completed)))
+        input = _rk_fit_input!(derived, columns, taken, source, twin.data[source])
+        twin.rows === nothing || continue
+        present = _rk_fit_input!(derived, columns, taken, Symbol(source, "#present"),
+            twin.completed[source]; hint=Symbol(source, :_present))
+        restore[input] = Expr(:_rk_data_preparation, :brm_training_covariate, input, present)
     end
+    twin.rows === nothing || _rk_fit_input!(derived, columns, taken, twin.rows, twin.data[twin.rows])
     # The lowered value reads the data by name. Only its twin is a definition.
     staged = copy(derived)
-    lowered, _ = _rk_lower_data_expr(twin.expression, target, "transform anchors", twin.data,
-        copy(columns), staged, taken)
+    lowered = twin.rows === nothing ? twin.expression : first(_rk_lower_data_expr(
+        twin.expression, target, "transform anchors", twin.data, copy(columns), staged, taken))
     planned = length(staged)
     expression = _rk_fit_twin_expression!(lowered, staged, columns, taken, twin.data)
+    isempty(restore) || (expression = _rk_rename_symbols(expression, restore))
     append!(derived, staged[planned+1:end])
     fit = _rk_fit_name!(derived, columns, taken, twin.stem)
     push!(derived, _RKDerivedSpec(fit, expression, label))
-    _rk_verify_derived_values!(fit, twin.values[twin.data[twin.rows]], twin.stem, target,
+    _rk_verify_derived_values!(fit, twin.observed, twin.stem, target,
         Dict{Symbol,Any}(), derived; origin="the observed training")
     fit
 end
@@ -671,7 +741,7 @@ Base.@nospecializeinfer function _rk_model_offset_row_axis(@nospecialize(brmi::B
         inner = only(getargs(term))
         _rk_offset_is_summand(inner) || continue
         axis = _rk_model_value_axis(inner, context)
-        axis === nothing || _rk_scalar_axis(axis) || return axis
+        axis === nothing || _rk_scalar_axis(axis) || axis.source === nothing || return axis
     end
     nothing
 end

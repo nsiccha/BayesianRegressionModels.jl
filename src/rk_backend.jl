@@ -3389,12 +3389,12 @@ _rk_fit_twin_expression!(x::Expr, derived, columns, taken, data) = Expr(x.head,
 # named inputs. Only vectors belong in the regression column dictionary.
 function _rk_fit_input!(derived::Vector{_RKDerivedSpec},
         columns::AbstractDict{Symbol}, taken::Set{Symbol},
-        vname::Symbol, values::AbstractArray)
+        vname::Symbol, values::AbstractArray; hint::Symbol=vname)
     label = _rk_fit_label(vname)
     for spec in derived
         spec.label === label && return spec.name
     end
-    name = _rk_fit_name!(derived, columns, taken, vname)
+    name = _rk_fit_name!(derived, columns, taken, hint)
     values isa valtype(columns) && (columns[name] = values)
     push!(derived, _RKDerivedSpec(name, Expr(:_rk_fit_input, values), label))
     name
@@ -3663,6 +3663,10 @@ function _rk_term_specs(term, target::Symbol, data::AbstractDict,
     end
     if term isa NamedColumn
         backing = parent(term)
+        backing isa ExprColumn{typeof(assign)} && _sb_term_refs_mi(term) && throw(ArgumentError(
+            "$prefix: predictor `$target` has no declared rows for `$(name(term))`. " *
+            "For a vector returned by a helper, use an explicit index, e.g. " *
+            "`a = f(lx)` followed by `x = a[pos]`"))
         backing isa DataColumn || error(
             "$prefix: predictor `$target` term `$(name(term))` is not a " *
             "data column; slice 1 admits raw data columns only")

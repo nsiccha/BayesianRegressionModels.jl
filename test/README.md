@@ -3421,6 +3421,12 @@ test/rk_missing_value_predictors.jl`; trailing filters select individual
 blocks. These are public producer controls, not original application or
 performance acceptance.
 
+`rk_completed_vector_terms.jl` checks formula predictors built from cumulative
+sums and joined slices of completed covariates. It checks fitted constants
+against the observed outputs of the full calculation, including reordered
+and repeated indices, and compares densities and gradients with independent
+Julia calculations. Run `julia --project=test test/rk_completed_vector_terms.jl`.
+
 `rk_completed_covariate_axes.jl` checks a completed subject covariate feeding
 ragged kernel cells with their own likelihood, scalar covariate hyperpriors,
 and two correlated subject predictors. It compares normalized densities and
