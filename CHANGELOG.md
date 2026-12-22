@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.139
+
+- RKBRMI now fits a `MixtureModel` whose components share one of five more
+  families (`LogNormal`, `Exponential`, `Weibull`, `Cauchy` or `TDist`).
+  Component parameters can be shared across rows or vary by row.
+- RKBRMI accepts `censored`, `truncated`, `interval_censored` and
+  `weighted(..., fweights(n))` around these mixtures and around `Gamma` or
+  `Beta` mixtures written in terms of their means.
+
 ## 0.3.138
 
 - RKBRMI fits a `MixtureModel` whose components share the `Gamma` or `Beta`

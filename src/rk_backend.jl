@@ -2314,7 +2314,8 @@ function _rk_classify_mixture_component(comp::ExprColumn, k::Int,
     error("$prefix: response `$response` `MixtureModel` component $k " *
           "family `$(_rk_mixture_head_name(head))` is not admitted; " *
           "mixture v1 admits Normal, Bernoulli/BernoulliLogit, Poisson, " *
-          "Binomial, NegativeBinomial2, Gamma, and Beta components")
+          "Binomial, NegativeBinomial2, Gamma, Beta, LogNormal, Exponential, " *
+          "Weibull, Cauchy, and TDist components")
 end
 
 # Gamma mean-shape form per mixture component: `Gamma(alpha, mu/alpha)`
