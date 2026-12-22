@@ -287,11 +287,6 @@ function _brm_slap_family(spec)
     nothing
 end
 
-_brm_slap_responses(plan::_RKStructuralPlan) = plan.responses
-_brm_slap_responses(plan::_RKValuePlan) = plan.regression.responses
-_brm_slap_responses(plan) = nothing
-_brm_slap_predictors(plan::_RKStructuralPlan) = plan.predictors
-_brm_slap_predictors(plan::_RKValuePlan) = plan.regression.predictors
 # Observations the row structure has no terms for: a value plan's observations
 # beside its regression responses (a distribution reading a model value, a
 # `@plate` cell's), completion-density corrections, and kernel cells.
@@ -303,10 +298,8 @@ _brm_slap_other_observations(plan::_RKValuePlan) = sort!(collect(union(
 # predictor with a measured one. Use the bound program's activity once for
 # both eligibility and term construction.
 function _brm_slap_observations(backend::RKBRMI)
-    declared = _brm_slap_responses(backend.plan)
-    declared === nothing && return nothing
     observed = Set(_rk_bound_roles(backend).observed)
-    responses = filter(o -> o.response in observed, declared)
+    responses = filter(o -> o.response in observed, _rk_regression(backend.plan).responses)
     other = intersect(observed, _brm_slap_other_observations(backend.plan))
     (; responses, other)
 end
@@ -322,12 +315,12 @@ end
 # with supported rows, or `nothing` (shared with the sparse Laplace).
 function _brm_slap_response_refusal(backend::RKBRMI,
         observations=_brm_slap_observations(backend); sparse::Bool=false)
-    observations === nothing && return "the RK plan has no likelihood specs"
     (; responses, other) = observations
     # Sparse Laplace also prepares plate cells, model-value observations
     # and emitted completion corrections as exact likelihood factors.
     sparse || isempty(other) || return "observation `$(minimum(other))` is not a regression " *
         "response (it reads a model value or sits in a `@plate` cell)"
+    predictors = _rk_regression(backend.plan).predictors
     for spec in responses
         _brm_slap_family(spec) === nothing &&
             return "response `$(spec.response)` has family `$(spec.family)`"
@@ -337,11 +330,10 @@ function _brm_slap_response_refusal(backend::RKBRMI,
         spec.link === _brm_slap_family(spec)[2] ||
             return "response `$(spec.response)` has link `$(spec.link)`"
         if spec.scale_predictor !== nothing
-            predictor = findfirst(q -> q.name === spec.scale_predictor,
-                _brm_slap_predictors(backend.plan))
+            predictor = findfirst(q -> q.name === spec.scale_predictor, predictors)
             predictor === nothing && return "response `$(spec.response)`'s scale " *
                 "predictor `$(spec.scale_predictor)` has no predictor spec"
-            _brm_slap_predictors(backend.plan)[predictor].link === :log ||
+            predictors[predictor].link === :log ||
                 return "response `$(spec.response)`'s scale predictor is not on the log scale"
         end
     end
@@ -391,7 +383,7 @@ end
 function _brm_slap_ports(backend::RKBRMI, responses)
     # A linked predictor's slots read its linear predictor, by the name the
     # responses read it under; its authored name is the response-scale value.
-    linked = _rk_link_scale_names(_rk_retained_program(backend), _brm_slap_predictors(backend.plan))
+    linked = _rk_link_scale_names(_rk_retained_program(backend), _rk_regression(backend.plan).predictors)
     families = map(responses) do spec
         f, link, slots = _brm_slap_family(spec)
         f, link, map(((name, l),) -> (get(linked, name, name), l), slots)

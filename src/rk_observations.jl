@@ -160,10 +160,6 @@ _rk_conditioned_names(plan) = Tuple(name for name in _rk_observed_names(plan)
 _rk_unfitted_names(roles) = union!(Set{Symbol}(roles.generated), roles.unreached)
 function _rk_bound_roles end
 
-# A plan's activity decision.
-_rk_plan_inactive(plan::_RKStructuralPlan) = plan.inactive
-_rk_plan_inactive(plan::_RKValuePlan) = plan.regression.inactive
-
 # What to plan `plan`'s model with next, given RKPPL's `roles` of its lowered
 # program (`authored_roles`): the predictors that are no part of the fit while
 # other predictors are. A joint population block and a shared `|ID|` block are
@@ -176,7 +172,7 @@ _rk_plan_inactive(plan::_RKValuePlan) = plan.regression.inactive
 function _rk_split_predictors(plan, roles, emitted)
     unfitted = _rk_unfitted_names(roles)
     fitted = Set{Symbol}(roles.fitted)
-    predictors = _rk_replay_predictors(plan)
+    predictors = _rk_regression(plan).predictors
     # A likelihood can read log_v while leaving v = exp.(log_v) unused.
     linear = _rk_link_scale_names(emitted, predictors)
     inactive = Set{Symbol}(predictor.name for predictor in predictors
@@ -525,6 +521,6 @@ function _rk_mi_free_weight_name(c::_RKMissingValueSpec)
 end
 # The placeholders a `car_units` field's unit terms observe (`_rk_ast_car_separated!`).
 _rk_car_term_placeholders(plan) = Tuple(term.options.separation.terms
-    for predictor in _rk_replay_predictors(plan) for term in predictor.terms
+    for predictor in _rk_regression(plan).predictors for term in predictor.terms
     if term.kind === :car && get(term.options, :separation, nothing) !== nothing &&
         term.options.separation.terms !== nothing)

@@ -192,7 +192,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     _, fitted = _brm_resolve_constants(parent(rk); prefix)
     constants = Dict{Symbol,Any}(c.name => c.value for c in fitted)
     plan = _brm_with_frozen_replay(_RKFrozenPlanning(rebound, constants,
-        (_rk_completion_request(rk.plan), car_units), _rk_plan_inactive(rk.plan)),
+        (_rk_completion_request(rk.plan), car_units), _rk_regression(rk.plan).inactive),
         _BRMFrozenReplay(training, groups))
     retained = _rk_retained_program(rk)
     # This emission's coordinate inventory is the replay's, so preparing the
@@ -504,13 +504,6 @@ _rk_same_callables(a::_RKEmittedProgram, b::_RKEmittedProgram) =
 _rk_same_bindings(a, b) = length(a) == length(b) &&
     all(((x, y),) -> first(x) === first(y) && last(x) === last(y), zip(a, b))
 
-_rk_replay_predictors(plan::_RKStructuralPlan) = plan.predictors
-_rk_replay_predictors(plan::_RKValuePlan) = plan.regression.predictors
-_rk_replay_predictors(_plan) = ()
-
-_rk_replay_responses(plan::_RKStructuralPlan) = plan.responses
-_rk_replay_responses(_plan) = ()
-
 # Latent values that belong to the training rows themselves (an exact GP's
 # values at its locations, an AR/DAR path over its time steps, measurement-
 # error latents, structured group fields) have no meaning at other rows, and
@@ -526,7 +519,7 @@ const _RK_ROW_LATENT_TERMS = (gp="an exact `gp(...)`", ar="an `ar(...)` path",
     dar="a `dar(...)` path", me="a measurement-error `me(...)`",
     structured="a structured group field")
 function _rk_check_replay_terms(plan, groups::Set{Symbol}; prefix)
-    for predictor in _rk_replay_predictors(plan), term in predictor.terms
+    for predictor in _rk_regression(plan).predictors, term in predictor.terms
         # Under `resample_groups` the walk's grid would hold the new levels,
         # whose innovations a design binder does not supply yet.
         term.kind === :cdar && term.options.group in groups && error(
@@ -540,10 +533,6 @@ function _rk_check_replay_terms(plan, groups::Set{Symbol}; prefix)
             "rows; rebuild with `freeze_constants=false`")
     end
 end
-
-_rk_replay_buckets(plan::_RKStructuralPlan) = plan.ranef_buckets
-_rk_replay_buckets(plan::_RKValuePlan) = plan.regression.ranef_buckets
-_rk_replay_buckets(_plan) = ()
 
 # Plain blocks read their levels from a fit-role copy of the grouping column;
 # `mm(...)` and `gr(...; by=...)` blocks still read the bound columns' levels,
@@ -609,7 +598,7 @@ Base.@nospecializeinfer function _rk_refuse_grouped_hsgp_resample(@nospecialize(
 end
 
 function _rk_check_replay_groupings(plan, groups::Set{Symbol}; prefix)
-    for bucket in _rk_replay_buckets(plan)
+    for bucket in _rk_regression(plan).ranef_buckets
         bucket.decomposition === nothing || error(
             "$prefix: a random-effect R2D2M2 budget (`sd(...) ~ r2d2(...)`) does " *
             "not freeze its column variances yet; rebuild with `freeze_constants=false`")
@@ -672,7 +661,7 @@ struct _RKFrozenPlanning
     brmi::Any
     constants::Dict{Symbol,Any}
     extend::Any
-    # The fit's activity decision (`_rk_plan_inactive`).
+    # The fit's activity decision (`_RKStructuralPlan.inactive`).
     inactive::Any
     Base.@nospecializeinfer _RKFrozenPlanning(@nospecialize(brmi),
             constants, extend, inactive) = new(brmi, constants, extend, inactive)
@@ -1423,17 +1412,14 @@ end
 # Follow formal arguments back to raw names for the design binder. A local
 # computation or an individual member has no such column in the outer model.
 function _rk_checked_prior_arrays!(inputs, plan, path="", callers=Any[])
-    regression = plan isa _RKValuePlan ? plan.regression : plan
-    if regression isa _RKStructuralPlan
-        for entry in values(regression.prior_reads)
-            entry.checked || continue
-            column = entry.source
-            for names in Iterators.reverse(callers)
-                column = names === nothing ? nothing : get(names, column, nothing)
-                column === nothing && break
-            end
-            push!(inputs, (; path, source=entry.source, column, value=entry.value))
+    for entry in values(_rk_regression(plan).prior_reads)
+        entry.checked || continue
+        column = entry.source
+        for names in Iterators.reverse(callers)
+            column = names === nothing ? nothing : get(names, column, nothing)
+            column === nothing && break
         end
+        push!(inputs, (; path, source=entry.source, column, value=entry.value))
     end
     plan isa _RKValuePlan || return inputs
     for assignment in plan.assignments

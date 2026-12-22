@@ -564,6 +564,11 @@ _RKStructuralPlan(responses, predictors, population_priors, parameters, assignme
         derived, columns, n_obs, ranef_buckets, vector_parameters, r2d2_priors,
         horseshoe_priors, inputs, prior_reads, _rk_planned_inactive())
 
+# The formula part of a plan: a `_RKStructuralPlan` is one, and a `_RKValuePlan`
+# holds one beside its assignments and observations. Its predictors, group
+# blocks, derived columns and activity decision are read from here in either.
+_rk_regression(plan::_RKStructuralPlan) = plan
+
 # The activity decision a planning pass works under (`_brm_rk_plan`'s
 # `inactive`). Each pass sets its own, so a model planned inside another never
 # inherits one.

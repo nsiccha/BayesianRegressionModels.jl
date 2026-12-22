@@ -34,6 +34,7 @@ end
 
 _RKValuePlan(regression, assignments, observations, columns) =
     _RKValuePlan(regression, assignments, observations, columns, ())
+_rk_regression(plan::_RKValuePlan) = plan.regression
 _rk_extent_bindings(plan::_RKValuePlan) = _rk_extent_bindings(plan.regression)
 _rk_input_bindings(plan::_RKValuePlan) = _rk_input_bindings(plan.regression)
 _rk_generated_input_entries(plan::_RKValuePlan) = _rk_generated_input_entries(plan.regression)

@@ -332,7 +332,7 @@ end
 # Omit the raw column for every design if each reader is itself bound.
 Base.@nospecializeinfer function _rk_unread_design_columns(@nospecialize(rk::RKBRMI))
     candidates = Set{Symbol}()
-    derived = isempty(_rk_replay_predictors(rk.plan)) ? () : _rk_plan_derived(rk.plan)
+    (; derived, ranef_buckets) = _rk_regression(rk.plan)
     for spec in derived
         expr = spec.expression
         Meta.isexpr(expr, :_rk_data_preparation, 2) &&
@@ -341,7 +341,7 @@ Base.@nospecializeinfer function _rk_unread_design_columns(@nospecialize(rk::RKB
         # A model assignment supplies its own raw value inside the graph.
         any(d -> d.name === source, derived) || push!(candidates, source)
     end
-    for bucket in _rk_replay_buckets(rk.plan)
+    for bucket in ranef_buckets
         grouping = bucket.grouping
         grouping.form === :mm || continue
         for column in grouping.columns
@@ -501,7 +501,7 @@ end
 Base.@nospecializeinfer function _rk_joined_kept_margins(@nospecialize(plan),
         @nospecialize(record), groups)
     record.kind in (:ranef, :r2d2_ranef) && haskey(record, :joint_columns) || return ()
-    bucket = only(b for b in _rk_replay_buckets(plan)
+    bucket = only(b for b in _rk_regression(plan).ranef_buckets
         if b.id === record.id && b.group === record.group)
     Tuple(i for (i, margin) in enumerate(bucket.margins)
         if !(_rk_target_group(bucket.grouping, margin.predictor) in groups))
@@ -550,7 +550,7 @@ function _rk_resampled_level_sets(plan, groups, statements, records)
     effects = Dict(_rk_record_root(r.z) => r for r in records
         if r.kind in (:ranef, :mm_ranef, :r2d2_ranef, :stratified_ranef))
     smooths = Dict(r.declaration => r for r in records if r.kind === :hsgp && r.grouped)
-    grouped = Set(term.options.id for predictor in _rk_replay_predictors(plan)
+    grouped = Set(term.options.id for predictor in _rk_regression(plan).predictors
         for term in predictor.terms if term.kind === :hsgp &&
             haskey(term.options, :group_fit_source) &&
             !(get(term.options, :level_cor, nothing) isa _BRMMultigroupCoordinates))
@@ -818,7 +818,7 @@ _rk_plan_kernels(_plan) = ()
 # (`_brm_car_fitted_graph`).
 function _rk_plan_graph_inputs(plan)
     inputs = Dict{Symbol,Symbol}()
-    for predictor in _rk_replay_predictors(plan), term in predictor.terms
+    for predictor in _rk_regression(plan).predictors, term in predictor.terms
         term.kind === :car || continue
         foreach(name -> inputs[name] = term.options.source, term.options.inputs)
     end
@@ -948,7 +948,7 @@ end
 Base.@nospecializeinfer function _rk_design_checks(binder::RKDesignBinder, plan,
         @nospecialize(design), derived)
     checks = _RKDesignChecks()
-    definitions = Dict(spec.label => spec.name for spec in _rk_plan_derived(plan)
+    definitions = Dict(spec.label => spec.name for spec in _rk_regression(plan).derived
         if _rk_fit_twinned(spec.label) === nothing &&
             Meta.isexpr(spec.expression, :_rk_data_assignment))
     # A response omitted at fit time is outside the design key. A cached
@@ -978,7 +978,7 @@ Base.@nospecializeinfer function _rk_design_checks(binder::RKDesignBinder, plan,
                 _brm_df_column(design, column); prefix="RK reprocess"), (column,))
         end
     end
-    for predictor in _rk_replay_predictors(plan), term in predictor.terms
+    for predictor in _rk_regression(plan).predictors, term in predictor.terms
         options = term.options
         if term.kind === :hsgp && !get(options, :latent, false)
             if !all(has, _rk_design_hsgp_columns(term))
@@ -1030,7 +1030,7 @@ Base.@nospecializeinfer function _rk_design_checks(binder::RKDesignBinder, plan,
     # Responses bind as the design holds them: an ordered outcome lies in the
     # fitted levels, and weights are checked as the planner checks them.
     weighted = Dict{Symbol,Symbol}(_rk_value_weight_sources(plan))
-    for response in _rk_replay_responses(plan)
+    for response in _rk_regression(plan).responses
         key = response.response
         response.weights === nothing || (weighted[key] = _rk_weight_source(response.weights))
         if response.family === :ordered_logit && has(key)

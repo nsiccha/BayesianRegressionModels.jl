@@ -22,7 +22,7 @@ using LinearAlgebra, Random
 
 message(f) = try f(); "" catch e; sprint(showerror, e) end
 rk_names(rk) = Vector{Symbol}(BRM._rk_layout_coordinate_names(rk))
-car_terms(rk) = [t for p in BRM._rk_replay_predictors(rk.plan) for t in p.terms
+car_terms(rk) = [t for p in BRM._rk_regression(rk.plan).predictors for t in p.terms
     if t.kind === :car]
 
 # 22 areas on a chain r1 – … – r18, two more edges across units and one inside

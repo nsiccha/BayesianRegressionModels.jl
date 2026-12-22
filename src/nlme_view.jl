@@ -361,8 +361,6 @@ end
 _brm_nlme_block_identity(record) = (; group=record.group, id=record.id,
     predictor=record.id === nothing ? first(first(record.margins)) : nothing)
 
-_brm_nlme_regression(plan::_RKStructuralPlan) = plan
-_brm_nlme_regression(plan::_RKValuePlan) = plan.regression
 
 # Read the same scalar design columns that the RK affine emitter multiplies by
 # its population coefficients. Other coefficient families need a separate
@@ -400,7 +398,7 @@ end
 # and η absorbs `design / eta_scale`.
 function _brm_nlme_mu_references(backend, block_margins, population, rows, nrows;
         known=(), eta_scales=Dict{Any,Float64}())
-    plan = _brm_nlme_regression(backend.plan)
+    plan = _rk_regression(backend.plan)
     references = NamedTuple[]
     for ((predictor, coefficient), position) in sort!(collect(population); by=x -> last(x))
         column = _brm_nlme_population_column(plan, predictor, coefficient, nrows)
@@ -1829,7 +1827,7 @@ end
 # The unit label of each of a separated `car` field's unit terms, when `name`
 # is the placeholder they observe (`_rk_car_separated_options`), else `nothing`.
 function _brm_nlme_car_term_units(plan, name)
-    for predictor in _rk_replay_predictors(plan), term in predictor.terms
+    for predictor in _rk_regression(plan).predictors, term in predictor.terms
         term.kind === :car || continue
         separation = get(term.options, :separation, nothing)
         separation === nothing || separation.terms !== name || return separation.term_units

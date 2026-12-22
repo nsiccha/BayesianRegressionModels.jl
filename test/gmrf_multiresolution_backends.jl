@@ -336,7 +336,7 @@ end
         y .~ Normal.(a .+ b, .2)
     end
     fx = multiresolution_native(model; id="gmrf-multiresolution-two-fields")
-    terms = [t for p in BRM._rk_replay_predictors(fx.rk.plan) for t in p.terms if t.kind === :gmrf]
+    terms = [t for p in BRM._rk_regression(fx.rk.plan).predictors for t in p.terms if t.kind === :gmrf]
     supports = [BRM.brm_gmrf_multiresolution_support(
         (fx.rk.plan.columns[n] for n in values(t.options.fit))..., t.options.multiresolution)
         for t in terms]

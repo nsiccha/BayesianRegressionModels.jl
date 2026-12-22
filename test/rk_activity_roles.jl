@@ -675,8 +675,8 @@ end
         @test :rate in roles.unreached
         @test :future in roles.generated
         @test :z in roles.generated
-        @test BRM._rk_plan_inactive(model.plan) == Set([:future])
-        responses = BRM._brm_slap_responses(model.plan)
+        @test BRM._rk_regression(model.plan).inactive == Set([:future])
+        responses = BRM._rk_regression(model.plan).responses
         measured = only(filter(r -> r.response === :y, responses))
         _, ports = BRM._brm_slap_ports(model, (measured,))
         @test only(ports) != :log_rate

@@ -2204,7 +2204,7 @@ end
 function _brm_transport_member_factors(plan, rk_plan, factors, scope)
     predictors = Set(r.predictor for r in factors)
     options = Dict{Tuple{Symbol,Symbol},NamedTuple}()
-    for p in _rk_replay_predictors(rk_plan), term in p.terms
+    for p in _rk_regression(rk_plan).predictors, term in p.terms
         p.name in predictors && term.kind === :factor || continue
         key = (p.name, term.addressee)
         haskey(options, key) && error(

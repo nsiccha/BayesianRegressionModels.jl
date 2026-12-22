@@ -83,7 +83,7 @@ end
 function _rk_attach_data_assignments!(plan, assignments, constants;
         scalar_constants::Union{Bool,AbstractSet{Symbol}}=true)
     isempty(assignments) && return plan
-    _rk_attach_data_assignments!(_rk_plan_derived(plan), plan.columns,
+    _rk_attach_data_assignments!(_rk_regression(plan).derived, plan.columns,
         _rk_plan_taken(plan), assignments, constants; scalar_constants)
     plan
 end
@@ -514,8 +514,7 @@ end
 # those fit-role inputs by name.
 function _rk_constant_scalar_inputs(plan)
     inputs = Dict{Symbol,Dict{Symbol,Any}}()
-    plan isa Union{_RKStructuralPlan,_RKValuePlan} || return inputs
-    derived = _rk_plan_derived(plan)
+    derived = _rk_regression(plan).derived
     fitted = Dict{Symbol,Any}(spec.name => only(spec.expression.args) for spec in derived
         if Meta.isexpr(spec.expression, :_rk_fit_input, 1))
     for spec in derived

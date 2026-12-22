@@ -183,7 +183,7 @@ end
     end
     fit = RKBRMI(brmi; completions=Iterators.Stateful([:v]))
     reference = RKBRMI(brmi; completions=(:v,))
-    @test BRM._rk_plan_inactive(fit.plan) == Set([:future])
+    @test BRM._rk_regression(fit.plan).inactive == Set([:future])
     @test rkppl_source(fit) == rkppl_source(reference)
     for model in (fit, RKBRMI(brmi, brm_fitted_state(fit)))
         roles = authored_roles(rk_bound_plan(model))

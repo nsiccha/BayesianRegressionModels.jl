@@ -37,7 +37,7 @@ end
 brm_svi_checkpoint(state::BRMSVILaplaceState)=deepcopy(state)
 
 function _brm_svi_laplace_locations(m)
-    reg=_brm_nlme_regression(m.backend.plan)
+    reg=_rk_regression(m.backend.plan)
     locations=Dict(label=>Dict{Any,Tuple}() for label in m.view.levels)
     subject_unit=Dict(label=>m.view.levels[m.view.subject_unit[s]]
         for (s,label) in enumerate(m.view.subject_levels))
