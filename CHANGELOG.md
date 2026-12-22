@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.144
+
+- SBBRMI again accepts a prior bound that calls a function written as a
+  StanBlocks `@deffun`, such as
+  `restricted(Uniform(0.0, 1.0); lower=(adult_floor(n) - 0.8) / 0.2)`. In 0.3.142
+  and 0.3.143, building such a model stopped with a `MethodError`.
+
 ## 0.3.143
 
 - RKBRMI now fits a `MixtureModel` whose components share one of five more
