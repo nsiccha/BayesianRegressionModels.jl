@@ -61,8 +61,6 @@ function _sb_cell_scalar_captures(data, cell)
     end
     captures
 end
-_sb_cell_module(scope::Module) = scope
-_sb_cell_module(scope::_SBCellScope) = scope.mod
 _sb_cell_scalar_index(index, scope) = index isa Integer || Meta.isexpr(index, :brm_plate_index)
 _sb_cell_scalar_index(index::Symbol, scope::_SBCellScope) = index in scope.integer_params
 

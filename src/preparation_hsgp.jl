@@ -363,12 +363,6 @@ function _brm_hsgp_kernel_choice(kw; bound::Bool=true)
     _BRMHSGPKernelChoice(Tuple(kernels), Int(code), source)
 end
 
-# The kernels a term may run: those it lists, or its one literal kernel.
-function _brm_hsgp_kernels(kw; bound::Bool=true)
-    choice = _brm_hsgp_kernel_choice(kw; bound)
-    choice === nothing ? (_brm_gp_cov(kw, :hsgp),) : choice.kernels
-end
-
 # The data field holding a `cov_by` code, with the value the fit used.
 function _brm_hsgp_kernel_setting_fields(kw)
     value = get(kw, :cov, nothing)

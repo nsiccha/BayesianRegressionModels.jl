@@ -478,8 +478,6 @@ function _rk_centering_joint_column_in(assignments, calls, records, s::Symbol)
         return nothing
     _rk_centering_component_in(calls, records, joint, Int(t))
 end
-_rk_centering_joint_column(cx::_RKCenteringContext, s::Symbol) =
-    _rk_centering_joint_column_in(cx.assignments, cx.calls, cx.records, s)
 
 # The component of the population call `call ~ f(X, ncoef, ...)` (`column`
 # `nothing`), or of predictor `column`'s column of a joint block `call ~ f(X,
