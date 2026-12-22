@@ -324,6 +324,18 @@ brm_covariate_observed(values, present) = begin
     return observed
 end
     ),
+    brm_training_covariate = :(
+brm_training_covariate(values, present) = begin
+    training = ifelse.(present, values, missing)
+    return training
+end
+    ),
+    brm_observed_outputs = :(
+brm_observed_outputs(values) = begin
+    observed = Float64.(collect(skipmissing(values)))
+    return observed
+end
+    ),
     brm_covariate_observed_rows = :(
 brm_covariate_observed_rows(present) = begin
     rows = findall(present)
@@ -587,6 +599,10 @@ const _BRM_STATISTICAL_VALUE_DOCS = (
         Column `column` of the single prepared matrix in `inputs`, as integers."""),
     brm_covariate_observed = @_rk_definition_doc("""
         The observed entries of a partly missing covariate: `values` where `present` is true."""),
+    brm_training_covariate = @_rk_definition_doc("""
+        Restore the training gaps before evaluating a whole-array assignment."""),
+    brm_observed_outputs = @_rk_definition_doc("""
+        The known outputs of a whole-array assignment evaluated on the training data with gaps."""),
     brm_covariate_observed_rows = @_rk_definition_doc("""
         The rows at which a partly missing covariate is observed (`present` is true)."""),
     brm_covariate_missing_rows = @_rk_definition_doc("""
