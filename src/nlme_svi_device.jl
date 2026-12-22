@@ -252,16 +252,20 @@ the shift of a probe with fixed noise.
 For globals use `δ = g - prior.global_factor.μ` and `h = prior.geometry`.
 Pass `δ`, `factor_precision(h.s, h.V, h.lower, δ)` and `h.logdet_cov` to
 `streaming_global` for the normalized log density and global gradient.
-For a carried unit use `δ = z - prior.units.M[i]` in the old coordinates
-(use `prior.controls[i]` for centering transport, including its Jacobian).
-If `c = prior.coupling[i]` is present, subtract
-`carried_shift(c.W, g[c.columns], c.center)` on `δ[c.rows]`.
-`streaming_dense(δ, prior.units.Λ[i], prior.units.U[i])` returns the
-normalized log density and unit gradient. For a structured precision
-use its `factor.ρ` and `factor.Β` in
-`streaming_unit(δ, structured_precision(ρ, Β, δ), -global_logdet(ρ, Β)/2)`.
-Add `carried_gradient(c.W, gradient[c.rows])` on the coupled global columns
-before transporting the unit gradient back.
+For a carried unit take its point `z` in the old coordinates (use
+`prior.controls[i]` for centering transport, including its Jacobian).
+`carried_density(z, coupled, carried)` is its normalized log density. With
+`c = prior.coupling[i]`, `coupled` is `g[c.columns]` and `carried` is
+`(; mean=prior.units.M[i], precision, root, log_scale, loading, coupling)`
+with `coupling=(; c.rows, weights=c.W, c.center)`. A dense unit fills
+`precision=prior.units.Λ[i]` and `root=prior.units.U[i]`, a structured one
+`log_scale` and `loading` with its `factor.ρ` and `factor.Β`. The other two
+are `nothing`, as are `coupled` and `coupling` for a unit without coupling.
+In reverse mode the slopes of `carried_density` in `z` and `coupled` are the
+gradients the CPU fit adds, so differentiate the whole term, transport
+included. `carried_term` takes the same arguments and returns the density
+with both slopes. A derivative through `centering_control(x)` is `c * (1 - c)`
+in its value `c`, exactly zero at the saved logits ±Inf that fix a cell.
 
 `problem.iteration_draws(run, controls, phase, n; rng=run.rng)` draws `n`
 iterations in native order. Each contains `batch` (indices, weights and

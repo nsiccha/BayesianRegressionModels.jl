@@ -492,6 +492,44 @@ const _BRM_SVI_STEP_KERNEL_DEFINITIONS = (
         result = _svi_streaming_unit(delta, precision * delta, -_svi_unit_entropy(root))
         return result
     end),
+    # A returning unit's carried prior at the point it had in the previous
+    # window: the log density with its slopes in that point and in the coupled
+    # globals. `prior` holds the arrays of this unit. A dense precision fills
+    # `precision` and `root`, a structured one `log_scale` and `loading`, and
+    # the other two are `nothing`. Without coupling, `coupling` and `coupled`
+    # are `nothing`, and so is the slope in the globals.
+    carried_term=:(function _svi_carried_term(point, coupled, prior)
+        offset = point .- prior.mean
+        coupling = prior.coupling
+        delta = if isnothing(coupling)
+            offset
+        else
+            shifted = copy(offset)
+            shifted[coupling.rows] = offset[coupling.rows] .-
+                _svi_carried_shift(coupling.weights, coupled, coupling.center)
+            shifted
+        end
+        term = if isnothing(prior.log_scale)
+            _svi_streaming_dense(delta, prior.precision, prior.root)
+        else
+            _svi_streaming_unit(delta,
+                _svi_structured_precision(prior.log_scale, prior.loading, delta),
+                -_svi_global_logdet(prior.log_scale, prior.loading) / 2)
+        end
+        gradient = term[2]
+        coupled_gradient = if isnothing(coupling)
+            nothing
+        else
+            _svi_carried_gradient(coupling.weights, gradient[coupling.rows])
+        end
+        result = (term[1], gradient, coupled_gradient)
+        return result
+    end),
+    # Its value alone. The RK extension attaches the slopes above to it.
+    carried_density=:(function _svi_carried_density(point, coupled, prior)
+        result = _svi_carried_term(point, coupled, prior)[1]
+        return result
+    end),
     structured_gradient=:(function _svi_structured_gradient(log_scale, loading, mean_gradient, difference, epsilon, eta)
         offset = _svi_structured_offset(log_scale, loading, epsilon, eta)
         score = difference .+ _svi_structured_precision(log_scale, loading, offset)
