@@ -833,7 +833,9 @@ const PINS = [
     # (test/omitted_coarsened_response.jl).
     # 0.2.124 reads a -Inf interval response as a row open below
     # (test/rk_interval_open_below.jl).
-    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "0b9c766b4ac8b0a06e89b2bf4eb9857af877eb2c"),  # master
+    # 0.2.127 generates one program whatever the outcome tables' row counts
+    # (test/rk_reprocess_rows.jl).
+    ("ReactiveKernelsPPL", "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git", "790f0a47d07b4c87e67a166fb4d5b29b78a527c2"),  # master
     # Includes the revision of OutputSignatures required by ReactiveKernels.
     ("OutputSignatures",  "https://github.com/nsiccha/OutputSignatures.jl.git",  "fbb9bedbd8710d3284791ab52d1df0361443bbdf"),  # main
     # MutatingFunctions 0.1.6 supplies the dense arithmetic adapters now

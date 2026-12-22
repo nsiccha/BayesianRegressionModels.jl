@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.140
+
+- A model with several outcome tables keeps the fit's graph when only the
+  tables' row counts change, the first rows of empty tables included:
+  `reprocess` on an `RKBRMI`, `brm_smc_update` and a replay from
+  `brm_fitted_state` return `replay.model === rk.model`. Since 0.3.132 a
+  change between equal and unequal row counts built a second graph. Requires
+  ReactiveKernelsPPL 0.2.127, which generates one program for all row counts.
+
 ## 0.3.139
 
 - A `coarsened` response can be left out of the data for prior draws. Write

@@ -167,8 +167,8 @@ end
     @test_throws "Forecasting steps after the fitted grid" brm_smc_update(update, later; stages=0)
 end
 
-# Outcomes arrive one table at a time, so the tables have unequal row counts and
-# the update's program is not the empty fit's (snag `prepare-the-firs-2a9a383d`).
+# Outcomes arrive one table at a time, so the tables have unequal row counts
+# where the empty fit's were equal (snag `prepare-the-firs-2a9a383d`).
 arriving_outcomes_model(d) = @brm d begin
     u[1:2] .~ Normal.(0, 1)
     b = A * u
