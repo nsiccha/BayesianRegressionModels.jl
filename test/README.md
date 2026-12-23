@@ -3551,7 +3551,8 @@ round trips and graph values must agree with the saved generated draw. Run
 `julia --startup-file=no --project=test test/generated_prior_transport.jl`.
 
 `spline_basis_signs.jl` checks canonical TPS/t2 projection signs, input
-ownership, and frozen projections directly. The spline blocks in
+ownership, and frozen projections directly, and compares the `s(x)` fit over
+distinct values with the fit over all rows. The spline blocks in
 `rk_parity.jl` compare RK densities and Enzyme gradients with independent
 oracles; `spline_parity_models.jl` holds their shared BridgeStan fixtures.
 `spline_sb_parity.jl` compiles those fixtures independently and checks the

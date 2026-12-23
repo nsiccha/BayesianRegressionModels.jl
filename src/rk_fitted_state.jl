@@ -150,11 +150,11 @@ Base.@nospecializeinfer function _rk_fitted_value_names(@nospecialize(rk::RKBRMI
 end
 
 # A term whose fit no summary of the training data stands in for: a thin-plate
-# basis keeps every training value of its axis as a knot (`_brm_fit_spline`).
+# basis keeps every distinct training value of its axis as a knot (`_brm_fit_spline`).
 _rk_fitted_state_boundary(term) = term.kind === :spline && term.options.kind === :tps ?
-    "`s($(only(term.columns)))` builds its thin-plate basis from every training " *
-    "value of `$(only(term.columns))` (its knots), so a fitted state would hold " *
-    "that training column" :
+    "`s($(only(term.columns)))` builds its thin-plate basis from every distinct " *
+    "training value of `$(only(term.columns))` (its knots), so a fitted state would hold " *
+    "that training column's values" :
     term.kind === :car ?
     "`car($(term.options.source))` reads its fitted adjacency graph as data columns, " *
     "which a fitted state does not export yet" : nothing
