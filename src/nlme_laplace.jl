@@ -176,7 +176,7 @@ backtracking and stop. `subject_group`, `nested_groups`, `shared_groups` and
 `structured` describe the per-unit Laplace and do not apply with it.
 
 For the `integrate` path, `solver=:auto` keeps exact algebra on components of
-at most `matrixfree.exact_limit` coordinates (default 256) and uses operator
+at most `matrixfree.exact_limit` coordinates (default 1024) and uses operator
 solves and approximate determinants on larger components. `solver=:exact`
 retains the sparse Cholesky/augmented-factor implementation, while
 `solver=:matrixfree` forces operator algebra. [`MatrixFreeLaplace`](@ref)

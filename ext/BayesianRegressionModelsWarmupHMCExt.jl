@@ -836,6 +836,13 @@ end
 # `source[p]` is the constant centering cell `p`'s source applies at this
 # observation (`_source_c`), and `scale[p]` the scale `s` candidates are scored
 # at (`_score_candidate`).
+#
+# `invariant_gradient` does not depend on the controls of the cell's own block:
+# it holds the block's other innovations fixed. It does depend on the controls of
+# cells in other blocks that are centred on this one, such as the pairs nested in
+# a section: the source gradient holds their sampled coordinates fixed. So a
+# section's selected control can change with its pairs' controls. The density and
+# the draws are exact either way.
 struct BRMAdaptiveCenteringFrame{T}
     source::Vector{T}
     location::Vector{T}
