@@ -40,10 +40,10 @@ _brm_operands(@nospecialize(operands::Union{Tuple,NamedTuple})) = Any[operands..
     _brm_statements(statements)
 
 The statements of a model to loop over: a tuple's elements as a `Vector{Any}`,
-and a vector as it is.
+and any other collection as it is.
 """
 _brm_statements(@nospecialize(statements::Tuple)) = _brm_operands(statements)
-_brm_statements(statements::AbstractVector) = statements
+_brm_statements(statements) = statements
 
 """
     _brm_map_operands(f, operands)
