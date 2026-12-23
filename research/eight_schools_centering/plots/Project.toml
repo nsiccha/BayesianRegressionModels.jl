@@ -91,12 +91,11 @@ rev = "36a242687ea8c7634c3d89431e7c5b2aba017191"
 
 [sources.WarmupHMC]
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"
-rev = "9761cb2f1771942394c793ae2a0c4a3f299b80db"
+rev = "18c18c30035da7f3c4c91469a5be64cd904f72ae"
 
 [extras]
 Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
-SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
 OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
 SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
@@ -105,10 +104,6 @@ SparseConnectivityTracer = "9f842d2f-2579-4b1d-911e-f412cf18a3f5"
 [sources.DocStringExtensions]
 url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
 rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
-
-[sources.SciMLBase]
-url = "https://github.com/nsiccha/SciMLBase.jl"
-rev = "2b957c12f4b7b48ab835bc1ce0f28435e146489f"
 
 [sources.OptimizationBase]
 url = "https://github.com/nsiccha/Optimization.jl"

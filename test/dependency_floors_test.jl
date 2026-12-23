@@ -127,6 +127,30 @@ end
     end
 end
 
+@testset "a rerun releases checkouts that are no longer pinned" begin
+    mktempdir() do root
+        store = joinpath(root, "package-sets")
+        manifest = joinpath(root, "Manifest.toml")
+        release(paths) = BootstrapConfig.release_unpinned_checkouts!(manifest, paths; store)
+        @test release(Dict{String,String}()) == String[]   # no earlier manifest
+        entry(path) = Dict("uuid" => "7876af07-990d-54b4-ab0e-23690620f79a",
+            "version" => "0.5.3", "path" => path)
+        deps = Dict("Dropped" => [entry(joinpath(store, "dropped-0123"))],
+            "Pinned" => [entry(joinpath(store, "pinned-0123", "lib", "Pinned"))],
+            "Local" => [entry(joinpath(root, "package-sets-mine", "Local"))],
+            "Registered" => [Dict("uuid" => "7876af07-990d-54b4-ab0e-23690620f79a",
+                "version" => "0.5.3", "git-tree-sha1" => "46e44e869b4d90b96bd8ed1fdcf32244fddfb6cc")])
+        open(io -> TOML.print(io, Dict("manifest_format" => "2.0", "deps" => deps)), manifest, "w")
+        paths = Dict("Pinned" => joinpath(store, "pinned-4567", "lib", "Pinned"))
+        @test release(paths) == ["Dropped"]
+        kept = TOML.parsefile(manifest)["deps"]
+        @test kept["Dropped"] == [Dict("uuid" => "7876af07-990d-54b4-ab0e-23690620f79a")]
+        for name in ("Pinned", "Local", "Registered")
+            @test kept[name] == deps[name]
+        end
+    end
+end
+
 @testset "every bootstrap pin can use its host mirror" begin
     mktempdir() do root
         package = joinpath(root, "package")

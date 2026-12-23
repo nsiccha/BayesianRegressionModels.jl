@@ -63,11 +63,11 @@ const TESTENV = @__DIR__
 const PINS = [
     # DocStringExtensions 0.10 closure used by WarmupHMC; the Optimization
     # repository contributes only its two subpackages, not the umbrella.
+    # SciMLBase is registered: 3.60 and later admit DocStringExtensions 0.10.
     ("DocStringExtensions", "https://github.com/JuliaDocs/DocStringExtensions.jl", "7c7eb4eb364c26c3dbca3df57a46272aa5742377"),
     # SciMLSensitivity in the RK example inventory needs LinearSolve 5;
     # this published repair admits the same DocStringExtensions 0.10 closure.
     ("LinearSolve", "https://github.com/nsiccha/LinearSolve.jl.git", "2b9a4378fecb5a7a938aba88b4e0f40a75b0781c"),
-    ("SciMLBase", "https://github.com/nsiccha/SciMLBase.jl", "2b957c12f4b7b48ab835bc1ce0f28435e146489f"),
     ("SciMLOperators", "https://github.com/SciML/SciMLOperators.jl", "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"),
     ("SparseConnectivityTracer", "https://github.com/JuliaDiff/SparseConnectivityTracer.jl", "5470bb186f9ea73efa2807a9fafd11b866d832f8"),
     ("Optimization", "https://github.com/nsiccha/Optimization.jl", "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"),
@@ -182,8 +182,11 @@ const PINS = [
     # comparison for `MarkovChain` and `scale_centering = true` widening on
     # chains with the Enzyme guard on every Julia (snag
     # markovchain-leve-166430a8). 0.3.51 is the first version that admits
-    # ReparametrizableDistributions 0.4. Published on WarmupHMC dev.
-    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "9761cb2f1771942394c793ae2a0c4a3f299b80db"),
+    # ReparametrizableDistributions 0.4. 0.3.53 takes SciMLBase from the
+    # registry instead of our fork. 0.3.54: a poor centering also restarts a
+    # window under a CandidateScoringPlan, which BRM problems have. Published
+    # on WarmupHMC dev.
+    ("WarmupHMC",         "https://github.com/nsiccha/WarmupHMC.jl.git",         "18c18c30035da7f3c4c91469a5be64cd904f72ae"),
     # Current Pathfinder dogfood retains bounded save_trace=false diagnostics.
     ("Pathfinder", "https://github.com/nsiccha/Pathfinder.jl.git", "2bca4aa6468290fb0e542da41faccc9f3039c46f"),
     # RecipesBase 1.4 lives in this monorepo. Its public dogfood revision
@@ -1108,8 +1111,29 @@ function pinned_package_paths(pins)
     return paths
 end
 
+# A manifest from an earlier run can still develop a package that `PINS` no
+# longer names, at that run's checkout. SciMLBase moved back to the registry this
+# way, and its old checkout is below the version the environment now requires.
+# Dropping path and version lets Pkg choose a registered release. Checkouts
+# outside `store` are the user's own and stay.
+function release_unpinned_checkouts!(manifest, paths; store=test_package_store())
+    isfile(manifest) || return String[]
+    data = TOML.parsefile(manifest)
+    released = String[]
+    for (name, entries) in get(data, "deps", Dict{String,Any}()), entry in entries
+        haskey(paths, name) && continue
+        startswith(get(entry, "path", ""), joinpath(store, "")) || continue
+        delete!(entry, "path")
+        delete!(entry, "version")
+        push!(released, name)
+    end
+    isempty(released) || open(io -> TOML.print(io, data), manifest, "w")
+    return sort!(released)
+end
+
 function setup_environment(env, paths)
     with_resolve_project(env) do
+        release_unpinned_checkouts!(Pkg.Types.EnvCache().manifest_file, paths)
         Pkg.develop(PackageSpec[
             PackageSpec(path=path) for (_name, path) in sort!(collect(paths))
         ])
