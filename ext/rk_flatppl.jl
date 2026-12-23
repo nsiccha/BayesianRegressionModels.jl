@@ -46,7 +46,8 @@ function _gmrf_vecchia_tables(f)
 end
 
 ReactiveKernels.@kernel function _gmrf_vecchia_table_graph(field, spatial_length,
-        temporal_length, L, tables)
+        temporal_length, L, footprint)
+    tables = _gmrf_vecchia_tables(footprint)
     P = tables.patterns
     m = tables.width
     kappa = BRM._svi_field_kappa(spatial_length)[1]
@@ -92,41 +93,10 @@ ReactiveKernels.@kernel function _gmrf_vecchia_table_graph(field, spatial_length
     return inside ? value : -Inf
 end
 
-# The column holding a term's fitted footprint is a record of those tables. Their
-# sizes are numbers in the program, because FlatPPL fixes array sizes when it compiles.
-struct _FlatPPLFootprint
-    code::String
-    tables::NamedTuple
-end
-Base.print(io::IO, x::_FlatPPLFootprint) = print(io, x.code)
-
-function ReactiveKernels._FlatPPL.input(code, data::Vector{<:BRM._BRMGMRFFootprintSupport})
-    F = ReactiveKernels._FlatPPL
-    tables = _gmrf_vecchia_tables(only(data).geometry)
-    _FlatPPLFootprint(code, NamedTuple{keys(tables)}(map(keys(tables), values(tables)) do name, x
-        x isa Int ? F.Term(string(x), Int, nothing, (x, x)) : F.input("$code.$name", x)
-    end))
-end
-# `footprint[1]`, whose `geometry` the field's law reads. The column holds one footprint.
-function ReactiveKernels._FlatPPL.gather(x::_FlatPPLFootprint, i, f=getindex; ctx=nothing)
-    i.bounds == (1, 1) || ReactiveKernels._FlatPPL.unsupported("entry $i of one footprint")
-    (; geometry=x.tables)
-end
-function ReactiveKernelsPPL._flatppl_data(input, x::Vector{<:BRM._BRMGMRFFootprintSupport})
-    tables = _gmrf_vecchia_tables(only(x).geometry)
-    fields = Pair{String,String}[]
-    record = Dict{String,Any}()
-    for (name, table) in pairs(tables)
-        table isa Int && continue
-        domain, record[string(name)] = ReactiveKernelsPPL._flatppl_data(input, table)
-        push!(fields, string(name) => domain)
-    end
-    ("cartprod($(ReactiveKernelsPPL._flatppl_record(fields)))", record)
-end
-
-ReactiveKernels._flatppl_function_call(ctx, ::typeof(_gmrf_vecchia_density), args) =
-    only(ReactiveKernels._FlatPPL.body!(ctx, ReactiveKernels.plan(_gmrf_vecchia_table_graph),
-        collect(Any, args)))
+# A program's data hold a footprint as its tables, so the graph's first step is done.
+ReactiveKernels._flatppl_input(f::BRM._BRMGMRFFootprint) = _gmrf_vecchia_tables(f)
+ReactiveKernels._flatppl_function_call(ctx, ::typeof(_gmrf_vecchia_tables), args) = only(args)
+const _gmrf_vecchia_table_density = ReactiveKernels.prepare(_gmrf_vecchia_table_graph)
 
 # x K₁(x). FlatPPL differentiates the product, and the two parts of that derivative
 # cancel as x goes to zero: at 1e-12 its error exceeds the slope. Below 0.1 the

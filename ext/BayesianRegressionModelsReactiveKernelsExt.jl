@@ -51,6 +51,14 @@ push!(get!(Vector{Pair{Any,ReactiveKernels.TraceableSource}}, _BRM_SOURCES,
       Tuple{typeof(BRM._brm_log_besselix),Real,Real} =>
           ReactiveKernels.TraceableSource((:nu, :x),
               :(ReactiveKernels.rk_logbesselix(nu + 0.0, x)), @__MODULE__))
+# The footprint density loops in place. A FlatPPL program computes it as the graph
+# over padded tables (rk_flatppl.jl).
+push!(get!(Vector{Pair{Any,ReactiveKernels.TraceableSource}}, _BRM_SOURCES,
+           BRM._brm_vecchia_logdensity),
+      only(methods(BRM._brm_vecchia_logdensity)).sig => ReactiveKernels.TraceableSource(
+          (:field, :spatial_length, :temporal_length, :L, :footprint),
+          :(_gmrf_vecchia_table_density(field, spatial_length, temporal_length, L, footprint)),
+          @__MODULE__))
 function _brm_source_provider(f, argument_types)
     entries = get(_BRM_SOURCES, f, nothing)
     entries === nothing && return nothing

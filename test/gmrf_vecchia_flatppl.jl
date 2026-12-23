@@ -28,11 +28,10 @@ const FLATPPL_LENGTHS = ((2.5, 3.0), (0.4, 0.2), (30.0, 8.0), (1e12, 1e12), (0.0
 @testset "the padded density is the native one: $name" for (name, fx) in pairs(FLATPPL_FIELDS)
     f = fx.support.geometry
     name === :shared && @test length(f.pattern_ptr) - 1 < length(f.position)
-    tables = FLATPPL_EXT._gmrf_vecchia_tables(f)
-    density = prepare(FLATPPL_EXT._gmrf_vecchia_table_graph)
+    density = FLATPPL_EXT._gmrf_vecchia_table_density
     for (spatial, temporal) in FLATPPL_LENGTHS
         native = BRM._brm_vecchia_logdensity(fx.x, spatial, temporal, fx.L, f)
-        @test density(fx.x, spatial, temporal, fx.L, tables) ≈ native rtol=1e-12
+        @test density(fx.x, spatial, temporal, fx.L, f) ≈ native rtol=1e-12
     end
     @test BRM._brm_vecchia_logdensity(fx.x, 0.0, 1.0, fx.L, f) == -Inf
 end
@@ -48,8 +47,14 @@ function write_flatppl_field(directory, name, fx)
     fitted = [fx.support]
     src = ReactiveKernels.flatppl_source(flatppl_field_density,
         (; field=fx.x, spatial=2.5, temporal=3.0, fx.L, fitted); name=:density)
-    domain, data = ReactiveKernelsPPL._flatppl_data(:fitted, fitted)
-    fields = join(["fitted = $domain"; ["$(first(c)) = reals" for c in src.constants]], ", ")
+    # The arrays are data. FlatPPL fixes array sizes when it compiles, so the
+    # program gives the footprint's sizes as numbers.
+    tables = pairs(ReactiveKernels._flatppl_input(fx.support.geometry))
+    arrays = [k => ReactiveKernelsPPL._flatppl_data(k, v) for (k, v) in tables if !(v isa Int)]
+    data = Dict(string(k) => value for (k, (_, value)) in arrays)
+    geometry = join([v isa Int ? "$k = $v" : "$k = bound.tables.$k" for (k, v) in tables], ", ")
+    domain = "cartprod($(join(["$k = $d" for (k, (d, _)) in arrays], ", ")))"
+    fields = join(["tables = $domain"; ["$(first(c)) = reals" for c in src.constants]], ", ")
     C = size(fx.L, 1)
     write(joinpath(directory, "$name.flatppl"), """
         flatppl_compat = "0.1"
@@ -59,9 +64,9 @@ function write_flatppl_field(directory, name, fx)
             temporal = reals, L = cartpow(reals, [$C, $C])))
         inputs = point
         outputs = $(src((field="point.field", spatial="point.spatial", temporal="point.temporal",
-            L="point.L", fitted="bound.fitted")))
+            L="point.L", fitted="record(v1 = record(geometry = record($geometry)))")))
         """)
-    write(joinpath(directory, "$name.json"), JSON.json(merge(Dict{String,Any}("fitted" => data),
+    write(joinpath(directory, "$name.json"), JSON.json(merge(Dict{String,Any}("tables" => data),
         Dict{String,Any}(src.constants))))
     text(x) = isfinite(x) ? x : string(x)
     points = map(FLATPPL_LENGTHS) do (spatial, temporal)
