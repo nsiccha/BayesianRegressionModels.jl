@@ -2874,7 +2874,12 @@ another row order, and refusals. `gmrf_rk_numerical.jl` checks the `mesh=` densi
 graph and its native Reverse gradient against a dense covariance, its sparse LDL,
 and `-Inf` where the factor loses a pivot or a length is zero or infinite, with
 long lengths it resolves exact against a 512-bit precision oracle; the other
-`gmrf_rk_*` density files include it. `gmrf_vecchia_stan.jl` checks
+`gmrf_rk_*` density files include it. `gmrf_vecchia_flatppl.jl` checks the padded
+density a FlatPPL program of the term computes against the native one, with shared
+and padded conditioning patterns, several channels, a state without parents and
+lengths outside the support, and writes both programs of a model. With
+`BRM_FLATPPL_PYTHON` naming a Python with `flatppl` and JAX it also compares the
+written density and its derivatives there. `gmrf_vecchia_stan.jl` checks
 valid Stan, the shared helper, RK/Stan parity through coordinate transport, replay
 and descriptions.
 

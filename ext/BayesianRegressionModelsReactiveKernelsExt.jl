@@ -15,6 +15,7 @@ include("rk_distribution_graphs.jl")
 include("rk_hidden_markov.jl")
 include("rk_statistical_gp.jl")
 include("rk_gmrf.jl")
+include("rk_flatppl.jl")
 
 # The `@_brm_source` definitions (src/traceable_definitions.jl), by function:
 # each method's signature and its source. The provider hands a source to RK's
