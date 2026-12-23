@@ -1,5 +1,6 @@
+include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
-using Distributions: Normal, Exponential
+using Distributions: Normal, Exponential, Beta, Gamma, LocationScale, TDist
 using StanBlocks
 import BridgeStan as BS
 
@@ -114,5 +115,84 @@ end
         @test rk_report.prose == brm_description(fit.d).prose
         @test all(p.source.kind == :default for p in rk_report.priors
             if first(p.id) === :random_effect && p.id[4] in (:sd, :correlation))
+    end
+end
+
+# A structured term's own parameters are part of its description: both routes
+# list them under one set of ids, with one law and support each. Building a
+# description compiles no Stan program.
+const TERM_DATA = (; x=collect(range(-1.0, 2.0; length=12)),
+    z=[0.3, -0.2, 1.1, 0.8, -1.0, 0.5, 1.4, -0.6, 0.1, 0.9, -0.3, 0.7],
+    t=collect(1.0:12), g=repeat(["a", "b", "c"], 4), c=repeat([1, 2, 3, 4], 3),
+    step=repeat(1:4; inner=3),
+    area=["a", "b", "c", "d", "e", "f", "g", "a", "e", "b", "c", "d"],
+    from=["a", "b", "c", "a", "d", "e"], to=["b", "c", "d", "c", "h", "f"],
+    y=collect(range(1.0, 2.0; length=12)))
+described(builder) = (brmi = builder(TERM_DATA);
+    (brm_description(RKBRMI(brmi)), brm_description(brm_descriptor(SBBRMI(brmi; mod=@__MODULE__)))))
+
+@testset "structured terms: one description on both routes" begin
+    areal = @brm begin
+        mu ~ 1 + x + car(area; edges=(from, to), type=:bym2)
+        log(sigma) ~ 1 + factor(g; ref="a")
+        sd(mu, car(area)) ~ Exponential(5)
+        mixing(mu, car(area)) ~ Beta(2, 2)
+        nu ~ Gamma(2, 10)
+        y .~ LocationScale.(mu, sigma, TDist(nu))
+    end
+    report, stan = described(areal)
+    @test report.complete && stan.complete
+    # Also with a factor beside the field: each level is in the equation once.
+    @test report.prose == stan.prose
+    @test report.equations == stan.equations
+    @test Set(p.id for p in report.priors) == Set(p.id for p in stan.priors)
+    prior(d, name) = only(p for p in d.priors if p.id == (:parameter, :car_mu_area, name))
+    for name in (:sigma, :rho, :phi, :theta)
+        @test prior(report, name).support == prior(stan, name).support
+    end
+    # The stated priors, not the defaults.
+    @test prior(report, :sigma).distribution.callable <: Exponential
+    @test only(prior(report, :sigma).distribution.arguments) == 5
+    @test prior(report, :rho).distribution.callable <: Beta
+    # The page names distributions, not BRM's internal prior markers.
+    @test !occursin("_BRMD", brm_description_markdown(report))
+
+    # One term each; `log(sigma)` names its terms by the link-scale name, and a
+    # value held fixed is a point mass.
+    location(term) = @eval @brm begin
+        mu ~ 1 + $term
+        y .~ Normal.(mu, 1.0)
+    end
+    fixed = @brm begin
+        mu ~ 1 + s(x)
+        log(sigma) ~ 1 + s(x) + car(area; edges=(from, to), type=:icar)
+        sd(sigma, car(area)) = 0.5
+        y .~ Normal.(mu, sigma)
+    end
+    builders = (; fixed,
+        scaled=location(:(car(area; edges=(from, to), type=:icar, scaled=true))),
+        tensor=location(:(t2(x, z))), process=location(:(gp(x, z; iso=false))),
+        hilbert=location(:(hsgp(x; k=3))), axes=location(:(hsgp(x, z; k=3, iso=false))),
+        differenced=location(:(dar(t))), walk=location(:(rw(t; order=2))),
+        damped=location(:(cdar(step; by=g))), monotonic=location(:(mo1(c))))
+    # Innovations of appended steps or redrawn levels: a fit has none.
+    replayed = (:z_new, :eta_new, :eta_lev)
+    @testset "$name" for (name, builder) in pairs(builders)
+        report, stan = described(builder)
+        @test report.complete
+        @test report.prose == stan.prose
+        @test report.equations == stan.equations
+        fitted = filter(p -> !(last(p.id) in replayed), collect(stan.priors))
+        @test [p.id for p in report.priors] == [p.id for p in fitted]
+        @test [p.support for p in report.priors] == [p.support for p in fitted]
+        @test !any(d -> occursin("_BRMD", brm_description_markdown(d)), (report, stan))
+    end
+
+    # A description that left out a term's parameters would be wrong.
+    for (term, name) in (:(hsgp(x; k=3, by=g)) => "hsgp with by=",
+            :(rw(t; sum_to_zero=true)) => "rw with sum_to_zero=true",
+            :(mo(c)) => "monotonic", :(me(x, 0.1)) => "me")
+        @test_throws "brm_description: unsupported RK term $name in mu" brm_description(
+            RKBRMI(location(term)(TERM_DATA)))
     end
 end

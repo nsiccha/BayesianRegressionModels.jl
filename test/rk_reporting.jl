@@ -129,8 +129,12 @@ reversed_names = names_rk[perm]
         changed = term_draws(model, ones(2,length(labels)), labels; predictor=:mu, term=:hsgp_x)
         @test count(iszero, changed[1,:]) == 3
         @test all(v -> v ≈ ones(length(data.x)), rk_draw_values(model, permutedims(changed), (:mu,)).mu)
-        # A report that omitted the HSGP hyperpriors would be incomplete.
-        @test_throws ArgumentError brm_description(model)
+        # The report lists the HSGP's own parameters beside the intercept.
+        description = brm_description(model)
+        @test description.complete
+        @test [p.id for p in description.priors] == [(:population, :mu, :Intercept),
+            ((:parameter, :hsgp_x, name) for name in (:rho_iso, :sigma, :beta_raw))...]
+        @test !occursin("_BRMD", brm_description_markdown(description))
     end
 
     @testset "scientific description without Stan" begin

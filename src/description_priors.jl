@@ -314,6 +314,8 @@ _brmd_substitute(x::Expr, values) = Meta.isexpr(x,:kw,2) ?
     Expr(x.head,(_brmd_substitute(a,values) for a in x.args)...)
 struct _BRMDFlatPrior end
 const _brmd_flat_prior = _BRMDFlatPrior()
+struct _BRMDStandardNormalPrior end
+const _brmd_standard_normal_prior = _BRMDStandardNormalPrior()
 function _brmd_flat_priors!(priors,d,model,values,path,declarations,anchors,notation,texts)
     sampled=Set(p.target for p in declarations)
     model.model isa Expr && model.model.head===:block || return

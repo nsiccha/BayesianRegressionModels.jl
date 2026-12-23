@@ -143,8 +143,10 @@ law. A restriction whose mass varies with an ancestor requires joint sampling.
 
 Pass the fitted `RKBRMI` to [`brm_description`](@ref) for equations, component
 prose and effective priors. The RK method covers ordinary population terms,
-offsets, factors and plain grouped regressions. For a Stan reference model,
-pass its descriptor. Check `complete` and `diagnostics` before using the report.
+offsets, factors, plain grouped regressions and most structured terms: areal
+fields, splines, Gaussian processes and random walks. It names a term it cannot
+describe completely in an error. For a Stan reference model, pass its
+descriptor. Check `complete` and `diagnostics` before using the report.
 
 ```@example backend_description
 using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
