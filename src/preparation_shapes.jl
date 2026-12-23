@@ -53,7 +53,7 @@ const _BRMMatrixProduct = Union{typeof(_brm_matvec),typeof(_brm_julia_product)}
 
 _brm_assignment_product(f, dotted, x, b) = _brm_value_product(assign, f, dotted, x, b)
 
-function _brm_value_product(owner, f, dotted, x, b)
+function _brm_value_product(owner, f, dotted, @nospecialize(x), @nospecialize(b))
     explicit = owner === _brm_broadcast_observation
     f === (*) || return dotted ? _brm_dotted(f, x, b) : ExprColumn(f, x, b)
     # The new dotted likelihood has no legacy meaning to preserve, even
@@ -355,19 +355,21 @@ function _brm_probe_value(x::NamedColumn, cache)
 end
 # Whole-array calls and products have their own nodes. The remaining
 # elementwise nodes already passed the Julia syntax check on their operands.
-function _brm_probe_value(x::ExprColumn, cache)
+function _brm_probe_value(@nospecialize(x::ExprColumn), cache)
     f = getf(x)
     (f === assign || f === (~) || _brm_is_term_head(f)) && return nothing
     # A distribution inside a computed value is an ordinary call, e.g.
     # censored_pmf(Gamma(exp(a), 1); D=4). Sampled declarations were replaced
     # by shaped placeholders in the NamedColumn method above.
-    args = map(arg -> _brm_probe_value(arg, cache), getargs(x))
-    kwargs = map(arg -> _brm_probe_value(arg, cache), getkwargs(x))
-    (any(isnothing, args) || any(isnothing, values(kwargs))) && return nothing
-    (any(ismissing, args) || any(ismissing, values(kwargs))) && return missing
+    probe(arg) = _brm_probe_value(arg, cache)
+    args = _brm_map_operands(probe, getargs(x))
+    kwargs = _brm_map_operands(probe, getkwargs(x))
+    probed = Any[args..., kwargs...]
+    any(isnothing, probed) && return nothing
+    any(ismissing, probed) && return missing
     f isa _BRMMatrixProduct && return args[1] * args[2]
     # Decided as finalization will: Julia's `*` with a matrix operand.
-    f === _brm_pending_product && return any(arg -> arg isa AbstractMatrix, args) ?
+    f === _brm_pending_product && return any(arg -> arg isa AbstractMatrix, _brm_operands(args)) ?
         args[1] * args[2] : args[1] .* args[2]
     (f isa _BRMRowScale || f === _brm_dotted_product) && return args[1] .* args[2]
     _brm_check_probe_call(f, args, kwargs)

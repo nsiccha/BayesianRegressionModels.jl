@@ -4173,9 +4173,11 @@ struct ExprColumn{F} <: AbstractColumn
         (kw = (;kwargs...); _check_term_kwargs(f, kw); new{typeof(f)}(f, args, kw, 0x00))
     Base.@constprop :none ExprColumn(@nospecialize(f::Type), @nospecialize(args...); kwargs...) =
         (kw = (;kwargs...); _check_term_kwargs(f, kw); new{Type{f}}(f, args, kw, 0x00))
-    global _brm_spelled_column(@nospecialize(f), args::Tuple, kw::NamedTuple, spelling::UInt8) =
+    global _brm_spelled_column(@nospecialize(f), @nospecialize(args::Tuple),
+            @nospecialize(kw::NamedTuple), spelling::UInt8) =
         (Base.@constprop :none; _check_term_kwargs(f, kw); new{typeof(f)}(f, args, kw, spelling))
-    global _brm_spelled_column(@nospecialize(f::Type), args::Tuple, kw::NamedTuple, spelling::UInt8) =
+    global _brm_spelled_column(@nospecialize(f::Type), @nospecialize(args::Tuple),
+            @nospecialize(kw::NamedTuple), spelling::UInt8) =
         (Base.@constprop :none; _check_term_kwargs(f, kw); new{Type{f}}(f, args, kw, spelling))
 end
 
@@ -4272,10 +4274,10 @@ end
 # `x`'s call with other operands, spelled as `x` is. Every pass that rebuilds
 # a call from an existing one uses this, so that the written spelling survives
 # rebinding, replay and merging.
-_brm_respelled(x::ExprColumn, @nospecialize(args...); kwargs...) =
+_brm_respelled(@nospecialize(x::ExprColumn), @nospecialize(args...); kwargs...) =
     _brm_spelled_column(getf(x), args, (; kwargs...), _brm_spelling(x))
 # The same, for a pass that also replaces the callable.
-_brm_respelled_as(x::ExprColumn, @nospecialize(f), @nospecialize(args...); kwargs...) =
+_brm_respelled_as(@nospecialize(x::ExprColumn), @nospecialize(f), @nospecialize(args...); kwargs...) =
     _brm_spelled_column(f, args, (; kwargs...), _brm_spelling(x))
 
 """
@@ -5038,8 +5040,12 @@ function _brm_restricted_reads!(names, @nospecialize(x))
         return false
     elseif x isa ExprColumn
         varying = false
-        foreach(arg -> (varying |= _brm_restricted_reads!(names, arg)), getargs(x))
-        foreach(arg -> (varying |= _brm_restricted_reads!(names, arg)), values(getkwargs(x)))
+        for arg in _brm_operands(getargs(x))
+            varying |= _brm_restricted_reads!(names, arg)
+        end
+        for arg in _brm_operands(getkwargs(x))
+            varying |= _brm_restricted_reads!(names, arg)
+        end
         return varying
     elseif x isa Union{Tuple,AbstractArray}
         varying = false

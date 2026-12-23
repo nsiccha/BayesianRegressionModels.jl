@@ -589,7 +589,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
             output=get(renames, returned, returned),
             cells=get(renames, raw, raw))
     end
-    for assignment in plan.assignments
+    for assignment in _brm_statements(plan.assignments)
         assignment isa _RKPreparedSubmodelAssignment || continue
         assignment.component === nothing && continue
         for (path, record) in assignment.component.row_cells
@@ -631,7 +631,7 @@ end
 function _rk_component_offset_cells!(definitions, plan, outputs, callee)
     definitions_by_name = Dict(_rk_source_definition(d).name => d for d in definitions)
     assignments_by_definition = Dict{Symbol,Dict{Symbol,Vector{Expr}}}()
-    for assignment in plan.assignments
+    for assignment in _brm_statements(plan.assignments)
         assignment isa _RKPreparedSubmodelAssignment || continue
         metadata = assignment.component
         metadata === nothing && continue

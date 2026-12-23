@@ -33,12 +33,13 @@ end
 _brm_data_reference_axis(::Number) = :scalar
 _brm_data_reference_axis(_) = :observation
 
-_brm_has_row_ref(x) = false
+_brm_has_row_ref(@nospecialize(x)) = false
 _brm_has_row_ref(x::_BRMPreparedRef) =
     x.axis in (:observation, :observation_row)
-_brm_has_row_ref(x::Tuple) = any(_brm_has_row_ref, x)
-_brm_has_row_ref(x::_BRMPreparedExpr) =
-    any(_brm_has_row_ref, x.args) || any(_brm_has_row_ref, values(x.kwargs))
+_brm_has_row_ref(@nospecialize(x::Tuple)) = any(_brm_has_row_ref, _brm_operands(x))
+_brm_has_row_ref(@nospecialize(x::_BRMPreparedExpr)) =
+    any(_brm_has_row_ref, _brm_operands(x.args)) ||
+    any(_brm_has_row_ref, _brm_operands(x.kwargs))
 
 struct _BRMPreparedParameter{P,S}
     name::Symbol
@@ -55,10 +56,21 @@ struct _BRMPreparedPredictor{E,L,P,D}
     dependencies::D
 end
 
-struct _BRMPreparedAssignment{E,D}
+"""
+An assignment of the model: `name = expression`.
+
+The expression and the dependencies are not type parameters. With them a
+model's assignments had one type per kind of expression and number of
+dependencies. Every function and closure that received an assignment was
+compiled once for each of those types, and a tuple of a model's assignments
+had a type that belonged to that model alone.
+"""
+struct _BRMPreparedAssignment
     name::Symbol
-    expression::E
-    dependencies::D
+    expression::Any
+    dependencies::Any
+    _BRMPreparedAssignment(name::Symbol, @nospecialize(expression),
+        @nospecialize(dependencies)) = new(name, expression, dependencies)
 end
 
 struct _BRMPreparedObservation{L,E,Y,M,W,MI}
@@ -87,6 +99,12 @@ struct _BRMPreparedModel{G}
     predictors::Tuple
     assignments::Tuple
     observations::Tuple
+    # A tuple's type belongs to one model. Building the snapshot is not compiled
+    # for it, and nothing loops over it with its type (`_brm_statements`).
+    _BRMPreparedModel(program::G, @nospecialize(parameters::Tuple),
+        @nospecialize(predictors::Tuple), @nospecialize(assignments::Tuple),
+        @nospecialize(observations::Tuple)) where {G} =
+        new{G}(program, parameters, predictors, assignments, observations)
 end
 
 function Base.getproperty(model::_BRMPreparedModel, field::Symbol)
@@ -240,9 +258,9 @@ _brm_logit_family_remedy(::Type{<:CategoricalLogit}, predictor) =
 
 function _brm_validate_logit_family_links(prepared; prefix="BRM")
     links = Dict{Symbol,Any}(
-        predictor.name => predictor.link for predictor in prepared.predictors)
+        predictor.name => predictor.link for predictor in _brm_statements(prepared.predictors))
     isempty(links) && return nothing
-    for observation in prepared.observations
+    for observation in _brm_statements(prepared.observations)
         _brm_validate_logit_expr!(
             observation.distribution, observation.name, links, prefix)
     end
@@ -294,18 +312,24 @@ function _brm_reachable_operations(program::_BRMPreparedProgram, roots)
     found
 end
 
-function _brm_prepared_references!(out::Set{Symbol}, x)
+function _brm_prepared_references!(out::Set{Symbol}, @nospecialize(x))
     x isa _BRMPreparedRef && (push!(out, x.name); return out)
     x isa _BRMPreparedExpr || return out
-    foreach(arg -> _brm_prepared_references!(out, arg), x.args)
-    foreach(arg -> _brm_prepared_references!(out, arg), values(x.kwargs))
+    for arg in _brm_operands(x.args)
+        _brm_prepared_references!(out, arg)
+    end
+    for arg in _brm_operands(x.kwargs)
+        _brm_prepared_references!(out, arg)
+    end
     out
 end
-function _brm_prepared_references!(out::Set{Symbol}, values::Tuple)
-    foreach(value -> _brm_prepared_references!(out, value), values)
+function _brm_prepared_references!(out::Set{Symbol}, @nospecialize(values::Tuple))
+    for value in _brm_operands(values)
+        _brm_prepared_references!(out, value)
+    end
     out
 end
-_brm_prepared_references(x) =
+_brm_prepared_references(@nospecialize(x)) =
     Tuple(sort!(collect(_brm_prepared_references!(Set{Symbol}(), x))))
 
 # The law of a declared parameter with a dotted call as Julia's broadcast of its
@@ -336,7 +360,7 @@ function _brm_undotted_agrees(f, args)
         _brm_julia_meaning(f, Any[_BRMShapeOnly(shape) for shape in shapes], (;)) in (:scalar, :entrywise)
 end
 
-function _brm_prepare_expr(x, axes::AbstractDict{Symbol,Symbol})
+function _brm_prepare_expr(@nospecialize(x), axes::AbstractDict{Symbol,Symbol})
     if x isa NamedColumn
         # Keep a literal open endpoint out of the prepared input list.
         _brm_is_nothing_column(x) && return nothing
@@ -352,7 +376,7 @@ function _brm_prepare_expr(x, axes::AbstractDict{Symbol,Symbol})
     elseif x isa ExprColumn
         return _brm_prepare_call_expr(getf(x), x, axes)
     elseif x isa Tuple
-        return map(value -> _brm_prepare_expr(value, axes), x)
+        return _brm_map_operands(value -> _brm_prepare_expr(value, axes), x)
     elseif x isa AbstractArray
         elements = Tuple(_brm_prepare_expr(value, axes) for value in x)
         vector = _BRMPreparedExpr(_brm_list_callable(x, elements), elements, (;))
@@ -376,9 +400,10 @@ function _brm_row_list end
 _brm_list_callable(x, elements) = _brm_row_lists() && _brm_has_row_ref(elements) &&
     all(value -> _brm_entry_shape(value) === (), x) ? _brm_row_list : Base.vect
 
-function _brm_prepare_call_expr(callable, expression, axes)
-    args = map(arg -> _brm_prepare_expr(arg, axes), _brm_semantic_args(expression))
-    kwargs = map(value -> _brm_prepare_expr(value, axes), getkwargs(expression))
+function _brm_prepare_call_expr(@nospecialize(callable), @nospecialize(expression), axes)
+    prepare(value) = _brm_prepare_expr(value, axes)
+    args = _brm_map_operands(prepare, _brm_semantic_args(expression))
+    kwargs = _brm_map_operands(prepare, getkwargs(expression))
     _BRMPreparedExpr(callable, args, kwargs)
 end
 

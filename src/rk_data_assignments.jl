@@ -80,7 +80,8 @@ end
 # first, in this order (`:_rk_data_assignment`).
 # `scalar_constants=false` writes a scalar field a constant reads into the program
 # as its value. A set of input names does so for those inputs alone.
-function _rk_attach_data_assignments!(plan, assignments, constants;
+function _rk_attach_data_assignments!(plan, @nospecialize(assignments),
+        @nospecialize(constants);
         scalar_constants::Union{Bool,AbstractSet{Symbol}}=true)
     isempty(assignments) && return plan
     _rk_attach_data_assignments!(_rk_regression(plan).derived, plan.columns,
@@ -93,19 +94,20 @@ _rk_scalar_constant(literal::AbstractSet{Symbol}, input) =
 
 _rk_plan_taken(plan::_RKStructuralPlan) = union!(Set{Symbol}(keys(plan.columns)),
     keys(_rk_input_bindings(plan)), keys(_rk_generated_inputs(plan)),
-    (d.name for d in plan.derived), (p.name for p in plan.parameters),
-    (p.name for p in plan.predictors), (a.name for a in plan.assignments),
+    (d.name for d in plan.derived), (p.name for p in _brm_statements(plan.parameters)),
+    (p.name for p in _brm_statements(plan.predictors)), (a.name for a in _brm_statements(plan.assignments)),
     (v.name for v in plan.vector_parameters),
     (first(binding) for binding in _rk_extent_bindings(plan)))
 _rk_plan_taken(plan::_RKValuePlan) = union!(_rk_plan_taken(plan.regression),
-    keys(plan.columns), (a.name for a in plan.assignments))
+    keys(plan.columns), (a.name for a in _brm_statements(plan.assignments)))
 
 function _rk_attach_data_assignments!(derived::Vector{_RKDerivedSpec}, columns,
-        taken::Set{Symbol}, assignments, constants;
+        taken::Set{Symbol}, @nospecialize(assignments), @nospecialize(constants);
         scalar_constants::Union{Bool,AbstractSet{Symbol}}=true)
     # An observed literal (`target = 0.0`, then `target ~ …`) reads nothing the
     # graph could compute it from: it is bound as the data it is.
-    assignments = [a for a in assignments if !isempty(a.inputs)]
+    assignments = Any[a for a in _brm_statements(assignments) if !isempty(a.inputs)]
+    constants = _brm_statements(constants)
     by_name = Dict{Symbol,Any}(a.name => a for a in assignments)
     constant_nodes = Dict{Symbol,Any}(c.name => c.node for c in constants)
     constant_values = Dict{Symbol,Any}(c.name => c.value for c in constants)
@@ -246,7 +248,7 @@ end
 # The data a statement other than a prior reads: what a design supplies. A route's
 # columns cannot tell, since the value route binds whatever a prior reads as well.
 function _rk_design_reads(prepared)
-    design = union!(Set{Symbol}(observation.name for observation in prepared.observations),
+    design = union!(Set{Symbol}(observation.name for observation in _brm_statements(prepared.observations)),
         (dependency for op in prepared.program.operations if op.role !== :parameter
             for dependency in op.dependencies))
     inputs = get(prepared.context.prepass, :data_assignment_inputs, nothing)
@@ -273,7 +275,7 @@ end
 function _rk_prior_read_values!(derived, columns, inputs, taken, prepared, data::AbstractDict, population_priors)
     arrays, summaries = Set{Symbol}(), Dict{Symbol,Tuple{Any,Symbol}}()
     law_inputs = Set{Symbol}()
-    for parameter in prepared.parameters
+    for parameter in _brm_statements(prepared.parameters)
         prior = parameter.prior
         _rk_collect_prior_reads!(arrays, summaries, prior, data)
         # A declaration's leading arguments size its vector or matrix. Only
@@ -467,10 +469,10 @@ function _rk_lower_data_assignment(x::NamedColumn, assignments, constants, raw, 
     # column: it is computed where it is read, so a design recomputes it too.
     _rk_lower_data_assignment(last(getargs(backing, 2)), assignments, constants, raw, used)
 end
-function _rk_lower_data_assignment(x::ExprColumn, assignments, constants, raw, used)
+function _rk_lower_data_assignment(@nospecialize(x::ExprColumn), assignments, constants, raw, used)
     lower(arg) = _rk_lower_data_assignment(arg, assignments, constants, raw, used)
     f = getf(x)
-    args = map(lower, getargs(x))
+    args = Any[lower(arg) for arg in _brm_operands(getargs(x))]
     kwargs = getkwargs(x)
     if isempty(kwargs)
         f === getindex && return Expr(:ref, args...)
@@ -484,7 +486,7 @@ function _rk_lower_data_assignment(x::ExprColumn, assignments, constants, raw, u
         haskey(_RK_DERIVED_MATH, f) && return _rk_ast_dotted(_RK_DERIVED_MATH[f], args...)
     end
     Expr(:call, _rk_whole_call(f, length(args), Tuple(keys(kwargs))), args...,
-        map(lower, values(kwargs))...)
+        Any[lower(value) for value in _brm_operands(kwargs)]...)
 end
 
 # A call on whole arrays: no input broadcasts (`_rk_ast_data_expr!`).

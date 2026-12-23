@@ -1422,7 +1422,7 @@ function _rk_checked_prior_arrays!(inputs, plan, path="", callers=Any[])
         push!(inputs, (; path, source=entry.source, column, value=entry.value))
     end
     plan isa _RKValuePlan || return inputs
-    for assignment in plan.assignments
+    for assignment in _brm_statements(plan.assignments)
         if assignment isa _RKPreparedSubmodelAssignment
             assignment.component === nothing && continue
             push!(callers, assignment.component.inputs)

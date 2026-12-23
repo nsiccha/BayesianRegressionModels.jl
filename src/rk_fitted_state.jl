@@ -1528,7 +1528,7 @@ end
 
 # Whether a plan calls `@brm` components: as submodels, or in a plate's cells.
 _rk_calls_components(plan::_RKValuePlan) = !isempty(_rk_plan_kernels(plan)) ||
-    any(a -> a isa _RKPreparedSubmodelAssignment, plan.assignments)
+    any(a -> a isa _RKPreparedSubmodelAssignment, _brm_statements(plan.assignments))
 _rk_calls_components(_plan) = false
 
 # Before 0.2.363 a grouped HSGP's index embedded its ordered labels and its

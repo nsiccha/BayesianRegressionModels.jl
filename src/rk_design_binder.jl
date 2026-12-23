@@ -760,7 +760,7 @@ function _rk_plan_fit_inputs(plan::_RKStructuralPlan)
     inputs = _rk_fit_inputs(plan.derived)
     # Each table has one row per fitted group. A design that redraws
     # the levels also needs its own table, including on data-free replay.
-    for predictor in plan.predictors, term in predictor.terms
+    for predictor in _brm_statements(plan.predictors), term in predictor.terms
         term.kind === :hsgp && haskey(term.options, :hyper_inputs) || continue
         for input in values(term.options.hyper_inputs)
             inputs[input] = term.options.group_column
@@ -770,7 +770,7 @@ function _rk_plan_fit_inputs(plan::_RKStructuralPlan)
 end
 function _rk_plan_fit_inputs(plan::_RKValuePlan)
     inputs = _rk_plan_fit_inputs(plan.regression)
-    for assignment in plan.assignments
+    for assignment in _brm_statements(plan.assignments)
         if assignment isa _RKPreparedSubmodelAssignment
             merge!(inputs, assignment.fit_inputs)
         elseif assignment isa _RKPreparedKernelAssignment
@@ -787,7 +787,7 @@ _rk_plan_fit_inputs(_plan) = Dict{Symbol,Symbol}()
 _rk_plan_component_labels(_plan) = _RKComponentLabels()
 function _rk_plan_component_labels(plan::_RKValuePlan)
     labels = _RKComponentLabels()
-    for assignment in plan.assignments
+    for assignment in _brm_statements(plan.assignments)
         if assignment isa _RKPreparedSubmodelAssignment
             merge!(labels, assignment.labels)
         elseif assignment isa _RKPreparedKernelAssignment
@@ -810,7 +810,7 @@ function _rk_fit_inputs(derived)
 end
 
 _rk_plan_kernels(plan::_RKValuePlan) =
-    Tuple(a for a in plan.assignments if a isa _RKPreparedKernelAssignment)
+    Tuple(a for a in _brm_statements(plan.assignments) if a isa _RKPreparedKernelAssignment)
 _rk_plan_kernels(_plan) = ()
 
 # An areal field's graph inputs, by its area column: the graph is a fit of the
@@ -1054,7 +1054,7 @@ _rk_ordered_observation_levels(_plan) = Dict{Symbol,Int}()
 function _rk_ordered_observation_levels(plan::_RKValuePlan)
     sizes = Dict{Symbol,Any}(v.name => v.size for v in plan.regression.vector_parameters)
     levels = Dict{Symbol,Int}()
-    for observation in plan.observations
+    for observation in _brm_statements(plan.observations)
         observation isa _BRMPreparedObservation || continue
         law = observation.distribution
         law isa _BRMPreparedExpr && law.callable === OrderedLogistic || continue
@@ -1069,7 +1069,7 @@ end
 # own name (`_rk_value_observation_weight`); in-cell weights are cell values.
 _rk_value_weight_sources(_plan) = Pair{Symbol,Symbol}[]
 _rk_value_weight_sources(plan::_RKValuePlan) = Pair{Symbol,Symbol}[
-    observation.name => observation.weight.name for observation in plan.observations
+    observation.name => observation.weight.name for observation in _brm_statements(plan.observations)
     if observation isa _BRMPreparedObservation && observation.weight isa _BRMPreparedRef]
 
 # `weighted` maps each weighted response to its weight column. The weight kind

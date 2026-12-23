@@ -33,7 +33,7 @@ _rk_separate_car_fields(plan, _units) = error(
     "`car(...)` term")
 function _rk_separate_car_fields(plan::_RKStructuralPlan, units;
         labels_from=plan.columns, taken=_rk_plan_taken(plan), added=nothing)
-    areas = unique!(Symbol[t.options.source for p in plan.predictors for t in p.terms
+    areas = unique!(Symbol[t.options.source for p in _brm_statements(plan.predictors) for t in p.terms
         if t.kind === :car])
     isempty(areas) && error(
         "RK backend: `car_units` samples `car(...)` fields by their unit border " *

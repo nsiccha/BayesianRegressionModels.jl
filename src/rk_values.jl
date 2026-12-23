@@ -30,9 +30,15 @@ struct _RKValuePlan
     observations::Tuple
     columns::Dict{Symbol,Any}
     completions::Tuple
+    # A tuple's type belongs to one model. Building the plan is not compiled for
+    # it, and nothing loops over it with its type (`_brm_statements`).
+    _RKValuePlan(regression, @nospecialize(assignments::Tuple),
+        @nospecialize(observations::Tuple), columns, @nospecialize(completions::Tuple)) =
+        new(regression, assignments, observations, columns, completions)
 end
 
-_RKValuePlan(regression, assignments, observations, columns) =
+_RKValuePlan(regression, @nospecialize(assignments::Tuple),
+    @nospecialize(observations::Tuple), columns) =
     _RKValuePlan(regression, assignments, observations, columns, ())
 _rk_regression(plan::_RKValuePlan) = plan.regression
 _rk_extent_bindings(plan::_RKValuePlan) = _rk_extent_bindings(plan.regression)
@@ -1387,12 +1393,13 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
     union!(referenced, roots)
     program = _rk_with_ranef_prior_dependencies(brmi, program, referenced)
     prepared = _BRMPreparedModel(program,
-        Tuple(p for p in prepared.parameters if p.name in referenced),
+        Tuple(p for p in _brm_statements(prepared.parameters) if p.name in referenced),
         prepared.predictors, prepared.assignments, prepared.observations)
-    ordinary_assignments = Tuple(a for a in prepared.assignments if a.name in referenced)
-    operations = Dict(a.name => a for a in (ordinary_assignments..., routes...))
-    assignments = Tuple(operations[name] for name in program.order if haskey(operations, name))
-    parameter_names = Set{Symbol}(p.name for p in prepared.parameters)
+    ordinary_assignments = Any[a for a in _brm_statements(prepared.assignments)
+        if a.name in referenced]
+    operations = Dict{Symbol,Any}(a.name => a for a in Any[ordinary_assignments..., routes...])
+    assignments = Any[operations[name] for name in program.order if haskey(operations, name)]
+    parameter_names = Set{Symbol}(p.name for p in _brm_statements(prepared.parameters))
     assignment_names = Set{Symbol}(a.name for a in assignments)
     # A prior reads a component's input as a value its caller computes, except a
     # data scalar: that it reads by name, as at model scope, so one program serves
@@ -1439,7 +1446,7 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
         haskey(context.data, key) || continue
         haskey(value_columns, key) || (value_columns[key] = context.data[key])
     end
-    obs = Tuple(o for o in prepared.observations if o.name in referenced)
+    obs = Tuple(o for o in _brm_statements(prepared.observations) if o.name in referenced)
     completions = _RKMissingValueSpec[]
     obs = map(obs) do original
         # An `mi()` response plans no weight; its law still reads `weighted`.
@@ -1511,26 +1518,30 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
         components.priors, parameters, _RKAssignmentSpec[], derived, columns,
         0, components.buckets, vectors, components.r2d2_priors,
         components.horseshoe_priors, inputs, prior_reads)
-    _RKValuePlan(regression, assignments, obs, value_columns, Tuple(completions))
+    _RKValuePlan(regression, (assignments...,), obs, value_columns, Tuple(completions))
 end
 
-function _rk_emit_value_assignment!(defs, statements, bindings, taken,
-        assignment::_BRMPreparedAssignment)
-    push!(statements, Expr(:(=), assignment.name,
-        _rk_value_expr!(bindings, assignment.expression, taken)))
+# An assignment is emitted by what it assigns: the node does not carry its
+# expression's type (`_BRMPreparedAssignment`).
+_rk_emit_value_assignment!(defs, statements, bindings, taken,
+    assignment::_BRMPreparedAssignment) = _rk_emit_assigned!(defs, statements, bindings,
+        taken, assignment.name, assignment.expression)
+function _rk_emit_assigned!(defs, statements, bindings, taken, name::Symbol,
+        @nospecialize(expression))
+    push!(statements, Expr(:(=), name, _rk_value_expr!(bindings, expression, taken)))
 end
 # A model-scope `@scan` block (`_brm_parse_model_scan!`) is emitted once, as
 # the RKPPL `@scan` it was written as, where its first carried array is
 # assigned; RKPPL binds every array it carries as a graph value of that name
 # (rkppl-use §5). Its calls are bound as a `@plate` cell's are.
-function _rk_emit_value_assignment!(defs, statements, bindings, taken,
-        assignment::_BRMPreparedAssignment{<:_BRMPreparedExpr{typeof(_brm_scan_block)}})
-    body = first(assignment.expression.args)
+function _rk_emit_assigned!(defs, statements, bindings, taken, name::Symbol,
+        expression::_BRMPreparedExpr{typeof(_brm_scan_block)})
+    body = first(expression.args)
     push!(statements, _rk_kernel_bind_calls(_brm_model_scan_source(body),
         _brm_inline_scope(body), bindings, taken; defs))
 end
-_rk_emit_value_assignment!(defs, statements, bindings, taken,
-    ::_BRMPreparedAssignment{<:_BRMPreparedExpr{typeof(_brm_scan_carried)}}) = statements
+_rk_emit_assigned!(defs, statements, bindings, taken, name::Symbol,
+    ::_BRMPreparedExpr{typeof(_brm_scan_carried)}) = statements
 
 _rk_value_callee!(bindings, ::_BRMMatrixProduct, taken) = :*
 _rk_value_callee!(bindings, ::Union{_BRMRowScale,typeof(_brm_dotted_product)}, taken) = :.*
@@ -1577,9 +1588,10 @@ function _rk_value_expr!(bindings, body::_BRMInlineBody, taken)
     Expr(:->, lambda.args[1], _rk_kernel_bind_calls(lambda.args[2],
         _brm_inline_scope(body), bindings, taken))
 end
-_rk_value_expr!(bindings, values::Tuple, taken) =
-    Expr(:tuple, (_rk_value_expr!(bindings, value, taken) for value in values)...)
-function _rk_broadcast_expr!(bindings, call::_BRMBroadcastCall, args, kwargs, taken)
+_rk_value_expr!(bindings, @nospecialize(values::Tuple), taken) =
+    Expr(:tuple, Any[_rk_value_expr!(bindings, value, taken) for value in _brm_operands(values)]...)
+function _rk_broadcast_expr!(bindings, @nospecialize(call::_BRMBroadcastCall), args,
+        @nospecialize(kwargs), taken)
     callee = haskey(_RK_DERIVED_MATH, call.f) ? _RK_DERIVED_MATH[call.f] :
         call.f === vcat && isempty(kwargs) ? :vcat :
         _rk_value_callee!(bindings, call.f, taken)
@@ -1588,10 +1600,12 @@ function _rk_broadcast_expr!(bindings, call::_BRMBroadcastCall, args, kwargs, ta
         (Expr(:kw, key, value) for (key, value) in pairs(kwargs))...))
     expression
 end
-function _rk_value_expr!(bindings, expression::_BRMPreparedExpr{<:_BRMBroadcastCall}, taken)
+function _rk_value_expr!(bindings,
+        @nospecialize(expression::_BRMPreparedExpr{<:_BRMBroadcastCall}), taken)
     lower(arg) = _rk_value_expr!(bindings, arg, taken)
-    _rk_broadcast_expr!(bindings, expression.callable, map(lower, expression.args),
-        map(lower, expression.kwargs), taken)
+    _rk_broadcast_expr!(bindings, expression.callable,
+        Any[lower(arg) for arg in _brm_operands(expression.args)],
+        _brm_map_operands(lower, expression.kwargs), taken)
 end
 # Julia's whole-array calls of the operators and math functions that RKBRMI
 # differentiates: an integer power of a matrix, 0 or more, and a comparison.
@@ -1611,23 +1625,24 @@ _rk_matrix_exponent(x::Expr, _exponents) = x.head === :brm_plate_index
 
 # The first whole-array call of `x` that RKBRMI cannot differentiate, or `nothing`.
 _rk_undifferentiable_call(@nospecialize(_x)) = nothing
-function _rk_undifferentiable_call(xs::Union{Tuple,AbstractVector{Any},AbstractVector{<:AbstractColumn}})
-    for x in xs
+function _rk_undifferentiable_call(
+        @nospecialize(xs::Union{Tuple,AbstractVector{Any},AbstractVector{<:AbstractColumn}}))
+    for x in (xs isa Tuple ? _brm_operands(xs) : xs)
         found = _rk_undifferentiable_call(x)
         isnothing(found) || return found
     end
     nothing
 end
 _rk_undifferentiable_call(x::NamedColumn) = nothing
-function _rk_undifferentiable_call(x::ExprColumn)
+function _rk_undifferentiable_call(@nospecialize(x::ExprColumn))
     found = _rk_undifferentiable_call(getargs(x))
     isnothing(found) || return found
-    found = _rk_undifferentiable_call(Tuple(Base.values(getkwargs(x))))
+    found = _rk_undifferentiable_call((getkwargs(x)...,))
     isnothing(found) || return found
     f = getf(x)
     f isa _BRMJuliaCall || return nothing
     _rk_julia_call_differentiates(f.f, getargs(x)) && return nothing
-    all(arg -> !isnothing(_brm_data_value(arg)), getargs(x)) && return nothing
+    all(arg -> !isnothing(_brm_data_value(arg)), _brm_operands(getargs(x))) && return nothing
     x
 end
 
@@ -1760,12 +1775,12 @@ Base.@nospecializeinfer function _rk_julia_calls_differentiate(@nospecialize(brm
     brmi
 end
 
-function _rk_value_expr!(bindings, expression::_BRMPreparedExpr, taken)
+function _rk_value_expr!(bindings, @nospecialize(expression::_BRMPreparedExpr), taken)
     statistic = _rk_distribution_statistic!(
         x -> _rk_value_expr!(bindings, x, taken), bindings, expression.callable,
         expression.args, expression.kwargs, taken, nothing)
     statistic === nothing || return statistic
-    args = map(arg -> _rk_value_expr!(bindings, arg, taken), expression.args)
+    args = Any[_rk_value_expr!(bindings, arg, taken) for arg in _brm_operands(expression.args)]
     expression.callable === getindex && return Expr(:ref, args...)
     # `censored_pmf(family_by(code, D1, …, DK); …)`: lazy conditional over only
     # the K authored `_cd_pmf_<family>` branches (`src/sb_censored_delays.jl`).
@@ -1810,8 +1825,9 @@ function _rk_value_expr!(bindings, expression::_BRMPreparedExpr, taken)
     callee = _rk_value_callee!(bindings, expression.callable, taken)
     call = Expr(:call, callee, args...)
     if !isempty(expression.kwargs)
-        kws = (Expr(:kw, key, _rk_value_expr!(bindings, value, taken))
-            for (key, value) in pairs(expression.kwargs))
+        kws = Any[Expr(:kw, key, _rk_value_expr!(bindings, value, taken))
+            for (key, value) in zip(fieldnames(typeof(expression.kwargs)),
+                _brm_operands(expression.kwargs))]
         insert!(call.args, 2, Expr(:parameters, kws...))
     end
     call
@@ -1883,7 +1899,7 @@ _rk_weighted_observation(base, weight::_BRMPreparedRef, bindings, taken) =
 # stays a cell value: SBBRMI's descriptor likewise leaves it ambiguous rather
 # than picking one.
 function _rk_kernel_output_names(plan::_RKValuePlan)
-    kernels = [a for a in plan.assignments if a isa _RKPreparedKernelAssignment]
+    kernels = [a for a in _brm_statements(plan.assignments) if a isa _RKPreparedKernelAssignment]
     held = union!(_rk_plan_taken(plan), (kernel.cells for kernel in kernels))
     writers = Dict{Symbol,Int}()
     for kernel in kernels, output in kernel.outputs
@@ -1900,8 +1916,8 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
     documentation_owners = _brm_documentation_owners(documentation)
     reserved = Set{Symbol}(keys(plan.columns))
     union!(reserved, (first(binding) for binding in _rk_extent_bindings(plan)))
-    union!(reserved, (a.name for a in plan.assignments))
-    kernel_cells = Set{Symbol}(a.cells for a in plan.assignments
+    union!(reserved, (a.name for a in _brm_statements(plan.assignments)))
+    kernel_cells = Set{Symbol}(a.cells for a in _brm_statements(plan.assignments)
         if a isa _RKPreparedKernelAssignment)
     union!(reserved, kernel_cells)
     kernel_outputs = _rk_kernel_output_names(plan)
@@ -1921,14 +1937,14 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
         for statement in overlay.statements]) for (name, overlay) in regression.laws)
     taken = Set{Symbol}(keys(plan.columns))
     union!(taken, (first(binding) for binding in _rk_extent_bindings(plan)))
-    union!(taken, first.(bindings), (a.name for a in plan.assignments), kernel_cells,
+    union!(taken, first.(bindings), (a.name for a in _brm_statements(plan.assignments)), kernel_cells,
         (p.name for p in plan.regression.parameters),
         (p.name for p in plan.regression.predictors),
         Iterators.flatten(values(kernel_outputs)))
     hoisted = _rk_nested_kernel_arguments(plan, bindings, taken)
     # Each plate output's per-cell graph value, for model-scope reads by cell.
     cells = Dict{Symbol,Symbol}()
-    for assignment in plan.assignments
+    for assignment in _brm_statements(plan.assignments)
         if assignment isa _RKPreparedKernelAssignment
             _rk_emit_value_assignment!(defs, stmts, bindings, taken, assignment;
                 arguments=get(hoisted.kernels, assignment.name, nothing), coordinates,
@@ -1981,7 +1997,7 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
                    carrier=haskey(part, :carrier) ? scoped(part.carrier) : nothing))
         end
     end
-    for observation in plan.observations
+    for observation in _brm_statements(plan.observations)
         # Observed in its kernel's plate cell.
         observation isa _RKScanObservation && continue
         modifier = observation.modifier
@@ -2042,7 +2058,7 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
     # record supplies both the cell-local parameter and the response source.
     docs = collect(documentation)
     documentation_paths = _brm_documentation_index(documentation)
-    for kernel in plan.assignments
+    for kernel in _brm_statements(plan.assignments)
         kernel isa _RKPreparedKernelAssignment || continue
         for observation in kernel.observations,
                 (_, doc) in get(documentation_paths, (kernel.name, observation.param), ())

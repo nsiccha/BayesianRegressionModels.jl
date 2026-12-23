@@ -4,6 +4,7 @@ module BayesianRegressionModels
 # intermediate: expression tree + column metadata).
 using OrderedCollections
 include("authored_documentation.jl")
+include("operand_walks.jl")
 include("macro.jl")
 include("builder_interpreter.jl")
 include("components.jl")

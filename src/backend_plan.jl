@@ -93,11 +93,10 @@ function _brm_rebind_value(x::NamedColumn, df::_BRMRebindFrame)
     end
     _brm_rebuild_declaration(x, df, df.rebuilt)
 end
-function _brm_rebind_value(x::ExprColumn, df)
-    args = map(value -> _brm_rebind_value(value, df), getargs(x))
-    kwargs = getkwargs(x)
-    rebound_kwargs = NamedTuple{keys(kwargs)}(
-        map(value -> _brm_rebind_value(value, df), values(kwargs)))
+function _brm_rebind_value(@nospecialize(x::ExprColumn), df)
+    rebind(value) = _brm_rebind_value(value, df)
+    args = _brm_map_operands(rebind, getargs(x))
+    rebound_kwargs = _brm_map_operands(rebind, getkwargs(x))
     # A fresh fit binds the call's constants to the new arguments. A
     # frozen replay and syntax-only passes keep the fitted outcomes.
     if x isa ExprColumn{_BRMComponentCall} && df isa _BRMRebindFrame &&
@@ -464,18 +463,18 @@ function _brm_data_assignment_value(x::NamedColumn, state, inputs, observed)
     value === nothing || push!(inputs, name(x))
     value
 end
-function _brm_data_assignment_value(x::ExprColumn, state, inputs, observed)
+function _brm_data_assignment_value(@nospecialize(x::ExprColumn), state, inputs, observed)
     f = getf(x)
     (f === assign || f === (~) || _brm_is_term_head(f) ||
         (f isa Type && f <: Distributions.Distribution)) && return nothing
     evaluate(arg) = _brm_data_assignment_value(arg, state, inputs, observed)
-    args = map(evaluate, getargs(x))
-    any(isnothing, args) && return nothing
-    kwargs = map(evaluate, getkwargs(x))
-    any(isnothing, values(kwargs)) && return nothing
+    args = _brm_map_operands(evaluate, getargs(x))
+    any(isnothing, _brm_operands(args)) && return nothing
+    kwargs = _brm_map_operands(evaluate, getkwargs(x))
+    any(isnothing, _brm_operands(kwargs)) && return nothing
     # Propagate the missing input through data calls. Only a consumer that
     # needs values or a length during planning has to refuse the design.
-    for arg in Iterators.flatten((args, values(kwargs)))
+    for arg in Any[args..., kwargs...]
         arg isa _BRMAbsentResponse && return arg
     end
     value = try

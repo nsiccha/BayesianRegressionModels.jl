@@ -180,12 +180,12 @@ function show_rk_plan(plan::_RKStructuralPlan)
            r.weights === nothing ? "" : ", weights $(r.weights)") *
           ", evidence ($(r.evidence.kind))" for r in plan.responses]
     ps = ["($(p.name), $(p.link), terms [$(_rk_show_terms(p.terms))])"
-        for p in plan.predictors]
+        for p in _brm_statements(plan.predictors)]
     prs = ["($(p.predictor), $(p.addressee), $(p.family), " *
           "$(_rk_show_args(p.args)))" for p in plan.population_priors]
     smps = ["($(p.name), $(p.family), $(_rk_show_args(p.args)))"
-        for p in plan.parameters]
-    as = ["($(a.name) = $(_rk_show_expr(a.expression)))" for a in plan.assignments]
+        for p in _brm_statements(plan.parameters)]
+    as = ["($(a.name) = $(_rk_show_expr(a.expression)))" for a in _brm_statements(plan.assignments)]
     ds = [_rk_show_derived(d) for d in plan.derived]
     cols = sort!(string.(collect(keys(plan.columns))))
     lines = [
@@ -207,7 +207,7 @@ end
 
 function show_rk_plan(plan::_RKValuePlan)
     "values      = ordinary callable assignments\n" *
-        "observations = [$(join((string(o.name) for o in plan.observations), ", "))]\n" *
+        "observations = [$(join((string(o.name) for o in _brm_statements(plan.observations)), ", "))]\n" *
         show_rk_plan(plan.regression)
 end
 

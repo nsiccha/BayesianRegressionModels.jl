@@ -256,7 +256,7 @@ function _rk_adaptive_population_cells(rk::RKBRMI, layout)
                           values, ambiguous)
     scalar(name) = (i = get(layout.pos, String(name), 0);
                     i != 0 && layout.transforms[i] === :identity ? i : 0)
-    for predictor in plan.predictors
+    for predictor in _brm_statements(plan.predictors)
         logical = predictor.name
         coefficient(term) = Symbol(logical, "_", term.addressee)
         own(term) = haskey(calls, coefficient(term))
