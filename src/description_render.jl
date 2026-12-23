@@ -174,6 +174,9 @@ _brmd_callable_name(f::Symbol) = f
 _brmd_callable_name(f::Union{Function,Type}) = nameof(f)
 
 _brmd_callable_name(f) = Symbol(nameof(typeof(f)))
+# BRM's own prior markers read as the distributions they stand for.
+_brmd_callable_name(::_BRMDFlatPrior) = :Flat
+_brmd_callable_name(::_BRMDStandardNormalPrior) = :Normal
 
 # A comparison is a predicate, and so are `|` and `&` joining one. As a value
 # it is the indicator 1{P}: 1 when P holds and 0 otherwise, which is Julia's
@@ -275,6 +278,7 @@ end
 # constructor argument is an SD; the conventional Gaussian equation uses variance.
 _brmd_law(_f) = nothing
 _brmd_law(::_BRMDFlatPrior) = :improper_flat
+_brmd_law(::_BRMDStandardNormalPrior) = :standard_normal
 _brmd_law(::Type{<:Flat}) = :improper_flat
 _brmd_law(::Type{<:Normal}) = :normal_sd
 _brmd_law(::Type{<:Exponential}) = :exponential_scale

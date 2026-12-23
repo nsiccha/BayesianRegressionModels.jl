@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.155
+
+- `brm_description(rk::RKBRMI)` describes the structured terms `car`, `s`,
+  `t2`, `gp`, `hsgp`, `dar`, `rw`, `cdar` and `mo1`, with the priors of all
+  their parameters, stated or default. It gives the text, equations and prior
+  ids of the Stan reference, for example `(:parameter, :car_mu_area, :sigma)`.
+  Before, any such term raised `unsupported RK term`. The error remains for
+  terms whose parameters it cannot list yet: `mo`, `me`, `ar`, `gmrf`, a
+  sum-to-zero `rw`, and an `hsgp` with `by=`, partial centering, a
+  hyper-predictor or a space × period field (`periodic=`; `cov=:periodic` is
+  described).
+- The predictor equation of an `RKBRMI` description writes each level of a
+  factor once. It wrote every level twice, so the equation was wrong for any
+  model with a factor.
+- The prior table of a description names an improper flat prior `Flat`, on both
+  backends. It printed the name of an internal type.
+
 ## 0.3.154
 
 - Building and replaying an `s(x)` term now costs time and memory in the number
