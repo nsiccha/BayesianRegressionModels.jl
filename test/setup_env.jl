@@ -1019,7 +1019,19 @@ const PINS = [
     # such as `upper * (1 / mu)` at `upper = Inf` that the taken path never
     # reads. The truncated `family_by` response with one `hi = Inf` in
     # test/family_by.jl needs it.
-    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "5270f5c2a90c4eeaf13bf818ed046bb1d4fd32f1"),  # dogfood
+    # 53b9a1d3 (0.13.228) / libEnzyme 234703ec contains 5270f5c2: Reverse
+    # differentiates a loop over a tuple of two block types, which Julia boxes.
+    # A cdar level frame with a Gaussian and a Student-t random intercept is such
+    # a loop (test/adaptive_cdar_level_policy.jl). Before dogfood c49f1dc8 /
+    # libEnzyme e6ad205c it stops with an EnzymeRuntimeActivityError (BRM snag
+    # cdar-level-frame-bc14fc2c). Commits from c49f1dc8 up to 53b9a1d3 cannot
+    # differentiate the nested `for` comprehension over a view in
+    # test/model_comprehensions.jl; 53b9a1d3 registers its repair,
+    # `recomputed_shadow_fields` (Enzyme snag reverse-of-a-col-56ab0a5e). It also
+    # registers `grown_tape_slots`, without which a collection on another thread
+    # can crash the learned-order map in test/adaptive_centering_threads.jl
+    # (Enzyme snag brm-learned-orde-66bcd8a1).
+    ("Enzyme",            "https://github.com/nsiccha/Enzyme.jl.git",            "53b9a1d3db4d53e751aae02dd1ee7194e9f89d48"),  # dogfood
     # BridgeStan's dogfood line (its `julia` subdirectory is developed) raises a
     # Stan rejection, a `std::domain_error`, as `BridgeStan.StanDomainError`,
     # which StanBlocks 0.2.97's target answers with -Inf (snag

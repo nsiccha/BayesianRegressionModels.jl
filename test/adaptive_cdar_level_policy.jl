@@ -19,6 +19,7 @@ const EXT = Base.get_extension(BRM, :BayesianRegressionModelsWarmupHMCExt)
 const AD = DI.AutoEnzyme()
 const DATA = (;
     t=[1, 1, 2, 2, 3, 3], world=ones(Int, 6), g=["a", "b", "a", "b", "a", "b"],
+    h=["c", "c", "d", "e", "d", "e"],
     x=[-1.0, 2.0, 1.0, 4.0, 6.0, 0.5], C=[1.0 0.4; 0.4 2.0],
     y=[0.1, 0.2, -0.3, 0.4, 0.1, 0.0])
 # The reported shape: one shared path, an intercept and a group effect on the
@@ -344,6 +345,26 @@ const STUDENT = @brm(DATA, begin
     ranef(:, g) ~ TDist(4)
     y .~ Normal.(mu, 1)
 end)
+
+# A Gaussian and a Student-t random intercept beside one walk: the frame's common
+# blocks have two Julia types, so its loop over them is a loop over a mixed tuple
+# (snag cdar-level-frame-bc14fc2c).
+const MIXED = @brm(DATA, begin
+    mu ~ 1 + (1 | g) + (1 | h) + cdar(t; by=world)
+    ranef(mu, g) ~ TDist(4)
+    y .~ Normal.(mu, 1)
+end)
+
+@testset "Gaussian and Student-t blocks share one level frame ($backend)" for backend in (:sb, :rk)
+    model, problem, kw = build(MIXED, backend)
+    for centeredness in (nothing, 0.4)
+        wrapped = wrap(model, problem, kw; centeredness)
+        commons = WarmupHMC.reparametrizer(wrapped).fixed.frame.commons
+        @test Set(typeof.(commons)) ==
+            Set((BRM.AdaptiveCenteringBlock, BRM.R2D2AdaptiveCenteringBlock))
+        check_exact(wrapped, problem)
+    end
+end
 
 @testset "bounded and Student-t scales in the level frame ($backend)" for backend in (:sb, :rk)
     for builder in (BOUNDED, STUDENT)
