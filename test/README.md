@@ -88,6 +88,11 @@ one process:
 julia --project=test test/run.jl rk_law_overlay rk_law_checkpoints changelog
 ```
 
+A test that asks for JAX, C++ or JavaScript code loads the back end that writes
+it: `ReactiveKernelsJAX` for `jax_source`, `ReactiveKernelsCpp` for `cpp_source`,
+`cpp_entry` and the bindings, `ReactiveKernelsJS` for `js_source` and `js_run`.
+`setup_env.jl` takes them from the pinned ReactiveKernels checkout.
+
 Each file runs in a fresh module of its own, but BRM, ReactiveKernels, Enzyme
 and the other shared packages load and compile once for the whole set. Running
 each file as its own `julia --project=test test/<file>.jl` compiles them again

@@ -4,6 +4,7 @@
 # here as an independent oracle beside production structural ownership.
 # Run: julia --startup-file=no --project=test test/nlme_svi_authored_factors.jl
 using Test, Random, LinearAlgebra, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernelsJAX
 using CategoricalArrays: categorical
 include(joinpath(@__DIR__, "jax_module_driver.jl"))
 using ADTypes: AutoEnzyme

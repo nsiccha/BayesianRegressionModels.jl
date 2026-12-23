@@ -10,6 +10,7 @@ using BayesianRegressionModels: censored_delay_logpdf, _cd_lognormal_parts,
 using Distributions
 import Enzyme, SpecialFunctions
 using StanBlocks, BridgeStan, LogDensityProblems, ReactiveKernels, ReactiveKernelsPPL, ADTypes
+using ReactiveKernelsJAX, ReactiveKernelsCpp
 using ReactiveKernelsDistributionKernels: DistributionKernelSources
 using DifferentiationInterface: AutoEnzyme
 

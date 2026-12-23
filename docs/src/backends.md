@@ -211,8 +211,12 @@ Export the RK program together with its bound plan. The generated module
 owns its data preparation and unconstrained-coordinate layout. Keep the
 bound inputs with it; the Python source alone does not contain the data.
 
+`ReactiveKernelsJAX` and, for the C++ exports below, `ReactiveKernelsCpp` are
+packages in the ReactiveKernels repository since version 0.2.286. With an
+earlier version, leave them out: ReactiveKernels itself writes the code.
+
 ```@example backend_export
-using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsJAX
 model = Main.BRMDocsComparisons.example_module(:BackendGuide).model
 rk = RKBRMI(model)
 source = jax_source(rk.model, rk_bound_plan(rk))
@@ -240,7 +244,7 @@ Pass an `RKBRMI` directly to `entry_data`, `entry_kernel`, `cpp_entry`,
 WebAssembly callers that have no Julia runtime:
 
 ```julia
-using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsCpp
 
 raw = entry_data(rk; derived = false)
 data_entry = cpp_entry(rk; want = :data, name = :model_data)
@@ -306,7 +310,7 @@ end)((; week=[12, 3, 7, 3, 12], y=[1., 2., 3., 4., 5.]))
 ```
 
 ```@example week_export
-using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsCpp
 model = Main.BRMDocsComparisons.example_module(:WeeklyWalk).model # hide
 rk = RKBRMI(model)
 plan = rk_bound_plan(rk)

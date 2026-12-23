@@ -1,4 +1,5 @@
 using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Distributions
+using ReactiveKernelsJAX
 include("jax_module_driver.jl")
 
 symmetric_cell(data) = @brm data begin

@@ -4,6 +4,7 @@
 # compared with the ones BRM's native fit adds. RK_JAX_PYTHON selects the
 # interpreter, as in nlme_svi_device_kernels.jl.
 using Test, LinearAlgebra, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernelsJAX
 include("jax_module_driver.jl")
 using Enzyme
 const BRM = BayesianRegressionModels

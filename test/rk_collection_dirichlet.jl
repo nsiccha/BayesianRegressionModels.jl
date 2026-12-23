@@ -1,5 +1,6 @@
 module CollectionDirichletTest
 using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Distributions
+using ReactiveKernelsJAX
 using Enzyme, ADTypes, LogDensityProblems
 include("jax_module_driver.jl")
 

@@ -1,5 +1,6 @@
 using Test, Random
 using BayesianRegressionModels, Distributions, ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernelsJAX
 using Enzyme, LogDensityProblems
 using DifferentiationInterface: AutoEnzyme
 include("jax_module_driver.jl")

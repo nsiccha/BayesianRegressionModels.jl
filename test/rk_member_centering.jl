@@ -5,6 +5,7 @@
 using Test
 include(joinpath(@__DIR__, "jax_module_driver.jl"))
 using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Random
+using ReactiveKernelsJAX
 const BRM = BayesianRegressionModels
 
 @brm function trend(config)
