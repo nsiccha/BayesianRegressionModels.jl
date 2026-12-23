@@ -70,7 +70,7 @@ function check_maps(rk, points, expected; underflow=false)
     logs = Vector{Float64}[]
     for x in points
         scales = expected(read_scale(x)[d.spectral_scale])
-        ls = BRM.brm_centering_log_scale(scales)
+        ls = BRM.brm_centering_log_scale.(scales)
         @test length(scales) == length(d.effects)
         @test all(isfinite, ls)
         @test vec(Base.invokelatest(endpoints, x, chart)[key][:log_scale]) ≈ ls atol=1e-12

@@ -151,7 +151,7 @@ curve_values(rk, U) = only(rk_draw_values(rk, U, (:curves,)))
 function check_centering(rk, names, points, scales, computed_amplitude)
     members(x) = oracle(x, names, scales, computed_amplitude).members
     expected_log_scales(x) = reduce(vcat,
-        (repeat(BRM.brm_centering_log_scale(member.spectral);
+        (repeat(BRM.brm_centering_log_scale.(member.spectral);
                 inner=length(unique(RECORDS[m].g)))
          for (m, member) in enumerate(members(x))))
     c = rk_centering_cells(rk)
