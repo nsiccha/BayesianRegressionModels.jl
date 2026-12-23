@@ -46,15 +46,20 @@ _brm_push_data_column!(_acc, ::Symbol, ::Number) = nothing
 # its result. For example, the window in offset(sum(f(a, window))) can have
 # any length. A dotted call or a reduction with dims still has output axes.
 _brm_whole_reductions() = (sum, mean, std, var, minimum, maximum, length)
-_brm_is_whole_reduction(f, args, kwargs) = f isa Function &&
-    f in _brm_whole_reductions() && length(args) == 1 && isempty(kwargs)
-_brm_collect_data_columns!(acc, x::ExprColumn, seen) = begin
+function _brm_is_whole_reduction(@nospecialize(f), @nospecialize(args::Tuple),
+        @nospecialize(kwargs::NamedTuple))
+    f isa Function && nfields(args) == 1 && nfields(kwargs) == 0 &&
+        _brm_is_one_of(f, _brm_whole_reductions())
+end
+_brm_collect_data_columns!(acc, @nospecialize(x::ExprColumn), seen) = begin
     f = getf(x)
     f === (~) && return nothing
-    _brm_is_whole_reduction(f, getargs(x), getkwargs(x)) && return nothing
-    for a in getargs(x); _brm_collect_data_columns!(acc, a, seen); end
-    for (key, v) in pairs(getkwargs(x))
-        _brm_row_keyword(f, Val(key)) && _brm_collect_data_columns!(acc, v, seen)
+    kwargs = getkwargs(x)
+    _brm_is_whole_reduction(f, getargs(x), kwargs) && return nothing
+    for a in _brm_operands(getargs(x)); _brm_collect_data_columns!(acc, a, seen); end
+    for key in fieldnames(typeof(kwargs))
+        _brm_row_keyword(f, Val(key)) &&
+            _brm_collect_data_columns!(acc, getfield(kwargs, key), seen)
     end
     nothing
 end

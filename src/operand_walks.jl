@@ -46,6 +46,29 @@ _brm_statements(@nospecialize(statements::Tuple)) = _brm_operands(statements)
 _brm_statements(statements) = statements
 
 """
+Whether `f` is one of `functions`. `f in functions` would be compiled for every
+function asked about.
+"""
+function _brm_is_one_of(@nospecialize(f), functions::Tuple)
+    for known in functions
+        known === f && return true
+    end
+    false
+end
+
+"""
+Whether two operand lists hold the same values in the same places, so that a
+pass which changed no operand can return the node it was given.
+"""
+function _brm_same_operands(a::Vector{Any}, b::Vector{Any})
+    length(a) == length(b) || return false
+    for i in eachindex(a)
+        a[i] === b[i] || return false
+    end
+    true
+end
+
+"""
     _brm_map_operands(f, operands)
 
 `map(f, operands)` for a tuple or a named tuple, which keeps its names. `f` is

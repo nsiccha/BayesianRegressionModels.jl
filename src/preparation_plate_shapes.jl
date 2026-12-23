@@ -331,10 +331,19 @@ function _brm_reads_plate_output(x::NamedColumn, probe, seen)
         return _brm_reads_plate_output(last(getargs(backing)), probe, seen)
     false
 end
-_brm_reads_plate_output(x::ExprColumn, probe, seen) =
-    any(arg -> _brm_reads_plate_output(arg, probe, seen), getargs(x)) ||
-    any(arg -> _brm_reads_plate_output(arg, probe, seen), values(getkwargs(x)))
-_brm_reads_plate_output(x::Union{Tuple,AbstractArray}, probe, seen) =
+function _brm_reads_plate_output(@nospecialize(x::ExprColumn), probe, seen)
+    for arg in Any[getargs(x)..., getkwargs(x)...]
+        _brm_reads_plate_output(arg, probe, seen) && return true
+    end
+    false
+end
+function _brm_reads_plate_output(@nospecialize(x::Tuple), probe, seen)
+    for arg in _brm_operands(x)
+        _brm_reads_plate_output(arg, probe, seen) && return true
+    end
+    false
+end
+_brm_reads_plate_output(x::AbstractArray, probe, seen) =
     any(arg -> _brm_reads_plate_output(arg, probe, seen), x)
 _brm_reads_plate_output(::AbstractArray{<:Number}, _probe, _seen) = false
 
@@ -375,7 +384,7 @@ function _brm_rebind_value(x::NamedColumn, s::_BRMPlateProducts)
 end
 _brm_rebind_value(x::ExprColumn{typeof(constant)}, ::_BRMPlateProducts) = x
 function _brm_rebind_value(x::ExprColumn{typeof(_brm_matvec)}, s::_BRMPlateProducts)
-    a, b = map(arg -> _brm_rebind_value(arg, s), getargs(x))
+    a, b = _brm_map_operands((@nospecialize(arg)) -> _brm_rebind_value(arg, s), getargs(x))
     matrix = a isa NamedColumn && parent(a) isa DataColumn ? parent(parent(a)) : nothing
     if matrix isa AbstractMatrix{<:Real} && _brm_shape_decides(matrix) &&
             _brm_reads_plate_output(b, s.probe, _BRMVisitedDeclarations())
@@ -398,7 +407,7 @@ end
 # pending; a shape the probe cannot learn keeps the entrywise `*` the builder
 # gave such a product before.
 function _brm_rebind_value(x::ExprColumn{typeof(_brm_pending_product)}, s::_BRMPlateProducts)
-    a, b = map(arg -> _brm_rebind_value(arg, s), getargs(x))
+    a, b = _brm_map_operands((@nospecialize(arg)) -> _brm_rebind_value(arg, s), getargs(x))
     s.changed[] = true
     product = _brm_value_matrix_product(a, b, s.probe)
     isnothing(product) ? ExprColumn(*, a, b) : product
@@ -415,10 +424,15 @@ function _brm_holds_matvec(@nospecialize(x::NamedColumn), seen, products=_BRM_KE
     _brm_first_visit!(seen, x) && _brm_holds_matvec(payload, seen, products)
 end
 Base.@nospecializeinfer _brm_holds_matvec(@nospecialize(x::ExprColumn), seen,
-        products=_BRM_KEPT_PRODUCTS) = getf(x) in products ||
-    _brm_any_child(child -> _brm_holds_matvec(child, seen, products), x)
-Base.@nospecializeinfer _brm_holds_matvec(@nospecialize(x::Union{Tuple,AbstractArray}), seen,
-        products=_BRM_KEPT_PRODUCTS) = any(child -> _brm_holds_matvec(child, seen, products), x)
+        products=_BRM_KEPT_PRODUCTS) = _brm_is_one_of(getf(x), products) ||
+    _brm_any_child((@nospecialize(child)) -> _brm_holds_matvec(child, seen, products), x)
+Base.@nospecializeinfer function _brm_holds_matvec(
+        @nospecialize(x::Union{Tuple,AbstractArray}), seen, products=_BRM_KEPT_PRODUCTS)
+    for child in (x isa Tuple ? _brm_operands(x) : x)
+        _brm_holds_matvec(child, seen, products) && return true
+    end
+    false
+end
 _brm_holds_matvec(::AbstractArray{<:Number}, _seen, _products=_BRM_KEPT_PRODUCTS) = false
 
 Base.@nospecializeinfer function _brm_bind_plate_products(@nospecialize(brmi::BRMI))

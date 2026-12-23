@@ -217,6 +217,8 @@ function expression(rng, pool, depth)
 end
 # Member `seed`: data-only assignments, `values` values that read the
 # parameters, a plate cell that reads one of them and a response on the last.
+# The response also reads both parameters itself, so every member samples all
+# of them whichever values its expressions happen to read.
 function source(seed; values, data_values=4, depth=3)
     rng = MersenneTwister(seed)
     body = Any[:(a ~ Normal(0, 1)), :(sigma ~ Exponential(1)),
@@ -238,7 +240,7 @@ function source(seed; values, data_values=4, depth=3)
         end
     end
     push!(body, Expr(:macrocall, Symbol("@plate"), LineNumberNode(0), cell.args[2]))
-    push!(body, :(y .~ Normal.($(Symbol(:v, values)), sigma)))
+    push!(body, :(y .~ Normal.($(Symbol(:v, values)) .+ a .+ b, sigma)))
     Expr(:block, body...)
 end
 end

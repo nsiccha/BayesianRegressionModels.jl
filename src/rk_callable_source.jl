@@ -159,25 +159,41 @@ _rk_refuse_broadcast_keywords(x, name, callable) = nothing
 
 # Whether `callable` has a provider method for `arity` arguments of its own,
 # rather than the default that forwards to the first form.
-_rk_callable_counts_arity(callable, arity) =
+_rk_callable_counts_arity(@nospecialize(callable), arity) =
     which(_rk_callable_source!, Tuple{Any,Any,Any,Core.Typeof(callable),Val{arity}}) !==
         which(_rk_callable_source!, Tuple{Any,Any,Any,Any,Val})
 # Whether `callable` has a provider method for `arity` positional arguments
 # and the keyword names `keywords`, rather than the default that claims nothing.
-_rk_callable_counts_keywords(callable, arity, keywords) =
+_rk_callable_counts_keywords(@nospecialize(callable), arity, keywords) =
     which(_rk_callable_source!,
         Tuple{Any,Any,Any,Core.Typeof(callable),Val{arity},Val{keywords}}) !==
         which(_rk_callable_source!, Tuple{Any,Any,Any,Any,Val,Val})
 # The signature a call of `callable` is asked by: its keyword names count only
 # where a provider method of its own answers them; otherwise the call is asked
 # by its argument count, keywords kept, as before keyword signatures existed.
-_rk_callable_signature(callable, (arity, keywords)) =
+_rk_callable_signature(@nospecialize(callable), (arity, keywords)) =
     isempty(keywords) || _rk_callable_counts_keywords(callable, arity, keywords) ?
         (arity, keywords) : (arity, ())
 # Whether a signature reaches a provider method of its own.
-_rk_callable_counts(callable, (arity, keywords)) = isempty(keywords) ?
+_rk_callable_counts(@nospecialize(callable), (arity, keywords)) = isempty(keywords) ?
     _rk_callable_counts_arity(callable, arity) :
     _rk_callable_counts_keywords(callable, arity, keywords)
+# The signatures `callable` is asked by, given those the program calls it with.
+# These two read the callable untyped, so that a model's every function shares
+# one compiled copy of them.
+function _rk_callable_signatures(@nospecialize(callable), found::Set{Tuple{Int,Tuple}})
+    signatures = Tuple{Int,Tuple}[]
+    for called in found
+        push!(signatures, _rk_callable_signature(callable, called))
+    end
+    sort!(unique!(signatures))
+end
+function _rk_any_signature_counts(@nospecialize(callable), signatures::Vector{Tuple{Int,Tuple}})
+    for signature in signatures
+        _rk_callable_counts(callable, signature) && return true
+    end
+    false
+end
 
 # A fresh entry name for one signature of a callable called with several.
 _rk_signature_entry(entry, (arity, keywords)) =
@@ -217,13 +233,13 @@ function _rk_resolve_callable_sources(emitted::_RKEmittedProgram)
                 "RK source: provider for `$(claimed[callable])` rebound its original callable as `$entry`")
             signature_of = s -> _rk_callable_signature(callable, s)
             found = Set{Tuple{Int,Tuple}}()
-            for source in (main, definitions..., values(laws)...)
+            for source in Any[main, definitions..., values(laws)...]
                 found = _rk_call_signatures!(found, entry, source)
                 found === nothing && break
             end
             signatures = found === nothing ? Tuple{Int,Tuple}[] :
-                sort!(unique!(map(signature_of, collect(found))))
-            if length(signatures) > 1 && any(s -> _rk_callable_counts(callable, s), signatures)
+                _rk_callable_signatures(callable, found)
+            if length(signatures) > 1 && _rk_any_signature_counts(callable, signatures)
                 # One entry per signature; that signature's calls read it.
                 names = Symbol[entry]
                 for s in signatures[2:end]

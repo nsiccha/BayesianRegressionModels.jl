@@ -400,7 +400,12 @@ Base.@nospecializeinfer function _brm_resolve_term_priors(@nospecialize(brmi::BR
     result = Dict{Symbol,Dict{Symbol,Dict{Symbol,Any}}}()
     isempty(specs) && return result
     targets = Symbol[predictor.name for predictor in linear_predictors(brmi)]
-    addresses = Dict(target => _brm_term_address_map(brmi, target) for target in targets)
+    # A loop, not a generator: a function that held the model would carry the
+    # model's type, and every function it is passed to would compile for it.
+    addresses = Dict{Symbol,Dict{Symbol,Vector{Any}}}()
+    for target in targets
+        addresses[target] = _brm_term_address_map(brmi, target)
+    end
     for spec in specs
         spelling = _brm_term_prior_spelling(spec)
         candidates = isnothing(spec.predictor) ? targets : [spec.predictor]

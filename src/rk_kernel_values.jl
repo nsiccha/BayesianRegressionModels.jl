@@ -2214,7 +2214,7 @@ end
 # values, not reads of a plate's cell array).
 _rk_plate_cell_reads(@nospecialize(x), cells, bind=identity) = x
 _rk_plate_cell_reads(@nospecialize(x::Tuple), cells, bind=identity) =
-    _brm_map_operands(value -> _rk_plate_cell_reads(value, cells, bind), x)
+    _brm_map_operands((@nospecialize(value)) -> _rk_plate_cell_reads(value, cells, bind), x)
 _rk_plate_cell_reads(@nospecialize(x::_BRMPreparedAssignment), cells, bind=identity) =
     _BRMPreparedAssignment(x.name, _rk_plate_cell_reads(x.expression, cells, bind),
         x.dependencies)
@@ -2224,7 +2224,7 @@ function _rk_plate_cell_reads(@nospecialize(x::_BRMPreparedExpr), cells, bind=id
     _rk_plate_cell_arguments(x, cells, bind)
 end
 function _rk_plate_cell_arguments(@nospecialize(x::_BRMPreparedExpr), cells, bind=identity)
-    reads(value) = _rk_plate_cell_reads(value, cells, bind)
+    reads(@nospecialize(value)) = _rk_plate_cell_reads(value, cells, bind)
     _BRMPreparedExpr(x.callable, _brm_map_operands(reads, x.args),
         _brm_map_operands(reads, x.kwargs))
 end
@@ -2241,7 +2241,7 @@ function _rk_plate_whole_cell_read(@nospecialize(callable), @nospecialize(x), ce
     isempty(x.kwargs) && _rk_rowwise_callable(callable) && return nothing
     any(arg -> _rk_plate_cells_ref(arg, cells) !== nothing,
         Any[x.args..., x.kwargs...]) || return nothing
-    argument(arg) = let ref = _rk_plate_cells_ref(arg, cells)
+    argument(@nospecialize(arg)) = let ref = _rk_plate_cells_ref(arg, cells)
         ref === nothing ? _rk_plate_cell_reads(arg, cells, bind) : ref
     end
     _BRMPreparedExpr(callable, _brm_map_operands(argument, x.args),

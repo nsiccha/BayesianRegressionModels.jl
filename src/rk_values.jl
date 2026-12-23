@@ -1602,7 +1602,7 @@ function _rk_broadcast_expr!(bindings, @nospecialize(call::_BRMBroadcastCall), a
 end
 function _rk_value_expr!(bindings,
         @nospecialize(expression::_BRMPreparedExpr{<:_BRMBroadcastCall}), taken)
-    lower(arg) = _rk_value_expr!(bindings, arg, taken)
+    lower(@nospecialize(arg)) = _rk_value_expr!(bindings, arg, taken)
     _rk_broadcast_expr!(bindings, expression.callable,
         Any[lower(arg) for arg in _brm_operands(expression.args)],
         _brm_map_operands(lower, expression.kwargs), taken)

@@ -94,7 +94,7 @@ function _brm_rebind_value(x::NamedColumn, df::_BRMRebindFrame)
     _brm_rebuild_declaration(x, df, df.rebuilt)
 end
 function _brm_rebind_value(@nospecialize(x::ExprColumn), df)
-    rebind(value) = _brm_rebind_value(value, df)
+    rebind(@nospecialize(value)) = _brm_rebind_value(value, df)
     args = _brm_map_operands(rebind, getargs(x))
     rebound_kwargs = _brm_map_operands(rebind, getkwargs(x))
     # A fresh fit binds the call's constants to the new arguments. A
@@ -136,8 +136,8 @@ end
 Base.@nospecializeinfer function _brm_rebind_brmi(@nospecialize(brmi::BRMI), @nospecialize(df))
     operations = brmi.operations
     pass = _brm_rebind_pass(df)
-    BRMI(NamedTuple{keys(operations)}(
-        map(value -> _brm_rebind_value(value, pass), values(operations))), brmi.documentation)
+    BRMI(_brm_map_operands((@nospecialize(value)) -> _brm_rebind_value(value, pass), operations),
+        brmi.documentation)
 end
 
 # ---- `name = constant(expr)`: data-calibrated scalars and arrays ----------
@@ -467,7 +467,7 @@ function _brm_data_assignment_value(@nospecialize(x::ExprColumn), state, inputs,
     f = getf(x)
     (f === assign || f === (~) || _brm_is_term_head(f) ||
         (f isa Type && f <: Distributions.Distribution)) && return nothing
-    evaluate(arg) = _brm_data_assignment_value(arg, state, inputs, observed)
+    evaluate(@nospecialize(arg)) = _brm_data_assignment_value(arg, state, inputs, observed)
     args = _brm_map_operands(evaluate, getargs(x))
     any(isnothing, _brm_operands(args)) && return nothing
     kwargs = _brm_map_operands(evaluate, getkwargs(x))

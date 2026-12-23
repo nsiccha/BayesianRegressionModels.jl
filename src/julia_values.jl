@@ -273,16 +273,20 @@ function _brm_julia_operand(@nospecialize(x), state::_BRMJuliaValues)
     # An absent response has a declared element type but no readable extent.
     data isa _BRMAbsentResponse && return nothing
     isnothing(data) || return data
-    get!(state.operands, x) do
-        value = try
-            _brm_probe_value(x, state.probe)
-        catch
-            nothing
-        end
-        isnothing(value) || return value
-        shape = _brm_quiet_operand_shape(x, state.shapes)
-        ismissing(shape) ? missing : shape isa Tuple{Vararg{Int}} ? _BRMShapeOnly(shape) : nothing
+    # The table's function holds the operand untyped. One that named the
+    # operand's type would have the table's lookup compiled for each call.
+    held = Ref{Any}(x)
+    get!(() -> _brm_julia_probed_operand(held[], state), state.operands, x)
+end
+function _brm_julia_probed_operand(@nospecialize(x), state::_BRMJuliaValues)
+    value = try
+        _brm_probe_value(x, state.probe)
+    catch
+        nothing
     end
+    isnothing(value) || return value
+    shape = _brm_quiet_operand_shape(x, state.shapes)
+    ismissing(shape) ? missing : shape isa Tuple{Vararg{Int}} ? _BRMShapeOnly(shape) : nothing
 end
 # The data a name holds: a column, or the observed response of a statement
 # that reads it below its likelihood.
@@ -358,9 +362,9 @@ _brm_julia_is_law(@nospecialize(rhs)) = rhs isa ExprColumn && _brm_prior_express
 # reads declare is model code.
 _brm_julia_formula(@nospecialize(x), ::_BRMJuliaValues) = x
 _brm_julia_formula(x::NamedColumn, state::_BRMJuliaValues) = _brm_julia_value(x, state)
-_brm_julia_formula(x::Tuple, state::_BRMJuliaValues) =
+_brm_julia_formula(@nospecialize(x::Tuple), state::_BRMJuliaValues) =
     _brm_julia_tuple(_brm_julia_formula, x, state)
-function _brm_julia_formula(x::ExprColumn, state::_BRMJuliaValues)
+function _brm_julia_formula(@nospecialize(x::ExprColumn), state::_BRMJuliaValues)
     f = getf(x)
     (f === assign || f === (~) || f === kernel) && return x
     _brm_julia_rebuilt(_brm_julia_formula, x, state)
@@ -373,7 +377,7 @@ function _brm_julia_value(x::NamedColumn, state::_BRMJuliaValues)
     resolved = _brm_julia_payload(name(x), x, state)
     resolved === payload ? x : NamedColumn(name(x), resolved)
 end
-_brm_julia_value(x::Tuple, state::_BRMJuliaValues) =
+_brm_julia_value(@nospecialize(x::Tuple), state::_BRMJuliaValues) =
     _brm_julia_tuple(_brm_julia_value, x, state)
 function _brm_julia_value(x::AbstractArray, state::_BRMJuliaValues)
     # A literal such as `[a, b]` holds model columns until the builder binds it.
@@ -383,7 +387,7 @@ function _brm_julia_value(x::AbstractArray, state::_BRMJuliaValues)
     all(index -> values[index] === x[index], eachindex(values)) ? x :
         reshape(values, size(x))
 end
-function _brm_julia_value(x::ExprColumn, state::_BRMJuliaValues)
+function _brm_julia_value(@nospecialize(x::ExprColumn), state::_BRMJuliaValues)
     f = getf(x)
     # A statement is read through its name; a term and a cell are not values.
     (f === assign || f === (~) || f === kernel || f === constant ||
@@ -391,20 +395,32 @@ function _brm_julia_value(x::ExprColumn, state::_BRMJuliaValues)
     _brm_julia_call(_brm_julia_rebuilt(_brm_julia_value, x, state), state, x)
 end
 
-function _brm_julia_tuple(read, x::Tuple, state::_BRMJuliaValues)
-    values = Any[read(value, state) for value in x]
-    all(index -> values[index] === x[index], eachindex(values)) ? x : Tuple(values)
+function _brm_julia_tuple(read, @nospecialize(x::Tuple), state::_BRMJuliaValues)
+    written = _brm_operands(x)
+    values = Any[]
+    for value in written
+        push!(values, read(value, state))
+    end
+    _brm_same_operands(values, written) ? x : (values...,)
 end
 # `x` with each operand read by `read`; `x` itself when no operand changes, so
 # that a model this pass leaves alone keeps every node it had.
-function _brm_julia_rebuilt(read, x::ExprColumn, state::_BRMJuliaValues)
-    args = getargs(x)
+function _brm_julia_rebuilt(read, @nospecialize(x::ExprColumn), state::_BRMJuliaValues)
+    args = _brm_operands(getargs(x))
     kwargs = getkwargs(x)
-    new_args = Any[read(arg, state) for arg in args]
-    new_kwargs = Any[read(value, state) for value in Base.values(kwargs)]
-    all(index -> new_args[index] === args[index], eachindex(new_args)) &&
-        all(index -> new_kwargs[index] === kwargs[index], eachindex(new_kwargs)) && return x
-    _brm_respelled(x, new_args...; NamedTuple{keys(kwargs)}(Tuple(new_kwargs))...)
+    keywords = _brm_operands(kwargs)
+    new_args = Any[]
+    for arg in args
+        push!(new_args, read(arg, state))
+    end
+    new_keywords = Any[]
+    for value in keywords
+        push!(new_keywords, read(value, state))
+    end
+    _brm_same_operands(new_args, args) && _brm_same_operands(new_keywords, keywords) && return x
+    isempty(keywords) && return _brm_respelled(x, new_args...)
+    _brm_respelled(x, new_args...;
+        NamedTuple{fieldnames(typeof(kwargs))}((new_keywords...,))...)
 end
 
 # The call Julia is asked about: the operator a product marker stands for, or
@@ -415,18 +431,26 @@ _brm_julia_callable(::_BRMMatrixProduct) = *
 # `x` is the call over operands this pass has read, `written` the call as the
 # model wrote it. A refused call comes back dotted, so that what encloses it is
 # asked about, and spelled in its own replacement, with that fix made.
-function _brm_julia_call(x::ExprColumn, state::_BRMJuliaValues, written::ExprColumn=x)
+function _brm_julia_call(@nospecialize(x::ExprColumn), state::_BRMJuliaValues,
+        @nospecialize(written::ExprColumn=x))
     _brm_is_dotted(x) && return x
     marker = getf(x)
     f = _brm_julia_callable(marker)
     _brm_is_julia_library(f) || return x
-    args = getargs(x)
+    args = _brm_operands(getargs(x))
     kwargs = getkwargs(x)
     # A call on scalars alone is Julia's already, whatever it is.
-    all(arg -> isequal(_brm_quiet_operand_shape(arg, state.shapes), ()), args) && isempty(kwargs) && return x
-    values = Any[_brm_julia_operand(arg, state) for arg in args]
-    keywords = NamedTuple{keys(kwargs)}(Tuple(Any[
-        _brm_julia_operand(value, state) for value in Base.values(kwargs)]))
+    scalars = true
+    for arg in args
+        scalars = isequal(_brm_quiet_operand_shape(arg, state.shapes), ())
+        scalars || break
+    end
+    scalars && isempty(kwargs) && return x
+    values = Any[]
+    for arg in args
+        push!(values, _brm_julia_operand(arg, state))
+    end
+    keywords = _brm_map_operands((@nospecialize(value)) -> _brm_julia_operand(value, state), kwargs)
     if any(ismissing, values) || any(ismissing, Base.values(keywords))
         state.pending = true
         return _brm_julia_unread(x, f, state, written, "an operand no statement binds")
@@ -451,8 +475,8 @@ end
 
 # A call this pass could not put to Julia. For an operator or math function,
 # which the backends read by entry, the report of a backend's build says so.
-function _brm_julia_unread(x::ExprColumn, @nospecialize(f), state::_BRMJuliaValues,
-        written::ExprColumn, reason::String)
+function _brm_julia_unread(@nospecialize(x::ExprColumn), @nospecialize(f),
+        state::_BRMJuliaValues, @nospecialize(written::ExprColumn), reason::String)
     state.final && !_brm_julia_reporting() && return x
     state.final && (f === (*) || _brm_is_elementwise_builtin(f)) || return x
     push!(state.issues, _BRMSyntaxIssue(:unread, state.key,
@@ -462,8 +486,8 @@ function _brm_julia_unread(x::ExprColumn, @nospecialize(f), state::_BRMJuliaValu
 end
 
 # Julia's whole-array call of an operator the backends read per entry.
-function _brm_julia_whole(x::ExprColumn, @nospecialize(f), values, state::_BRMJuliaValues,
-        written::ExprColumn=x)
+function _brm_julia_whole(@nospecialize(x::ExprColumn), @nospecialize(f), values,
+        state::_BRMJuliaValues, @nospecialize(written::ExprColumn=x))
     # A report names it for the migration of 0.2.x code, which read it by entry.
     _brm_julia_reporting() && _brm_julia_issue!(state, :meaning, written, x, f, values,
         "Julia's `$(_brm_julia_name(f))` of $(_brm_julia_operands_text(values)) " *
@@ -511,7 +535,7 @@ _brm_julia_whole_operand(@nospecialize(x)) =
 # The shape of the laws `law` builds: `()` for one law, the broadcast shape of
 # a dotted one. `missing` while a read is unbound, `nothing` where an operand
 # has no known shape, a `_BRMLawProblem` where Julia builds no such law.
-function _brm_julia_law_shape(law::ExprColumn, state::_BRMJuliaValues;
+function _brm_julia_law_shape(@nospecialize(law::ExprColumn), state::_BRMJuliaValues;
         dotted::Bool=_brm_is_dotted(law))
     f = getf(law)
     f isa Type && f <: MixtureModel && any(arg -> arg isa Tuple, getargs(law)) &&
@@ -827,8 +851,8 @@ end
 
 # `law` is the law over arguments this pass has read, `written` the law as the
 # model wrote it.
-function _brm_julia_law!(state::_BRMJuliaValues, @nospecialize(lhs), law::ExprColumn,
-        explicit::Bool, written::ExprColumn=law)
+function _brm_julia_law!(state::_BRMJuliaValues, @nospecialize(lhs),
+        @nospecialize(law::ExprColumn), explicit::Bool, @nospecialize(written::ExprColumn=law))
     f = getf(law)
     # A declared vector's element law is a broadcast of its own.
     if f === _brm_vector_prior || f === _brm_matrix_prior
@@ -1137,8 +1161,9 @@ end
 # the same call over the operands this pass has read, which the replacement
 # dots. Operands that do not broadcast have no dotted spelling either, so the
 # message says that and proposes nothing.
-function _brm_julia_issue!(state::_BRMJuliaValues, kind::Symbol, written::ExprColumn,
-        x::ExprColumn, @nospecialize(f), values, detail::String)
+function _brm_julia_issue!(state::_BRMJuliaValues, kind::Symbol,
+        @nospecialize(written::ExprColumn), @nospecialize(x::ExprColumn), @nospecialize(f),
+        values, detail::String)
     broadcasts = _brm_shapes_broadcast(map(_brm_julia_size, values)...)
     replacement = broadcasts ?
         sprint(_show_bare, _brm_spelled_column(f, getargs(x), getkwargs(x), _BRM_DOTTED)) : ""

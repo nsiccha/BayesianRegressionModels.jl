@@ -376,7 +376,7 @@ function _brm_prepare_expr(@nospecialize(x), axes::AbstractDict{Symbol,Symbol})
     elseif x isa ExprColumn
         return _brm_prepare_call_expr(getf(x), x, axes)
     elseif x isa Tuple
-        return _brm_map_operands(value -> _brm_prepare_expr(value, axes), x)
+        return _brm_map_operands((@nospecialize(value)) -> _brm_prepare_expr(value, axes), x)
     elseif x isa AbstractArray
         elements = Tuple(_brm_prepare_expr(value, axes) for value in x)
         vector = _BRMPreparedExpr(_brm_list_callable(x, elements), elements, (;))
@@ -401,7 +401,7 @@ _brm_list_callable(x, elements) = _brm_row_lists() && _brm_has_row_ref(elements)
     all(value -> _brm_entry_shape(value) === (), x) ? _brm_row_list : Base.vect
 
 function _brm_prepare_call_expr(@nospecialize(callable), @nospecialize(expression), axes)
-    prepare(value) = _brm_prepare_expr(value, axes)
+    prepare(@nospecialize(value)) = _brm_prepare_expr(value, axes)
     args = _brm_map_operands(prepare, _brm_semantic_args(expression))
     kwargs = _brm_map_operands(prepare, getkwargs(expression))
     _BRMPreparedExpr(callable, args, kwargs)
