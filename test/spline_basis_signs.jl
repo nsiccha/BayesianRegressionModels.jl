@@ -39,6 +39,46 @@ end
         @test M == original
     end
 
+    @testset "a TPS fit over distinct values is the fit over all rows" begin
+        # The definition: every row is a knot of its own (Wood 2003, eq. 7).
+        function all_rows_projection(x, k)
+            centers = x .- sum(x) / length(x)
+            E = eigen(Symmetric(_brm_tps_kernel(centers, centers)))
+            keep = sortperm(abs.(E.values); rev=true)[1:k]
+            U = E.vectors[:, keep]
+            Z = nullspace(transpose(hcat(ones(length(x)), centers)) * U)
+            S = eigen(Symmetric(transpose(Z) * Diagonal(E.values[keep]) * Z))
+            _brm_canonical_column_signs(U * Z * S.vectors * Diagonal(inv.(sqrt.(S.values))))
+        end
+        rng = Xoshiro(1121)
+        for x in (round.(20 .+ 60 .* rand(rng, 300)),              # evenly tied
+                  1900 .+ floor.(40 .* rand(rng, 300) .^ 2),       # skewed counts
+                  vcat(fill(3.0, 200), randn(rng, 40)))            # one heavy value
+            original = copy(x)
+            for k in (3, 10)
+                fit = _brm_fit_spline(x; k)
+                m = length(unique(x))
+                @test length(fit.centers) == m < length(x)
+                @test size(fit.range_projection) == (m, k - 2)
+                centers = x .- fit.shift
+                grid = collect(range(extrema(x)...; length=37))
+                expected(at) = _brm_tps_kernel(at .- fit.shift, centers) *
+                    all_rows_projection(x, k)
+                @test last(_brm_apply_spline(fit, x)) ≈ expected(x) rtol=1e-8
+                @test last(_brm_apply_spline(fit, grid)) ≈ expected(grid) rtol=1e-8
+            end
+            @test x == original
+        end
+        # Without a tie the two are the same computation, bit for bit.
+        x = randn(rng, 60)
+        fit = _brm_fit_spline(x)
+        @test fit.centers == x .- fit.shift
+        # Memory follows the distinct values: 40,000 rows took a 12.8 GB kernel.
+        tied = Float64.(rand(rng, 1:50, 40_000))
+        _brm_fit_spline(tied)
+        @test (@allocated _brm_fit_spline(tied)) < 10_000_000
+    end
+
     @testset "TPS and tensor margins retain canonical frozen projections" begin
         rng = Xoshiro(7207)
         x = 5 .* randn(rng, 80)

@@ -4,6 +4,12 @@
 # side constraint, and diagonalize the resulting range-space penalty. Applying
 # the fitted object to new x values needs only the frozen training centers,
 # shift, and penalty-whitened range projection.
+# Rows that share a value share a row of every eigenvector, so the fit works on
+# the distinct values, each weighted by its count. With counts c and the kernel
+# E_u of the distinct values, the nonzero eigenpairs of the kernel over all rows
+# are those of diag(sqrt.(c)) * E_u * diag(sqrt.(c)), whose eigenvector v is the
+# row vector v ./ sqrt.(c). The basis is the one fitted from all rows; cost and
+# memory follow the number of distinct values.
 # The applied unpenalized block is only the centered linear column. The TPS
 # null space also holds the constant, but the formula intercept owns it: a
 # flat constant coefficient beside an intercept or a second smooth makes the
@@ -35,19 +41,27 @@ function _brm_fit_spline(x::AbstractVector{<:Real}; k::Int=10)
     k > 2 || error("sbimpl: `s(x)` needs basis dimension k > 2 (got $k)")
     xs = collect(Float64, x)
     all(isfinite, xs) || error("sbimpl: `s(x)` requires finite numeric data")
-    length(unique(xs)) >= k || error(
+    # In order of first appearance: the sign rule below reads the first entry.
+    values = unique(xs)
+    length(values) >= k || error(
         "sbimpl: `s(x)` needs at least $k unique x values for the default ",
-        "thin-plate basis (got $(length(unique(xs))))")
+        "thin-plate basis (got $(length(values)))")
+    index = Dict(value => i for (i, value) in enumerate(values))
+    counts = zeros(Float64, length(values))
+    for value in xs
+        counts[index[value]] += 1
+    end
+    root_counts = sqrt.(counts)
 
     shift = sum(xs) / length(xs)
-    centers = xs .- shift
+    centers = values .- shift
     E = _brm_tps_kernel(centers, centers)
-    eig_E = eigen(Symmetric(E))
+    eig_E = eigen(Symmetric(root_counts .* E .* transpose(root_counts)))
     keep = sortperm(abs.(eig_E.values); rev=true)[1:k]
     U = eig_E.vectors[:, keep]
     D = eig_E.values[keep]
 
-    T = hcat(ones(Float64, length(xs)), centers)
+    T = root_counts .* hcat(ones(Float64, length(values)), centers)
     Z = nullspace(transpose(T) * U)
     size(Z, 2) == k - 2 || error(
         "sbimpl: `s(x)` could not isolate the two-dimensional TPS null space")
@@ -61,7 +75,9 @@ function _brm_fit_spline(x::AbstractVector{<:Real}; k::Int=10)
         "sbimpl: `s(x)` produced a non-positive range-space penalty")
     penalty_values = max.(eig_S.values, tol)
     penalty_whitener = eig_S.vectors * Diagonal(inv.(sqrt.(penalty_values)))
-    range_projection = _brm_canonical_column_signs(U * Z * penalty_whitener)
+    # One row per distinct value, oriented, then summed over the value's rows.
+    range_projection = counts .*
+        _brm_canonical_column_signs((U ./ root_counts) * Z * penalty_whitener)
 
     (; shift, centers, range_projection, k)
 end

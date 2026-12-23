@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.154
+
+- Building and replaying an `s(x)` term now costs time and memory in the number
+  of distinct values of `x`, not in the number of rows. The fit decomposed a
+  rows-by-rows matrix, once or more per build and per `reprocess`: minutes for
+  a column of 3,082 rows with 132 distinct values, which now takes
+  milliseconds. The basis is the same, with the same signs, up to rounding, and
+  bit for bit when no value repeats. A column whose values are mostly distinct
+  costs what it did. The fitted basis (`brm_tps_fit`) holds one knot per
+  distinct value instead of one per row.
+
 ## 0.3.153
 
 - The adaptive-centring cells `rk_centering_cells` gives an HSGP term no longer

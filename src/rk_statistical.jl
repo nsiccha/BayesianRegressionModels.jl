@@ -7,8 +7,8 @@
 brm_tps_basis(x, x_fit, k) = brm_tps_apply(x, brm_tps_fit(x_fit, k), k)
 brm_tps_basis(x, k) = brm_tps_basis(x, x, k)
 # A thin-plate basis fitted to its fit-role axis, as one numeric vector (the
-# shape of data a program binds): the shift, the shifted training values (the
-# knots) and the penalty-whitened range projection. The emitted program
+# shape of data a program binds): the shift, the shifted distinct training
+# values (the knots) and the penalty-whitened range projection. The emitted program
 # evaluates the basis at the rows from it with `brm_tps_apply`; the
 # three-argument `brm_tps_basis(x, x_fit, k)` above, which fits from the raw
 # axis, stays for sources printed before the fit was split from its basis.
