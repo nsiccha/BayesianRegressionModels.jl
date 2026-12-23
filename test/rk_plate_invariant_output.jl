@@ -141,7 +141,8 @@ end
         H = reshape(0.1 .* cos.(1:3length(m.view.block_margins)),
             length(m.view.block_margins), 3)
         values, G = brm_nlme_loglikelihoods_and_gradients(m, θ, σ, H)
-        @test values == brm_nlme_loglikelihoods(m, θ, σ, H)
+        # Two programs, with and without the gradient: equal up to rounding.
+        @test values ≈ brm_nlme_loglikelihoods(m, θ, σ, H) rtol=1e-12
         u = BRM._brm_nlme_point(m, θ, σ, H)
         for s in 1:3
             @test values[s] ≈ invariant_subject_oracle(rk, u, s) rtol=1e-12
