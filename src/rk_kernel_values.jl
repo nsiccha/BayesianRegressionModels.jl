@@ -1384,7 +1384,7 @@ end
 
 function _rk_align_kernel_observation_arguments!(defs, statements, bindings, taken, plan,
         observation, distribution)
-    kernels = Tuple(a for a in plan.assignments if a isa _RKPreparedKernelAssignment)
+    kernels = Tuple(a for a in _brm_statements(plan.assignments) if a isa _RKPreparedKernelAssignment)
     isempty(kernels) && return distribution
     layout = _rk_observed_layout(observation.response)
     layout.lengths === nothing && return distribution
@@ -1543,7 +1543,7 @@ function _rk_with_kernel_observations(plan, kernels, program)
     end
     taken = union(Set{Symbol}(keys(plan.columns)),
         Set(spec.name for spec in plan.regression.derived),
-        Set(assignment.name for assignment in plan.assignments),
+        Set(assignment.name for assignment in _brm_statements(plan.assignments)),
         Set(kernel.cells for kernel in kernels))
     _rk_plan_cell_gmrf!(kernels, plan, program.context.data, taken)
     for kernel in kernels, observation in kernel.observations
@@ -2212,46 +2212,49 @@ end
 # its place: the read itself in a model-scope assignment, a graph value of its
 # own in an observation's arguments (an observation location composes named
 # values, not reads of a plate's cell array).
-_rk_plate_cell_reads(x, cells, bind=identity) = x
-_rk_plate_cell_reads(x::Tuple, cells, bind=identity) =
-    map(value -> _rk_plate_cell_reads(value, cells, bind), x)
-_rk_plate_cell_reads(x::_BRMPreparedAssignment, cells, bind=identity) =
+_rk_plate_cell_reads(@nospecialize(x), cells, bind=identity) = x
+_rk_plate_cell_reads(@nospecialize(x::Tuple), cells, bind=identity) =
+    _brm_map_operands((@nospecialize(value)) -> _rk_plate_cell_reads(value, cells, bind), x)
+_rk_plate_cell_reads(@nospecialize(x::_BRMPreparedAssignment), cells, bind=identity) =
     _BRMPreparedAssignment(x.name, _rk_plate_cell_reads(x.expression, cells, bind),
         x.dependencies)
-function _rk_plate_cell_reads(x::_BRMPreparedExpr, cells, bind=identity)
+function _rk_plate_cell_reads(@nospecialize(x::_BRMPreparedExpr), cells, bind=identity)
     read = _rk_plate_cell_read(x, cells, bind)
     read === nothing || return bind(read)
     _rk_plate_cell_arguments(x, cells, bind)
 end
-function _rk_plate_cell_arguments(x::_BRMPreparedExpr, cells, bind=identity)
-    _BRMPreparedExpr(x.callable, _rk_plate_cell_reads(x.args, cells, bind),
-        map(value -> _rk_plate_cell_reads(value, cells, bind), x.kwargs))
+function _rk_plate_cell_arguments(@nospecialize(x::_BRMPreparedExpr), cells, bind=identity)
+    reads(@nospecialize(value)) = _rk_plate_cell_reads(value, cells, bind)
+    _BRMPreparedExpr(x.callable, _brm_map_operands(reads, x.args),
+        _brm_map_operands(reads, x.kwargs))
 end
 # A whole-value call reads the original cells, including their inner array
 # axes. A row-wise callable and a direct distribution argument keep their
 # row-aligned representation.
-_rk_plate_cell_read(x::_BRMPreparedExpr, cells, bind) =
+_rk_plate_cell_read(@nospecialize(x::_BRMPreparedExpr), cells, bind) =
     (!isempty(x.args) || !isempty(x.kwargs)) ?
         _rk_plate_cell_read(x.callable, x, cells, bind) : nothing
-_rk_plate_cell_read(callable, x, cells, bind) =
+_rk_plate_cell_read(@nospecialize(callable), @nospecialize(x), cells, bind) =
     _rk_plate_whole_cell_read(callable, x, cells, bind)
-_rk_plate_cell_read(::Type{<:Distribution}, x, cells, bind) = nothing
-function _rk_plate_whole_cell_read(callable, x, cells, bind)
+_rk_plate_cell_read(::Type{<:Distribution}, @nospecialize(x), cells, bind) = nothing
+function _rk_plate_whole_cell_read(@nospecialize(callable), @nospecialize(x), cells, bind)
     isempty(x.kwargs) && _rk_rowwise_callable(callable) && return nothing
     any(arg -> _rk_plate_cells_ref(arg, cells) !== nothing,
-        (x.args..., values(x.kwargs)...)) || return nothing
-    argument(arg) = let ref = _rk_plate_cells_ref(arg, cells)
+        Any[x.args..., x.kwargs...]) || return nothing
+    argument(@nospecialize(arg)) = let ref = _rk_plate_cells_ref(arg, cells)
         ref === nothing ? _rk_plate_cell_reads(arg, cells, bind) : ref
     end
-    _BRMPreparedExpr(callable, map(argument, x.args), map(argument, x.kwargs))
+    _BRMPreparedExpr(callable, _brm_map_operands(argument, x.args),
+        _brm_map_operands(argument, x.kwargs))
 end
-function _rk_plate_cell_read(::typeof(getindex), x, cells, bind)
-    ref = _rk_plate_cells_ref(first(x.args), cells)
+function _rk_plate_cell_read(::typeof(getindex), @nospecialize(x), cells, bind)
+    operands = _brm_operands(x.args)
+    ref = _rk_plate_cells_ref(first(operands), cells)
     ref === nothing && return nothing
-    _BRMPreparedExpr(getindex,
-        (ref, _rk_plate_cell_reads(Base.tail(x.args), cells, bind)...), x.kwargs)
+    rest = Any[_rk_plate_cell_reads(operand, cells, bind) for operand in operands[2:end]]
+    _BRMPreparedExpr(getindex, (ref, rest...), x.kwargs)
 end
-function _rk_plate_cell_read(::typeof(sum), x, cells, bind)
+function _rk_plate_cell_read(::typeof(sum), @nospecialize(x), cells, bind)
     length(x.args) == 1 && isempty(x.kwargs) ||
         return _rk_plate_whole_cell_read(sum, x, cells, bind)
     inner = only(x.args)
@@ -2261,7 +2264,7 @@ function _rk_plate_cell_read(::typeof(sum), x, cells, bind)
     selected = _rk_plate_cell_read(inner.callable, inner, cells, bind)
     selected === nothing ? nothing : _BRMPreparedExpr(sum, (selected,), x.kwargs)
 end
-_rk_plate_cells_ref(x, cells) = nothing
+_rk_plate_cells_ref(@nospecialize(x), cells) = nothing
 _rk_plate_cells_ref(x::_BRMPreparedRef, cells) =
     haskey(cells, x.name) ? _BRMPreparedRef(cells[x.name], x.axis) : nothing
 # An observation argument's read becomes a graph value of its own.
@@ -2393,11 +2396,11 @@ end
 # name the cell also binds, keeps its place in the observation.
 function _rk_nested_kernel_arguments(plan, bindings, taken)
     kernels = Dict{Symbol,_RKPreparedKernelAssignment}(a.name => a
-        for a in plan.assignments if a isa _RKPreparedKernelAssignment)
+        for a in _brm_statements(plan.assignments) if a isa _RKPreparedKernelAssignment)
     homes = Dict{Symbol,Any}()
     reads = Dict{Symbol,Dict{Int,Symbol}}()
     omitted = Dict{Symbol,_RKNestedObservation}()
-    for observation in plan.observations
+    for observation in _brm_statements(plan.observations)
         observation isa _RKNestedObservation || continue
         _rk_omitted_column(observation.response) && (omitted[observation.name] = observation)
         law = _rk_observation_law(observation)

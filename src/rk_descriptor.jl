@@ -207,7 +207,7 @@ end
 _brm_rk_port_columns(_plan) = Dict{Symbol,Symbol}()
 _brm_rk_port_columns(plan::_RKValuePlan) = Dict{Symbol,Symbol}(
     input.source => input.column
-    for assignment in plan.assignments if assignment isa _RKPreparedKernelAssignment
+    for assignment in _brm_statements(plan.assignments) if assignment isa _RKPreparedKernelAssignment
     for input in assignment.inputs
     if input.kind === :element && input.column isa Symbol && input.source !== input.column)
 

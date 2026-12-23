@@ -71,9 +71,9 @@ function _brm_view_walk!(data, callables, seen, x::NamedColumn)
     _brm_first_visit!(seen, x) && _brm_view_walk!(data, callables, seen, p)
     nothing
 end
-function _brm_view_walk!(data, callables, seen, x::ExprColumn)
+function _brm_view_walk!(data, callables, seen, @nospecialize(x::ExprColumn))
     _brm_is_statement(x) || push!(callables, getf(x))
-    _brm_foreach_child(a -> _brm_view_walk!(data, callables, seen, a), x)
+    _brm_foreach_child((@nospecialize(a)) -> _brm_view_walk!(data, callables, seen, a), x)
 end
 function _brm_view_walk!(data, callables, seen, x::JointResponseColumn)
     foreach(a -> _brm_view_walk!(data, callables, seen, a), joint_response_columns(x))

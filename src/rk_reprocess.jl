@@ -976,8 +976,9 @@ function _rk_raw_data_columns!(columns, x::NamedColumn, seen)
     _brm_first_visit!(seen, x) && _rk_raw_data_columns!(columns, backing, seen)
     columns
 end
-_rk_raw_data_columns!(columns, x::ExprColumn, seen) =
-    (_brm_foreach_child(a -> _rk_raw_data_columns!(columns, a, seen), x); columns)
+_rk_raw_data_columns!(columns, @nospecialize(x::ExprColumn), seen) =
+    (_brm_foreach_child((@nospecialize(a)) -> _rk_raw_data_columns!(columns, a, seen), x);
+        columns)
 _rk_raw_data_columns!(columns, x::JointResponseColumn, seen) =
     (foreach(a -> _rk_raw_data_columns!(columns, a, seen), joint_response_columns(x)); columns)
 
@@ -1422,7 +1423,7 @@ function _rk_checked_prior_arrays!(inputs, plan, path="", callers=Any[])
         push!(inputs, (; path, source=entry.source, column, value=entry.value))
     end
     plan isa _RKValuePlan || return inputs
-    for assignment in plan.assignments
+    for assignment in _brm_statements(plan.assignments)
         if assignment isa _RKPreparedSubmodelAssignment
             assignment.component === nothing && continue
             push!(callers, assignment.component.inputs)

@@ -74,7 +74,7 @@ function _rk_reduction_scope(plan, scope, cells)
     entry = nothing
     renames = Dict{Symbol,Symbol}()
     for target in scope
-        assignment = only(a for a in plan.assignments
+        assignment = only(a for a in _brm_statements(plan.assignments)
             if a isa _RKPreparedSubmodelAssignment && a.name === target)
         metadata = assignment.component
         entry = get(renames, metadata.entry, metadata.entry)

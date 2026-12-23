@@ -53,7 +53,7 @@ const _BRMMatrixProduct = Union{typeof(_brm_matvec),typeof(_brm_julia_product)}
 
 _brm_assignment_product(f, dotted, x, b) = _brm_value_product(assign, f, dotted, x, b)
 
-function _brm_value_product(owner, f, dotted, x, b)
+function _brm_value_product(owner, f, dotted, @nospecialize(x), @nospecialize(b))
     explicit = owner === _brm_broadcast_observation
     f === (*) || return dotted ? _brm_dotted(f, x, b) : ExprColumn(f, x, b)
     # The new dotted likelihood has no legacy meaning to preserve, even
@@ -165,7 +165,7 @@ end
 _brm_is_vector_shape(shape) = shape isa Tuple{Int}
 # Every product reads its operands' shapes here, so a read that fails keeps
 # the product's meaning instead of raising where no product changes.
-function _brm_quiet_operand_shape(x, shapes=_BRMDeclarationTable{Any}())
+function _brm_quiet_operand_shape(@nospecialize(x), shapes=_BRMDeclarationTable{Any}())
     try
         _brm_operand_shape(x, shapes)
     catch
@@ -220,11 +220,11 @@ function _brm_declared_shape(x::NamedColumn, shapes)
     law = _brm_distribution_shape(prior)
     !isnothing(law) && first(law) === Distributions.Univariate ? () : nothing
 end
-function _brm_operand_shape(x::ExprColumn, shapes)
+function _brm_operand_shape(@nospecialize(x::ExprColumn), shapes)
     f = getf(x)
     isempty(getkwargs(x)) || return nothing
     if f isa _BRMMatrixProduct || f === _brm_pending_product
-        left, right = map(arg -> _brm_operand_shape(arg, shapes), getargs(x))
+        left, right = _brm_map_operands((@nospecialize(arg)) -> _brm_operand_shape(arg, shapes), getargs(x))
         (ismissing(left) || ismissing(right)) && return missing
         left isa Tuple && right isa Tuple || return nothing
         f === _brm_pending_product && length(left) < 2 && length(right) < 2 &&
@@ -234,7 +234,10 @@ function _brm_operand_shape(x::ExprColumn, shapes)
     scalar_f = f isa _BRMBroadcastCall ? f.f : f
     (_brm_is_elementwise_builtin(scalar_f) || f isa _BRMRowScale || f === _brm_dotted_product) ||
         return nothing
-    operands = map(arg -> _brm_operand_shape(arg, shapes), getargs(x))
+    operands = Any[]
+    for arg in _brm_operands(getargs(x))
+        push!(operands, _brm_operand_shape(arg, shapes))
+    end
     any(isnothing, operands) && return nothing
     any(ismissing, operands) && return missing
     isempty(operands) ? () : Base.Broadcast.broadcast_shape(operands...)
@@ -355,19 +358,21 @@ function _brm_probe_value(x::NamedColumn, cache)
 end
 # Whole-array calls and products have their own nodes. The remaining
 # elementwise nodes already passed the Julia syntax check on their operands.
-function _brm_probe_value(x::ExprColumn, cache)
+function _brm_probe_value(@nospecialize(x::ExprColumn), cache)
     f = getf(x)
     (f === assign || f === (~) || _brm_is_term_head(f)) && return nothing
     # A distribution inside a computed value is an ordinary call, e.g.
     # censored_pmf(Gamma(exp(a), 1); D=4). Sampled declarations were replaced
     # by shaped placeholders in the NamedColumn method above.
-    args = map(arg -> _brm_probe_value(arg, cache), getargs(x))
-    kwargs = map(arg -> _brm_probe_value(arg, cache), getkwargs(x))
-    (any(isnothing, args) || any(isnothing, values(kwargs))) && return nothing
-    (any(ismissing, args) || any(ismissing, values(kwargs))) && return missing
+    probe(@nospecialize(arg)) = _brm_probe_value(arg, cache)
+    args = _brm_map_operands(probe, getargs(x))
+    kwargs = _brm_map_operands(probe, getkwargs(x))
+    probed = Any[args..., kwargs...]
+    any(isnothing, probed) && return nothing
+    any(ismissing, probed) && return missing
     f isa _BRMMatrixProduct && return args[1] * args[2]
     # Decided as finalization will: Julia's `*` with a matrix operand.
-    f === _brm_pending_product && return any(arg -> arg isa AbstractMatrix, args) ?
+    f === _brm_pending_product && return any(arg -> arg isa AbstractMatrix, _brm_operands(args)) ?
         args[1] * args[2] : args[1] .* args[2]
     (f isa _BRMRowScale || f === _brm_dotted_product) && return args[1] .* args[2]
     _brm_check_probe_call(f, args, kwargs)
@@ -405,13 +410,13 @@ end
 # A design can omit a scalar supplied by the fitted state. Once it is
 # bound, decide the pending product as the builder does for a forward read.
 function _brm_rebind_value(x::ExprColumn{typeof(_brm_pending_product)}, frame::_BRMRebindFrame)
-    a, b = map(arg -> _brm_rebind_value(arg, frame), getargs(x))
+    a, b = _brm_map_operands((@nospecialize(arg)) -> _brm_rebind_value(arg, frame), getargs(x))
     _brm_assignment_product(*, false, a, b)
 end
 
 function _brm_rebind_value(x::ExprColumn{F}, reads::_BRMForwardReads) where
         {F<:Union{typeof(_brm_matvec),_BRMRowScale,typeof(_brm_pending_product)}}
-    a, b = map(arg -> _brm_rebind_value(arg, reads), getargs(x))
+    a, b = _brm_map_operands((@nospecialize(arg)) -> _brm_rebind_value(arg, reads), getargs(x))
     _brm_assignment_product(*, getf(x) === _brm_broadcast_matvec, a, b)
 end
 

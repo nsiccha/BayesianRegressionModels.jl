@@ -599,11 +599,11 @@ function _rk_find_shared(kind, source, reads)
 end
 # The definition is built outside the lock. Of two tasks building one source at
 # once, both take the first one recorded.
-function _rk_shared_definition(build, kind, source, reads, code)
+function _rk_shared_definition(kind, source, @nospecialize(bindings::NamedTuple), reads, code)
     found = lock(() -> _rk_find_shared(kind, source, reads), _RK_SHARED_LOCK)
     found === nothing || return found
     revisions = Any[_rk_revision(value) for (_, value) in reads]
-    value = build()
+    value = _rk_build_definition(kind, source, bindings)
     entry = _RKSharedDefinition(kind, _rk_copy_source(source), reads, revisions, code,
         value, _rk_revision(value))
     lock(_RK_SHARED_LOCK) do
@@ -624,6 +624,14 @@ function _rk_keep_recent!(shared)
     nothing
 end
 
+# The kernel or helper of one definition. Its bindings have a type of their own
+# for every definition, which ReactiveKernels compiles for. Read untyped here,
+# they leave this extension's functions compiled once.
+_rk_build_definition(kind::Symbol, body::Expr, @nospecialize(bindings::NamedTuple)) =
+    kind === :kernel ?
+        ReactiveKernels.kernel_from_expr(body; mod=_RKSourceScope, bindings) :
+        ReactiveKernels.compile_helper(body; mod=_RKSourceScope, bindings)
+
 # The program's definitions as values, and the shared entries that hold its
 # kernels and helpers. A submodel is written into the program that calls it, so
 # each program has its own. A package image takes no entry of this process.
@@ -643,17 +651,14 @@ function _rk_shared_definitions(emitted::BRM._RKEmittedProgram,
                 mod=_RKSourceScope, bindings)
         else
             body = BRM._rk_definition_body(def)
-            build() = kind === :kernel ?
-                ReactiveKernels.kernel_from_expr(body; mod=_RKSourceScope, bindings) :
-                ReactiveKernels.compile_helper(body; mod=_RKSourceScope, bindings)
             if sharing
-                entry = _rk_shared_definition(build, kind, body, reads,
+                entry = _rk_shared_definition(kind, body, bindings, reads,
                     all(pair -> first(pair) in code, reads))
                 push!(shared, entry)
                 entry.code && push!(code, name)
                 entry.value
             else
-                build()
+                _rk_build_definition(kind, body, bindings)
             end
         end
         push!(values, name => value)
@@ -680,6 +685,12 @@ struct _RKProgram
     builds::Union{Nothing,KernelBuildCache}
     plans::Union{Nothing,LoweringCache}
     child_revisions::Tuple
+    # A program's definitions and child revisions have types of their own.
+    # Read untyped, they leave one compiled constructor for every program.
+    _RKProgram(emitted, @nospecialize(definitions::NamedTuple), shared, captured, target,
+        inputs, builds, plans, @nospecialize(child_revisions::Tuple)) =
+        new(emitted, definitions, shared, captured, target, inputs, builds, plans,
+            child_revisions)
 end
 _rk_child_revisions(emitted) = Tuple(kernel_revision(value) for (_, value) in
     emitted.bindings if value isa KernelSpec)
@@ -1258,8 +1269,12 @@ end
 function _rk_graph_inputs(bound)
     data = _rk_bound_inputs(bound)
     inputs = bound_inputs(bound)
-    captured = Tuple(name for name in keys(inputs) if !haskey(data, name))
-    merge(data, NamedTuple{captured}(inputs))
+    # A filter that held `data` would be compiled for every model's columns.
+    captured = Symbol[]
+    for name in keys(inputs)
+        haskey(data, name) || push!(captured, name)
+    end
+    merge(data, NamedTuple{Tuple(captured)}(inputs))
 end
 function _rk_bound_columns(columns)
     names = Tuple(keys(columns))

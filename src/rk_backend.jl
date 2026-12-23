@@ -834,7 +834,7 @@ end
 
 function _rk_num_coefficients(plan::_RKStructuralPlan)
     total = 0
-    for predictor in plan.predictors, term in predictor.terms
+    for predictor in _brm_statements(plan.predictors), term in predictor.terms
         if term.kind === :intercept || term.kind === :continuous ||
                 term.kind === :ar || term.kind === :monotonic ||
                 term.kind === :me
@@ -7455,7 +7455,7 @@ function _rk_plan_parameters!(prepared, data::AbstractDict,
         parameters::Set{Symbol}, assign_names::Set{Symbol}; retain_lkj_inputs=true)
     prefix = "RK backend"
     specs = _RKSampledParameter[]
-    for parameter in prepared.parameters
+    for parameter in _brm_statements(prepared.parameters)
         prior = parameter.prior
         prior isa _BRMPreparedExpr || error(
             "$prefix: parameter `$(parameter.name)` prior is not a " *
@@ -7476,7 +7476,7 @@ function _rk_plan_parameters!(prepared, data::AbstractDict,
         if callable === LKJCholesky
             push!(specs, _rk_lkj_cholesky_parameter(parameter.name, prior, data,
                 consts, aliases, parameters, assign_names,
-                Dict(a.name => a.expression for a in prepared.assignments);
+                Dict(a.name => a.expression for a in _brm_statements(prepared.assignments));
                 retain_inputs=retain_lkj_inputs))
             continue
         end
@@ -7989,7 +7989,7 @@ function _rk_plan_vector_parameters!(prepared, data::AbstractDict,
     specs = _RKVectorParameter[]
     taken = union(Set{Symbol}(keys(data)), Set{Symbol}(keys(prepared.source_operations)),
         parameters, assign_names)
-    for parameter in prepared.parameters
+    for parameter in _brm_statements(prepared.parameters)
         prior = parameter.prior
         prior isa _BRMPreparedExpr || continue
         name = parameter.name
@@ -8362,7 +8362,7 @@ function _rk_plan_unread_assignments(prepared, referenced,
         assign_names::Set{Symbol})
     specs = _RKAssignmentSpec[]
     names = copy(assign_names)
-    for assignment in prepared.assignments
+    for assignment in _brm_statements(prepared.assignments)
         name = assignment.name
         name in referenced && continue
         any(ref -> haskey(data, ref), assignment.dependencies) && continue
@@ -9825,16 +9825,16 @@ Base.@nospecializeinfer function _brm_rk_prepared_plan(@nospecialize(brmi::BRMI)
     end
     # Plan the assignments read by every parameter's prior. A draw used
     # only in postprocessing still needs the arguments of its law.
-    union!(roots, (p.name for p in prepared.parameters))
+    union!(roots, (p.name for p in _brm_statements(prepared.parameters)))
     authored = program
     program = _rk_with_ranef_prior_dependencies(brmi, program, roots)
     referenced = _brm_reachable_operations(program, roots)
     prepared = _BRMPreparedModel(program, prepared.parameters,
         prepared.predictors, prepared.assignments, prepared.observations)
-    kept_assignments = Tuple(node for node in prepared.assignments
-                             if node.name in referenced)
+    kept_assignments = Any[node for node in _brm_statements(prepared.assignments)
+                           if node.name in referenced]
     # Phase 3: parameters and assignments (folding, cycles, uniqueness).
-    parameter_names = Set{Symbol}(p.name for p in prepared.parameters)
+    parameter_names = Set{Symbol}(p.name for p in _brm_statements(prepared.parameters))
     assignment_names = Set{Symbol}(a.name for a in kept_assignments)
     length(parameter_names) == length(prepared.parameters) || error(
         "$prefix: internal: duplicate parameter names")
@@ -9858,7 +9858,7 @@ Base.@nospecializeinfer function _brm_rk_prepared_plan(@nospecialize(brmi::BRMI)
         context.data, consts, aliases, parameter_names, assignment_names)
     unread = _rk_plan_unread_assignments(prepared, referenced,
         context.data, consts, aliases, parameter_names, assignment_names)
-    if length(unread) != count(a -> !(a.name in referenced), prepared.assignments)
+    if length(unread) != count(a -> !(a.name in referenced), _brm_statements(prepared.assignments))
         known_scalars[] = nothing
         return _brm_rk_value_plan(brmi, authored, observations)
     end

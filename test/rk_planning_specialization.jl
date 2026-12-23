@@ -170,6 +170,120 @@ const SOURCE_CLOSURE = r"^\"Tuple\{BayesianRegressionModels\.var\"#[0-9]+#[0-9]+
     end
 end
 
+# Members of this second public family differ in what they compute, not in
+# their names: each assigns other expressions (another callable, other kinds
+# and numbers of operands, other nesting), and a member can have several times
+# as many statements as another. An expression's operands are a tuple whose
+# type belongs to that expression, and a model's statements are a tuple whose
+# type belongs to that model. Planning walks both without their types
+# (`src/operand_walks.jl`), so after a few warm members
+#
+# - another member compiles next to nothing in BRM: before, a member of 24
+#   value statements compiled a few hundred methods again, and
+# - nothing is compiled for a tuple of the model's statements: before, each
+#   loop over the assignments was compiled per model, in time growing with the
+#   square of their number (33 s for 320 assignments on gordito).
+#
+# The members are declared with `brm(source; mod)`, which compiles no builder
+# method for a model.
+module ExpressionFamily
+using Random: MersenneTwister
+const ROWS = 12
+data() = (; x=collect(range(-1.0, 1.0; length=ROWS)), w=abs.(sin.(1:ROWS)) .+ 0.5,
+    y=cos.(1:ROWS), idx=[1, 4, 7, 10], counts=[2, 0, 3, 1])
+const UNARY = (:exp, :log1p, :logistic, :sqrt, :tanh, :abs)
+literal(rng) = rand(rng, (0.5, 2, 1.5, 3, 0.25, 1))
+# An entrywise expression over the vectors named in `pool`.
+function expression(rng, pool, depth)
+    depth == 0 && return rand(rng, pool)
+    inner() = expression(rng, pool, depth - 1)
+    kind = rand(rng, 1:6)
+    if kind == 1
+        f = rand(rng, UNARY)
+        # `sqrt` and `log1p` need a nonnegative operand.
+        return :($f.($(f in (:sqrt, :log1p) ? :(abs.($(inner()))) : inner())))
+    elseif kind == 2
+        op = rand(rng, (:+, :-, :*, :/))
+        op === :/ && return :($(inner()) ./ (1 .+ abs.($(inner()))))
+        return Expr(:call, Symbol(:., op), inner(), inner())
+    elseif kind == 3
+        return Expr(:call, Symbol(:., rand(rng, (:+, :*))), inner(), literal(rng))
+    elseif kind == 4
+        return :(clamp.($(inner()), $(-literal(rng)), $(literal(rng) + 1)))
+    elseif kind == 5
+        return :($(rand(rng, (:max, :min))).($(inner()), $(literal(rng))))
+    end
+    :($(inner()) .^ $(rand(rng, (2, 3))))
+end
+# Member `seed`: data-only assignments, `values` values that read the
+# parameters, a plate cell that reads one of them and a response on the last.
+# The response also reads both parameters itself, so every member samples all
+# of them whichever values its expressions happen to read.
+function source(seed; values, data_values=4, depth=3)
+    rng = MersenneTwister(seed)
+    body = Any[:(a ~ Normal(0, 1)), :(sigma ~ Exponential(1)),
+        :(b[1:$ROWS] .~ Normal.(0, 1))]
+    data_pool = Any[:x, :w]
+    for j in 1:data_values
+        push!(body, :($(Symbol(:d, j)) = $(expression(rng, data_pool, depth))))
+        push!(data_pool, Symbol(:d, j))
+    end
+    pool = Any[:(a .+ b), :b, data_pool...]
+    for j in 1:values
+        push!(body, :($(Symbol(:v, j)) = $(expression(rng, pool, depth))))
+        push!(pool, Symbol(:v, j))
+    end
+    cell = quote
+        for i in eachindex(counts)
+            rate = exp($(Symbol(:v, values - 1))[idx[i]] * 0.1)
+            counts[i] ~ Poisson(rate)
+        end
+    end
+    push!(body, Expr(:macrocall, Symbol("@plate"), LineNumberNode(0), cell.args[2]))
+    push!(body, :(y .~ Normal.($(Symbol(:v, values)) .+ a .+ b, sigma)))
+    Expr(:block, body...)
+end
+end
+
+using Distributions: Poisson
+using LogExpFunctions: logistic
+expression_member(seed; values) =
+    RKBRMI(BRM.brm(ExpressionFamily.source(seed; values); mod=@__MODULE__)(ExpressionFamily.data()))
+
+# The limit leaves room for the kinds of expression a member is the first to
+# write.
+const EXPRESSION_FAMILY_LIMIT = 40
+# A signature that holds a tuple of a model's statements. Julia prints a tuple
+# of one element type as `NTuple`.
+const STATEMENT = r"BayesianRegressionModels\._BRMPrepared(Assignment|Parameter|Predictor|Observation)"
+model_sized(line) = count(STATEMENT, line) >= 8 ||
+    occursin(r"NTuple\{\d{2,}, BayesianRegressionModels\._BRMPrepared", line)
+planning_lines(lines) = filter(lines) do line
+    occursin("BayesianRegressionModels", line) && !occursin(INHERENT_CONSTRUCTOR, line) &&
+        !harness_signature(line)
+end
+
+@testset "members with other expressions and sizes reuse planning's compilation" begin
+    foreach(seed -> Base.invokelatest(expression_member, seed; values=24), 1:4)
+    small, small_lines = compiled_during(() -> expression_member(5; values=24))
+    large, large_lines = compiled_during(() -> expression_member(6; values=96))
+    @test length(ReactiveKernelsPPL.coordinate_names(small.model.layout)) == 14
+    @test length(ReactiveKernelsPPL.coordinate_names(large.model.layout)) == 14
+    small_planning, large_planning = planning_lines(small_lines), planning_lines(large_lines)
+    println("EXPRESSION FAMILY compiled BRM signatures: ", length(small_planning),
+        " for 24 values, ", length(large_planning), " for 96")
+    for line in vcat(small_planning, large_planning)
+        println("RESIDUAL ", first(line, 200))
+    end
+    sized = filter(model_sized, vcat(small_lines, large_lines))
+    isempty(sized) || foreach(line -> println("MODEL-SIZED ", first(line, 200)), sized)
+    @test isempty(sized)
+    @test length(small_planning) <= EXPRESSION_FAMILY_LIMIT
+    # Four times the statements may meet a few more kinds of expression, not
+    # four times the compilation.
+    @test length(large_planning) <= 2 * EXPRESSION_FAMILY_LIMIT
+end
+
 # A fit's per-design entry points run once per design, not per draw: its bound
 # data and plan, a data-free open from its exported state, the design binder
 # with its first and its cached kind of design, and `reprocess` (snag

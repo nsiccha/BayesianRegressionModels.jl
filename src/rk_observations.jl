@@ -496,8 +496,8 @@ _rk_structural_responses(plan::_RKStructuralPlan) = Tuple(unique(
     [name for response in plan.responses for name in
         (response.response, response.extra_responses...)]))
 # With the placeholders (`_rk_placeholder_names`).
-_rk_observed_names(plan::_RKValuePlan) = (Tuple(o.name for o in plan.observations)...,
-    (name for assignment in plan.assignments if assignment isa _RKPreparedSubmodelAssignment
+_rk_observed_names(plan::_RKValuePlan) = (Tuple(o.name for o in _brm_statements(plan.observations))...,
+    (name for assignment in _brm_statements(plan.assignments) if assignment isa _RKPreparedSubmodelAssignment
         for name in assignment.observed)...,
     (name for kernel in _rk_plan_kernels(plan) for statement in kernel.body
         if _rk_is_cell_component(statement) for name in _rk_cell_component_observations(statement))...,

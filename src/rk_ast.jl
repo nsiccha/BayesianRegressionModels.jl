@@ -360,7 +360,7 @@ function _rk_generated_input_entries(plan::_RKStructuralPlan)
                 generate!(prior.input, :prior_constant, prior.value)
         end
     end
-    for predictor in plan.predictors, term in predictor.terms
+    for predictor in _brm_statements(plan.predictors), term in predictor.terms
         foreach(value -> _rk_level_factor_input!(generate!, value), values(term.options))
         if term.kind in (:monotonic, :monotonic_summand)
             generate!(term.options.level_input, :levels, term.options.levels)
@@ -891,7 +891,7 @@ end
 
 function _rk_ast_spline_ids(plan::_RKStructuralPlan)
     ids = Set{Symbol}()
-    for predictor in plan.predictors, term in predictor.terms
+    for predictor in _brm_statements(plan.predictors), term in predictor.terms
         term.kind === :spline || continue
         push!(ids, term.options.id)
     end
@@ -900,7 +900,7 @@ end
 
 function _rk_ast_hsgp_ids(plan::_RKStructuralPlan)
     ids = Set{Symbol}()
-    for predictor in plan.predictors, term in predictor.terms
+    for predictor in _brm_statements(plan.predictors), term in predictor.terms
         term.kind === :hsgp || continue
         push!(ids, term.options.id)
     end
@@ -1495,7 +1495,7 @@ end
 function _rk_ast_monotonic_groups(plan, vector_priors, hs_priors, taken)
     keyed = Dict{Any,Vector{Any}}()
     keys_in_order = Any[]
-    for predictor in plan.predictors, (index, term) in enumerate(predictor.terms)
+    for predictor in _brm_statements(plan.predictors), (index, term) in enumerate(predictor.terms)
         term.kind in (:monotonic, :monotonic_summand) || continue
         head = term.kind === :monotonic_summand ? :mo1 : :mo
         effect = head === :mo && !haskey(hs_priors, (predictor.name, term.addressee))
@@ -1818,7 +1818,7 @@ end
 
 function _rk_ast_gp_names(plan::_RKStructuralPlan)
     names = Set{Symbol}()
-    for predictor in plan.predictors, term in predictor.terms
+    for predictor in _brm_statements(plan.predictors), term in predictor.terms
         term.kind === :gp || continue
         options = term.options
         push!(names, options.rho, options.sigma, options.z, options.f)
@@ -1859,7 +1859,7 @@ end
 
 function _rk_ast_ar_names(plan::_RKStructuralPlan)
     names = Set{Symbol}()
-    for predictor in plan.predictors, term in predictor.terms
+    for predictor in _brm_statements(plan.predictors), term in predictor.terms
         term.kind === :ar || continue
         options = term.options
         push!(names, options.state, options.phi, options.phi_raw,
@@ -2188,7 +2188,7 @@ function _rk_ast_car_separated!(definitions, taken, bindings, block, separation,
 end
 
 function _rk_ast_car_names(plan::_RKStructuralPlan)
-    Set{Symbol}(term.options.value for predictor in plan.predictors
+    Set{Symbol}(term.options.value for predictor in _brm_statements(plan.predictors)
         for term in predictor.terms if term.kind === :car)
 end
 
@@ -2463,13 +2463,13 @@ end
 
 # The values of the walk terms (`cdar`, `rw`), reserved program names.
 function _rk_ast_cdar_names(plan::_RKStructuralPlan)
-    Set{Symbol}(term.options.value for predictor in plan.predictors
+    Set{Symbol}(term.options.value for predictor in _brm_statements(plan.predictors)
         for term in predictor.terms if term.kind === :cdar || term.kind === :rw)
 end
 
 function _rk_ast_dar_names(plan::_RKStructuralPlan)
     names = Set{Symbol}()
-    for predictor in plan.predictors, term in predictor.terms
+    for predictor in _brm_statements(plan.predictors), term in predictor.terms
         term.kind === :dar || continue
         options = term.options
         push!(names, options.beta, options.sigma)
@@ -2502,7 +2502,7 @@ end
 
 function _rk_ast_me_names(plan::_RKStructuralPlan)
     names = Set{Symbol}()
-    for predictor in plan.predictors, term in predictor.terms
+    for predictor in _brm_statements(plan.predictors), term in predictor.terms
         term.kind === :me || continue
         push!(names, term.options.latent)
     end
@@ -2583,9 +2583,9 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     collection_cell && _rk_law_spelling() < 7 && (laws = nothing)
     taken = union(Set(keys(plan.columns)), Set(keys(_rk_input_bindings(plan))),
         Set(keys(_rk_generated_inputs(plan))),
-        Set(p.name for p in plan.parameters),
-        Set(a.name for a in plan.assignments),
-        Set(p.name for p in plan.predictors),
+        Set(p.name for p in _brm_statements(plan.parameters)),
+        Set(a.name for a in _brm_statements(plan.assignments)),
+        Set(p.name for p in _brm_statements(plan.predictors)),
         Set(d.name for d in plan.derived),
         Set(v.name for v in plan.vector_parameters),
         _rk_ast_spline_ids(plan),
@@ -2596,7 +2596,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         _rk_ast_cdar_names(plan),
         _rk_ast_ar_names(plan),
         _rk_ast_me_names(plan))
-    union!(taken, (t.options.id for p in plan.predictors for t in p.terms
+    union!(taken, (t.options.id for p in _brm_statements(plan.predictors) for t in p.terms
         if t.kind === :structured))
     union!(taken, reserved)
     union!(taken, (first(binding) for binding in _rk_extent_bindings(plan)))
@@ -2612,7 +2612,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     # routes; its linear predictor is named as authored, `log_v`, and the
     # responses read that link-scale value (`PoissonLog.(log_v)`).
     rename = Dict{Symbol,Symbol}()
-    for predictor in plan.predictors
+    for predictor in _brm_statements(plan.predictors)
         if predictor.link !== :identity
             # A predictor that is one smooth term draws it under this very
             # name (`_rk_smooth_term_id!`), so the name is already its own.
@@ -2649,7 +2649,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     stmts = Expr[]
     structured_blocks = Dict{Tuple{Symbol,Symbol},Any}()
     index_sources = Dict{Symbol,Tuple{Symbol,Any}}()
-    for predictor in plan.predictors, term in predictor.terms
+    for predictor in _brm_statements(plan.predictors), term in predictor.terms
         if haskey(term.options, :zero_source)
             push!(stmts, Expr(:(=), only(term.columns),
                 Expr(:call, :zeros, Expr(:call, :length, term.options.zero_source))))
@@ -2675,7 +2675,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             only(derived.expression.args); fitted)
         push!(stmts, Expr(:(=), derived.name, expression))
     end
-    for predictor in plan.predictors, term in predictor.terms
+    for predictor in _brm_statements(plan.predictors), term in predictor.terms
         term.kind === :hsgp && _rk_ast_multigroup_fit!(defs, stmts, taken, term)
     end
     # The level set each index reads, by index: a grouped HSGP sizes its
@@ -2741,7 +2741,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     class_blocks = Dict(r.predictor => r for r in plan.responses if r.class_rows)
     prior_data = Dict{Symbol,Any}(_rk_prior_array_name(v.source) => v.value
         for v in Base.values(plan.prior_reads))
-    for predictor in plan.predictors
+    for predictor in _brm_statements(plan.predictors)
         lhs = get(rename, predictor.name, predictor.name)
         r2d2 = get(r2d2s, predictor.name, nothing)
         class_response = get(class_blocks, predictor.name, nothing)
@@ -3145,7 +3145,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     _rk_ast_emit_joint_monotonic!(defs, stmts, monotonic_joint.groups, taken, coordinates)
     # Where the sampled scalars stand (`_rk_define_before_use`).
     scalar_statements = Int[]
-    for parameter in plan.parameters
+    for parameter in _brm_statements(plan.parameters)
         if parameter.family === :LKJCovarianceFactor
             K, theta, eta = parameter.args
             scales = _rk_ast_fresh_name(string(parameter.name, "_scales"), taken)
@@ -3193,7 +3193,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         end
     end
     # Monotonic increment simplexes belong to their monotonic blocks.
-    monotonic = Set(term.options.increments for predictor in plan.predictors
+    monotonic = Set(term.options.increments for predictor in _brm_statements(plan.predictors)
         for term in predictor.terms if term.kind in (:monotonic, :monotonic_summand))
     for vector_parameter in plan.vector_parameters
         vector_parameter.name in monotonic && continue
@@ -3245,11 +3245,11 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         _rk_coordinate_record!(coordinates, (; kind=:vector,
             declaration=vector_parameter.name, family=vector_parameter.family, gaussian))
     end
-    for assignment in plan.assignments
+    for assignment in _brm_statements(plan.assignments)
         push!(stmts, Expr(:(=), assignment.name,
             _rk_lower_assignment_expr(assignment.expression, assignment.name)))
     end
-    predictor_link = Dict(spec.name => spec.link for spec in plan.predictors)
+    predictor_link = Dict(spec.name => spec.link for spec in _brm_statements(plan.predictors))
     for response in plan.responses
         if response.family === :multinomial
             push!(stmts, _rk_ast_multinomial_response_stmt!(defs, stmts, taken, response, rename))
@@ -3275,8 +3275,8 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     # A linked predictor's response-scale value is read by no response, and
     # stays a graph value a query can ask for by its authored name, as does an
     # `=` assignment no response reads (`_rk_plan_unread_assignments`).
-    authored = union(Set(p.name for p in plan.predictors if p.link !== :identity),
-        (a.name for a in plan.assignments))
+    authored = union(Set(p.name for p in _brm_statements(plan.predictors) if p.link !== :identity),
+        (a.name for a in _brm_statements(plan.assignments)))
     values || _rk_offset_scalar_reductions!(defs, stmts, bindings, taken, plan)
     # A program defines each name before its first read, as Julia requires. The
     # emission above goes by kind (blocks, predictors, parameters, assignments,
@@ -3298,7 +3298,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
     emitted = values ? emitted : _rk_scalar_lone_intercepts(emitted, lone_intercepts)
     # Linked predictors retain their response-scale authored name. The one
     # identity predictor/data collision is renamed at the explicit site above.
-    names = Dict(p.name => get(rename, p.name, p.name) for p in plan.predictors
+    names = Dict(p.name => get(rename, p.name, p.name) for p in _brm_statements(plan.predictors)
         if p.link === :identity)
     _rk_documented_program(emitted, documentation; names)
 end
