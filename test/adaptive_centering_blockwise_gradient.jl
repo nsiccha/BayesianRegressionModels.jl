@@ -12,7 +12,9 @@
 #   path (Student-t mixing, HSGP cells), R2D2-scaled blocks wider than four
 #   margins among them (`adaptive_centering_blockwise_widths.jl` sweeps the width);
 # - its log density equals the generic path's exactly, its gradient to rounding;
-# - it allocates a small fraction of what the generic path allocates;
+# - it allocates little per pair, whatever the generic path allocates (Enzyme's
+#   repairs since 5270f5c2 cut that path from 1,067 to 43 bytes per pair on the
+#   first model below, so a share of it no longer bounds the block-level pass);
 # - the candidate-scoring frame, which builds a Gaussian block's factor once per
 #   block instead of once per level, equals the per-level frame bit for bit.
 #
@@ -208,10 +210,8 @@ generic_gradient(wrapped, x) = invoke(LogDensityProblems.logdensity_and_gradient
         if blockwise
             x = 0.3 .* randn(Xoshiro(9), d)
             LogDensityProblems.logdensity_and_gradient(wrapped, x)
-            generic_gradient(wrapped, x)
             bytes = @allocated LogDensityProblems.logdensity_and_gradient(wrapped, x)
-            bytes_generic = @allocated generic_gradient(wrapped, x)
-            @test bytes < bytes_generic / 4
+            @test bytes < 100 * n_cells
         end
         state = ranef_state(first(WarmupHMC.reparametrizer(wrapped).pairs).second.args[1].state)
         for seed in 1:2
