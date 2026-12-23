@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.153
+
+- The adaptive-centring cells `rk_centering_cells` gives an HSGP term no longer
+  allocate their log scale on every chart evaluation. The program computed it
+  with a function of the whole vector of spectral scales, whose result and
+  intermediate vectors ReactiveKernels cannot reuse. It now broadcasts
+  `brm_centering_log_scale` over them, which writes into a reused buffer in the
+  value and in the gradient, for ungrouped, grouped and record-member terms.
+  Values are unchanged. The helper takes one scale instead of a vector:
+  `brm_centering_log_scale.(scales)`.
+
 ## 0.3.152
 
 - BRM's own test, example, plot and web environments take SciMLBase from the

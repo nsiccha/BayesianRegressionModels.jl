@@ -278,9 +278,9 @@ end
     c_val = NamedTuple{(pop_latent, dev_latent)}((0.35, 0.65))
     for pt in (x, x_floor)
         sc = reader(pt)
-        want_pop_ls = reduce(vcat, (BRM.brm_centering_log_scale(sc[d_pop.spectral_scale][i])
+        want_pop_ls = reduce(vcat, (BRM.brm_centering_log_scale.(sc[d_pop.spectral_scale][i])
             for i in eachindex(records)))
-        want_dev_ls = reduce(vcat, (repeat(BRM.brm_centering_log_scale(sc[d_dev.spectral_scale][i]),
+        want_dev_ls = reduce(vcat, (repeat(BRM.brm_centering_log_scale.(sc[d_dev.spectral_scale][i]),
             inner=nlevels[i]) for i in eachindex(records)))
         ends = Base.invokelatest(q_fn(prog.wants.endpoints), pt, c_val)
         @test ends[pop_latent][:log_scale] ≈ want_pop_ls atol=1e-12

@@ -251,20 +251,27 @@ end
     brm_level_joint_projection(level, Z, m, indicators, n_levels)
 end
 
-# An HSGP cell's log scale from the spectral scales `scale` the program
-# multiplies its basis weights by: `log s` above `exp(-110)`, and adaptive
-# centring's smooth floor at `exp(-150)` below (`_adaptive_hsgp_floor`, whose
-# bounds `_ADAPTIVE_HSGP_LOG_SCALE_EXACT` and `_FLOOR` these literals are; the
+# An HSGP weight's log scale from the spectral scale `scale` the program
+# multiplies it by: `log s` above `exp(-110)`, and adaptive centring's smooth
+# floor at `exp(-150)` below (`_adaptive_hsgp_floor`, whose bounds
+# `_ADAPTIVE_HSGP_LOG_SCALE_EXACT` and `_FLOOR` these literals are; the
 # `adaptive_centering_cells` docstring states the map). A long length scale
 # underflows a high frequency's scale to 0; it reads as the smallest normal
 # Float64, whose log already lies on the floor, so the value and its gradient
 # stay finite where the exact log would be `-Inf`.
-@_brm_source function brm_centering_log_scale(scale::AbstractVector)
-    value = log.(max.(scale, 2.2250738585072014e-308))
-    shifted = value .+ 150.0
-    ifelse.(value .> -110.0, value,
-        -150.0 .+ (max.(shifted, 0.0) .+ log1p.(exp.(.-abs.(shifted)))))
+#
+# A scalar function: the program broadcasts it over a term's spectral scales
+# (`_rk_centering_hsgp_log_scales`), which ReactiveKernels writes into a buffer it
+# reuses. A function of the whole vector is opaque to it and allocates its
+# result and every intermediate on each evaluation.
+@_brm_source function brm_centering_log_scale(scale::Real)
+    value = log(max(scale, 2.2250738585072014e-308))
+    shifted = value + 150.0
+    ifelse(value > -110.0, value,
+        -150.0 + (max(shifted, 0.0) + log1p(exp(-abs(shifted)))))
 end
+_rk_centering_hsgp_log_scales(spectral) =
+    Expr(:., :brm_centering_log_scale, Expr(:tuple, spectral))
 
 # ---- Reading the emitted program --------------------------------------------
 
@@ -2082,14 +2089,16 @@ function _rk_centering_hsgp_definitions!(cx::_RKCenteringContext, p, key)
             QuoteNode(local_log))
         spec_expr = Expr(:., Expr(:., Expr(:ref, p.plate, idx), QuoteNode(p.local_term)),
             QuoteNode(p.record.spectral))
-        log_scale = Expr(:call, :brm_centering_log_scale, spec_expr)
+        log_scale = _rk_centering_hsgp_log_scales(spec_expr)
         doc = "The per-member log scale of `$(p.latent)`'s adaptive-centring cells: " *
             "the log of the spectral scales `$(p.spectral)`, floored smoothly at `exp(-150)`."
         if p.table !== nothing
             # The levels share one row of log scales. A product repeats it: its
             # result has sizes of its own in a JAX module, where a broadcast of
             # a column against a row whose lengths differ between members is
-            # refused (ReactiveKernels 0.2.56).
+            # refused (ReactiveKernels 0.2.56). The product reads the logs of
+            # the transposed scales: transposing the logs instead allocates in
+            # the reverse sweep (160 B per member, ReactiveKernels 0.2.235).
             ones_local = _rk_centering_member_name!(p.sub, string("centering_level_ones_", key))
             ones_ref = Expr(:., Expr(:ref, p.plate, idx), QuoteNode(ones_local))
             ones_def = _rk_documented_definition(
@@ -2097,9 +2106,8 @@ function _rk_centering_hsgp_definitions!(cx::_RKCenteringContext, p, key)
                 _RKDefinitionDoc("Per-member column of ones, one per level of `$(p.table)` (data-only), " *
                     "for repeating `$(p.latent)`'s log scales in every level.",
                     LineNumberNode(0, Symbol("BayesianRegressionModels/src/rk_centering_cells.jl"))))
-            log_scale = Expr(:call, :*,
-                ones_ref,
-                Expr(:call, :transpose, log_scale))
+            log_scale = Expr(:call, :*, ones_ref,
+                _rk_centering_hsgp_log_scales(Expr(:call, :transpose, spec_expr)))
             doc = "The per-member log scales of `$(p.latent)`'s adaptive-centring cells, " *
                 "levels × basis functions: in every level of `$(p.table)` the log of the " *
                 "spectral scales `$(p.spectral)` the levels share, floored smoothly at `exp(-150)`."
@@ -2112,15 +2120,17 @@ function _rk_centering_hsgp_definitions!(cx::_RKCenteringContext, p, key)
         return Any[def], 0.0, Symbol(p.term, ".", local_log)
     end
     name = _rk_centering_name!(cx, string("centering_log_scale_", key))
-    log_scale = Expr(:call, :brm_centering_log_scale, _rk_centering_path(p.spectral))
+    log_scale = _rk_centering_hsgp_log_scales(_rk_centering_path(p.spectral))
     doc = "The log scale of `$(p.latent)`'s adaptive-centring cells: the log of the " *
         "spectral scales `$(p.spectral)`, floored smoothly at `exp(-150)`."
     if p.table !== nothing
         # A grouped term's levels share the spectral scales: one row per level
-        # of its level table, sized by the program's data.
+        # of its level table, sized by the program's data. A `transpose` makes
+        # the row, since a `reshape` of the logs allocates in the reverse sweep
+        # (160 B, ReactiveKernels 0.2.235).
         log_scale = Expr(:call, :.+,
             Expr(:call, :reshape, Expr(:call, :zeros, Expr(:call, :length, p.table)), :(:), 1),
-            Expr(:call, :reshape, log_scale, 1, :(:)))
+            Expr(:call, :transpose, log_scale))
         doc = "The log scales of `$(p.latent)`'s adaptive-centring cells, levels × basis " *
             "functions: in every level of `$(p.table)` the log of the spectral scales " *
             "`$(p.spectral)` the levels share, floored smoothly at `exp(-150)`."

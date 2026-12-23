@@ -312,8 +312,87 @@ end
                          rows.cells[r].location.terms) > 1, d.rows)
     # the floor of the HSGP log scale is `_adaptive_hsgp_floor`'s, bit for bit
     s = exp.(range(-800, 50; length=400))
-    @test BRM.brm_centering_log_scale(s) ==
+    @test BRM.brm_centering_log_scale.(s) ==
           [BRM._adaptive_hsgp_floor(log(max(v, floatmin(Float64)))) for v in s]
+end
+
+# The bytes a warmed evaluation of a cell's log scale and a warmed reverse sweep
+# through it allocate, prepared over reused buffers as a chart's sampler does.
+function log_scale_storage(c, name, x)
+    q = ReactiveKernelsPPL.prepare_query(c.model, c.plan, (name,); exemplars=(x,))
+    kernel = Base.invokelatest(ReactiveKernels.prepare_nonallocating, q, x)
+    seed = ones_like(Base.invokelatest(kernel, x))
+    ad = Base.invokelatest(ReactiveKernels.prepare_ad_pullback, kernel,
+        AutoEnzyme(; mode=Enzyme.Reverse), seed, x; active=:unconstrained)
+    Base.invokelatest(warmed_storage, kernel, ad, similar(x), seed, x)
+end
+function warmed_storage(kernel, ad, out, seed, x)
+    sweep() = ReactiveKernels.ad_value_and_pullback!(ad, out, seed, x)
+    for _ in 1:3
+        kernel(x)
+        sweep()
+    end
+    (value=minimum(@allocated(kernel(x)) for _ in 1:3),
+     gradient=minimum(@allocated(sweep()) for _ in 1:3))
+end
+ones_like(v::AbstractArray{<:Real}) = one.(v)
+ones_like(v) = map(ones_like, v)
+
+@brm function storage_curve(record, amplitude)
+    z ~ Normal(0, 1)
+    f ~ 0 + hsgp(record.x; k=record.k, c=1.5)
+    sd(f, hsgp(record.x)) = amplitude * exp(z)
+    length_scale(f, hsgp(record.x)) = 1.0
+    return sum(f)
+end
+@brm function storage_grouped_curve(record, amplitude)
+    z ~ Normal(0, 1)
+    f ~ 0 + hsgp(record.x; k=record.k, c=1.5, by=record.g)
+    sd(f, hsgp(record.x)) = amplitude * exp(z)
+    length_scale(f, hsgp(record.x)) = 1.0
+    return sum(f)
+end
+
+# Snag `brm-centering-lo-fc27d0a0`: as a function of the whole vector, the log
+# scale allocated its result and its intermediates on every chart gradient, and
+# a grouped term's levels repeated it through views the reverse sweep allocated.
+@stestset "HSGP log scales reuse their storage" begin
+    data = centering_data(; seed=21)
+    records = [(; id=:a, k=3, x=collect(0.0:5.0), g=[1, 1, 2, 2, 3, 3]),
+               (; id=:b, k=4, x=collect(0.0:7.0), g=repeat(1:2, 4))]
+    models = (
+        ungrouped=RKBRMI(@brm data begin
+            mu ~ 1 + hsgp(t; k=5)
+            sigma ~ Exponential(1.0)
+            y .~ Normal.(mu, sigma)
+        end),
+        grouped=RKBRMI(@brm data begin
+            mu ~ 1 + hsgp(t; k=5, by=h)
+            sigma ~ Exponential(1.0)
+            y .~ Normal.(mu, sigma)
+        end),
+        members=RKBRMI((@brm begin
+            s ~ LogNormal(0, 1)
+            for record in records
+                curves[record.id] ~ storage_curve(record, s)
+            end
+            y .~ Normal.(curves, 1.0)
+        end)((; records, y=[0.1, -0.2]))),
+        grouped_members=RKBRMI((@brm begin
+            s ~ LogNormal(0, 1)
+            for record in records
+                curves[record.id] ~ storage_grouped_curve(record, s)
+            end
+            y .~ Normal.(curves, 1.0)
+        end)((; records, y=[0.1, -0.2]))),
+    )
+    @testset "$label" for (label, rk) in pairs(models)
+        c = rk_centering_cells(rk)
+        @test isempty(c.skipped)
+        name = only(values(c.cells)).log_scale
+        x = 0.3 .* randn(Xoshiro(7), length(BRM._rk_layout_coordinate_names(rk)))
+        @test log_scale_storage(c, name, x) == (value=0, gradient=0)
+    end
 end
 
 @stestset "uncovered rows are listed, with a reason" begin
@@ -576,7 +655,7 @@ end
         out = brm_jax_charted_run(src.text, plain.text, rk_bound_data(rk, src),
             points, [Dict(String(key) => fractions)])
         for (u, r) in zip(points, out["points"])
-            ls = BRM.brm_centering_log_scale(read_scale(u)[d.spectral_scale])
+            ls = BRM.brm_centering_log_scale.(read_scale(u)[d.spectral_scale])
             @test r["endpoints"][String(key)]["log_scale"] ≈ ls atol=1e-12
             @test r["at_target"] ≈ r["plain"] rtol=1e-12
             cr = only(r["charts"])
