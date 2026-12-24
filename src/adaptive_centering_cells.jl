@@ -592,7 +592,8 @@ fastest) has `cell`, `family`, `block`, `binding`, `margin`, `level` (`nothing`)
 `level_index` (the group), `term` (the innovation's position), `effect`,
 `name`, `scale = (; sigma, rho, cdiag, step)` and `location = (;)`. A known
 marginal SD has `sigma.coordinate == 0` and `sigma.lower == sigma.upper`, and a
-known persistence `rho.coordinate == 0` and `rho.lower == rho.upper`.
+known persistence `rho.coordinate == 0` and `rho.lower == rho.upper`. A walk
+whose SD or persistence is computed from model values has no cells.
 
 A population cell's block: `block`, `family` (`:pop`), `binding`, `margin`,
 `target`, `log_scale` and `location`, as its one cell has them.

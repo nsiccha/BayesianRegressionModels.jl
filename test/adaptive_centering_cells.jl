@@ -953,6 +953,46 @@ end
     end
 end
 
+# A walk with a computed SD or persistence keeps its emitted frame, beside the
+# cells of other terms and in the level map of another walk.
+@stestset "RKBRMI and SBBRMI: a cdar walk with a computed SD or persistence" begin
+    data = (; t=[1, 1, 2, 2, 3, 3], g=[1, 2, 1, 2, 1, 2], h=[1, 1, 1, 2, 2, 2],
+        y=[0.1, 0.2, -0.3, 0.4, 0.1, 0.0])
+    for brmi in (
+            (@brm data begin
+                a ~ Normal(0.0, 1.0)
+                mu ~ 1 + (1 | g) + cdar(t; by=g)
+                sd(mu, cdar(t)) = exp(a)
+                y .~ Normal.(mu, 1)
+            end),
+            (@brm data begin
+                r ~ Beta(2.0, 3.0)
+                mu ~ 1 + (1 | g) + cdar(t; by=g)
+                ar(mu, cdar(t)) = r
+                y .~ Normal.(mu, 1)
+            end))
+        _, rk_plan, _ = rk_parity(brmi; fields=true)
+        sb_plan, _ = sb_parity(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
+        for plan in (rk_plan, sb_plan)
+            @test [c.family for c in plan.cells] == [:ranef, :ranef]
+        end
+    end
+    both = @brm data begin
+        a ~ Normal(0.0, 1.0)
+        mu ~ 1 + (1 | g) + cdar(t; by=g)
+        nu ~ 0 + cdar(t; by=h)
+        sd(nu, cdar(t)) = exp(a)
+        m = mu .+ nu
+        y .~ Normal.(m, 1)
+    end
+    for backend in (:rk, :sb)
+        _, _, frame = check_level_frame(both, backend)
+        path = only(frame.fixed.paths)
+        @test path.predictor === :mu && path.sigma.coordinate > 0
+        @test length(frame.chains) == 6
+    end
+end
+
 @stestset "RKBRMI: multi-membership blocks, centred on 0" begin
     df = panel(; seed=25)
     shift(v) = "g" * lpad(mod1(parse(Int, String(v)[2:end]) + 1, 12), 2, '0')

@@ -2287,7 +2287,8 @@ Base.show(io::IO, b::_CDARAdaptiveCenteringBlock) = print(
 
 # Both backends keep a known SD or persistence in the block itself, as
 # coordinate 0 with both bounds at the value. Only a sampled one needs a lookup
-# in the backend's unconstrained coordinates.
+# in the backend's unconstrained coordinates. A computed one has neither a
+# coordinate nor a fixed value, so both leave its walk out.
 _adaptive_cdar_hyper(sampled, prior) = sampled()
 _adaptive_cdar_hyper(sampled, known::_BRMKnownTermValue) = (0, known.value, known.value)
 
@@ -2343,7 +2344,9 @@ following the same descriptor-to-declaration route as
 [`_adaptive_hsgp_centering_blocks`](@ref). Each of the `P * W` innovations is
 one scalar cell with zero location and its marginal prior spread
 `sigma * sqrt(C[p, p] * (1 - rho^(2w)) / (1 - rho^2))`; `c=0` is the emitted
-`eta` frame. A known marginal SD or persistence is read directly. A sampled marginal SD
+`eta` frame. A known marginal SD or persistence is read directly. A walk with a
+computed one (`sd(mu, cdar(t)) = exp(a)`) is left out and keeps its emitted
+frame. A sampled marginal SD
 may be `<lower=a>` or `<lower=a, upper=b>` and the
 persistence any declared interval inside `[0, 1]` (an explicit `Uniform(a, b)`
 prior narrows either); the cells read both through Stan's own transform. The
@@ -2363,6 +2366,9 @@ function _adaptive_cdar_centering_blocks(model, unc_names)
         for entry in _brm_term_coordinate_entries(plan.parent, logical)
             getf(entry.value) === cdar || continue
             _adaptive_term_generated(cdar, descriptor, logical, entry) && continue
+            sd_prior, ar_prior = (_brm_term_assigned_value(plan.parent, logical, entry.value, role)
+                                  for role in (:sd, :ar))
+            any(_brm_is_derived_term_value, (sd_prior, ar_prior)) && continue
 
             innovations = brm_term_coordinates(
                 descriptor, logical, unc_names;
@@ -2394,8 +2400,7 @@ function _adaptive_cdar_centering_blocks(model, unc_names)
                 "`eta` coordinates this transform requires.",
             )
 
-            prior = _brm_term_assigned_value(plan.parent, logical, entry.value, :sd)
-            sigma = _adaptive_cdar_hyper(prior) do
+            sigma = _adaptive_cdar_hyper(sd_prior) do
                 sd = _adaptive_same_hsgp_owner(brm_term_coordinates(
                     descriptor, logical, unc_names;
                     term=entry.term, parameter=:sd,
@@ -2406,7 +2411,6 @@ function _adaptive_cdar_centering_blocks(model, unc_names)
                 bounds = only.(_adaptive_bounds(descriptor, sd.output, 1, entry.term, "marginal SD"))
                 (only(sd.coordinates), bounds...)
             end
-            ar_prior = _brm_term_assigned_value(plan.parent, logical, entry.value, :ar)
             rho = _adaptive_cdar_hyper(ar_prior) do
                 ar = _adaptive_same_hsgp_owner(brm_term_coordinates(
                     descriptor, logical, unc_names;
