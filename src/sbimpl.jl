@@ -3425,6 +3425,24 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
     elseif e.kind === :declared_extent
         new_data[key] = freeze ? e.const_ : _sb_refit_extent(key, e, df)
         new_preproc[key] = PreprocEntry(:declared_extent, new_data[key], e.raw_ref, true)
+    elseif e.kind === :family_by_code
+        scalars = _sb_hook_scalar_columns!(Dict{Symbol,Any}(), e.raw_ref)
+        freeze || filter!(field -> !_brm_df_has_column(df, first(field)), scalars)
+        codes = _brm_data_value(_brm_rebind_value(e.raw_ref, _BRMReplayData(df, scalars)))
+        target = e.const_.target
+        n = codes isa AbstractVector ? length(_brm_df_has_column(df, target) ?
+            _brm_df_column(df, target) : codes) : nothing
+        _brm_family_by_check_code(target, codes, e.const_.n_laws, n; prefix="sbimpl: reprocess")
+        new_data[key] = codes isa AbstractVector ? collect(Int, codes) : Int(codes)
+        new_preproc[key] = e
+    elseif e.kind === :prior_constant
+        value, law = e.const_
+        if !freeze
+            constants, law = _sb_refit_prior_constants(e.raw_ref, law, df)
+            value = constants[key]
+        end
+        new_data[key] = copy(value)
+        new_preproc[key] = PreprocEntry(:prior_constant, (; value, law), e.raw_ref, true)
     elseif e.kind === :kernel_subject_count
         if e.const_ isa NamedTuple && get(e.const_, :from_data_length, false)
             # No-random-effects panel: the subject count is the pre-grouped
@@ -4058,8 +4076,7 @@ function _sb_emit_sampled_declaration!(stmts, data, key, callable, rhs)
         base = _brm_response_modifier_plan(rhs; prefix="sbimpl: `$key`", omitted=true).base
         return _sb_emit_sampled_declaration!(stmts, data, key, getf(base), base)
     end
-    _sb_emit_vector_prior!(stmts, data, key, callable, rhs) && return
-    _sb_is_family_by(rhs) && return _sb_emit_family_by_scalar!(stmts, data, key, rhs)
+    _sb_emit_data_prior!(stmts, data, key, callable, rhs) && return
     _sb_check_scalar_bounds(key, rhs)
     # A caller's `@lpxf` family is its own Stan family, whatever shape
     # `brm_distribution_type` declares for it, unless the caller gave it a
@@ -5392,6 +5409,43 @@ when adding methods from a downstream module.
 """
 _sb_emit_vector_prior!(_stmts, _data, _target, _f, _op) = false
 
+# A prior that ships values of its own in the data block: a vector-valued law,
+# or a `family_by` over one value. What it computes there (a Dirichlet's
+# concentration, a `MvNormal`'s mean and scale, a data expression used as an
+# argument, the codes and bounds of a `family_by`) is no column of the data, so
+# each value is recorded: a frozen replay keeps it, a refit replay computes it
+# again from the new data, as a declared length does (`:declared_extent`).
+function _sb_emit_data_prior!(stmts, data, target, f, law)
+    known = Set{Symbol}(keys(data))
+    _sb_emit_vector_prior!(stmts, data, target, f, law) ||
+        _sb_is_family_by(law) && _sb_emit_family_by_scalar!(stmts, data, target, law) ||
+        return false
+    context = get(data, _SB_PREPROC_KEY, nothing)
+    context === nothing && return true
+    recorded = context isa _SBPreprocContext ? context.recorded : context
+    # The columns and fields the law names replay as themselves.
+    named = _rk_raw_data_columns!(Dict{Symbol,Any}(), law)
+    for key in setdiff!(Set{Symbol}(keys(data)), known, keys(recorded), keys(named))
+        entry = _sb_frozen_preproc_entry(data, key, :prior_constant, target)
+        isnothing(entry) ? (entry = PreprocEntry(:prior_constant,
+            (; value=copy(data[key]), law), target, true)) :
+            (data[key] = copy(entry.const_.value))
+        _sb_record_preproc!(data, key, entry)
+    end
+    true
+end
+
+# The constants of the prior `law` of `target` on a refit replay, by data name.
+# A scalar field the new data omits keeps its fitted value.
+function _sb_refit_prior_constants(target::Symbol, law, df)
+    scalars = _sb_hook_scalar_columns!(Dict{Symbol,Any}(), law)
+    filter!(field -> !_brm_df_has_column(df, first(field)), scalars)
+    law = _brm_rebind_value(law, _BRMReplayData(df, scalars))
+    data = Dict{Symbol,Any}()
+    _sb_emit_data_prior!(Any[], data, target, getf(law), law)
+    data, law
+end
+
 _sb_lkj_covariance_factor_spec(target::Symbol, op::ExprColumn) =
     _brm_lkj_covariance_factor_spec(target, op; prefix="sbimpl")
 
@@ -6384,7 +6438,7 @@ _sb_sampling_backed!(stmts, data, key, backing::MissingColumn, rhs;
         # Vector-valued parameter priors first: they need `data` (a multivariate
         # family's hyperparameters carry the declared size), so they cannot ride
         # the four-argument scalar seam below.
-        _sb_emit_vector_prior!(stmts, data, key, f, rhs_e) && return
+        _sb_emit_data_prior!(stmts, data, key, f, rhs_e) && return
         (_sb_emit_prior!(stmts, key, f, rhs_e) ||
          _sb_emit_custom_family_prior!(stmts, key, f, rhs_e)) &&
             (_sb_restricted_prior!(stmts[end]); return)
@@ -15129,7 +15183,12 @@ function _sb_lik_family!(stmts, target, ::typeof(family_by), args, data)
         "sbimpl: the `family_by` code of `$target` must be data or an expression over data only")
     _brm_family_by_check_code(target, value, K, value isa AbstractVector ? n_obs : nothing;
         prefix="sbimpl")
-    code = _sb_family_by_code!(data, target, code, value)
+    source = code
+    code = _sb_family_by_code!(data, target, source, value)
+    # The codes of an expression over the data belong to the rows, so a replay
+    # evaluates it on its own (a named column replays as itself).
+    source isa ExprColumn && _sb_record_preproc!(data, code,
+        PreprocEntry(:family_by_code, (; target, n_laws=K), source, false))
     discrete = last(first(shapes)) === Distributions.Discrete
     if discrete
         _sb_mixture_coerce_discrete!(data, target)

@@ -47,6 +47,10 @@ instead of failing at run time.
   other products whose factors differ from a main effect by a number inside a
   power or a function. It refused them as the same column twice.
 - `reprocess` replays a model with `mo1(c)` on `SBBRMI`, as it does `mo(c)`.
+- `reprocess` on `SBBRMI` replays models whose priors ship constants in the data:
+  `s ~ Dirichlet([1.0, 2.0])`, `MvNormal(m, S)`, `s[1:2] .~ Normal.(2 .* w, 1)` and
+  `family_by` with a code or bound computed from the data. It stopped with
+  `derived vector with no preprocessing record`.
 
 ## 0.3.159
 
