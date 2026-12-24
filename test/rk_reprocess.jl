@@ -364,19 +364,30 @@ end
 @stestset "hsgp keeps the training basis interval" begin
     for build in (RM.smooth, RM.smooth_rows, RM.smooth_2d, RM.smooth_orthogonal,
             RM.smooth_clamped, RM.smooth_orthogonal_domain, RM.smooth_2d_centered,
-            RM.smooth_rows_centered, RM.smooth_grouped_centered, RM.smooth_grouped_linear)
+            RM.smooth_rows_centered, RM.smooth_grouped_centered, RM.smooth_grouped_linear,
+            RM.smooth_clamped_domain, RM.smooth_clamped_linear,
+            RM.smooth_clamped_automatic_linear)
         check_frozen(build, 2:5)
         # One row is a degenerate axis of its own; the training interval applies.
         check_frozen(build, [7])
     end
     # Past the training data range, `extrapolate=:clamp` holds the curve at
-    # the fitted edge; otherwise a value past the basis interval is refused.
-    top = argmax(TRAIN.x)
-    rk = RKBRMI(RM.smooth_clamped(TRAIN))
-    u = point(rk)
-    edge = graph_value(rk, :mu, u)[top]
-    beyond = merge(rows_of(TRAIN, [top]), (; x=[2 * TRAIN.x[top]]))
-    @test only(graph_value(reprocess(rk, beyond), :mu, u)) ≈ edge atol=1e-12 rtol=1e-12
+    # the fitted edge, whatever fixes the basis interval; otherwise a value
+    # past the interval is refused.
+    top, bottom = argmax(TRAIN.x), argmin(TRAIN.x)
+    for build in (RM.smooth_clamped, RM.smooth_clamped_domain, RM.smooth_clamped_linear,
+            RM.smooth_clamped_automatic_linear)
+        rk, sb = RKBRMI(build(TRAIN)), SBBRMI(build(TRAIN); mod=RM)
+        u = point(rk)
+        edges = graph_value(rk, :mu, u)[[top, bottom]]
+        # Inside a fixed domain, and past it.
+        for x in ([1.5 * TRAIN.x[top], 0.5 * TRAIN.x[bottom]], [100 * TRAIN.x[top], -5.0])
+            beyond = merge(rows_of(TRAIN, [top, bottom]), (; x))
+            @test graph_value(reprocess(rk, beyond), :mu, u) ≈ edges atol=1e-12 rtol=1e-12
+            @test reprocess(sb, beyond).data[:PHI_hsgp_x] ≈
+                sb.data[:PHI_hsgp_x][[top, bottom], :] atol=1e-12
+        end
+    end
     @test_throws "lies outside the fitted basis interval" reprocess(
         RKBRMI(RM.smooth(TRAIN)), merge(rows_of(TRAIN, [top]), (; x=[100 * TRAIN.x[top]])))
 end

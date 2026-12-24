@@ -5998,13 +5998,16 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
             Expr(:_rk_data_preparation, :brm_hsgp_row_mask, source), name))
         name
     end
-    # An automatic exp-quad basis interval, and an `orthogonal_to=` projection,
-    # are fitted in-graph to fit-role copies of the axes and of the `rows=`
-    # mask, so a frozen `reprocess` keeps the training fits while the basis
-    # reads the new rows.
+    # An automatic exp-quad basis interval, an `orthogonal_to=` projection and
+    # the training range `extrapolate=:clamp` holds the curve at are fitted
+    # in-graph to fit-role copies of the axes and of the `rows=` mask, so a
+    # frozen `reprocess` keeps the training fits while the basis reads the new
+    # rows. The spelling through 0.2.440 held no range for a fixed domain; its
+    # programs are written as they were stored.
     fit_axes, fit_mask = nothing, nothing
+    clamped = get(state, :extrapolate, :error) === :clamp && !_rk_legacy_smooth()
     if !state.latent && (state.cov !== :periodic || cyclic) &&
-            (!state.explicit_domain || orthogonal !== nothing)
+            (!state.explicit_domain || orthogonal !== nothing || clamped)
         fit_axes = Tuple(_rk_fit_twin!(derived, columns, taken, data, axis)
             for axis in axes)
         if mask !== nothing
