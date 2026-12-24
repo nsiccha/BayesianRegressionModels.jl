@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.NEXT
+
+- **Breaking:** `reprocess` on `SBBRMI` refuses rows with other censored values or
+  limits for `interval_censored(x; upper=u)`, as `RKBRMI` does. The term holds one
+  hidden value per censored row of the fit, and the replay gave these values to the
+  new censored rows by their position. The fitted rows, or the first of them, still
+  replay, and values above the limit may differ. Draws of the fit cannot predict new
+  censored rows. Use `freeze_constants=false` for a new fit.
+
 ## 0.3.163
 
 - **Breaking:** `x * z` of two columns in a formula means `x + z + x & z`, as in R

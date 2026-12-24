@@ -4781,7 +4781,9 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
     forecast_columns = Set{Symbol}()
     # 1. Regenerate every independent transform-output key from its preproc
     #    record. Interactions wait until their raw/transformed operands exist.
-    for (key, e) in sb.preproc
+    #    The rows a term's latent values belong to come first, so other rows are
+    #    refused for that and not for what a term misses in them.
+    for (key, e) in sort!(collect(sb.preproc); by=p -> last(p).kind !== :latent_rows)
         e.kind in (:interaction, :submodel_hook, :cell_formulas, :collection_cells, :brm_component,
             :component_cell) && continue
         _sb_reads_level_codes(e) && continue

@@ -266,8 +266,10 @@ Here `Dirichlet(a)` means one concentration per increment; explicit
 does not use the standalone simplex's dimension/concentration constructor.
 Latent-covariate priors accept `Normal(location,scale)`; measurement-error
 observation SDs are not prior targets. Censored predictors require finite
-values at or above the limit and at least one censored row. This Stan surface
-rebuilds the observed/censored split on replay.
+values at or above the limit and at least one censored row. The term has one
+hidden value per censored row, so a frozen replay on the Stan backend needs the
+fitted censored rows and limits, or the first of the fitted rows. Values above the
+limit may differ. Other censored rows need a new fit (`freeze_constants=false`).
 
 ```@eval
 Main.BRMTermsReference.table(:latent)

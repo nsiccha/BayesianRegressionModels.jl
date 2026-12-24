@@ -11922,6 +11922,8 @@ _sb_predictor_term!(stmts, data, ::typeof(interval_censored), t;
         (; lower=Float64(lower), lower_key, upper_key, exact_index_key,
            interval_index_key),
         (x_name, upper_name), true))
+    _sb_record_latent_rows!(data, :interval_censored, (x_name, upper_name),
+        (_sb_censoring_limits((x_name, upper_name), x_raw, upper_raw),))
 
     loc, scale = _sb_me_latent_args(term_overrides, t)
     push!(stmts, :($col_name ~ _sb_interval_censored_predictor(;
@@ -12760,7 +12762,8 @@ end
 # An `ar`/`dar` path, an exact `gp` and an `me` covariate have one latent value
 # per fitted row, in row order. So the draws of the fit belong to the values the
 # term read there, which this record keeps for `reprocess` to compare: the
-# program itself places a latent value by its row alone.
+# program itself places a latent value by its row alone. An `interval_censored`
+# covariate has one per censored row, so its record is the limit of each such row.
 # A frozen re-emission on other rows (a rebuilt plan) is held to the fit's.
 function _sb_record_latent_rows!(data, term::Symbol, sources::Tuple, columns::Tuple)
     key = Symbol(:__sb_latent_rows__, term, :_, join(sources, "_"))
@@ -12775,25 +12778,45 @@ end
 # a Gaussian process that process (its Cholesky factor is lower triangular).
 function _sb_check_latent_rows(e::PreprocEntry, columns::Tuple)
     term = e.const_.term
-    spelled = "`$term($(join(e.raw_ref, ", ")))`"
+    spelled = term === :interval_censored ?
+        "`interval_censored($(e.raw_ref[1]); upper=$(e.raw_ref[2]))`" :
+        "`$term($(join(e.raw_ref, ", ")))`"
     all(raw -> raw isa AbstractVector, columns) || error(
         "sbimpl: reprocess: the columns of $spelled must be vectors")
     all(zip(columns, e.const_.columns)) do (raw, fitted)
         n = length(raw)
         n <= length(fitted) && all(i -> isequal(raw[i], fitted[i]), 1:n)
     end && return nothing
-    path = term in (:ar, :dar)
-    error("sbimpl: reprocess: $spelled holds one latent value per fitted ",
-        path ? "time" : "row", ", in the order of the fitted rows, and the new data has other ",
-        path ? "times. Its path does not carry to them, and a forecast of it is not " *
-               "supported. Keep the fitted times" :
-               "values of $(join(string.("`", e.raw_ref, "`"), ", ")). Its latent values " *
-               "do not carry to them. Keep the fitted rows",
-        " (or the first of them, in their order), or use ",
-        "`freeze_constants=false` to rebuild the term for a new fit.")
+    reason = if term in (:ar, :dar)
+        "holds one latent value per fitted time, in the order of the fitted rows, " *
+        "and the new data has other times. Its path does not carry to them, and a " *
+        "forecast of it is not supported. Keep the fitted times"
+    elseif term === :interval_censored
+        "holds one hidden value per censored row of the fit, between the limits of " *
+        "that row, and the new data has other censored rows or limits. Draws of the " *
+        "fit cannot predict them. Keep the fitted rows"
+    else
+        "holds one latent value per fitted row, in the order of the fitted rows, and " *
+        "the new data has other values of $(join(string.("`", e.raw_ref, "`"), ", ")). " *
+        "Its latent values do not carry to them. Keep the fitted rows"
+    end
+    error("sbimpl: reprocess: $spelled $reason (or the first of them, in their order), ",
+        "or use `freeze_constants=false` to rebuild the term for a new fit.")
 end
-_sb_replay_latent_columns(e::PreprocEntry, df) =
-    map(source -> _brm_df_column(df, source), e.raw_ref)
+function _sb_replay_latent_columns(e::PreprocEntry, df)
+    columns = map(source -> _brm_df_column(df, source), e.raw_ref)
+    e.const_.term === :interval_censored || return columns
+    (_sb_censoring_limits(e.raw_ref, columns...),)
+end
+
+# Per row the upper limit of an `interval_censored(x; upper)` covariate at it
+# (`x == upper`), and `nothing` for a measured one.
+function _sb_censoring_limits(sources, x, upper)
+    x isa AbstractVector && upper isa AbstractVector && length(x) == length(upper) || error(
+        "sbimpl: reprocess: `$(sources[1])` and `$(sources[2])` must be vectors of one length")
+    Any[coalesce(x[i] == upper[j], false) ? Float64(upper[j]) : nothing
+        for (i, j) in zip(eachindex(x), eachindex(upper))]
+end
 
 # `ar(time; p=1)` AR(1) residual submodel. Routes to `_sb_ar1`, which owns the
 # phi / epsilon parameters and returns the per-row u[t] as a single length-N
