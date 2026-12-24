@@ -16,6 +16,7 @@ Build a model from a declaration and bind its data. See [Model syntax](model-syn
 AbstractColumn
 BRMBuilder
 BRMComponent
+BRMFormulaViolation
 BRMI
 Data
 DataColumn
@@ -26,6 +27,8 @@ MissingColumn
 NamedColumn
 brm
 brm_components
+brm_formula_calls
+brm_formula_violation
 getargs
 getf
 getkwargs
