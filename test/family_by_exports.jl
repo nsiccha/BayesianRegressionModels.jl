@@ -1,18 +1,12 @@
 # family_by laws and geometry must remain graphs at the exporter boundary.
-# Run with RK_JAX_PYTHON=<Python with JAX> BRM_JAX_REQUIRE=1.
+# Run with RK_JAX_PYTHON=<Python with JAX> BRM_JAX_REQUIRE=1, and with
+# RK_CPP_ENZYME_PLUGIN=<Enzyme's LLVM plugin> to check the compiled C++ gradient.
 include("rk_consumer_support.jl")
 include("jax_module_driver.jl")
 using ReactiveKernelsJAX, ReactiveKernelsCpp
-import boost_jll
+import Libdl
+include("cpp_boost.jl")
 
-const FAMILY_BY_CXX = Sys.which("c++")
-const FAMILY_BY_CPP_ENZYME = get(ENV, "RK_CPP_ENZYME_PLUGIN", "")
-const FAMILY_BY_CLANG = get(ENV, "RK_CPP_CLANG", "clang++")
-const FAMILY_BY_OPT = get(ENV, "RK_CPP_OPT", "opt")
-# ReactiveKernels 0.2 differentiates `loggamma` through Boost's `digamma`, so
-# the C++ of a graph that calls it (the NB2 density) includes Boost's headers.
-const FAMILY_BY_BOOST = get(ENV, "RK_CPP_BOOST_INCLUDE",
-    joinpath(boost_jll.artifact_dir, "include"))
 const FamilyByNB2 = BRM.NegativeBinomial2
 family_cpp_literal(x::Integer) = string(x)
 family_cpp_literal(x::AbstractFloat) = isinf(x) ? (x > 0 ? "INFINITY" : "-INFINITY") : repr(x)
@@ -84,12 +78,13 @@ end
 end
 
 # entry_data's public ordering is the C header's ordering. These models have
-# scalar/vector inputs and one scalar result; run all bindings in one binary.
+# scalar/vector inputs and one scalar result. One library holds a call for every
+# binding and point: `family_run(i, out)` writes the value, then the gradient.
 function family_cpp_values(entry, backends, points; gradient=false)
-    FAMILY_BY_CXX === nothing && error("family_by export checks require c++")
-    body = IOBuffer()
+    body, lengths = IOBuffer(), Int[]
     for (rk, us) in zip(backends, points), u in us
-        println(body, "{")
+        println(body, "case ", length(lengths), ": {")
+        push!(lengths, gradient ? 1 + length(u) : 1)
         arguments = String[]
         for (i, value) in enumerate((u, values(entry_data(rk_bound_plan(rk)))...))
             name = "input_$i"
@@ -101,32 +96,24 @@ function family_cpp_values(entry, backends, points; gradient=false)
                 push!(arguments, family_cpp_literal(value))
             end
         end
-        push!(arguments, "&result")
-        if gradient
-            println(body, "std::vector<double> derivative_buffer(", length(u), ", 0.0);")
-            push!(arguments, "derivative_buffer.data()")
-        end
+        push!(arguments, "out")
+        gradient && push!(arguments, "out + 1")
         name = gradient ? "family_gradient_gradient" : "family_density"
-        println(body, "double result = 0.0; int status = ", name, "(", join(arguments, ","), ");")
-        println(body, "if (status) return status; std::cout << result;")
-        gradient && println(body, "for (double derivative : derivative_buffer) std::cout << ' ' << derivative;")
-        println(body, "std::cout << '\\n'; }")
+        println(body, "return ", name, "(", join(arguments, ","), "); }")
     end
-    mktempdir() do directory
-        source, executable = joinpath(directory, "family.cpp"), joinpath(directory, "family")
-        includes = isempty(FAMILY_BY_BOOST) ? `` : `-isystem $FAMILY_BY_BOOST`
-        write(source, entry.source * "\n#include <iostream>\n#include <iomanip>\n#include <vector>\nint main() { std::cout << std::setprecision(17);\n" * String(take!(body)) * "return 0; }\n")
-        if gradient
-            primal, reverse = joinpath(directory, "primal.bc"), joinpath(directory, "reverse.bc")
-            run(`$FAMILY_BY_CLANG -std=c++17 -O2 $includes -emit-llvm -c $source -o $primal`)
-            run(`$FAMILY_BY_OPT -load-pass-plugin=$FAMILY_BY_CPP_ENZYME -passes=preserve-nvvm,enzyme $primal -o $reverse`)
-            run(`$FAMILY_BY_CLANG -O2 $reverse -o $executable`)
-        else
-            run(`$FAMILY_BY_CXX -std=c++17 -O1 $includes $source -o $executable`)
-        end
-        rows = [parse.(Float64, split(line)) for line in split(chomp(read(`$executable`, String)), '\n')]
-        gradient ? rows : only.(rows)
+    source = entry.source * "\n#include <vector>\nextern \"C\" int family_run(int point, double* out) {\n" *
+        "switch (point) {\n" * String(take!(body)) * "}\nreturn -1; }\n"
+    # ReactiveKernels 0.2 differentiates `loggamma` through Boost's `digamma`, so
+    # the C++ of a graph that calls it (the NB2 density) includes Boost's headers.
+    library = Libdl.dlopen(cpp_library(source; flags=["-isystem", CPP_BOOST]))
+    entry_point = Libdl.dlsym(library, :family_run)
+    rows = map(enumerate(lengths)) do (i, n)
+        out = zeros(n)
+        status = ccall(entry_point, Cint, (Cint, Ptr{Cdouble}), i - 1, out)
+        status == 0 || error("the compiled entry returned status $status at point $i")
+        out
     end
+    gradient ? rows : only.(rows)
 end
 
 function check_family_exports(model, datasets, oracle)
@@ -184,7 +171,7 @@ function check_family_exports(model, datasets, oracle)
             want=:sampler, name=:family_gradient, gradient=:unconstrained)
         @test occursin("family_gradient_gradient", cpp_header(gradient))
         @test family_cpp_values(entry, backends, points) ≈ native rtol=2e-10 atol=2e-10
-        if isempty(FAMILY_BY_CPP_ENZYME)
+        if any(isnothing, cpp_library_tools())
             @test_skip "RK_CPP_ENZYME_PLUGIN enables compiled gradient execution"
         else
             rows = family_cpp_values(gradient, backends, points; gradient=true)
@@ -231,10 +218,13 @@ end
     end
     data = (;code=[1,2,2],lo=0.0,hi=5.0,y=[0.3,1.2,4.1])
     changed = (;code=[2,1,2,1],lo=0.1,hi=8.0,y=[0.8,0.4,6.0,2.0])
+    # A bound close to the values. The C++ gradient of the normal component was once
+    # wrong here, which the wide bounds above did not show.
+    tight = (;code=[1,2,1],lo=0.0,hi=0.5,y=[0.3,0.2,0.4])
     oracle(d,x) = logpdf(LogNormal(0.0,0.5),x.mu) +
         sum(logpdf(truncated(d.code[j] == 1 ? Normal(x.mu,1.0) : Gamma(2.0,x.mu),d.lo,d.hi),d.y[j])
             for j in eachindex(d.y))
-    check_family_exports(model,(data,changed),oracle)
+    check_family_exports(model,(data,changed,tight),oracle)
 end
 
 @stestset "family_by exports: weighted count responses" begin
