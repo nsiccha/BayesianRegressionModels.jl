@@ -240,7 +240,9 @@ def _rk_check(valid: ArrayLike, message: str) -> None:
     @checked.def_vmap
     def checked_batch(axis_size, in_batched, v):
         if axis_size:
-            checked(jnp.all(v))
+            # The lanes' flags are stored first. Without the barrier the GPU
+            # compiler puts what computes them into the reducing kernel.
+            checked(jnp.all(jax.lax.optimization_barrier(v)))
         return (), ()
     # Indexed reads may batch this call: every lane shares its failure guard.
     checked_batch._rk_checks_all_lanes = True
@@ -359,11 +361,12 @@ def brm_correlated_group_effects_density(
     if any(name in outputs for name in ("ppl_prior_L",)):
         total = -0.6931471805599453
         def loop_body(i, carry):
-            (total_2,) = carry
-            if not ((2) >= 1 and (2) <= ppl_lkj_logdiagonal_L.shape[0]): _rk_check(((i >= 1) & (i <= ppl_lkj_logdiagonal_L.shape[0])), "BoundsError: index outside array axis 1")
+            (total_2, failed) = carry
+            if not ((2) >= 1 and (2) <= ppl_lkj_logdiagonal_L.shape[0]): failed = jnp.where((failed == 0) & jnp.logical_not(jnp.all(((i >= 1) & (i <= ppl_lkj_logdiagonal_L.shape[0])))), 1, failed)
             total_3 = total_2 + (2 - i) * ppl_lkj_logdiagonal_L[i - 1]
-            return (total_3,)
-        loop_carry = jax.lax.fori_loop(2, 3, loop_body, (jnp.asarray(total, dtype=jnp.float64),))
+            return (total_3, failed)
+        loop_carry = jax.lax.fori_loop(2, 3, loop_body, (jnp.asarray(total, dtype=jnp.float64), jnp.int32(0)))
+        if not ((2) >= 1 and (2) <= ppl_lkj_logdiagonal_L.shape[0]): _rk_check(loop_carry[-1] != 1, "BoundsError: index outside array axis 1")
         ppl_prior_L = loop_carry[0]
     if any(name in outputs for name in ("ppl_prior_z", "ppl_pw_prior_z")):
         def ppl_pw_prior_z_cell(z_2):
@@ -524,7 +527,7 @@ class PreparedData(collections.abc.Mapping):
     keep it packed.
     """
 
-    __slots__ = ("_buffers", "_others", "_layout", "_values")
+    __slots__ = ("_buffers", "_others", "_layout", "_index", "_values")
 
     def __init__(self, values=(), scalars=None, /, **named):
         values = dict(values, **named)
@@ -556,14 +559,14 @@ class PreparedData(collections.abc.Mapping):
             buffers.append(buffer)
         self._buffers, self._others = tuple(buffers), tuple(others)
         self._layout = (names, tree, dtypes, tuple(spec))
-        self._values = None
+        self._index, self._values = None, {}
 
     @classmethod
     def _unflatten(cls, layout, children):
         self = object.__new__(cls)
         count = len(layout[2])
         self._buffers, self._others = tuple(children[:count]), tuple(children[count:])
-        self._layout, self._values = layout, None
+        self._layout, self._index, self._values = layout, None, {}
         return self
 
     def _flatten(self):
@@ -596,15 +599,19 @@ class PreparedData(collections.abc.Mapping):
         from jax.experimental.layout import Layout, with_layout_constraint
         return with_layout_constraint(value, Layout(major_to_minor=tuple(range(len(shape)))))
 
-    def _dict(self):
-        if self._values is None:
-            names, tree, _, spec = self._layout
-            values = jax.tree_util.tree_unflatten(tree, [self._read(entry) for entry in spec])
-            self._values = {name: values[name] for name in names}
-        return self._values
-
     def __getitem__(self, name):
-        return self._dict()[name]
+        if name in self._values:
+            return self._values[name]
+        _, tree, _, spec = self._layout
+        if self._index is None:
+            self._index = jax.tree_util.tree_unflatten(tree, range(len(spec)))
+        value = jax.tree_util.tree_map(lambda leaf: self._read(spec[leaf]), self._index[name])
+        # A tracer belongs to the trace that made it, which may be one branch
+        # or loop body of the caller's, so only a value without one is kept.
+        # Each read builds its own name alone: `**prepared` reads every name.
+        if not any(isinstance(leaf, jax.core.Tracer) for leaf in jax.tree_util.tree_leaves(value)):
+            self._values[name] = value
+        return value
 
     def __iter__(self):
         return iter(self._layout[0])
