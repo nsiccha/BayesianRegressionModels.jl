@@ -571,8 +571,8 @@ function _brmd_builtin_call(::Type{<:LocationScale},c)
     BRMDescriptionFragment(prose=(prose,),equations=("Z\\sim{}"*_brmd_distribution_math(c,base),
         "p_Y(y)=\\frac{1}{"*s*"}f_Z\\left(\\frac{y-"*loc*"}{"*s*"}\\right)"),covers=(c.id,))
 end
-# A bound as a value where its spelling states one: an authored `@plate` cell
-# carries `nothing` and `Inf` as names, and `-Inf` as a call.
+# A bound as a value where its spelling states one: an authored law carries
+# `nothing` and `Inf` as names, and `-Inf` as a call.
 _brmd_bound_value(x) = x
 _brmd_bound_value(x::BRMDescriptionReference) = x.name===:nothing ? nothing : x.name===:Inf ? Inf : x
 function _brmd_bound_value(x::BRMDescriptionComponent)

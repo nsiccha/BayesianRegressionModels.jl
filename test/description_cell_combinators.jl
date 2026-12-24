@@ -218,11 +218,9 @@ end
         y[i] .~ censored.(Normal.(loc[i], 0.3), nothing, hi[obs[i]]))) == upper
     @test described_density(@toy_cell(
         y[i] .~ censored.(Normal.(loc[i], 0.3), lo[obs[i]], hi[obs[i]]))) == both
-    # An infinite bound leaves its side open, as `nothing` does.
-    @test described_density(@toy_cell(
-        y[i] .~ censored.(Normal.(loc[i], 0.3), lo[obs[i]], Inf))) == lower
-    @test described_density(@toy_cell(
-        y[i] .~ censored.(Normal.(loc[i], 0.3), -Inf, hi[obs[i]]))) == upper
+    # The keyword `upper=nothing` is no limit either.
+    @test described_density(@toy_cell(y[i] ~ censored(Normal(loc[i], 0.3);
+        lower=lo[obs[i]], upper=nothing))) == lower
     # Inside `weighted` the bounds are those of the censored law.
     @test described_density(@toy_cell(y[i] .~ weighted.(
         censored.(Normal.(loc[i], 0.3), lo[obs[i]], nothing), weight[obs[i]]))) == lower
@@ -278,4 +276,17 @@ end
     @test fragment((law, 0.1, nothing), (; upper=0.9)) === nothing
     # A family token's arguments are never bounds.
     @test fragment((SB.normal, 0.5, 0.3)) === nothing
+
+    # An infinite bound leaves its side open, as `nothing` does. A law carries
+    # `Inf` as a name and `-Inf` as a call; StanBlocks refuses both in a cell.
+    infinite = BRMDescriptionReference(:Inf, :local)
+    negative = BRMDescriptionContext((c.id..., :negative), :call, -, (infinite,), (;), (), (),
+        (), (), (), c.provenance, (), ())
+    equation(arguments) = only(fragment(arguments).equations)
+    for open_side in (Inf, infinite)
+        @test equation((law, 0.1, open_side)) == equation((law, 0.1, nothing))
+    end
+    for open_side in (-Inf, negative)
+        @test equation((law, open_side, 0.9)) == equation((law, nothing, 0.9))
+    end
 end
