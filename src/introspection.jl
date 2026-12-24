@@ -688,8 +688,9 @@ For a linear-predictor LHS (or an `entry` of `linear_predictors(brmi)`, read
 as its `name`), classify the RHS into:
 
 - `intercept::Bool`
-- `continuous::Vector{Symbol}` -- bare predictors over `Real` data columns.
-- `categorical::Vector{Symbol}` -- bare predictors over `Integer` data columns.
+- `continuous::Vector{Symbol}` -- predictors over real, non-integer data columns.
+- `categorical::Vector{Symbol}` -- predictors over any other data column:
+  integers, text, `CategoricalArrays` levels. Missing entries do not count.
 - `re_terms::Vector{(; group, inner)}` -- random-effects blocks, with
   `inner` recursively the same shape so callers can reach RE-internal
   predictors. A typed `mm(...)` term additionally carries `groups`, the tuple
@@ -721,7 +722,7 @@ Base.@nospecializeinfer predictors(@nospecialize(brmi::BRMI), lp::_LinearPredict
 #   - label the resulting predictor column by the inner data name
 #     instead of the outermost function name,
 #   - and pick the right (continuous vs categorical) bucket from the
-#     leaf's eltype (so e.g. `factor(c1, ref=2)` lands in categorical
+#     leaf's column (so e.g. `factor(c1, ref=2)` lands in categorical
 #     instead of continuous).
 _walk_pred_leaf(x::NamedColumn) = _data_backed_or_nothing(x)
 function _walk_pred_leaf(x::ExprColumn)
@@ -761,12 +762,13 @@ end
 _walk_pred_summand!(intercept, _, _, _, ::Number) = (intercept[] = true; true)
 _walk_pred_summand!(_, continuous, categorical, _, s::NamedColumn) =
     _bucket_named_pred!(continuous, categorical, s, parent(s))
-_bucket_named_pred!(continuous, categorical, s, pcol::DataColumn) = let elt = eltype(parent(pcol))
-    elt <: Integer ? (push!(categorical, name(s)); true) :
-    elt <: Real    ? (push!(continuous,  name(s)); true) :
-    false
-end
+_bucket_named_pred!(continuous, categorical, s, pcol::DataColumn) =
+    (push!(_is_continuous_column(parent(pcol)) ? continuous : categorical, name(s)); true)
 _bucket_named_pred!(args...) = false
+# A column holds a continuous predictor when its present values are real and not
+# integers. Text, `CategoricalValue`s and integers are levels.
+_is_continuous_column(column) = _is_continuous_type(nonmissingtype(eltype(column)))
+_is_continuous_type(::Type{T}) where {T} = T <: Real && !(T <: Integer)
 _walk_pred_summand!(intercept, continuous, categorical, re_terms, s::ExprColumn) =
     _walk_pred_expr!(intercept, continuous, categorical, re_terms, getf(s), s)
 _walk_pred_summand!(_, _, _, _, _) = false
@@ -793,14 +795,13 @@ _walk_pred_expr!(_, _, _, re_terms, ::typeof(|), s) =
 _walk_pred_expr!(_, _, _, _, ::typeof(&), _) = true
 # Generic wrapped/derived predictor: `mo(c)`, `s(a)`, `log(exposure)`,
 # `factor(c1, ref=2)`, `a^2`, ... -- any subtree that touches a data leaf
-# becomes a predictor. Bucket follows the leaf's eltype: integer ->
-# categorical, real -> continuous. Bail when no data leaf is reachable
+# becomes a predictor. The bucket is the one of the bare column
+# (`_is_continuous_column`). Bail when no data leaf is reachable
 # (opaque expression with only sampled-parameter references can't drive
 # a PPC axis).
 _walk_pred_expr!(_, continuous, categorical, _, _, s) = let leaf = _walk_pred_leaf(s)
     leaf === nothing && return false
-    elt = eltype(parent(parent(leaf)))
-    push!(elt <: Integer ? categorical : continuous, name(leaf))
+    push!(_is_continuous_column(parent(parent(leaf))) ? continuous : categorical, name(leaf))
     true
 end
 
