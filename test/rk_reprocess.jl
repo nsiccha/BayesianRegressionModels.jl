@@ -91,6 +91,12 @@ completed(d) = @brm d begin
     mu ~ 1 + standardize(xm)
     y .~ Normal.(mu, sigma)
 end
+completed_grouped(d) = @brm d begin
+    sigma ~ Exponential(1)
+    mi(xm) .~ Normal.(0, 1)
+    mu ~ 1 + xm + (1 | gs)
+    y .~ Normal.(mu, sigma)
+end
 shrunk(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + gs + (1 | g)
@@ -401,12 +407,64 @@ end
 end
 
 @stestset "a completed covariate keeps its training anchors" begin
-    # The design holds every missing row, so the completions are the fit's;
-    # its observed rows differ, so its own anchors would differ.
-    check_frozen(RM.completed, [2, 4, 7, 8, 12])
-    # Dropping a missing row drops a completion coordinate: refused.
-    @test_throws "changes the fitted coordinates" reprocess(
-        RKBRMI(RM.completed(TRAIN)), rows_of(TRAIN, 1:6))
+    # The missing entries stay in the fit's rows 4, 8 and 12. The observed rows
+    # differ, so the design's own anchors would differ.
+    check_frozen(RM.completed, [1, 1, 1, 4, 5, 5, 5, 8, 9, 9, 9, 12])
+end
+
+@stestset "a completed covariate is replayed on the fit's missing rows alone" begin
+    rk = RKBRMI(RM.completed(TRAIN); completions=[:xm])
+    state = brm_fitted_state(rk)
+    # Three missing entries in other rows, as many as in the fit, and one fewer.
+    for rows in ([4, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12], [2, 4, 7, 8, 12], 1:6)
+        design = rows_of(TRAIN, rows)
+        for replay in (() -> reprocess(rk, design),
+                () -> RKBRMI(RM.completed(design), state),
+                () -> rk_design_binder(rk)(design))
+            @test_throws "`mi(xm)` needs its missing entries in the fit's rows" replay()
+            @test_throws "resample_covariates=[:xm], keep_observed=true" replay()
+        end
+        forecast = reprocess(rk, design; resample_covariates=[:xm], keep_observed=true)
+        @test rk_bound_data(forecast).xm_present == .!ismissing.(design.xm)
+    end
+    # A binder that has bound one design checks the next one too.
+    binder = rk_design_binder(rk)
+    @test binder(TRAIN).xm_present == .!ismissing.(TRAIN.xm)
+    @test_throws "missing entries in the fit's rows" binder(
+        rows_of(TRAIN, [4, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12]))
+    # Exporting a replay hands on the fitted rows. A state without them, as an
+    # earlier BRM exported it, says that they cannot be checked.
+    again = brm_fitted_state(RKBRMI(RM.completed(TRAIN), state))
+    @test again.fits[(:missing_rows, :xm)] == state.fits[(:missing_rows, :xm)] ==
+        (; rows=[4, 8, 12], ends=Int[])
+    delete!(again.fits, (:missing_rows, :xm))
+    @test_logs (:warn, r"does not record in which rows `xm` was missing") match_mode=:any RKBRMI(
+        RM.completed(TRAIN), again)
+end
+
+@stestset "missing entries of a design with new groups" begin
+    rk = RKBRMI(RM.completed_grouped(TRAIN))
+    state = brm_fitted_state(rk)
+    design = merge(rows_of(TRAIN, [4, 1, 2, 8, 5]), (; gs=["n1", "n1", "n2", "n2", "n2"]))
+    # A replay of the fit reads the fit's draws, so its rows are the fit's here too.
+    for replay in (() -> reprocess(rk, design; resample_groups=[:gs]),
+            () -> rk_design_binder(rk; resample_groups=[:gs])(design),
+            () -> reprocess(RKBRMI(RM.completed_grouped(TRAIN), state), design;
+                resample_groups=[:gs]))
+        @test_throws "`mi(xm)` needs its missing entries in the fit's rows" replay()
+    end
+    # A state opened for the new groups is a model of the design's rows.
+    own = RKBRMI(RM.completed_grouped(design), state; resample_groups=[:gs])
+    @test rk_bound_data(own).xm_present == .!ismissing.(design.xm)
+    @test brm_fitted_state(own).fits[(:missing_rows, :xm)].rows == [1, 4]
+    # Its own replays are compared with its rows, not with those of the fit.
+    @test rk_bound_data(reprocess(own, design; resample_groups=[:gs])).xm_present ==
+        rk_bound_data(own).xm_present
+    moved = merge(rows_of(TRAIN, [1, 4, 2, 8, 5]), (; design.gs))
+    @test_throws "`mi(xm)` needs its missing entries in the fit's rows" reprocess(own, moved;
+        resample_groups=[:gs])
+    # The rows are no preprocessing: identities of a fit do not depend on them.
+    @test !any(key -> first(key) === :missing_rows, keys(BRM._rk_recorded_fits(rk)))
 end
 
 @stestset "an R2D2 budget keeps the training column variances" begin
