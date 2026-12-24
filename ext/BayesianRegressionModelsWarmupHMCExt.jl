@@ -3244,8 +3244,16 @@ function _s2z_select!(ir::BRMS2ZMapReparametrization, positions, plans, model, d
             throw(ArgumentError("S2Z Fisher selection: no value named `$name`"))
         for (b, plan) in enumerate(plans)
             tau = exp.(y[ir.blocks[b].scales])
+            # A draw at which an argument has no value (`DomainError`) is left
+            # out; an argument that cannot be read at any draw raises.
+            info = try
+                BRM._s2z_row_information(plan, lookup)
+            catch err
+                err isa DomainError || rethrow()
+                continue
+            end
             rho = try
-                BRM._s2z_fisher_draw(plan, BRM._s2z_row_information(plan, lookup), tau)
+                BRM._s2z_fisher_draw(plan, info, tau)
             catch err
                 err isa Union{ArgumentError,DomainError,BRM.LinearAlgebra.PosDefException} ||
                     rethrow()
@@ -3291,6 +3299,7 @@ function _adaptive_s2z_fisher_problem(model, problem, ad_backend, names; centere
     stan = problem.model
     index = _s2z_constrained_index(stan)
     data = model.data
+    BRM._s2z_check_arguments(plans, name -> haskey(index, name) || haskey(data, name))
     plan = WarmupHMC.WindowSelectionPlan(
         (ir_, positions, _) -> _s2z_select!(ir_, positions, plans, stan, data, index))
     WarmupHMC.ReparametrizedProblem(ir, problem, ad_backend; scoring_plan=plan)

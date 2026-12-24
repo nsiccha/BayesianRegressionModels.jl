@@ -380,8 +380,9 @@ function _s2z_information_plans(sb)
     end
 end
 
-# Resolve a likelihood argument at one draw: a literal, compiled data, or a
-# sampled / transformed parameter looked up by its Stan base name.
+# Resolve a likelihood argument at one draw: a literal, compiled data, a
+# sampled / transformed parameter looked up by its Stan base name, or an
+# expression of these (`exp.(lsig)`), evaluated row by row.
 _s2z_argument(x::Real, lookup, N) = fill(Float64(x), N)
 function _s2z_argument(x::_BRMPreparedRef, lookup, N)
     value = lookup(x.name)
@@ -390,8 +391,35 @@ function _s2z_argument(x::_BRMPreparedRef, lookup, N)
         "S2Z Fisher selection: `$(x.name)` has $(length(value)) values for $N rows"))
     Vector{Float64}(vec(value))
 end
+function _s2z_argument(x::_BRMPreparedExpr, lookup, N)
+    names = Tuple(_s2z_argument_names(x))
+    values = NamedTuple{names}(map(lookup, names))
+    Float64[_brm_eval_prepared_expr(x, values, n) for n in 1:N]
+end
 _s2z_argument(x, lookup, N) = throw(ArgumentError(
     "S2Z Fisher selection: likelihood argument $(x) is not a literal or a named value"))
+
+# The names a likelihood argument reads.
+function _s2z_argument_names(x)
+    names = Symbol[]
+    _brm_map_references(ref -> (push!(names, ref.name); ref), x)
+    unique!(names)
+end
+
+# Every name the plans' scale and trials read must have a value at a draw:
+# `known(name)` says so. A missing one would fail at every draw, so it is
+# refused before sampling.
+function _s2z_check_arguments(plans, known)
+    for plan in plans, argument in (plan.scale, plan.trials)
+        missing_names = filter(!known, _s2z_argument_names(argument))
+        isempty(missing_names) || throw(ArgumentError(
+            "S2Z Fisher selection for `$(plan.block.predictor)` (group " *
+            "`$(plan.block.group)`): the likelihood reads `" *
+            join(missing_names, "`, `") * "`, which the compiled model names no " *
+            "value of; assign the argument to a name of its own"))
+    end
+    plans
+end
 
 """
     _s2z_row_information(plan, lookup) -> Vector{Float64}

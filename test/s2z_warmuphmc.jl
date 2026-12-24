@@ -354,6 +354,41 @@ end
     @test_throws ArgumentError BRM._s2z_information_plans(s2z(shifted))
 end
 
+# A scale written as an expression of model values is evaluated at each draw.
+# An argument the selection could not read used to fail at every draw, keep the
+# starting weights and say nothing.
+@testset "Sean's rule with a computed Gaussian scale" begin
+    computed = @brm begin
+        mu ~ 1 + x + (1 + x || g)
+        lsig ~ 1 + x
+        y .~ Normal.(mu, exp.(lsig))
+    end
+    sb = SBBRMI(computed(data); mod=@__MODULE__, s2z_groups=[:g], s2z_rho=0.0,
+        total_groups=())
+    plan = only(BRM._s2z_information_plans(sb))
+    @test plan.family === :gaussian
+    lsig = collect(range(-1, 1; length=length(data.y)))
+    @test BRM._s2z_row_information(plan, n -> n === :lsig ? lsig : error()) ≈ exp.(-2 .* lsig)
+    # A name without a value is refused before sampling.
+    @test BRM._s2z_check_arguments([plan], n -> n === :lsig) == [plan]
+    @test_throws r"reads `lsig`" BRM._s2z_check_arguments([plan], n -> false)
+    problem = compile(sb, :computed)
+    rp = adaptive_centering_problem(sb, problem, AutoEnzyme(); s2z_rule=:fisher)
+    ir = WarmupHMC.reparametrizer(rp)
+    ext = Base.get_extension(BRM, :BayesianRegressionModelsWarmupHMCExt)
+    n = length(BridgeStan.param_unc_names(problem.model))
+    positions = 0.3 .* randn(Xoshiro(41), n, 5)
+    index = ext._s2z_constrained_index(problem.model)
+    @test ext._s2z_select!(ir, positions, [plan], problem.model, sb.data, index)
+    weights = only(WarmupHMC.reparam_sources(rp))
+    @test weights != zeros(J, K) && all(w -> 0 <= w <= 1, weights)
+    # An error of the lookup itself is not a skipped draw.
+    unnamed = BRM.S2ZInformationPlan(plan.block, :gaussian,
+        BRM._BRMPreparedRef(:no_such_value, :scalar), nothing, plan.groups)
+    @test_throws r"no value named `no_such_value`" ext._s2z_select!(ir, positions,
+        [unnamed], problem.model, sb.data, index)
+end
+
 @testset "Per-window Sean rule on unbalanced groups ($evidence)" for evidence in
         (:linear_pool, :nuts_weighted)
     rp = adaptive_centering_problem(sb0, problem0, AutoEnzyme(); s2z_rule=:fisher)
