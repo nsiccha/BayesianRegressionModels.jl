@@ -1195,6 +1195,26 @@ end
               (c for c in plan.cells if c.group === :g))
 end
 
+# One SD of a correlated block has an upper bound and the other none, so the
+# emitted `upper` is a vector with an infinite entry.
+@stestset "RKBRMI and SBBRMI: one bounded and one unbounded SD in a block" begin
+    brmi = @brm panel(; seed=18) begin
+        mu ~ 1 + t + (1 + t | g)
+        effect(mu, Intercept) ~ Normal(100, 50)
+        sd(mu, g, Intercept) ~ Uniform(0.0, 100.0)
+        sd(mu, g, t) ~ Exponential(2.0)
+        y .~ Normal.(mu, se)
+    end
+    _, rk_plan, _ = rk_parity(brmi)
+    sb_plan, _ = sb_parity(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
+    for plan in (rk_plan, sb_plan)
+        bounded, unbounded = only(plan.blocks).log_scales
+        atom = only(bounded.bounded)
+        @test (atom.lower, atom.upper) == (0.0, 100.0) && isempty(bounded.linear)
+        @test isempty(unbounded.bounded) && only(unbounded.linear).weight == 1.0
+    end
+end
+
 @stestset "SBBRMI: an R2D2 block's unit and simplex scale atoms" begin
     data = (; subject=repeat([1, 2, 3, 4], inner=2), x=collect(range(-1.0, 1.0, length=8)),
               y=sin.(1:8) ./ 3)

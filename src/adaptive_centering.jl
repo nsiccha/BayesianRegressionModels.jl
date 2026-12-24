@@ -1221,7 +1221,9 @@ function _adaptive_bound_values(descriptor, output::BRMOutput, side::Symbol,
         "BRM adaptive centering: `$owner` $role has $(length(values)) " *
         "$side bounds for $n compiler-owned coordinates.",
     )
-    all(isfinite, values) || error(
+    # A vector of upper bounds holds `Inf` for a coordinate without one
+    # (`sd(mu, g, Intercept) ~ Uniform(0, 100)` beside an unbounded slope SD).
+    all(v -> isfinite(v) || side === :upper && v == Inf, values) || error(
         "BRM adaptive centering: `$owner` $role $side bounds must be finite.",
     )
     values
