@@ -10,7 +10,7 @@ Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [compat]
-HTMXObjects = "0.1.311"
+HTMXObjects = "0.1.337"
 
 [extras]
 RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
