@@ -62,6 +62,9 @@ instead of failing at run time.
 - `brm_conditional_draws` works for `Normal` and `NegativeBinomial2` responses
   with a predictor for the scale. It called the choice of predictor ambiguous, and
   `logical=:sigma` returned draws of `mu` labelled `sigma`; that is refused now.
+- `reprocess(rk, design)` on `RKBRMI` accepts a design without the response for
+  `Binomial` and `BetaBinomial2` models. A `Multinomial` response must still be
+  there, since its matrix gives the number of categories.
 
 ## 0.3.159
 

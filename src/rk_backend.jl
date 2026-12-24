@@ -8518,6 +8518,8 @@ function _rk_gate_trials_values!(specs::AbstractVector,
         trials = spec.trials
         n = _rk_trials_rows(spec, columns, n_obs)
         y = columns[spec.response]
+        # A design that omits the response has no counts to compare.
+        y isa _BRMAbsentResponse && continue
         noun = spec.family === :beta_binomial_logit ? "BetaBinomial2" :
             "Binomial"
         all(y .<= n) || error(

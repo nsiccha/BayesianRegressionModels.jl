@@ -711,6 +711,17 @@ end
             check_no_density(replay, u; response)
         end
     end
+    # Counts are compared with their trials only where the design has counts.
+    counted = (; x=[-1.0, 0.2, 0.9], n=[10, 12, 8], k=[3, 5, 2])
+    for law in ("Binomial.(n, p)", "Binomial.(10, p)", "BetaBinomial2.(n, p, 4.0)")
+        rk = RKBRMI(brm(counted, "logit(p) ~ 1 + x\nk .~ $law"; mod=@__MODULE__))
+        u = point(rk)
+        design = (; x=[0.1, 0.4], n=[10, 12], k=[1, 2])
+        replay = reprocess(rk, without(design, :k))
+        @test graph_value(replay, :p, u) == graph_value(reprocess(rk, design), :p, u)
+        check_no_density(replay, u; response=:k)
+        @test_throws "exceeds its trials" reprocess(rk, merge(design, (; k=[1, 13])))
+    end
     # The level count is the fit's: outcomes that miss a level bind to the
     # fitted program, and one past the fitted levels is refused.
     for (build, message) in ((RM.ordered, "outside the fitted levels 1..3"),
