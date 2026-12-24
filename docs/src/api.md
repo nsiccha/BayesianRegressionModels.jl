@@ -41,6 +41,7 @@ Choose a backend, construct an inference problem and retain fitted state. See [B
 ```@docs
 AbstractAdaptiveCenteringBlock
 AdaptiveCenteringBlock
+BayesianRegressionModels.BRMBoundRecord
 BRMCoordinatePair
 BRMCoordinateTransport
 BRMCoordinateTransportError
@@ -133,7 +134,11 @@ brm_svi_combine
 BayesianRegressionModels.brm_svi_device_runner
 brm_svi_fit
 brm_svi_optimizer_checkpoint
+BayesianRegressionModels.brm_svi_record_iterate!
 brm_svi_resume
+BayesianRegressionModels.brm_svi_set_state!
+BayesianRegressionModels.brm_svi_state
+BayesianRegressionModels.brm_svi_unit_factor
 rk_logdensity_problem
 rk_sampler_query
 s2z_effect_blocks
