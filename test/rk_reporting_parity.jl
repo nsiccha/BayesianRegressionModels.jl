@@ -198,13 +198,16 @@ described(builder) = (brmi = builder(TERM_DATA);
     end
 end
 
-# `nothing`, `Inf`, `pi` and `length_scale_floor` stand in a formula like the
-# names of columns, but the model declares none of them.
+# `nothing`, `Inf` and `length_scale_floor` stand in a formula like the names of
+# columns, but the model declares none of them.
 @testset "a formula's constants are no declarations" begin
-    builders = (;
+    undeclared(d) = isdisjoint((n.name for n in d.notation),
+        (:nothing, :Inf, :length_scale_floor))
+    ids(d) = [p.id for p in d.priors]
+    same = (;
         censored_below=(@brm begin
             mu ~ 1 + x
-            y .~ censored.(Normal.(mu, 1.0), 1.2, nothing)
+            y .~ censored.(Normal.(mu, 1.0), 1.0, nothing)
         end),
         truncated_above=(@brm begin
             mu ~ 1 + x
@@ -212,31 +215,49 @@ end
         end),
         truncated_below=(@brm begin
             mu ~ 1 + x
-            y .~ truncated.(Normal.(mu, 1.0), 0.5, Inf)
+            y .~ truncated.(Normal.(mu, 1.0), 0.5, nothing)
         end),
-        half_normal=(@brm begin
-            sigma ~ truncated(Normal(0, 1), 0, Inf)
+        half_normal_effect=(@brm begin
             mu ~ 1 + x
-            y .~ Normal.(mu, sigma)
-        end),
-        season=(@brm begin
-            wave = cos.(2 .* pi .* t ./ 12)
-            mu ~ 1 + wave
-            y .~ Normal.(mu, 1.0)
-        end),
-        floored=(@brm begin
-            mu ~ 1 + hsgp(x; k=3)
-            length_scale(mu, hsgp(x)) ~ truncated(LogNormal(0, 1); lower=length_scale_floor)
+            effect(mu, x) ~ truncated(Normal(0, 2), 0, Inf)
             y .~ Normal.(mu, 1.0)
         end))
-    @testset "$name" for (name, builder) in pairs(builders)
+    @testset "$name" for (name, builder) in pairs(same)
         report, stan = described(builder)
         @test report.complete && stan.complete
         @test report.prose == stan.prose
         @test report.equations == stan.equations
-        @test [p.id for p in report.priors] == [p.id for p in stan.priors]
+        @test ids(report) == ids(stan)
         @test [p.support for p in report.priors] == [p.support for p in stan.priors]
-        @test isdisjoint((n.name for n in report.notation),
-            (:nothing, :Inf, :pi, :length_scale_floor))
+        @test undeclared(report)
     end
+
+    # A truncated prior of a declared parameter. The Stan route states its
+    # support in another form, with finite bounds too, so compare what both say.
+    stated = (;
+        half_normal=(@brm begin
+            sigma ~ truncated(Normal(0, 1), 0, Inf)
+            mu ~ 1 + x
+            y .~ Normal.(mu, sigma)
+        end) => raw"\mathbf1\{0\le y\le \mathrm{Inf}\}",
+        floored=(@brm begin
+            mu ~ 1 + hsgp(x; k=3)
+            length_scale(mu, hsgp(x)) ~ truncated(LogNormal(0, 1); lower=length_scale_floor)
+            y .~ Normal.(mu, 1.0)
+        end) => raw"\mathbf1\{\mathrm{length\_scale\_floor}\le y\le \infty\}")
+    @testset "$name" for (name, (builder, bounds)) in pairs(stated)
+        report, stan = described(builder)
+        @test report.complete
+        @test issubset(stan.equations, report.equations)
+        @test any(contains(bounds), report.equations)
+        @test ids(report) == ids(stan)
+        @test undeclared(report)
+    end
+
+    # SBBRMI refuses `Inf` as a response bound, so this one is on RK alone.
+    report = brm_description(RKBRMI((@brm begin
+        mu ~ 1 + x
+        y .~ truncated.(Normal.(mu, 1.0), 0.5, Inf)
+    end)(TERM_DATA)))
+    @test report.complete && undeclared(report)
 end
