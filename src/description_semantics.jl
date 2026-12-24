@@ -492,7 +492,7 @@ function _brmd_constants(plan)
              value=_brmd_snapshot(entry.const_), dimension_coupled=entry.dim_coupled)
           for (key,entry) in sort!(collect(plan.preproc); by=p -> string(first(p)))
           if !(entry.kind in (:submodel_hook, :collection_cells, :component_cell,
-                              :declared_extent)))
+                              :declared_extent, :path_times)))
 end
 
 _brmd_module(d) = d.plan.model.mod

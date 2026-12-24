@@ -3664,6 +3664,11 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
             "`ragged(y, group) ~ …` observation, a spelling BRM retired in " *
             "570403f6; this model was built by an older BRM. Rebuild it with the " *
             "observation in its `@plate` cell (`y[rows[i]] ~ …`) and refit.")
+    elseif e.kind === :path_times
+        freeze && _sb_check_path_times(e, _brm_df_column(df, e.raw_ref))
+        new_preproc[key] = freeze ? e : PreprocEntry(:path_times,
+            merge(e.const_, (; times=_brm_replay_ar_time(_brm_df_column(df, e.raw_ref),
+                e.const_.term === :dar))), e.raw_ref, true)
     elseif e.kind === :rw
         # `rw(time)`: a forecast appends steps past the fitted grid; each row
         # reads its own point.
@@ -12680,6 +12685,34 @@ function _sb_term_group_block(::typeof(hsgp), call)
     (; fields=[field])
 end
 
+# An `ar`/`dar` path has one latent value per fitted row, in row order, and the
+# program reads the time column only for its length. So the draws of the fit
+# belong to its times, which this record keeps for `reprocess` to compare: the
+# column itself passes through. `term` is `:ar` or `:dar`.
+# A frozen re-emission on other rows (a rebuilt plan) is held to the fit's.
+function _sb_record_path_times!(data, term::Symbol, source::Symbol, times)
+    key = Symbol(:__sb_path_times__, term, :_, source)
+    frozen = _sb_frozen_preproc_entry(data, key, :path_times, source)
+    isnothing(frozen) || _sb_check_path_times(frozen, times)
+    _sb_record_preproc!(data, key, something(frozen,
+        PreprocEntry(:path_times, (; term, times=copy(times)), source, true)))
+end
+
+# A frozen replay evaluates the fitted path, so its rows must be the fitted
+# ones from the first on: a leading part of the path is that path.
+function _sb_check_path_times(e::PreprocEntry, raw)
+    (; term, times) = e.const_
+    column = "`$term($(e.raw_ref))`"
+    raw isa AbstractVector || error("sbimpl: reprocess: the time column of $column must be a vector")
+    n = length(raw)
+    n <= length(times) && all(i -> isequal(raw[i], times[i]), 1:n) && return nothing
+    error("sbimpl: reprocess: $column holds one latent value per fitted time, in ",
+        "the order of the fitted rows, and the new data has other times. Its path ",
+        "does not carry to them, and a forecast of it is not supported. Keep the ",
+        "fitted times (or the first of them, in their order), or use ",
+        "`freeze_constants=false` to rebuild the term for a new fit.")
+end
+
 # `ar(time; p=1)` AR(1) residual submodel. Routes to `_sb_ar1`, which owns the
 # phi / epsilon parameters and returns the per-row u[t] as a single length-N
 # column. popefs multiplies by an overall beta -- harmless, but a direct-
@@ -12692,6 +12725,7 @@ _sb_predictor_term!(stmts, data, ::typeof(ar), t; target=nothing, kwargs...) = b
     # for named data columns, but be defensive -- the submodel uses it as a
     # length probe via `num_elements(time)`.
     data[xname] = prepared.state.time
+    _sb_record_path_times!(data, :ar, xname, prepared.state.time)
     # Namespace the AR(1) column (and thus the `_sb_ar1` phi/epsilon parameters it
     # owns) by the RESPONSE, not just the time column: two `ar(time; p=1)` terms
     # over the SAME time axis on different responses (e.g. a shared-Rt model with
@@ -12712,6 +12746,7 @@ _sb_predictor_term!(stmts, data, ::typeof(dar), t;
     prepared = _brm_prepare_term(t, target,
         (; data=Dict{Symbol,Any}(xname => raw)))
     data[xname] = prepared.state.time
+    _sb_record_path_times!(data, :dar, xname, prepared.state.time)
     col_name = Symbol(:dar_, target, :_, xname)
     submodel = _sb_dar_submodel_expr(term_overrides, t)
     push!(stmts, Expr(:call, :~, col_name, _sb_term_model_call(
