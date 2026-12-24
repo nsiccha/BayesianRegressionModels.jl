@@ -109,7 +109,7 @@ SparseMatrixColorings = "0.4.25"
 StanBlocks = "0.2.112"
 StaticArrays = "1"
 Treebars = "0.1.18"
-WarmupHMC = "0.3.47"
+WarmupHMC = "0.3.59"
 julia = "1.10"
 
 [extras]
@@ -176,7 +176,7 @@ rev = "e97a101932d2ab172289f9d6f25814cb5ef84a22"
 
 [sources.WarmupHMC]
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"
-rev = "18c18c30035da7f3c4c91469a5be64cd904f72ae"
+rev = "52db9d9743463d95f965a2c20d0b917f98ff5269"
 
 [sources.DocStringExtensions]
 url = "https://github.com/JuliaDocs/DocStringExtensions.jl"

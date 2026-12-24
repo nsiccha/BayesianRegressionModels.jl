@@ -95,7 +95,7 @@ SequentialMonteCarlo = "0.7.0"
 StanBlocks = "0.2.112"
 StatsBase = "0.34"
 Treebars = "0.1.18"
-WarmupHMC = "0.3.47"
+WarmupHMC = "0.3.59"
 julia = "1.10"
 DocStringExtensions = "0.10.2"
 # 3.60 is the first registered release that admits DocStringExtensions 0.10,
@@ -278,7 +278,9 @@ url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 # 0.3.53 takes SciMLBase from the registry (3.60 or later) instead of our fork.
 # 0.3.54: a poor centering also restarts a window under a CandidateScoringPlan,
 # which BRM problems have (published on WarmupHMC dev).
-rev = "18c18c30035da7f3c4c91469a5be64cd904f72ae"
+# 0.3.59: `completion_warmup_mcmc(rng, lpdf; n_chains)` seeds the chains and sets
+# the quorum (docs/examples/quorum.jl). 52db9d97 is 0.3.61.
+rev = "52db9d9743463d95f965a2c20d0b917f98ff5269"
 
 [sources.SequentialMonteCarlo]
 url = "https://github.com/awllee/SequentialMonteCarlo.jl.git"

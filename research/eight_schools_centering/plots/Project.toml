@@ -34,7 +34,7 @@ WebP = "e3aaa7dc-3e4b-44e0-be63-ffb868ccd7c1"
 AlgebraOfVega = "0.2.207"
 CEnum = "1"
 CSV = "1.3.0"
-WarmupHMC = "0.3.47"
+WarmupHMC = "0.3.59"
 julia = "1.10"
 
 FreeType = "4.1.1"
@@ -91,7 +91,7 @@ rev = "debb49e7f10991c3329df9e256c671e8ce7229a1"
 
 [sources.WarmupHMC]
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"
-rev = "18c18c30035da7f3c4c91469a5be64cd904f72ae"
+rev = "52db9d9743463d95f965a2c20d0b917f98ff5269"
 
 [extras]
 Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"
