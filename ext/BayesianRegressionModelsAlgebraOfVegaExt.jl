@@ -9,17 +9,22 @@ const BRM = BayesianRegressionModels
 const COLORS = ["#0B7BEC", "#E67E22", "#16877A", "#984EA3"]
 const BANDS = [:q05 => :q95, :q10 => :q90, :q25 => :q75]
 
-"""Posterior quantile ribbons; these are not automatically predictive intervals."""
+"""
+Posterior quantile ribbons; these are not automatically predictive intervals.
+`series` (`_conditional_series`) draws one coloured ribbon per level of `:series`.
+"""
 function posteriorplot(curves; x=:time, ylabel="Response", title="",
                        observations=nothing, observed_y=:response, logscale=false,
-                       xlabel="Observation", bands=BANDS, observation_markersize=7)
+                       xlabel="Observation", bands=BANDS, observation_markersize=7,
+                       series=nothing)
     ribbon = data(curves) * mapping(x => xlabel, :q50 => ylabel) *
-        lineribbon(bands=bands)
+        _series_color(series) * lineribbon(bands=bands)
     layers = isnothing(observations) ? ribbon : ribbon +
         data(observations) * mapping(x => xlabel, observed_y => ylabel) *
         visual(Scatter; color="#252525", opacity=0.65, markersize=observation_markersize)
     layers * config(width=620, height=320, title=title,
-        scales=scales(Y=(; scale=logscale ? log10 : identity)))
+        scales=scales(; Y=(; scale=logscale ? log10 : identity),
+                      _series_palette(series)...))
 end
 
 """Coordinates versus hyperparameters, with an independently scaled panel per pair."""
@@ -200,25 +205,65 @@ function _conditional_x_column(result, by, what)
     column
 end
 
-function _conditional_rows(draws::AbstractMatrix, xs; probs, how)
+# The curves of a grid that holds several rows at one x: one per combination of
+# the other columns that differ there. Returns each row's `labels`, the curves'
+# `levels` in grid order and the legend's `title`, or `nothing` for one curve.
+function _conditional_series(grid::NamedTuple, x_column::Symbol)
+    xs = grid[x_column]
+    allunique(xs) && return nothing
+    at_x = Dict{Any,Vector{Int}}()
+    foreach(i -> push!(get!(at_x, xs[i], Int[]), i), eachindex(xs))
+    names = Tuple(name for (name, column) in pairs(grid)
+                  if name !== x_column && column isa AbstractVector &&
+                     length(column) == length(xs) &&
+                     any(rows -> !allequal(view(column, rows)), values(at_x)))
+    isempty(names) && return nothing
+    columns = map(name -> _level_labels(grid[name]), names)
+    labels = length(names) == 1 ? only(columns) :
+        [join((string(name, " = ", column[i]) for (name, column) in zip(names, columns)), ", ")
+         for i in eachindex(xs)]
+    (; labels, levels=unique(labels), title=join(names, ", "))
+end
+
+# Short labels that still tell every pair of values apart.
+_level_labels(values) = string.(values)
+function _level_labels(values::AbstractVector{<:AbstractFloat})
+    distinct = length(unique(values))
+    for digits in 3:16
+        labels = string.(round.(values; sigdigits=digits))
+        length(unique(labels)) == distinct && return labels
+    end
+    string.(values)
+end
+
+_series_color(::Nothing) = mapping()
+_series_color(series) = mapping(color=:series => sorter(series.levels) => series.title)
+# The package palette while it has a colour per curve, else the renderer's own.
+_series_palette(::Nothing) = (;)
+_series_palette(series) =
+    length(series.levels) <= length(COLORS) ? (; Color=(; palette=COLORS)) : (;)
+_series_row(::Nothing, _i) = (;)
+_series_row(series, i) = (; series=series.labels[i])
+
+function _conditional_rows(draws::AbstractMatrix, xs, series; probs, how)
     length(xs) == size(draws, 2) || throw(DimensionMismatch(
         "Conditional plot x values must match the grid elements " *
         "(matrix columns)"))
     summaries = BRM.brm_summarize_draws(draws; probs, how)
     bands = [Symbol(:lower_, k) => Symbol(:upper_, k)
              for k in eachindex(probs)]
-    rows = map(summaries, xs) do summary, x
-        merge(summary, (; x))
-    end
+    rows = [merge(summaries[i], (; x=xs[i]), _series_row(series, i))
+            for i in eachindex(summaries, xs)]
     rows, bands
 end
 
 function _conditional_ribbon(result::NamedTuple, x_column;
                              probs=[0.95, 0.8, 0.5], how=:hdi,
                              ylabel="Response", kwargs...)
-    rows, bands = _conditional_rows(result.draws, result.grid[x_column];
+    series = _conditional_series(result.grid, x_column)
+    rows, bands = _conditional_rows(result.draws, result.grid[x_column], series;
                                     probs, how)
-    posteriorplot(rows; x=:x, bands, ylabel, kwargs...)
+    posteriorplot(rows; x=:x, bands, ylabel, series, kwargs...)
 end
 
 function BRM.brm_predictionsplot(cond::NamedTuple; by=:auto,
@@ -260,24 +305,25 @@ function BRM.brm_comparisonsplot(contrast::NamedTuple; x_by,
     n_sub = contrast.n_sub
     length(summaries) == length(contrast.pairs) * n_sub || throw(DimensionMismatch(
         "Comparison plot draws do not factor into pairs × $n_sub sub-cells."))
+    series = _conditional_series(contrast.subgrid, x_by)
     rows = map(eachindex(summaries)) do i
-        pair = cld(i, n_sub)
-        merge(summaries[i], (; x=xs[mod1(i, n_sub)],
-                              pair=contrast.labels[pair]))
+        pair, cell = cld(i, n_sub), mod1(i, n_sub)
+        merge(summaries[i], (; x=xs[cell], pair=contrast.labels[pair]),
+              _series_row(series, cell))
     end
     null = contrast.how === :diff ? 0.0 : 1.0
     reference = [(; x, y=null, pair=label)
-                 for label in contrast.labels for x in xs]
+                 for label in contrast.labels for x in unique(xs)]
     label = isnothing(ylabel) ?
         (contrast.how === :diff ? "Difference" : "Ratio") : ylabel
     ribbon = data(rows) * mapping(:x => xlabel, :q50 => label;
                                   col=:pair => "Comparison") *
-        lineribbon(bands=bands)
+        _series_color(series) * lineribbon(bands=bands)
     null_layer = data(reference) * mapping(:x => xlabel, :y => label;
                                            col=:pair => "Comparison") *
         visual(Lines; linewidth=1.5, linestyle=:dash)
     (ribbon + null_layer) * config(width=320, height=300, title=title,
-        scales=scales(Color=(; palette=COLORS)))
+        scales=scales(; _series_palette(series)...))
 end
 
 end
