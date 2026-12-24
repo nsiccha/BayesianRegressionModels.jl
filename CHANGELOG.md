@@ -59,6 +59,9 @@ instead of failing at run time.
 - The C++ data entry of a first fit (`replay=false`) refuses a model that
   `reprocess` made. It computed centring, scales and levels from the new rows
   without a message. Pass `replay=true`, or export from the fitted `RKBRMI`.
+- `brm_conditional_draws` works for `Normal` and `NegativeBinomial2` responses
+  with a predictor for the scale. It called the choice of predictor ambiguous, and
+  `logical=:sigma` returned draws of `mu` labelled `sigma`; that is refused now.
 
 ## 0.3.159
 
