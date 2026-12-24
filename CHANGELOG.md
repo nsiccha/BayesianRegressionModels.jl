@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.156
+
+- New opt-in precompile workload for `RKBRMI`. An environment that sets
+  `precompile_workload = true` for BayesianRegressionModels builds one small
+  model while the package's ReactiveKernels extension is precompiled, so that
+  a fresh process no longer compiles the code that plans and lowers a model.
+  It is off by default: the extension is precompiled again after every change
+  to the package or a dependency, so the workload pays only where packages are
+  pinned. To switch it on, list the package under `[deps]` or `[extras]` and
+  put this into `LocalPreferences.toml` beside the environment's
+  `Project.toml`:
+
+  ```toml
+  [BayesianRegressionModels]
+  precompile_workload = true
+  ```
+
 ## 0.3.155
 
 - `brm_description(rk::RKBRMI)` describes the structured terms `car`, `s`,

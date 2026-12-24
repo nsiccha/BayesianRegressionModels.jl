@@ -1,3 +1,12 @@
+# Whether the environment asks for the precompile workload: the preference
+# `precompile_workload` of this package, read while this image is built. The
+# ReactiveKernels extension asks this constant, because an extension module has
+# no preferences of its own; its image is rebuilt whenever this one is. The
+# default is `false`: the images are rebuilt with every change to this package
+# or a dependency, so only an environment that pins its packages and starts
+# several processes per build gains from the workload.
+const _WORKLOADS = @load_preference("precompile_workload", false)::Bool
+
 # These signatures consume syntax, rather than specializing on each model's
 # expression tree. Generate their native code in the package image so the first
 # artifact request can reuse it. No data, user callable or numerical kernel is
