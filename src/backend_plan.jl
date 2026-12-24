@@ -2624,11 +2624,32 @@ end
 #   the fit hold no column for it. It is declared like any response and is not
 #   among the conditioned names (`_rk_conditioned_names`), so RKPPL's activity
 #   analysis decides its role and the roles of what only it reads.
+#
+# `cells` is the number of cells the new design gives the plate that reads the
+# response, where the design determines it.
 struct _BRMAbsentResponse{T} <: AbstractVector{T}
     name::Symbol
     omitted::Bool
+    cells::Union{Nothing,Int}
 end
-_BRMAbsentResponse{T}(name::Symbol) where {T} = _BRMAbsentResponse{T}(name, false)
+_BRMAbsentResponse{T}(name::Symbol, omitted::Bool=false) where {T} =
+    _BRMAbsentResponse{T}(name, omitted, nothing)
+_brm_with_cells(x::_BRMAbsentResponse{T}, cells) where {T} =
+    _BRMAbsentResponse{T}(x.name, x.omitted, cells)
+# A column of the response's type and `cells` entries for a program that reads
+# nothing but its length, or `nothing`. A value read by accident shows.
+function _brm_length_column(x::_BRMAbsentResponse{T}) where {T}
+    unread = _brm_unread_value(T)
+    x.cells === nothing || unread === nothing ? nothing :
+        T[_brm_unread_value(T) for _ in 1:x.cells]
+end
+_brm_unread_value(::Type) = nothing
+_brm_unread_value(::Type{T}) where {T<:AbstractFloat} = T(NaN)
+_brm_unread_value(::Type{T}) where {T<:Integer} = typemin(T)
+function _brm_unread_value(::Type{Vector{T}}) where {T}
+    unread = _brm_unread_value(T)
+    unread === nothing ? nothing : T[unread]
+end
 _brm_absent_read(x::_BRMAbsentResponse) = error(
     x.omitted ? "RK backend: the data hold no column for response `$(x.name)`, whose " *
         "values this model reads while planning; supply `$(x.name)`" :
