@@ -19,6 +19,12 @@ instead of failing at run time.
   state again. An RKBRMI fit from before 0.3.106 with
   `effect(lp, :) ~ r2d2(...)` and group effects is such a case: its draws are
   of another model.
+- Opening a stored fit (`RKBRMI(model, state::BRMFittedState)`) recovers its
+  plan faster, above all for a state with smooth terms that BRM 0.2.440 or
+  earlier exported. BRM compares the stored program with that spelling first,
+  where it tried every later one before it, prints each program once per
+  comparison, and copies its expressions at a fraction of the cost. Which
+  states open, and what they open as, is unchanged.
 
 ## 0.3.160
 

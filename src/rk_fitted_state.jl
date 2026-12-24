@@ -1429,6 +1429,38 @@ end
 # With `refuse = false` a state no spelling recognises is `nothing`.
 function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan=nothing,
         older_plan=nothing, roles=nothing, refuse::Bool=true)
+    # The smooth-term spelling through 0.2.440, planned again and compared
+    # whole: the converted state, or `nothing`, and beside it the comparison.
+    function older_smooth()
+        _rk_with_legacy_smooth() do
+            older_plan === nothing && (older_plan = replan())
+            # Every program of that spelling was written non-centred, before
+            # BRM stated blocks as their law (0.2.451).
+            older = _rk_emit_ast(older_plan; documentation, laws=nothing)
+            recognised, nearer = _rk_recognised_fitted_state(state, older_plan, older,
+                documentation; prefix)
+            recognised === nothing ? nothing : (recognised, older_plan, older), nearer
+        end
+    end
+    # Recognition has already updated the program in the returned state.
+    # Its fitted values still belong to the original constant spelling.
+    current_smooth(older) = _rk_current_smooth_state(older..., plan,
+        _rk_constants_as_stored(state.program, emitted, plan),
+        _rk_replay_statements(emitted, plan); prefix)
+    smooth = replan !== nothing && _rk_has_smooth_terms(plan)
+    # A program that defines that spelling's own graph is of no other one, and
+    # each of the others costs a plan, an emission and a comparison, several
+    # where the model has a plate. So it is compared first. It is still compared
+    # with the others when it is not this one, for the spellings that change
+    # something else besides and for the refusal (snag `rk-fitted-replay-6b2ac29c`).
+    # Inside that spelling, where a carry's identity is rebuilt
+    # (`_rk_older_spelling`), `plan` is of it already: nothing is converted, and
+    # the comparison with `emitted` below comes first.
+    smooth_nearer = nothing
+    if smooth && !_rk_legacy_smooth() && _rk_older_smooth_program(state.program)
+        older, smooth_nearer = older_smooth()
+        older === nothing || return current_smooth(older)
+    end
     recognised, closest = _rk_recognised_fitted_state(state, plan, emitted, documentation;
         prefix, roles)
     recognised === nothing || return recognised
@@ -1503,22 +1535,12 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
         legacy === nothing || return _rk_with_fitted_program(legacy,
             _rk_replay_statements(emitted, plan))
     end
-    if replan !== nothing && _rk_has_smooth_terms(plan)
-        older = _rk_with_legacy_smooth() do
-            older_plan === nothing && (older_plan = replan())
-            # Every program of that spelling was written non-centred, before
-            # BRM stated blocks as their law (0.2.451).
-            older = _rk_emit_ast(older_plan; documentation, laws=nothing)
-            recognised, nearer = _rk_recognised_fitted_state(state, older_plan, older,
-                documentation; prefix)
-            closest = _rk_closer_program(closest, nearer)
-            recognised === nothing ? nothing : (recognised, older_plan, older)
+    if smooth
+        if smooth_nearer === nothing
+            older, smooth_nearer = older_smooth()
+            older === nothing || return current_smooth(older)
         end
-        # Recognition has already updated the program in the returned state.
-        # Its fitted values still belong to the original constant spelling.
-        older === nothing || return _rk_current_smooth_state(older..., plan,
-            _rk_constants_as_stored(state.program, emitted, plan),
-            _rk_replay_statements(emitted, plan); prefix)
+        closest = _rk_closer_program(closest, smooth_nearer)
     end
     # Refuse by the spelling the saved program shares the most statements with.
     # Against this BRM's own, a program of an earlier spelling differs first
@@ -1543,13 +1565,18 @@ _rk_calls_components(_plan) = false
 # does not hold such a constant as this BRM writes it. The replay binds the
 # scalar the state holds (`scalars`), so nothing else of the state changes.
 function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix, roles=nothing)
-    program = _rk_replay_statements(emitted, plan)
     spelled(candidate) = _rk_constants_as_stored(state.program, candidate, plan)
     # The saved program read as `candidate` writes it, beside `candidate`'s own.
-    compared(candidate) = (_rk_stored_program(state.program, candidate),
-        _rk_replay_statements(candidate, plan))
+    # Printing a program costs as much as emitting it, so its text is printed
+    # once and passed on.
+    function compared(candidate)
+        text = _rk_program_statements(candidate)
+        _rk_stored_program(state.program, candidate, text),
+            vcat(text, _rk_generated_statements(plan, candidate))
+    end
     candidate = spelled(emitted)
     stored, current = compared(candidate)
+    program = candidate === emitted ? current : _rk_replay_statements(emitted, plan)
     stored == current && return (state.program == program ? state :
         _rk_with_fitted_program(state, program)), (stored, current)
     # Through 0.3.14 BRM left out of a program what no observation reaches. The
