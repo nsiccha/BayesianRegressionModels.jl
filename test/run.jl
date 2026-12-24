@@ -11,10 +11,12 @@
 # - Names may omit `test/` and `.jl`. Files run in the order given.
 # - `file:filter,filter` runs only that file's matching `@stestset` blocks: the file
 #   sees the filters as its `ARGS`, as if started alone with them
-#   (`testset_filter.jl`). It fails if none matches. A file named without filters
-#   sees an empty `ARGS`.
-# - `BRM_TEST_FILTER` still applies to every file. A file without a match is
-#   skipped, and the process fails if no file passed.
+#   (`testset_filter.jl`). It fails if none matches. Filters for a file without a
+#   `@stestset` are an error before any file runs, since that file would run whole.
+#   A file named without filters sees an empty `ARGS`.
+# - `BRM_TEST_FILTER` still applies to every file with `@stestset` blocks; another
+#   runs whole. A file without a match is skipped, and the process fails if no file
+#   passed.
 # - A file's failure is reported and the run goes on to the next file; the
 #   process exits 1 if any file failed, after a summary line per file. Within a file
 #   the `@stestset` blocks after a failed one still run, until three have failed.
@@ -32,6 +34,14 @@ end
 isempty(_RUN_FILES) && error("test/run.jl: name the test files to run")
 for file in _RUN_FILES
     isfile(file.path) || error("test/run.jl: no test file $(file.path)")
+end
+
+# Filters choose `@stestset` blocks (`testset_filter.jl`). A file without one would
+# run whole and read as if only the named sets had run.
+for file in _RUN_FILES
+    isempty(file.filters) || occursin(r"^\s*@stestset\b"m, read(file.path, String)) ||
+        error("test/run.jl: $(basename(file.path)) has no `@stestset`, so it cannot run only ",
+            join(repr.(file.filters), ", "), "; name it without filters")
 end
 empty!(ARGS)
 

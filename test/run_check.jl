@@ -117,6 +117,13 @@ end
     @test none.states[3:end] == ["start fruit", "failed fruit", "start vegetable", "passed vegetable"]
 end
 
+@testset "filters for a file that cannot choose its sets stop the run" begin
+    run = run_toys("vegetable.jl", "red.jl:red")
+    @test !run.ok
+    @test occursin("red.jl has no `@stestset`", run.text) && occursin("\"red\"", run.text)
+    @test isempty(run.states) && !occursin("ran leek", run.text)
+end
+
 @testset "BRM_TEST_FILTER skips a file without a match" begin
     run = run_toys("fruit.jl", "vegetable.jl"; filter="leek")
     @test run.ok
