@@ -25,17 +25,24 @@ constrain_draws(unc_draws, instance; rng_seed) = begin
     mat
 end
 
+# Split each Stan name at its first `.` into its parameter and its position
+# there: 0 for a scalar, `i` for `v.i`, and the running position in Stan's
+# column-major order for a matrix element `L.i.j`, so every element has its own.
+function split_param_names(names)
+    params = [String(first(split(nm, '.'; limit=2))) for nm in names]
+    seen = Dict{String,Int}()
+    index = [occursin('.', nm) ? (seen[p] = get(seen, p, 0) + 1) : 0
+             for (nm, p) in zip(names, params)]
+    (; params, index)
+end
+
 # Build the (long, wide, summary) DataFrame triple from a constrained draws
 # matrix `constrained` (m × n) and its matching parameter `names` (length m).
-# Splits indexed names on the first `.` into (:param, :index) with :index as Int
-# (0 for scalars); summary groups by (:param, :index) with the bands columns
-# expected by `pointinterval(bands=…)` / `lineribbon(bands=…)`.
+# `split_param_names` gives (:param, :index); summary groups by the two, with the
+# bands columns expected by `pointinterval(bands=…)` / `lineribbon(bands=…)`.
 dfs_from_constrained(constrained, names) = begin
     n = size(constrained, 2)
-    splits     = [split(nm, '.', limit=2) for nm in names]
-    base_names = [String(first(s)) for s in splits]
-    parse_idx(s) = (v = tryparse(Int, s); isnothing(v) ? 0 : v)
-    indices    = [length(s) > 1 ? parse_idx(String(s[2])) : 0 for s in splits]
+    base_names, indices = split_param_names(names)
     long = DataFrame(
         param = repeat(base_names, inner=n),
         index = repeat(indices, inner=n),

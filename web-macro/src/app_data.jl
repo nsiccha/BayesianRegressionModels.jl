@@ -154,8 +154,7 @@
                 gq_set = Set(setdiff(generated.names, p_tp_names))
                 classify(name) =
                     name in tp_set ? "TP" : name in gq_set ? "GQ" : "P"
-                splits     = [split(nm, '.', limit=2) for nm in generated.names]
-                base_names = [String(first(s)) for s in splits]
+                base_names = split_param_names(generated.names).params
                 kinds      = [classify(nm) for nm in generated.names]
                 uniq_base  = unique(base_names)
                 uniq_kind  = [kinds[findfirst(==(b), base_names)] for b in uniq_base]
@@ -173,27 +172,12 @@
             @struct truth = begin
                 df = begin
                     truth_col = view(generated.value, :, fit.draw_idx)
-                    splits     = [split(nm, '.', limit=2) for nm in generated.names]
-                    base_names = [String(first(s)) for s in splits]
-                    parse_idx(s) = (v = tryparse(Int, s); isnothing(v) ? 0 : v)
-                    indices    = [length(s) > 1 ? parse_idx(String(s[2])) : 0 for s in splits]
-                    DataFrame(
-                        param = base_names,
-                        index = indices,
-                        truth = collect(truth_col),
-                    )
+                    (; params, index) = split_param_names(generated.names)
+                    DataFrame(; param=params, index, truth=collect(truth_col))
                 end
                 unc_df = begin
-                    unc_names = BridgeStan.param_unc_names(fit.instance)
-                    splits     = [split(nm, '.', limit=2) for nm in unc_names]
-                    base_names = [String(first(s)) for s in splits]
-                    parse_idx(s) = (v = tryparse(Int, s); isnothing(v) ? 0 : v)
-                    indices    = [length(s) > 1 ? parse_idx(String(s[2])) : 0 for s in splits]
-                    DataFrame(
-                        param = base_names,
-                        index = indices,
-                        truth = fit.truth_unc,
-                    )
+                    (; params, index) = split_param_names(BridgeStan.param_unc_names(fit.instance))
+                    DataFrame(; param=params, index, truth=fit.truth_unc)
                 end
             end
             # Simulation-based calibration setup: pick one draw from the prior
