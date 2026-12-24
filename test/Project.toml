@@ -703,7 +703,11 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # (test/rk_growing_tables.jl).
 # 0.2.286 (18c9f3de): the back ends ReactiveKernelsJAX, ReactiveKernelsCpp and
 # ReactiveKernelsJS are packages of their own, which the tests that ask for code load.
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+# 0.2.288 fixes the C++ gradient of truncated responses at a tight bound
+# (test/family_by_exports.jl). 0.2.308 gives a Cholesky factorization the failure
+# to throw, which a sampler rejects (test/rk_rejected_factorization.jl), and has
+# `cpp_library`. 5b2ae65f is 0.2.314.
+rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -907,22 +911,22 @@ subdir = "lib/EnzymeCore"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsJAX]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
 subdir = "packages/ReactiveKernelsJAX"
 
 [sources.ReactiveKernelsCpp]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
 subdir = "packages/ReactiveKernelsCpp"
 
 [sources.ReactiveKernelsJS]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
 subdir = "packages/ReactiveKernelsJS"
 
 [sources.ReactiveKernelsPPL]
@@ -997,12 +1001,13 @@ subdir = "packages/ReactiveKernelsJS"
 # (test/rk_reprocess_rows.jl).
 # 0.2.130 (c92b375f) compiles the SMC bridge and moves once for every density
 # type (test/smc.jl).
+# 0.2.147 (d74bcd00) is the version beside RK 0.2.314.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "c92b375ffe26a5c103a754c3a52e884ea8911adb"
+rev = "d74bcd003c52423eb57e859016ceaba352c1108a"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]
