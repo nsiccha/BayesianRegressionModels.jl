@@ -88,6 +88,13 @@ one process:
 julia --project=test test/run.jl rk_law_overlay rk_law_checkpoints changelog
 ```
 
+A test that asks for JAX, C++ or JavaScript code loads the back end that writes
+it: `ReactiveKernelsJAX` for `jax_source`, `ReactiveKernelsCpp` for `cpp_source`,
+`cpp_entry` and the bindings, `ReactiveKernelsJS` for `js_source` and `js_run`.
+`entry_data`, `entry_kernel`, `entry_signature` and `rk_new_population_query` need
+`ReactiveKernelsCpp` too, also when the kernel runs in Julia.
+`setup_env.jl` takes them from the pinned ReactiveKernels checkout.
+
 Each file runs in a fresh module of its own, but BRM, ReactiveKernels, Enzyme
 and the other shared packages load and compile once for the whole set. Running
 each file as its own `julia --project=test test/<file>.jl` compiles them again
@@ -1418,6 +1425,14 @@ another completion. Snag `coordinate-trans-23993804`; the free entries of
 `mi(x)::shares(total, rows)` are covered in `mi_group_totals.jl`, and NLME
 unit draws reaching Stan in `nlme_joint_start.jl`.
 
+`backend_agreement.jl` checks `brm_backend_agreement` on two compiled models, one
+with a centered block on Stan and one with a standardized completion on RK. Both
+agree as built. Wrappers around RK's problem then make each check of the report
+fail: another log density or gradient, a point where one backend alone is
+finite or raises, no comparable point, and an answer that changes after a far
+point. It also moves matrices of draws both ways and compares them with the
+moved columns.
+
 `nlme_shares_units.jl` (test environment) reads such a completion with region
 units: the centred reading refused, the non-centered grouped coordinates as
 unit draws of the region owning each group (free entries beside them), the
@@ -2412,6 +2427,12 @@ schedule. On an exactly Gaussian target with 32 tight globals every unit reads,
 where q* is known, settling brings the returned factor closer to q* and its global
 means within half an optimal sd (the earlier schedule: about one). About 6 minutes
 warm, most of it the exact Hessian; it accepts testset substring filters.
+
+`nlme_svi_device_state.jl` checks what a device runner reads and writes by name:
+a unit's factor, the state out of a run and back into it, the iterate histories,
+the problem's controls and scale rule, and the field order of the bound records.
+Fits advanced through the state alone must equal the native ones. Most sets use an
+analytic toy, the last two one small model. It accepts testset substring filters.
 
 `nlme_svi_stationarity.jl` checks the bounded parameter-iterate guard: stationary
 autocorrelated series, 1,000-coordinate multiplicity, slow drift, an unvisited

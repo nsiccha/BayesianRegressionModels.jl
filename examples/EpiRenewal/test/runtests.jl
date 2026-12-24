@@ -131,7 +131,7 @@ end
 # the same BRMI compiled to Stan: equal log density and gradient at the same coordinates
 # (`brm_coordinate_transport` maps RK's onto Stan's). The JAX module of each program
 # (`jax_source`) must equal the native RK program; `RK_JAX_PYTHON` names a Python with jax.
-using ReactiveKernels, ReactiveKernelsPPL, Enzyme
+using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsJAX, ReactiveKernelsCpp, Enzyme
 using DifferentiationInterface: AutoEnzyme
 import Libdl
 const BRM = BayesianRegressionModels

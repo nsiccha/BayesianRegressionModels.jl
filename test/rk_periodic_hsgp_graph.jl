@@ -2,6 +2,7 @@
 # RK_JAX_PYTHON=<python with jax> BRM_JAX_REQUIRE=1 julia --project=test test/rk_periodic_hsgp_graph.jl
 using Test, Random
 using BayesianRegressionModels, Distributions, ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernelsJAX
 using Enzyme, ADTypes, LogDensityProblems
 include("testset_filter.jl")
 include("jax_module_driver.jl")

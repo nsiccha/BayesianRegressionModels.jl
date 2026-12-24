@@ -20,6 +20,7 @@
 using Test
 include(joinpath(@__DIR__, "jax_module_driver.jl"))
 using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Random
+using ReactiveKernelsJAX
 using CategoricalArrays
 using DifferentiationInterface: AutoEnzyme
 import Enzyme, MutatingFunctions

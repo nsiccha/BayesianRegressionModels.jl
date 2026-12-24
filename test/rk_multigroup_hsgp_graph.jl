@@ -1,6 +1,7 @@
 # BRM_JAX_REQUIRE=1 RK_JAX_PYTHON=<python with jax> julia --project=test test/rk_multigroup_hsgp_graph.jl
 using Test, ADTypes, Enzyme, LogDensityProblems
 using BayesianRegressionModels, Distributions, ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernelsJAX
 include("jax_module_driver.jl")
 
 const isotropic = @brm begin

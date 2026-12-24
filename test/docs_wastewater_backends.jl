@@ -3,6 +3,7 @@
 using Test, Random, LinearAlgebra
 using BayesianRegressionModels, StanBlocks, Distributions
 using ReactiveKernels, ReactiveKernelsPPL, Enzyme, ADTypes, LogDensityProblems
+using ReactiveKernelsJAX
 
 include("jax_module_driver.jl")
 

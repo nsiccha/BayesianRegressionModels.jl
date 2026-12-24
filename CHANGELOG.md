@@ -20,6 +20,63 @@ instead of failing at run time.
   `truncated(Normal(0, 1), 0, Inf)`. It raised `unsupported RK declaration
   nothing`, because it took the name for something the model declares.
 
+## 0.3.160
+
+- Removed: the exports `_sb_mi_normal`, `_sb_s`, `_sb_t2`, `brm_ranef_sd` and
+  `brm_ranef_sd_lpdf`. None of them had a definition, so any use was already an
+  error.
+
+## 0.3.159
+
+- New: `brm_backend_agreement(transport, rk_problem, stan_model, points)` reports
+  whether an `RKBRMI` and an `SBBRMI` of the same model give the same log density
+  and gradient. It moves Stan's values into RK's coordinates, so it also covers
+  centered blocks, standardized completions and separated `car` fields. The
+  report has `agree`, the largest errors and a `detail` text; a disagreement
+  does not throw. A point where only one backend is finite is a disagreement, and
+  so is a call without any comparable point. RK must also answer as before after
+  an evaluation at a far point. The tolerances are keywords.
+- `brm_rk_point_to_stan` and `brm_stan_point_to_rk` also take a matrix of draws
+  (coordinates × draws) and move it column by column.
+- Fixed: on Stan, probit `Ordinal` responses with a cumulative or stopping-ratio
+  structure have an accurate gradient. Stan's own `normal_lcdf` gives the log
+  probability to rounding, but its gradient was off by up to about 2e-5
+  (relative) between 1 and 40 standard deviations. `SBBRMI` now emits
+  StanBlocks' `normal_lcdf_stable` and `normal_lccdf_stable`.
+
+## 0.3.158
+
+- `term_draws` on a Stan descriptor finds a predictor's coefficients when the
+  model computes its columns. With `diet = f(code)` in the model,
+  `mu ~ 0 + mo(diet) + x` left `mu` without any coefficient label, so every
+  coefficient was refused with "population coefficient labels are ()". The
+  labels now come from the emitted design.
+- `term_draws` also takes a string factor or a numeric matrix by its column
+  name and removes the whole term, as `brm_population_effect_coordinates`
+  addresses it. Before, it knew only the single columns, such as `site_lvl_2`.
+
+## 0.3.157
+
+- A runtime that implements `brm_svi_device_runner` reads and writes a run's
+  state by public names instead of BRM's internal types and fields. The new
+  functions are not exported; call them with the module name.
+  - `brm_svi_state(run; groups, whiten)` returns the state as named tuples of
+    new arrays, one entry per group of equally shaped units, and
+    `brm_svi_set_state!(run, state; groups)` writes it back into the arrays of
+    the run.
+  - `brm_svi_unit_factor(q, i)` returns one unit's factor, dense or structured,
+    for a run, a streaming prior or a view of some units.
+  - `brm_svi_record_iterate!(history, record)` adds a record to an iterate
+    history.
+- The problem given to the runner has the new fields `unit_curvature`,
+  `unit_reoptimize`, `coupling` (its rows, columns and step) and `adam` (its two
+  decay rates). `problem.centering` is a named tuple with the fields it had and
+  the two bounds of the HSGP scale rule, `log_scale_floor` and
+  `log_scale_exact`.
+- `BRMBoundRecord` is the type of the records among a model's bound data, such
+  as a `gmrf` term's fitted support. The order of their fields is part of the
+  interface from now on, because generated code reads them by position.
+
 ## 0.3.156
 
 - RKBRMI scores a `Bernoulli` or `Binomial` whose probability has a cloglog

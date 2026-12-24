@@ -1,5 +1,5 @@
 # The pinned RK checkout owns the C descriptor bridge and the two model fixtures.
-using Test, ReactiveKernels
+using Test, ReactiveKernels, ReactiveKernelsCpp
 include("testset_filter.jl")
 
 function run_rk_cpp_fixture(name, output_env; clang="clang++-21", opt="opt-21")

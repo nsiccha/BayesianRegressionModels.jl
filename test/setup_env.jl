@@ -30,9 +30,9 @@
 # stock library gives wrong Reverse gradients the build fixes (skill
 # `enzyme-use`).
 #
-# ReactiveKernels contributes three developed paths from ONE pinned checkout
-# (the monorepo root plus the nested `ReactiveKernelsDistributionKernels` and
-# `ReactiveKernelsPPLExamples` packages, which have no standalone repos).
+# ReactiveKernels contributes six developed paths from ONE pinned checkout: the
+# monorepo root and the nested packages of `RK_NESTED_PACKAGES`, which have no
+# standalone repos.
 # `ReactiveKernelsPPL` has its own repository and its own pin.
 #
 # All developed paths enter ONE `Pkg.develop` call on EVERY Julia version we run.
@@ -766,7 +766,9 @@ const PINS = [
     # whose bound conditions skip a failing lookup, keep the density type of any
     # other binding. 0.2.235 (8283f4e8, main): so does the gradient's type
     # (test/rk_growing_tables.jl).
-    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "8283f4e8bee4ccf286239605c7b2bd98813f3a78"),
+    # 0.2.286 (18c9f3de, main): the JAX, C++ and JavaScript back ends are packages
+    # of their own, which the tests that ask for code load.
+    ("ReactiveKernels",   "https://github.com/nsiccha/ReactiveKernels.jl.git",   "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"),
     # RKPPL left the ReactiveKernels monorepo for its own repository
     # (ReactiveKernels decision 1uhlp4d). RKPPL 0.1.396 accepts Boolean
     # `coupled` cell metadata for direct charted export of walk innovations.
@@ -1047,6 +1049,15 @@ const PINS = [
 const MIRROR_NAMES = Dict("BridgeStan" => "bridgestan")
 # A package that is a directory of its pinned repository rather than its root.
 const PACKAGE_SUBDIRS = Dict("BridgeStan" => "julia")
+# The packages nested in the pinned ReactiveKernels checkout.
+const RK_NESTED_PACKAGES = (
+    "ReactiveKernelsDistributionKernels",
+    # The back ends behind `jax_source`, `cpp_source` and `js_source`.
+    "ReactiveKernelsJAX", "ReactiveKernelsCpp", "ReactiveKernelsJS",
+    # The v1 SB-parity sweep (test/sb_sweep_*.jl) consumes the inventory
+    # models' exact data bindings from here — no transcription.
+    "ReactiveKernelsPPLExamples",
+)
 package_mirror(name) = joinpath(homedir(), ".local", "state", "kb-agents", "git-mirrors",
     "$(get(MIRROR_NAMES, name, name)).jl.git")
 
@@ -1164,13 +1175,9 @@ function main()
     paths = pinned_package_paths(PINS)
     # Nested monorepo packages develop from the pinned ReactiveKernels
     # checkout (same revision, no separate pins).
-    rk_root = paths["ReactiveKernels"]
-    paths["ReactiveKernelsDistributionKernels"] =
-        joinpath(rk_root, "packages", "ReactiveKernelsDistributionKernels")
-    # The v1 SB-parity sweep (test/sb_sweep_*.jl) consumes the inventory
-    # models' exact data bindings from here — no transcription.
-    paths["ReactiveKernelsPPLExamples"] =
-        joinpath(rk_root, "packages", "ReactiveKernelsPPLExamples")
+    for name in RK_NESTED_PACKAGES
+        paths[name] = joinpath(paths["ReactiveKernels"], "packages", name)
+    end
     setup_environment(TESTENV, paths)
 end
 

@@ -3,6 +3,9 @@ using Test, Random, LinearAlgebra, Serialization, Statistics
 include(joinpath(@__DIR__, "testset_filter.jl"))
 using BayesianRegressionModels, Distributions, ReactiveKernelsPPL
 import ReactiveKernels as RK
+# `entry_data`, `entry_kernel` and `rk_new_population_query` split the data off with the
+# C++ back end, also when the kernel runs in Julia.
+using ReactiveKernelsCpp
 const BRM = BayesianRegressionModels
 
 gaussian = @brm begin

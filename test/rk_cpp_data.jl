@@ -7,6 +7,7 @@
 
 using Test, BayesianRegressionModels, Distributions
 using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsDistributionKernels
+using ReactiveKernelsCpp
 
 const BRM = BayesianRegressionModels
 const CPP_DATA_CXX = Sys.which("c++")

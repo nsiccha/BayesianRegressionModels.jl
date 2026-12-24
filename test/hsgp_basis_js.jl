@@ -5,7 +5,7 @@
 #
 #     julia --project=test test/hsgp_basis_js.jl [filter...]
 include(joinpath(@__DIR__, "fitting_packages.jl"))
-using Test, BayesianRegressionModels, ReactiveKernels, Random, Enzyme
+using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsJS, Random, Enzyme
 import SpecialFunctions
 include(joinpath(@__DIR__, "testset_filter.jl"))
 const BRM = BayesianRegressionModels
@@ -454,7 +454,7 @@ end
     return curve
 end
 
-const NODE = ReactiveKernels._js_default_node() !== nothing
+const NODE = ReactiveKernelsJS.default_node() !== nothing
 const V = Vector{Float64}
 const JS_CASES = [
     (:js_hsgp_field, js_hsgp_field, (:x, :y, :lo1, :hi1, :lo2, :hi2, :sigma, :rho),

@@ -32,7 +32,7 @@ include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "rk_program_text.jl"))
 using Test, Random, LinearAlgebra
 using BayesianRegressionModels, Distributions
-using ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsJAX
 using Enzyme, ADTypes, LogDensityProblems
 
 include("jax_module_driver.jl")
