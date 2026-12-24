@@ -2070,6 +2070,10 @@ julia --startup-file=no --project=test test/rk_planning_specialization.jl
 so this is the only place where a change that breaks that model shows before an
 environment that switched the workload on fails to build its image.
 
+`rk_llvm_invalidation.jl` compiles the lowering of a model in a fresh process,
+loads LLVM.jl and checks that the compiled code is still valid. A copy of part
+of a vector with an abstract element type makes it fail.
+
 ## NLME estimators
 
 `nlme_connected.jl` checks explicit `unit_partition=:connected` with generic
@@ -4200,6 +4204,11 @@ with a finite density and a slope too large for `Float64`. In ordinary and
 sum cells, only the affected component backtracks. The test also checks the
 sequential fallback, conditional stationarity, marginal gradients and repeated
 evaluations.
+
+`rk_binary_link_tails.jl` checks RKBRMI's Bernoulli and Binomial densities and
+gradients under a cloglog link against log probabilities written out in log
+space, at predictors where the probability rounds to 1. Run it with
+`julia --project=test test/rk_binary_link_tails.jl`.
 
 `rk_fused_negation.jl` checks that RKBRMI writes a model value's unary negation
 as the fused broadcast `(-).(x)`: the printed program parses back to the one
