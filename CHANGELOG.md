@@ -17,8 +17,9 @@ instead of failing at run time.
 - `brm_description` states the bounds that a `@plate` cell gives by position,
   as in `y[i] .~ censored.(Normal.(mu[i], s), lo[i], nothing)`, for `censored`
   and `truncated`. It printed the density without bounds and called the
-  description complete. A call whose bounds it cannot read is now a coverage
-  gap.
+  description complete. A bound given as `nothing`, in a cell or a formula, is
+  no longer printed as a limit. A call whose bounds it cannot read is now a
+  coverage gap.
 
 ## 0.3.161
 
