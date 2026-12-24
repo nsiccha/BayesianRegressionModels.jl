@@ -148,10 +148,19 @@ _adaptive_cell_kernel(b) = isfinite(b.nu) ?
 # A hyperparameter coordinate and its declared bounds (`_adaptive_constrain`).
 _adaptive_cell_hyper(coordinate, lower, upper) = (; coordinate, lower, upper)
 
+# Level `g`'s hyperparameters of a grouped HSGP. A predictor with covariate
+# slopes is a kind of its own, so that a reader of `:log_predictor` rows, which
+# would leave the slopes out, refuses it.
 function _adaptive_cell_level_hypers(s::_HSGPLevelScale, g)
-    s.predicted && return [(; kind=:log_predictor, intercept=s.intercept,
-        sd=_adaptive_cell_hyper(s.sd, s.sd_lower, s.sd_upper),
-        z=s.sd == 0 ? 0 : s.z[g])]
+    if s.predicted
+        level = (; intercept=s.intercept,
+            sd=_adaptive_cell_hyper(s.sd, s.sd_lower, s.sd_upper),
+            z=s.sd == 0 ? 0 : s.z[g])
+        s.n_slopes == 0 && return [(; kind=:log_predictor, level...)]
+        slopes = [(; r.coordinate, r.lower, r.upper, r.value)
+                  for r in view(s.slopes, (g - 1) * s.n_slopes .+ (1:s.n_slopes))]
+        return [(; kind=:log_linear_predictor, level..., slopes)]
+    end
     [(; kind=:bounded, coordinate=i, lower=lo, upper=hi)
      for (i, lo, hi) in zip(s.coordinates, s.lower, s.upper)]
 end
@@ -615,12 +624,16 @@ A grouped HSGP level block has `family = :hsgp`, `kind = :levels`, `binding`,
 within this basis), `location = (;)`, and
 `scale = (; spectrum, sigma, length_scales, rho_floor, omega2)`, `spectrum` being
 `:exp_quad` or `:matern` (with `nu` and `matern_log_constant`).
-Each hyperparameter is either `(; kind=:bounded, coordinate, lower, upper)`
-as above, or `(; kind=:log_predictor, intercept, sd, z)`, whose log value is
-`x[intercept] + constrain(sd) * x[z]`. An intercept coordinate of 0 omits the
-intercept; `sd.coordinate == 0` omits the level effect. `sd` has the ordinary
-`(; coordinate, lower, upper)` form. A predicted length scale is floored at
-`rho_floor` after exponentiation.
+Each hyperparameter is `(; kind=:bounded, coordinate, lower, upper)`
+as above, `(; kind=:log_predictor, intercept, sd, z)`, whose log value is
+`x[intercept] + constrain(sd) * x[z]`, or, where its predictor has covariates,
+`(; kind=:log_linear_predictor, intercept, sd, z, slopes)`, whose log value adds
+`value * β` for each of `slopes`, `(; coordinate, lower, upper, value)`: `value`
+is the level's covariate, and `β` is `x[coordinate]` when `lower` is `-Inf` and
+the coordinate constrained to its bounds otherwise. An intercept coordinate of 0
+omits the intercept; `sd.coordinate == 0` omits the level effect. `sd` has the
+ordinary `(; coordinate, lower, upper)` form. A predicted length scale is
+floored at `rho_floor` after exponentiation.
 
 Exact totals and S2Z cells have `family = :scalar`, `cell`, `block`, `effect`,
 `name`, their own `target`, `scale = (; log_coordinate)` (the raw log-scale

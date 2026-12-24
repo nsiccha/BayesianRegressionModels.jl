@@ -164,6 +164,13 @@ end
 function level_hyper_log(h, x)
     h.kind === :bounded && return log(hyper(h, x))
     value = h.intercept == 0 ? zero(eltype(x)) : x[h.intercept]
+    if h.kind === :log_linear_predictor
+        for s in h.slopes
+            value += s.value * (s.lower == -Inf ? x[s.coordinate] : constrain(s, x))
+        end
+    elseif h.kind !== :log_predictor
+        error("no formula for hyperparameter kind $(h.kind)")
+    end
     h.sd.coordinate == 0 ? value : value + hyper(h.sd, x) * x[h.z]
 end
 
@@ -173,7 +180,7 @@ function level_factor_row(c, b, x)
     for a in eachindex(sc.omega2)
         h = sc.length_scales[length(sc.length_scales) == 1 ? 1 : a]
         rho = exp(level_hyper_log(h, x))
-        h.kind === :log_predictor && (rho = max(rho, sc.rho_floor))
+        h.kind === :bounded || (rho = max(rho, sc.rho_floor))
         l += log(rho * sqrt(2pi)) / 2 - rho^2 * sc.omega2[a] / 4
     end
     l = l > -110 ? l : -150 + softplus(l + 150)
@@ -1262,8 +1269,11 @@ end
     @test only(b for b in plan.blocks if b.family === :scalar).kind === :s2z
 end
 
+# `dose` is constant within each level of `g`, as a level predictor needs it.
 function level_models()
-    data = merge(hsgp_data(; seed=39), (; C=[1.0 0.4 0.2; 0.4 1.0 0.3; 0.2 0.3 1.0]))
+    data = hsgp_data(; seed=39)
+    dose = [Dict("a" => -0.5, "b" => 0.4, "c" => 1.5)[String(l)] for l in data.g]
+    data = merge(data, (; dose, C=[1.0 0.4 0.2; 0.4 1.0 0.3; 0.2 0.3 1.0]))
     [@brm(data, begin
          Omega ~ LKJCholesky(3, 2.0)
          mu ~ 1 + hsgp(x; k=2, by=g, cor=Omega) + hsgp(x2; k=2) + (1 | u)
@@ -1280,6 +1290,12 @@ function level_models()
          log(sd(hsgp(x))) ~ 1 + (1 | g)
          length_scale(mu, hsgp(x)) = 0.8
          y .~ Normal.(mu, 0.3)
+     end),
+     @brm(data, begin
+         mu ~ 1 + hsgp(x; k=2, by=g)
+         log(sd(hsgp(x))) ~ 1 + dose + (1 | g)
+         log(length_scale(hsgp(x))) ~ 1 + dose
+         y .~ Normal.(mu, 0.3)
      end)]
 end
 
@@ -1290,6 +1306,15 @@ function check_level_rows(plan)
     @test [c.level_index for c in cells] == repeat(1:b.n_levels, b.n_basis)
     @test [c.term for c in cells] == repeat(1:b.n_basis; inner=b.n_levels)
     @test all(c -> c.target == 0.0, cells)
+    # A covariate of a level predictor is a slope of each level's rows, at the
+    # level's own value; a predictor without one keeps its kind.
+    for c in cells, h in (c.scale.sigma, c.scale.length_scales...)
+        @test (h.kind === :log_linear_predictor) == haskey(h, :slopes)
+        haskey(h, :slopes) || continue
+        slope = only(h.slopes)
+        @test slope.coordinate > 0
+        @test slope.value == Dict("a" => -0.5, "b" => 0.4, "c" => 1.5)[String(c.level)]
+    end
     if any(c -> c.family === :ranef, plan.cells)
         @test first(cells).cell > maximum(c.cell for c in plan.cells if c.family === :ranef)
         @test first(cells).cell > maximum(c.cell for c in plan.cells if c.family === :hsgp &&
@@ -1302,6 +1327,10 @@ end
         _, plan, _ = rk_parity(brmi; hsgp_levels=true)
         check_level_rows(plan)
     end
+    # Both predictors of the covariate model carry its slope.
+    _, plan, _ = rk_parity(last(level_models()); hsgp_levels=true)
+    @test all(c -> haskey(c.scale.sigma, :slopes) &&
+                   haskey(only(c.scale.length_scales), :slopes), plan.cells)
     # The level switch is independent of the basis switch.
     _, plan, _ = rk_parity(first(level_models()); hsgp=false, hsgp_levels=true)
     @test any(c -> c.family === :hsgp, plan.cells)
