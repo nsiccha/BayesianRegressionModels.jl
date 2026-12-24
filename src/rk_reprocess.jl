@@ -1649,18 +1649,25 @@ function _rk_data_inputs end
 # hashed under `tag`. SMC checkpoints identify their bindings with
 # `tag="brm-smc-v1"`, SVI optimizer checkpoints with `tag="brm-svi-v1"`.
 # A generated function enters through what it computes (src/callable_identity.jl).
-# `stable=false` is the formula that hashed its generated name, which old SVI
-# checkpoints of a model with such a callable hold.
-function _brm_rk_binding_identity(rk, tag; stable=true)
+# Data enter by value: two equal columns read alike, one array or two.
+# Older checkpoints hold other formulas (`_brm_rk_is_binding`): `by_value=false` told
+# the two apart, and `stable=false`, older still, also hashed a generated
+# function's name.
+function _brm_rk_binding_identity(rk, tag; stable=true, by_value=stable)
     emitted = _rk_retained_program(rk)
     data = _rk_identity_data(rk)
     io = IOBuffer()
-    serialize(io, (format=1, program=_rk_identity_program(emitted, rk.plan),
+    (by_value ? _brm_serialize_values : serialize)(io, (format=1,
+        program=_rk_identity_program(emitted, rk.plan),
         callables=stable ? _brm_stable_bindings(emitted.bindings) : emitted.bindings,
         data=stable ? map(_brm_stable_value, data) : data,
         coordinates=_rk_bound_coordinate_names(rk)))
     "$tag:" * bytes2hex(sha256(take!(io)))
 end
+
+# Whether `id` is `rk`'s identity under `tag`, by today's formula or an older one.
+_brm_rk_is_binding(rk, tag, id) = any(formula -> _brm_rk_binding_identity(rk, tag; formula...) == id,
+    ((;), (; by_value=false), (; stable=false)))
 
 # The same identity by component, callables by name and data by column, so a
 # difference can be named. Format 2 (0.2.228) digests the program without its

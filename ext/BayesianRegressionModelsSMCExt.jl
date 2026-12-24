@@ -18,10 +18,14 @@ using SHA: sha256
 # Hash the complete binding, not a truncated display or just its shape.
 # The initial template deliberately identifies a fit lineage, including its
 # training data. Updates keep this template; callers never author identity IDs.
-binding_identity(rk::BRM.RKBRMI) = BRM._brm_rk_binding_identity(rk, "brm-smc-v1")
+const SMC_BINDING_TAG = "brm-smc-v1"
+binding_identity(rk::BRM.RKBRMI) = BRM._brm_rk_binding_identity(rk, SMC_BINDING_TAG)
+# Whether a fit or a checkpoint, also an older one, names this binding by `id`.
+is_binding(rk, id) = binding_identity(rk) == id
+is_binding(rk::BRM.RKBRMI, id) = BRM._brm_rk_is_binding(rk, SMC_BINDING_TAG, id)
 
 function check_identity(rk, expected, label)
-    binding_identity(rk) == expected || throw(ArgumentError(
+    is_binding(rk, expected) || throw(ArgumentError(
         "BRM SMC: $label has changed; retain the original model, preprocessing and data"))
 end
 

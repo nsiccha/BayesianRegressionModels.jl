@@ -61,6 +61,43 @@ end
     @test E.streaming_identity(shared) != E.streaming_identity(independent)
 end
 
+@testset "A binding's identity reads equal columns alike, one array or two" begin
+    B = BayesianRegressionModels
+    v = [0.1, 0.4, -0.2, 0.3]
+    build(x, z) = RKBRMI(@brm (; x, z, y=[0.2, 0.1, 0.5, -0.3]) begin
+        mu ~ 1 + x + z
+        y .~ Normal.(mu, 1.0)
+    end)
+    shared, apart = build(v, v), build(copy(v), copy(v))
+    # Positive control: the array is still one in the binding, and the older formula
+    # tells the two apart.
+    data = B._rk_identity_data(shared)
+    @test data.x === data.z
+    old(rk, tag="t") = B._brm_rk_binding_identity(rk, tag; by_value=false)
+    @test old(shared) != old(apart)
+    for identity in (E.binding_identity, rk -> B._brm_rk_binding_identity(rk, "brm-svi-v1"))
+        @test identity(shared) == identity(apart)
+        @test identity(shared) != identity(build(v, reverse(v)))
+    end
+    # One array, and columns that differ, keep the identity they always had.
+    for rk in (shared, build(v, reverse(v)))
+        @test B._brm_rk_binding_identity(rk, "t") == old(rk)
+    end
+    # Equal arrays of another type, shape or sign of zero stay apart.
+    written(x) = (io = IOBuffer(); B._brm_serialize_values(io, x); take!(io))
+    for other in (Float32.(v), reshape(v, 2, 2), Any[v...], [v; 0.0], [v[1:3]; 0.4])
+        @test written((v, other)) != written((v, v))
+    end
+    @test written(([0.0], [-0.0])) != written(([0.0], [0.0]))
+    # Rows of a ragged column, one array or several.
+    @test written([v, v]) == written([v, copy(v)]) != written([v, reverse(v)])
+    # A checkpoint that holds the older formula's identity still names its model.
+    saved = old(apart, E.SMC_BINDING_TAG)
+    @test saved != E.binding_identity(apart)
+    @test E.is_binding(apart, saved)
+    @test_throws "binding has changed" E.check_identity(build(v, reverse(v)), saved, "binding")
+end
+
 # Rebuilds of one model around an anonymous callable: each evaluation of the
 # same source has another generated name.
 window_shift = nothing

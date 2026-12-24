@@ -146,8 +146,9 @@ function BRM.brm_smc_carry(model::Union{BRM.BRMI,BRM.RKBRMI};
     carried_reference(rk, posterior, preprocessing, id)
 end
 
+# `saved_id`: the binding's name in a checkpoint, which the target keeps if it is one.
 function prepare_window(carried::BRM.BRMSMCCarriedReference, model::BRM.BRMI, ad_backend;
-        coordinates=nothing)
+        coordinates=nothing, saved_id=nothing)
     coordinates in (nothing, :auto) || throw(ArgumentError(
         "BRM SMC: coordinates must be nothing or :auto"))
     check_carried(carried)
@@ -159,7 +160,7 @@ function prepare_window(carried::BRM.BRMSMCCarriedReference, model::BRM.BRMI, ad
         BRM.RKBRMI(model, carried.preprocessing)
     streaming_source(rk, carried.preprocessing) == carried.source_id || throw(ArgumentError(
         "BRM SMC: the window source or frozen preprocessing differs from the carried posterior"))
-    id = binding_identity(rk)
+    id = saved_id !== nothing && is_binding(rk, saved_id) ? saved_id : binding_identity(rk)
     selection = coordinates === nothing ? (;) : (; coordinates)
     target = PPL.prepare_smc_window(rk.model, BRM.rk_bound_plan(rk),
         BRM._rk_preparation_point(rk); previous=carried.posterior,
@@ -257,7 +258,8 @@ function checkpoint_targets(model::BRM.BRMI, checkpoint; ad_backend)
     previous.model_id == checkpoint.model_id || throw(ArgumentError(
         "BRM SMC: the checkpoint belongs to another carried model"))
     coordinates = get(checkpoint, :coordinates, nothing)
-    rk, id, target = prepare_window(previous, model, ad_backend; coordinates)
+    rk, id, target = prepare_window(previous, model, ad_backend; coordinates,
+        saved_id=checkpoint.binding_id)
     id == checkpoint.binding_id || throw(ArgumentError(
         "BRM SMC: the checkpoint's window data has changed"))
     (; backend=rk, previous, target, binding_id=id, coordinates)
