@@ -108,3 +108,9 @@ end
     end
     @test unattached == String[]
 end
+
+# Both back ends implement `s(x)`; its help said only StanBlocks did.
+@testset "the help of s(x) names both back ends" begin
+    help = string(@doc BayesianRegressionModels.s)
+    @test occursin("RKBRMI", help) && occursin("SBBRMI", help)
+end
