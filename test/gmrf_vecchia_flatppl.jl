@@ -134,7 +134,7 @@ end
     density = ReactiveKernels.flatppl_source(rk.model, plan)
     for program in (generative, density)
         @test occursin("bessel_k", program.code)
-        footprint = only(filter(x -> x isa Dict && haskey(x, "distance"), collect(values(program.data))))
-        @test length(footprint["pattern"]) == length(rows)
+        support = only(filter(x -> x isa Dict && haskey(x, "geometry"), collect(values(program.data))))
+        @test length(support["geometry"]["pattern"]) == length(rows)
     end
 end
