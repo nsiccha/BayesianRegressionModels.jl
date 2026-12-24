@@ -3690,12 +3690,17 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
             "`ragged(y, group) ~ …` observation, a spelling BRM retired in " *
             "570403f6; this model was built by an older BRM. Rebuild it with the " *
             "observation in its `@plate` cell (`y[rows[i]] ~ …`) and refit.")
-    elseif e.kind === :path_times
-        freeze && _sb_check_path_times(e, _brm_df_column(df, e.raw_ref))
-        new_preproc[key] = freeze ? e : PreprocEntry(:path_times,
-            merge(e.const_, (; times=_brm_ar_time(e.const_.term === :dar ? dar : ar,
-                e.raw_ref, _brm_df_column(df, e.raw_ref); prefix="sbimpl: reprocess"))),
-            e.raw_ref, true)
+    elseif e.kind === :latent_rows
+        columns = _sb_replay_latent_columns(e, df)
+        term = e.const_.term
+        if freeze
+            _sb_check_latent_rows(e, columns)
+        elseif term in (:ar, :dar)
+            columns = map((source, raw) -> _brm_ar_time(term === :dar ? dar : ar,
+                source, raw; prefix="sbimpl: reprocess"), e.raw_ref, columns)
+        end
+        new_preproc[key] = freeze ? e : PreprocEntry(:latent_rows,
+            (; term, columns=map(copy, columns)), e.raw_ref, true)
     elseif e.kind === :rw
         # `rw(time)`: a forecast appends steps past the fitted grid; each row
         # reads its own point.
@@ -11840,6 +11845,7 @@ _sb_predictor_term!(stmts, data, ::typeof(me), t;
         (; data=Dict{Symbol,Any}(xname => raw)))
     sd_arg = prepared.state.sd_x
     data[xname] = prepared.state.x_obs
+    _sb_record_latent_rows!(data, :me, (xname,), (prepared.state.x_obs,))
     sd_name = Symbol(:sd_, xname)
     data[sd_name] = Float64(sd_arg)
     col_name = Symbol(:me_, xname)
@@ -12076,6 +12082,7 @@ _sb_predictor_term!(stmts, data, ::typeof(gp), t; group_block_lookup=Dict(),
         t, something(target, :__sb_term__), (; data=term_data))
     data[X_name] = prepared.state.X
     _sb_record_preproc!(data, X_name, PreprocEntry(:gp, nothing, names, false))
+    _sb_record_latent_rows!(data, :gp, Tuple(names), Tuple(axes))
     jitter = prepared.state.jitter
     cov = prepared.state.cov
     if cov === :periodic
@@ -12742,33 +12749,43 @@ function _sb_term_group_block(::typeof(hsgp), call)
     (; fields=[field])
 end
 
-# An `ar`/`dar` path has one latent value per fitted row, in row order, and the
-# program reads the time column only for its length. So the draws of the fit
-# belong to its times, which this record keeps for `reprocess` to compare: the
-# column itself passes through. `term` is `:ar` or `:dar`.
+# An `ar`/`dar` path, an exact `gp` and an `me` covariate have one latent value
+# per fitted row, in row order. So the draws of the fit belong to the values the
+# term read there, which this record keeps for `reprocess` to compare: the
+# program itself places a latent value by its row alone.
 # A frozen re-emission on other rows (a rebuilt plan) is held to the fit's.
-function _sb_record_path_times!(data, term::Symbol, source::Symbol, times)
-    key = Symbol(:__sb_path_times__, term, :_, source)
-    frozen = _sb_frozen_preproc_entry(data, key, :path_times, source)
-    isnothing(frozen) || _sb_check_path_times(frozen, times)
+function _sb_record_latent_rows!(data, term::Symbol, sources::Tuple, columns::Tuple)
+    key = Symbol(:__sb_latent_rows__, term, :_, join(sources, "_"))
+    frozen = _sb_frozen_preproc_entry(data, key, :latent_rows, sources)
+    isnothing(frozen) || _sb_check_latent_rows(frozen, columns)
     _sb_record_preproc!(data, key, something(frozen,
-        PreprocEntry(:path_times, (; term, times=copy(times)), source, true)))
+        PreprocEntry(:latent_rows, (; term, columns=map(copy, columns)), sources, true)))
 end
 
-# A frozen replay evaluates the fitted path, so its rows must be the fitted
-# ones from the first on: a leading part of the path is that path.
-function _sb_check_path_times(e::PreprocEntry, raw)
-    (; term, times) = e.const_
-    column = "`$term($(e.raw_ref))`"
-    raw isa AbstractVector || error("sbimpl: reprocess: the time column of $column must be a vector")
-    n = length(raw)
-    n <= length(times) && all(i -> isequal(raw[i], times[i]), 1:n) && return nothing
-    error("sbimpl: reprocess: $column holds one latent value per fitted time, in ",
-        "the order of the fitted rows, and the new data has other times. Its path ",
-        "does not carry to them, and a forecast of it is not supported. Keep the ",
-        "fitted times (or the first of them, in their order), or use ",
+# A frozen replay evaluates the fitted latent values, so its rows must be the
+# fitted ones from the first on: the leading part of a path is that path, and of
+# a Gaussian process that process (its Cholesky factor is lower triangular).
+function _sb_check_latent_rows(e::PreprocEntry, columns::Tuple)
+    term = e.const_.term
+    spelled = "`$term($(join(e.raw_ref, ", ")))`"
+    all(raw -> raw isa AbstractVector, columns) || error(
+        "sbimpl: reprocess: the columns of $spelled must be vectors")
+    all(zip(columns, e.const_.columns)) do (raw, fitted)
+        n = length(raw)
+        n <= length(fitted) && all(i -> isequal(raw[i], fitted[i]), 1:n)
+    end && return nothing
+    path = term in (:ar, :dar)
+    error("sbimpl: reprocess: $spelled holds one latent value per fitted ",
+        path ? "time" : "row", ", in the order of the fitted rows, and the new data has other ",
+        path ? "times. Its path does not carry to them, and a forecast of it is not " *
+               "supported. Keep the fitted times" :
+               "values of $(join(string.("`", e.raw_ref, "`"), ", ")). Its latent values " *
+               "do not carry to them. Keep the fitted rows",
+        " (or the first of them, in their order), or use ",
         "`freeze_constants=false` to rebuild the term for a new fit.")
 end
+_sb_replay_latent_columns(e::PreprocEntry, df) =
+    map(source -> _brm_df_column(df, source), e.raw_ref)
 
 # `ar(time; p=1)` AR(1) residual submodel. Routes to `_sb_ar1`, which owns the
 # phi / epsilon parameters and returns the per-row u[t] as a single length-N
@@ -12782,7 +12799,7 @@ _sb_predictor_term!(stmts, data, ::typeof(ar), t; target=nothing, kwargs...) = b
     # for named data columns, but be defensive -- the submodel uses it as a
     # length probe via `num_elements(time)`.
     data[xname] = prepared.state.time
-    _sb_record_path_times!(data, :ar, xname, prepared.state.time)
+    _sb_record_latent_rows!(data, :ar, (xname,), (prepared.state.time,))
     # Namespace the AR(1) column (and thus the `_sb_ar1` phi/epsilon parameters it
     # owns) by the RESPONSE, not just the time column: two `ar(time; p=1)` terms
     # over the SAME time axis on different responses (e.g. a shared-Rt model with
@@ -12803,7 +12820,7 @@ _sb_predictor_term!(stmts, data, ::typeof(dar), t;
     prepared = _brm_prepare_term(t, target,
         (; data=Dict{Symbol,Any}(xname => raw)))
     data[xname] = prepared.state.time
-    _sb_record_path_times!(data, :dar, xname, prepared.state.time)
+    _sb_record_latent_rows!(data, :dar, (xname,), (prepared.state.time,))
     col_name = Symbol(:dar_, target, :_, xname)
     submodel = _sb_dar_submodel_expr(term_overrides, t)
     push!(stmts, Expr(:call, :~, col_name, _sb_term_model_call(

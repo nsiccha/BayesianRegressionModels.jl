@@ -51,6 +51,11 @@ instead of failing at run time.
   `s ~ Dirichlet([1.0, 2.0])`, `MvNormal(m, S)`, `s[1:2] .~ Normal.(2 .* w, 1)` and
   `family_by` with a code or bound computed from the data. It stopped with
   `derived vector with no preprocessing record`.
+- **Breaking:** `reprocess` on `SBBRMI` refuses new rows for an exact `gp(x)` and
+  for `me(x, sd)`, as `RKBRMI` does. Both hold one latent value per fitted row,
+  and the replay gave these values to the new rows by their position. The fitted
+  rows, or the first of them, still replay. Use `hsgp(x)` to predict at new `x`,
+  or `freeze_constants=false` for a new fit.
 
 ## 0.3.159
 
