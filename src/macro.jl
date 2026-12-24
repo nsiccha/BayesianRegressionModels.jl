@@ -5227,7 +5227,7 @@ function _brm_print_cell(io::IO, body::_BRMInlineBody)
     get(io, :brm_declaration, false) && return print(io, body.source)
     (; index, range, bindings, authored) = body.plate
     for (; name, group, cells, order) in bindings
-        println(io, _brm_plate_grouping_repr(name, (; group, cells, order)))
+        println(io, _brm_plate_grouping_repr(name, _BRMPlateGrouping((group, cells, order))))
     end
     plate = Expr(:macrocall, Symbol("@plate"), nothing,
         Expr(:for, Expr(:(=), index, range), Expr(:block, authored...)))

@@ -166,6 +166,39 @@ y .~ Normal.(exposure, 1.0)"""
     @test allunique(shown for group in clash for (name, shown) in group.names if startswith(string(name), "endpoints"))
 end
 
+@stestset "a cell prints with the row groups it reads" begin
+    data = (; subject=["b", "a", "c"], obs_subject=["a", "c", "b", "a", "b", "c"],
+        time=[0.5, 0.25, 1.5, 1.0, 3.0, 2.0], y=[0.81, 0.76, 0.52, 0.49, 0.21, 0.33])
+    unordered = @brm data begin
+        sigma ~ Exponential(1)
+        level ~ 1 + (1 | subject)
+        rows = groups(obs_subject => subject)
+        @plate for i in eachindex(level)
+            y[rows[i]] ~ normal(level[i] .* time[rows[i]], sigma)
+        end
+    end
+    ordered = @brm data begin
+        sigma ~ Exponential(1)
+        level ~ 1 + (1 | subject)
+        rows = groups(obs_subject => subject; order = time)
+        @plate for i in eachindex(level)
+            y[rows[i]] ~ normal(level[i] .* time[rows[i]], sigma)
+        end
+    end
+    cell = """
+        @plate for i in eachindex(level)
+            y[rows[i]] ~ normal(level[i] .* time[rows[i]], sigma)
+        end"""
+    for (model, binding) in ((unordered, "rows = groups(obs_subject => subject)"),
+            (ordered, "rows = groups(obs_subject => subject; order = time)"))
+        @test endswith(string(model), string("\n", binding, "\n", cell))
+        @test string(structure_of(model)) == string(model) == RMT_BRM._brm_declaration_text(model)
+        # The descriptor prints the cell too.
+        page = brm_description_markdown(brm_description(SBBRMI(model; mod=@__MODULE__)))
+        @test occursin(string("`", binding, "`"), page)
+    end
+end
+
 @stestset "a collection's groups can be read" begin
     model = RM.bind(RM.entry(:pd2; sloped=true), RM.entry(:alt; sloped=false), RM.entry(:ast; sloped=false))
     groups = brm_collections(model)
