@@ -88,6 +88,11 @@ multiplier. `iso=false` gives one length per axis; the default shares one.
 `cor=Omega` correlates those weights across group levels. `jitter` belongs
 to exact GP; HSGP uses `k`, `c` or an explicit `domain` instead.
 
+A sampler can try parameters at which the covariance of an exact `gp(x)`, or the
+level correlation of `cor=multigroup(...)`, has no Cholesky factor in floating
+point. `RKBRMI` rejects such a point: its log density is `-Inf`, as in compiled
+Stan, and the fit goes on. If this happens often in a `gp(x)`, increase `jitter`.
+
 When several observations share a field location, `at=position` maps the
 finished HSGP field to observation rows. The position column contains
 one-based indices into the axis table. For example, with `east` and `north`

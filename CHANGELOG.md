@@ -12,6 +12,36 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## Unreleased
+
+- A trial point at which a matrix the model computes has no Cholesky factor is
+  rejected on `RKBRMI`: the log density is `-Inf` and the fit goes on, as in
+  compiled Stan. It ended the fit with an error. This holds for the covariance of
+  an exact `gp(x)`, for the level correlation of
+  `hsgp(x; by=g, cor=multigroup(Omega, tau))`, and for the kernels of
+  `multigroup((x, y), lambda; method=...)`. A covariance of known values only has
+  no factor at any point, so it still raises. Fits and SVI checkpoints saved
+  before still open.
+- **Breaking:** the JAX module of a model with `cor=multigroup(Omega, tau)` needs a
+  commit of a JAX fork, because it reports that failure. It refuses to import on a
+  released JAX. `jax_requirements(source)` lists what to install.
+- **Breaking:** `gp_chol_latent(K, z)` throws a
+  `ReactiveKernels.FactorizationFailure` for a `K` without a factor. It was an
+  `ArgumentError`, and its message no longer names the pivot.
+- **Breaking:** Treebars is an ordinary dependency, no longer a weak one. It is not
+  in Julia's registry, so an environment that adds PowerScaling by URL for BRM must
+  add Treebars in the same call.
+- **Breaking:** higher version floors: ReactiveKernels 0.2.308, Treebars 0.1.18,
+  WarmupHMC 0.3.59, AlgebraOfVega 0.2.210, StanBlocks 0.2.133 and HTMXObjects
+  0.1.337. The compiled C++ gradient of a truncated `family_by` response with a
+  bound close to the data was wrong with older versions of ReactiveKernels.
+- An SVI checkpoint is replaced in one step, so a process that stops while it
+  writes leaves the last complete one.
+- `brm_predictive_draws` predicts all draws in one call. The draws for a given
+  `seed` are the same as before.
+- In the web app, a click on an example reloads the tab that is open. It always
+  went back to the first tab.
+
 ## 0.3.163
 
 - **Breaking:** `x * z` of two columns in a formula means `x + z + x & z`, as in R

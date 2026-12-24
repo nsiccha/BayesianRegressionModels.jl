@@ -101,6 +101,14 @@ counts delimit the patients. The mean is evaluated from the model's expression
 at each draw. A bare `mean_cell = ...` inside the plate is scratch and cannot
 be selected through `values`.
 
+### Python packages
+
+`jax_requirements(source)` lists the packages the module needs, as `pip` takes
+them. A model that can report a numerical failure at a trial point, such as
+`hsgp(x; by=g, cor=multigroup(Omega, tau))`, needs a commit of a JAX fork, which
+is then the first entry. Its module refuses to import on a released JAX and names
+that requirement.
+
 ## Data preparation
 
 `rk_bound_data(rk, source)` returns exactly the columns listed by `model.DATA`,

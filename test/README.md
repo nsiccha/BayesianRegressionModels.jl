@@ -3206,6 +3206,16 @@ and every native Enzyme gradient coordinate with an independent oracle and
 generated Stan. It also checks printed-source replay, duplicate-location
 jitter, known per-axis scales, and two readers sharing a named latent draw.
 
+`rk_rejected_factorization.jl` checks a trial point at which a computed matrix
+has no Cholesky factor: an exact `gp(x)` covariance, the coherence of
+`multigroup(Omega, tau)` and the inducing-point kernels of
+`multigroup((x, y), lambda; method=:inducing)`. The density is `-Inf`, the gradient
+`NaN`, and the next point has the values it had before. A `gp(x)` of known scales
+that has no factor still raises. A fitted state saved before the program named the
+failure still opens, and its identity is unchanged.
+`rk_multigroup_hsgp_graph.jl` checks the same point in the JAX module and
+`rk_cpp_cells.jl` the status of the compiled C++ sampler.
+
 These focused scripts use RK's public `recipe_inventory` and
 `rk_cholesky_lower` APIs. Run them
 in an environment carrying RK `db4f16aa0f3d768e376269429ec613691c743b13`
@@ -3267,9 +3277,12 @@ RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk
 `family_by_exports.jl` checks data-selected scalar and vector priors and
 weighted Poisson/negative-binomial responses against independent densities.
 It runs JAX values and gradients, compiles and executes the C++ value entry,
-and emits its gradient entry. Set `RK_CPP_ENZYME_PLUGIN` to a matching static
-Enzyme plugin to compile and execute the unconstrained gradients too.
-`RK_CPP_CLANG` and `RK_CPP_OPT` select the matching LLVM tools. The test uses
+and emits its gradient entry. **The compiled C++ gradient is checked only with
+`RK_CPP_ENZYME_PLUGIN`**, an Enzyme plugin for the LLVM of `clang++-21` and
+`opt-21` (`RK_CPP_ENZYME_CLANG` and `RK_CPP_ENZYME_OPT` name others). Without it
+the file passes and marks these checks as skipped, so run it with the plugin
+after a change to the C++ export or its packages. The truncated responses include
+a bound close to the values, where that gradient was once wrong. The test uses
 `boost_jll` for the loggamma and digamma headers by default. Set
 `RK_CPP_BOOST_INCLUDE` to use another Boost include directory.
 Each export is reused with changed codes, bounds and lengths, including empty
