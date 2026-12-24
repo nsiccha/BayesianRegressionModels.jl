@@ -12,6 +12,54 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.160
+
+- **Results change:** draws of the group means that a Stan program recovers for
+  a sum-to-zero block (`brm_s2z_recover_rng`) came from the wrong law when the
+  block's columns stand in another order than the population's. Example: with
+  `1 + x + (0 + x | a | g) + (1 | b | g)` at one fixed point, the two means were
+  drawn around -0.02 and 0.22 instead of -0.75 and 0.01. With a standardized
+  population predictor beside a raw random slope the program stopped instead
+  ("Covariance matrix is not symmetric"). The Julia recovery was right, and so
+  were the sampled parameters. Recover the means of such a Stan fit again.
+- **Breaking:** `adaptive_centering_cells` has new names in its rows: a spatial
+  × periodic HSGP cell has `spectrum = :space_periodic` instead of `:periodic`,
+  with the spatial `omega2` and both length scales, and a level hyperparameter
+  whose predictor has covariates has `kind = :log_linear_predictor` instead of
+  `:log_predictor`, with the new field `slopes`. The rows left these parts out,
+  so a map rebuilt from them was wrong. A reader of the rows must learn the two
+  names or call `adaptive_centering_log_scale` (below). BRM's own wrapper was
+  right.
+- New: `adaptive_centering_scale_table(scales)` and
+  `adaptive_centering_log_scale(x, table, p)` give an HSGP cell's floored log
+  scale from its row, the number the wrapper maps the cell with. `jax_source`
+  and `cpp_source` translate them, so a consumer needs no copy of the spectra.
+- **Breaking:** the default `fixed=` of `brm_fixed_hyper_problem` holds more
+  coordinates. `brm_hyperparameters` also returns the scales, length scales and
+  persistences of `s`, `t2`, `gp`, `dar`, `ar`, multi-membership and `R2D2`
+  blocks, `Horseshoe` and `LKJCovarianceFactor`. They were left out and sampled,
+  without a message: for `mu ~ 1 + s(x) + gp(w) + ar(t)` it returned `sigma`
+  alone, and now returns the smoothing scale, both `gp` parameters and the
+  persistence too. Name the coordinates in `fixed=` to keep the old set. A
+  coordinate BRM cannot describe is now an `ArgumentError`.
+- `adaptive_centering_problem(...; s2z_rule = :fisher)` works with a computed
+  Gaussian scale (`Normal.(mu, exp.(lsig))`). The lookup failed at every draw
+  and the weights stayed at their start. A name without a value in the compiled
+  model is refused before sampling.
+- A stratified block inside a coarser grouping, `(1 | gr(unit, by=b)) + (1 | band)`,
+  is centred on 0 on `RKBRMI` too, as on `SBBRMI`. `RKBRMI` took the population
+  coefficient. The posterior is the same; the sampling coordinates change.
+- Adaptive centering no longer refuses these models:
+  - a block with one bounded and one unbounded scale (`SBBRMI`);
+  - an `rw` walk with a fixed or computed scale (`SBBRMI`), which keeps its
+    emitted frame, as on `RKBRMI`;
+  - a `cdar` walk with a fixed persistence, whose cells read the value;
+  - a `cdar` walk with a computed scale or persistence, which keeps its emitted
+    frame;
+  - a `car` field with a fixed or computed scale or mixing share, which keeps
+    its emitted frame;
+  - `centeredness = :midpoint` in a sum-to-zero model without any other cell.
+
 ## 0.3.159
 
 - **Breaking:** `factor(x; ref=k)` on integer codes takes the level whose value
