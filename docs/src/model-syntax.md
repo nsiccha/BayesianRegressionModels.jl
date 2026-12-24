@@ -551,7 +551,7 @@ Build the reader from this model. The same compiled function draws effects
 for one group and for five groups.
 
 ```@example new_groups
-using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsCpp
 model = Main.BRMDocsComparisons.example_module(:NewGroupsGuide).model # hide
 fit = RKBRMI(model)
 binder = rk_design_binder(fit; resample_groups=:g)

@@ -2,6 +2,7 @@
 # positions and sorted labels. A single fitted week has one empty row.
 using Test, BayesianRegressionModels, Distributions
 using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsDistributionKernels
+using ReactiveKernelsCpp, ReactiveKernelsJAX
 
 const BRM = BayesianRegressionModels
 const weekly = @brm begin

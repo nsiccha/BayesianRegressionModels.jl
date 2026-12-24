@@ -9,6 +9,8 @@ KLU = "ef3ab10e-7fda-4108-b977-705223b18434"
 LogExpFunctions = "2ab3a3ac-af41-5b50-aa03-7779005ae688"
 NodeJS = "2bd173c7-0d6d-553b-b6af-13a54713934c"
 ReactiveKernels = "78e9f072-d36b-4c73-b7a3-751b0eb26cf9"
+ReactiveKernelsCpp = "7aed6336-22ab-4d7f-8166-6ae0ccaa516a"
+ReactiveKernelsJAX = "fa048812-0f9d-4efb-96ab-a06c7e29b4a8"
 ReactiveKernelsPPL = "e266ea2a-6817-46cd-8bec-6238f0035f44"
 SelectedInversion = "043bf095-3f01-458a-9f1c-8cf4448fe908"
 StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
@@ -43,7 +45,17 @@ rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.ReactiveKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "8283f4e8bee4ccf286239605c7b2bd98813f3a78"
+rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+
+[sources.ReactiveKernelsJAX]
+url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
+rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+subdir = "packages/ReactiveKernelsJAX"
+
+[sources.ReactiveKernelsCpp]
+url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
+rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+subdir = "packages/ReactiveKernelsCpp"
 
 [sources.ReactiveKernelsPPL]
 # RKPPL's own repository; same commit as test/Project.toml.

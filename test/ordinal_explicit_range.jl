@@ -24,6 +24,7 @@ using StanBlocks
 const BridgeStan = StanBlocks.BridgeStan
 # `import`, not `using`: an older ReactiveKernelsPPL exported its own link tags.
 import ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsDistributionKernels
+import ReactiveKernelsJAX
 using ReactiveKernelsPPL: jax_source
 using ReactiveKernels: JAXSource
 import Enzyme

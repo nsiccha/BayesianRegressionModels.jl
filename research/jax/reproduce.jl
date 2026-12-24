@@ -67,7 +67,7 @@ end
 
 # ---------------------------------------------------------------------------
 # Everything below runs only as a script (`julia --project=test research/jax/reproduce.jl`).
-using ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsJAX
 using Enzyme, ADTypes, LogDensityProblems
 using WarmupHMC, MCMCDiagnosticTools
 using JSON, Statistics, SHA, TreeArrays, Treebars, Dates

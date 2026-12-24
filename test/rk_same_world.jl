@@ -5,6 +5,9 @@
 using Test, BayesianRegressionModels, Distributions, Statistics
 using CategoricalArrays: categorical
 using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsDistributionKernels
+# `entry_data` and `entry_kernel` split the data off with the C++ back end, also when the
+# kernel runs in Julia.
+using ReactiveKernelsCpp
 using DifferentiationInterface: AutoEnzyme
 import Enzyme
 const BRM = BayesianRegressionModels
