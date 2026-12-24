@@ -3339,6 +3339,35 @@ function _initial_centering!(state,ir,centeredness)
     _sync_sources!(state,ir)
 end
 
+# The candidate-scoring plan over one centering state, built behind a function
+# barrier so its closures capture `state` by its concrete type. Formed inside
+# `adaptive_centering_problem`, which assigns `state` on two paths, they
+# captured a `Core.Box`: `prepare` inferred `Any`, and WarmupHMC then scored
+# every (cell, candidate) of every leaf through dynamic dispatch (411 car cells:
+# 711 KB and 0.46 ms per leaf, against 17 KB and 0.18 ms; snag
+# adaptive-car-cen-fe6ee5a4).
+#
+# Its `synchronize!` writes the committed controls into `state`, which the
+# frames read. The accessors read no control (WarmupHMC >= 0.3.0 hands them
+# earlier cells at their model values), so a snapshot of the pairs keeps the map
+# it was taken from: BRM 0.2.298's rebinding of the pairs to a copy of the
+# controls (snag read-brm-s-ordin-8860f258) is gone.
+_candidate_scoring_plan(state) = WarmupHMC.CandidateScoringPlan(
+    (ir_, position, gradient) -> _prepare_frame(state, ir_, position, gradient),
+    _score_candidate;
+    synchronize! = ir_ -> _sync_sources!(state, ir_),
+)
+
+# The population cells a wrapper maps (`population = true`):
+# `BRM._adaptive_population_wrapper_blocks`, which `adaptive_centering_cells`
+# reads too, warning once about the coefficients that keep their frame.
+_population_cells(cells, car_blocks, level_blocks, cdar_logicals) =
+    BRM._adaptive_population_wrapper_blocks(cells, car_blocks, level_blocks,
+                                            cdar_logicals; warn=true)
+
+_check_population(population) = population isa Bool ||
+    throw(ArgumentError("population must be true or false"))
+
 """
     adaptive_centering_problem(model, problem, ad_backend;
         unc_names=nothing, centeredness=nothing, s2z_rule=:cells,
@@ -3651,35 +3680,6 @@ on a block's `C = diag(tau) * L`, an intermediate source coordinate is Gaussian
 with covariance `A(c) * A(c)'` whenever the block innovation is standard normal;
 the wrapped density and Jacobian still represent the original BRM prior exactly.
 """
-# The candidate-scoring plan over one centering state, built behind a function
-# barrier so its closures capture `state` by its concrete type. Formed inside
-# `adaptive_centering_problem`, which assigns `state` on two paths, they
-# captured a `Core.Box`: `prepare` inferred `Any`, and WarmupHMC then scored
-# every (cell, candidate) of every leaf through dynamic dispatch (411 car cells:
-# 711 KB and 0.46 ms per leaf, against 17 KB and 0.18 ms; snag
-# adaptive-car-cen-fe6ee5a4).
-#
-# Its `synchronize!` writes the committed controls into `state`, which the
-# frames read. The accessors read no control (WarmupHMC >= 0.3.0 hands them
-# earlier cells at their model values), so a snapshot of the pairs keeps the map
-# it was taken from: BRM 0.2.298's rebinding of the pairs to a copy of the
-# controls (snag read-brm-s-ordin-8860f258) is gone.
-_candidate_scoring_plan(state) = WarmupHMC.CandidateScoringPlan(
-    (ir_, position, gradient) -> _prepare_frame(state, ir_, position, gradient),
-    _score_candidate;
-    synchronize! = ir_ -> _sync_sources!(state, ir_),
-)
-
-# The population cells a wrapper maps (`population = true`):
-# `BRM._adaptive_population_wrapper_blocks`, which `adaptive_centering_cells`
-# reads too, warning once about the coefficients that keep their frame.
-_population_cells(cells, car_blocks, level_blocks, cdar_logicals) =
-    BRM._adaptive_population_wrapper_blocks(cells, car_blocks, level_blocks,
-                                            cdar_logicals; warn=true)
-
-_check_population(population) = population isa Bool ||
-    throw(ArgumentError("population must be true or false"))
-
 function BRM.adaptive_centering_problem(model, problem, ad_backend; unc_names=nothing,
                                        centeredness=nothing, s2z_rule=:cells,
                                        ranef_order=:declared, cdar_coordinates=:level,

@@ -4312,6 +4312,13 @@ _sb_holds_restricted(x::Expr) =
 # the public newest-world entry for consumer-defined method-based families
 # and extensions. This boundary is used only while compiling a model,
 # never during sampling.
+"""
+    stan_code(sb::SBBRMI) -> String
+
+Return the transpiled Stan source generated from `sb.model`. Forwards
+to `StanBlocks.stan_code`. Useful for inspecting what the sbimpl walker
+emitted before compiling.
+"""
 StanBlocks.stan_code(sb::SBBRMI) = Base.invokelatest(StanBlocks.stan_code, sb.model)
 
 """
