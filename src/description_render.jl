@@ -1125,10 +1125,7 @@ function _brmd_column_math(c,column)
         return join(operands,"\\,")
     elseif p.kind in (:population_factor_dummy,:ranef_factor_dummy)
         k=p.const_
-        level=k.levels[k.level]
-        if k.ref isa Integer
-            level=level==1 ? k.ref : level==k.ref ? 1 : level
-        end
+        level=haskey(k,:ref) ? _brm_factor_level_value(k,k.level) : k.levels[k.level]
         return "\\mathbf1\\{"*brm_description_symbol(c,column.source)*"="*brm_description_math(c,level)*"\\}"
     elseif p.kind===:center
         return "("*brm_description_math(c,p.raw_ref)*"-"*string(p.const_)*")"

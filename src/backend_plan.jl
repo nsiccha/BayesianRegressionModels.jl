@@ -3014,7 +3014,9 @@ function _brm_population_level_value(column, level::Union{Nothing,Integer}=nothi
         "BRM backend lowering: population column `$(column.label)` is not a " *
         "categorical level indicator")
     c = preprocess.const_
-    level = something(level, c.level)
+    _brm_factor_level_value(c, something(level, c.level))
+end
+function _brm_factor_level_value(c, level::Integer)
     if c.ref isa AbstractString
         ref_code = findfirst(isequal(c.ref), c.levels)
         code = level == 1 ? ref_code : level == ref_code ? 1 : level
