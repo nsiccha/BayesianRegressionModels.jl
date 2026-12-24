@@ -3,9 +3,9 @@
 # ReactiveKernels extension asks this constant, because an extension module has
 # no preferences of its own; its image is rebuilt whenever this one is. The
 # default is `false`: the images are rebuilt with every change to this package
-# or a dependency. On one CPU the workload adds about 300 s to a build and
-# saves a process that builds a large model about 100 s, so only an environment
-# that pins its packages and starts three or more processes per build gains.
+# or a dependency. On one CPU the workload adds about 280 s to a build and
+# saves a process that builds a large model about 95 s, so only an environment
+# that pins its packages and starts four or more processes per build gains.
 const _WORKLOADS = @load_preference("precompile_workload", false)::Bool
 
 # These signatures consume syntax, rather than specializing on each model's

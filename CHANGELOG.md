@@ -18,10 +18,10 @@ instead of failing at run time.
   `precompile_workload = true` for BayesianRegressionModels builds one small
   model while the package's ReactiveKernels extension is precompiled, so that
   a fresh process compiles less of the code that plans and lowers a model. On
-  one CPU a large model built in about 185 instead of 285 CPU seconds, and the
-  extension's image took about five minutes longer. It is off by default: that
+  one CPU a large model built in about 180 instead of 275 CPU seconds, and the
+  extension's image took nearly five minutes longer. It is off by default: that
   image is built again after every change to the package or a dependency, so
-  the workload pays from the third process per build, where packages are
+  the workload pays from the fourth process per build, where packages are
   pinned. To switch it on, list the package under `[deps]` or `[extras]` and
   put this into `LocalPreferences.toml` beside the environment's
   `Project.toml`:
@@ -34,7 +34,9 @@ instead of failing at run time.
 - Code of `RKBRMI` that a package image holds, from this workload or from a
   package's own, stays valid when LLVM.jl and JSON.jl load. Loading them used
   to drop the largest compiled function. ReactiveKernels had a cause of its own
-  up to 0.2.235, so this needs ReactiveKernels 0.2.236 or later.
+  up to 0.2.235, so this needs ReactiveKernels 0.2.236 or later. The large
+  model above did not build faster for it, because that function is dropped
+  again later, while the model is built.
 
 ## 0.3.156
 
