@@ -73,7 +73,7 @@ LinearSolve = "5.19.0"
 KLU = "0.6.2"
 ReparametrizableDistributions = "0.3.2, 0.4"
 TreeArrays = "0.2.6"
-AlgebraOfVega = "0.2.108"
+AlgebraOfVega = "0.2.207"
 Distributions = "0.25.136"
 BridgeStan = "2.9"
 Enzyme = "0.13.222"
@@ -135,7 +135,7 @@ rev = "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"
 
 [sources.AlgebraOfVega]
 url = "https://github.com/nsiccha/AlgebraOfVega.jl"
-rev = "61735aecd76dc4a88f36cbe243627d92fbcff7ea"
+rev = "a61bae86c4c13b4afd97026898443af7bf261078"
 
 [sources.Distributions]
 url = "https://github.com/nsiccha/Distributions.jl.git"

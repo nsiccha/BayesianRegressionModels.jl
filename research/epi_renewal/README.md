@@ -19,7 +19,7 @@ is compared with a known truth.
 | File | Role |
 |---|---|
 | `renewal.jl` | Self-contained: simulation, Stan functions, the three `@brm` models (reporting delay, one population, six coupled patches), fit and summaries. The docs page reads its code blocks from this file at build time. |
-| `renewal_figures.jl` | Draws the earlier research figures from `results/renewal/*.json` into `results/figures/` (AlgebraOfVega specs rendered with `vl-convert`). |
+| `renewal_figures.jl` | Draws the earlier research figures from `results/renewal/*.json` into `results/figures/` (AlgebraOfVega specs written with `vsave`). |
 | `results/renewal/*.json` | Posterior summaries (quantile rows next to the truth), parameter table rows (`scalars.json`) and sampler diagnostics (`fits.json`) of the earlier research fits. The page now reads `results/docs/*.tsv`. |
 | `../../test/renewal_docs_page.jl` | Evaluates the page's build-time blocks as Documenter does, `stanc`-checks the Stan panes, and checks a finite BridgeStan density and gradient for every model. No sampling. |
 
