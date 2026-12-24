@@ -116,21 +116,16 @@ StanBlocks.@deffun begin
         -0.5 * (n_proper * 1.8378770664093453 + logdet_H + logdet_S + logdet_V + quad)
     end
 
-    # Omitted-mean recovery draw through the same Woodbury system: gain =
-    # W - W B H^-1 B' D with W = S B' D. Flat population directions have
-    # zero gain columns (they carry no information about the means).
+    # Omitted-mean recovery draw: given theta, the means have precision
+    # H = S^-1 + B' D B and mean H^-1 B' D (theta - location), D the population
+    # precisions. Flat population directions have precision 0, so they carry no
+    # information about the means.
     brm_s2z_recover_rng(theta::vector[p], tau::vector[m],
                         B::matrix[p, m], location::vector[p],
                         precision::vector[p], n_groups::int)::vector[m] = begin
         prior_var = square(tau) / n_groups
-        diff = theta - location
         BD = B' * diag_matrix(precision)
         H = diag_matrix(inv(prior_var)) + BD * B
-        W = diag_post_multiply(diag_pre_multiply(prior_var, B)', precision)
-        HinvBD = mdivide_left_spd(H, BD)
-        gain = W - W * B * HinvBD
-        mhat = gain * diff
-        cov = diag_matrix(prior_var) - gain * B * diag_matrix(prior_var)
         n_proper = 0
         for a in 1:p
             if precision[a] > 0.
@@ -140,7 +135,7 @@ StanBlocks.@deffun begin
         if n_proper == 0
             return sqrt(prior_var) .* to_vector(normal_rng(rep_vector(0., m), 1.))
         end
-        multi_normal_rng(mhat, cov)
+        multi_normal_rng(mdivide_left_spd(H, BD * (theta - location)), inverse_spd(H))
     end
 end
 

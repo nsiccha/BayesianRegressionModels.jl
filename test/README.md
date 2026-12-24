@@ -858,6 +858,12 @@ with shared matrix inputs, including nested calls and a component result as
 the plate's only extent. It compares physical values, normalized densities,
 native Reverse gradients, compiled Stan and strict selected-row dependencies.
 
+`readable_model_text.jl` checks what a reader sees of a printed model and its
+description: record members under their keys, no source places, rounded
+numbers, notation entries that say something and headings at the caller's
+level. It also checks that a declaration keeps the text that a fitted state
+exported by an earlier version stores.
+
 `authored_documentation.jl`, `authored_documentation_binding.jl`,
 `authored_documentation_printing.jl`, `authored_documentation_rk_source.jl`
 and `authored_documentation_rkppl.jl` check ordinary Julia documentation through
@@ -3025,9 +3031,11 @@ julia --project=test test/total_effects_group_predictors.jl
 observations use StanBlocks' `censored`, `truncated`, `weighted` and
 `interval_censored` combinators. A call-form family is an argument child; a
 token-form family is a `:family` child over the token's arguments, which a
-family hook sees by its actual callable. Bounds are keyword-only, so a token's
-arguments never render as bounds. The in-cell censoring prose matches the
-formula wrapper's. A combinator token in `weighted`'s family position takes
+family hook sees by its actual callable. Bounds are read from the keywords or,
+after a call-form family, from the positional arguments, as in
+`censored.(Normal.(m, s), lo, nothing)`. A token's arguments never render as
+bounds, and a call whose bounds are not read stays a coverage gap. The in-cell
+censoring prose matches the formula wrapper's. A combinator token in `weighted`'s family position takes
 `weighted`'s bounds, so `weighted(censored, w, normal, m, s; lower=lo)`
 describes the same censoring as the call form
 `weighted(censored(Normal(m, s); lower=lo), w)`. It runs under the test project:
@@ -4044,6 +4052,14 @@ gradient. Row order and labels must agree with `adaptive_centering_controls`.
 Run `julia --project=test test/adaptive_centering_cells.jl`, optionally with
 testset substring filters such as `"grouped HSGP level rows"`, `"exact totals"`
 or `"S2Z"`.
+
+`adaptive_centering_scales.jl` checks `adaptive_centering_scale_table` and
+`adaptive_centering_log_scale`, an HSGP cell's floored log scale from its row:
+against the row's formula written out and against the wrapper's own scale, for
+every spectrum and kind of hyperparameter; the refusals of unknown rows; and the
+C++ and JAX that ReactiveKernels emits for them against the native values, with
+the JAX gradients. The C++ check needs a C++17 compiler and the JAX check a JAX
+Python (`RK_JAX_PYTHON`).
 
 `adaptive_population_centering.jl` covers population cells (snag
 `adaptive-centrin-fe1c24fa`): one cell per population coefficient whose prior

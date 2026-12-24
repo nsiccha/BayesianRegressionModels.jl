@@ -86,8 +86,8 @@ Deterministic description of an existing prepared model. `complete` is true
 only when every inventoried semantic component is covered. It certifies inventory
 coverage, not the independent scientific correctness of handwritten hooks.
 `model_id` is the unchanged inference identity; labels, prose and `texts` do not
-alter it. `texts` holds the language the description was written in; a
-description constructed without it is English.
+alter it. `texts` holds the language the description was written in and its
+number of digits; a description constructed without it is English.
 
 `prose` and `equations` hold every sentence and every equation in inventory
 order. `sections` holds the same sentences and equations per described
@@ -142,6 +142,13 @@ end
 brm_description_texts(p::BRMPriorDescription) = p.provenance.description_texts
 _brmd_text(c::Union{BRMDescription,BRMDescriptionComponent},name::Symbol;values...) =
     _brmd_text(brm_description_texts(c),name;values...)
+# A number as the context's description writes it.
+function _brmd_number(c::BRMDescriptionComponent,x)
+    texts=get(c.provenance,:description_texts,nothing)
+    _brmd_number(isnothing(texts) ? nothing : texts.digits,x)
+end
+_brmd_rounds(digits,c::BRMDescriptionComponent) = _brmd_rounds(digits,c.arguments) || _brmd_rounds(digits,c.keywords) ||
+    any(b->_brmd_rounds(digits,b.value),c.bindings) || any(k->_brmd_rounds(digits,k.value),c.fitted_constants)
 
 """
     brm_describe_component(callable, context::BRMDescriptionContext)

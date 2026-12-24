@@ -207,7 +207,10 @@ end
 
 Base.nameof(component::BRMComponent) = component.name
 Base.parentmodule(component::BRMComponent) = component.scope
-Base.show(io::IO, component::BRMComponent) = Base.show_unquoted(io, brm_source(component))
+function Base.show(io::IO, component::BRMComponent)
+    source = brm_source(component)
+    get(io, :brm_declaration, false) ? Base.show_unquoted(io, source) : _brm_print_definition(io, source)
+end
 Base.show(io::IO, ::MIME"text/plain", component::BRMComponent) = show(io, component)
 Base.deepcopy_internal(component::BRMComponent, ::IdDict) = component
 

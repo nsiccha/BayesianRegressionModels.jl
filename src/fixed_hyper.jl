@@ -23,13 +23,19 @@ packed order. They are read from the RK emitter's coordinate records, never
 from names alone:
 
 - a random-effect block's scales, correlation factor and any other coordinate
-  of the block besides its standardized draws (`<block>.z`);
+  of the block besides its standardized draws (`<block>.z`); where an R2D2
+  budget allocates the scales, its reference scales and `R2` (not its shares);
 - a structured term's own parameters, its draws excepted: an `hsgp`'s
   amplitude, length scales and hyper-predictor coordinates (not its basis
   weights); a `cdar`'s scale and AR coefficient (not its innovations); an
   `rw`'s scale (not its steps); a `car`'s scale and mixing share (not its
-  field); a `gmrf`'s scale and lengths (not its states);
-- a declared level correlation, `Omega ~ LKJCholesky(K, eta)`;
+  field); a `gmrf`'s scale and lengths (not its states); the smoothing scales
+  of an `s` or `t2` (not its coefficients); a `gp`'s amplitude and length
+  scales (not its innovations); a `dar`'s scale and AR coefficient and an
+  `ar`'s AR coefficient (not their innovations);
+- a Horseshoe's global and local scales (not its standardized draws);
+- a declared level correlation, `Omega ~ LKJCholesky(K, eta)`, and the scales
+  and correlation factor of an `LKJCovarianceFactor`;
 - a declared scalar whose law is constrained (positive or bounded support,
   such as `sigma ~ Exponential(1)` or `tau ~ LogNormal(0, 1)`), which BRM reads
   as a scale, dispersion, shape or concentration.
@@ -40,6 +46,9 @@ component locals and a declared scalar on the whole real line
 (`b ~ Normal(0, 1)`), which BRM reads as a coefficient. A real-line scalar that
 only sets a term parameter (`sd(mu, hsgp(x)) = exp(s)`) is therefore not
 listed; name it in `fixed=` of [`brm_fixed_hyper_problem`](@ref).
+
+A model with coordinates that no record describes is an error that names them,
+as BRM cannot tell their scales from their draws: pass `fixed=` yourself.
 """
 function brm_hyperparameters(rk::RKBRMI)
     names = Vector{Symbol}(_rk_layout_coordinate_names(rk))
@@ -48,9 +57,17 @@ function brm_hyperparameters(rk::RKBRMI)
         "brm_hyperparameters: internal: $(length(transforms)) layout transforms " *
         "for $(length(names)) coordinates")
     hyper = falses(length(names))
-    for record in _brm_nlme_records(rk)
+    described = Set{Symbol}()
+    for record in _brm_nlme_component_blocks(rk.plan,
+            _rk_coordinate_records(rk; term_starts=true, adaptive=true))
         _brm_mark_hyperparameters!(hyper, names, transforms, record)
+        union!(described, _rk_record_roots(record), _brm_r2d2_block_roots(record))
     end
+    unread = filter(name -> _rk_record_root(name) ∉ described, names)
+    isempty(unread) || throw(ArgumentError(
+        "brm_hyperparameters: BRM has no description of the coordinates " *
+        "$(join(unread, ", ")), so it cannot tell scales from draws among them; " *
+        "name the coordinates to hold in `fixed=`"))
     names[hyper]
 end
 
@@ -67,19 +84,41 @@ end
 _brm_mark_hyperparameters!(hyper, names, transforms, record) =
     _brm_mark_hyperparameters!(hyper, names, transforms, Val(record.kind), record)
 
-# Every other record kind holds latents only.
-_brm_mark_hyperparameters!(hyper, names, transforms, ::Val, record) = hyper
+_brm_mark_hyperparameters!(hyper, names, transforms, ::Val{K}, record) where {K} =
+    error("brm_hyperparameters: internal: no rule for the coordinates of a `$K` record")
+
+# These kinds hold latents only. A `:term_start` record repeats a term that
+# another record describes.
+const _BRMLatentRecord = Union{Val{:population},Val{:population_block},
+    Val{:class_population},Val{:monotonic},Val{:vector},Val{:threshold_coefficients},
+    Val{:cell_latent},Val{:cell_component},Val{:cell_gmrf},Val{:missing_value},
+    Val{:ranef_completion},Val{:submodel},Val{:term_start}}
+_brm_mark_hyperparameters!(hyper, names, transforms, ::_BRMLatentRecord, record) = hyper
 
 # A random-effect block `<block>`: `<block>.z` are its standardized draws; its
 # scales `<block>.tau…`, factor `<block>.L` and mixing weights are not.
 function _brm_mark_hyperparameters!(hyper, names, transforms,
-        ::Union{Val{:ranef},Val{:stratified_ranef}}, record)
+        ::Union{Val{:ranef},Val{:stratified_ranef},Val{:mm_ranef}}, record)
     z = String(record.z)
     dot = findlast('.', z)
     dot === nothing && error(
         "brm_hyperparameters: internal: random-effect draws `$z` have no block prefix")
     _brm_mark_owned_except!(hyper, names, Symbol(z[1:prevind(z, dot)]), (record.z,))
 end
+
+# A random-effect block whose scales an R2D2 budget allocates. Each margin's
+# scale reads `reference`, `r2` and one entry of the shares `phi`, or is its
+# own (`free`); a reference that is a parameter of the model is one here too.
+function _brm_mark_hyperparameters!(hyper, names, transforms, ::Val{:r2d2_ranef}, record)
+    for margin in record.r2d2, field in (:reference, :r2, :free)
+        name = get(margin, field, nothing)
+        name isa Symbol && _brm_mark_owned_except!(hyper, names, name, ())
+    end
+    _brm_mark_hyperparameters!(hyper, names, transforms, Val(:ranef), record)
+end
+_brm_r2d2_block_roots(record) = record.kind === :r2d2_ranef ?
+    Set{Symbol}(_rk_record_root(name) for margin in record.r2d2
+        for name in values(margin) if name isa Symbol) : Set{Symbol}()
 
 function _brm_mark_hyperparameters!(hyper, names, transforms, ::Val{:hsgp}, record)
     weights = record.grouped ? record.locals.weights : _BRM_HSGP_UNGROUPED_WEIGHTS
@@ -107,8 +146,19 @@ _brm_term_draw_locals(::Val{:car}, record) =
 _brm_term_draw_locals(::Union{Val{:gmrf},Val{:gmrf_footprint},Val{:gmrf_multiresolution}},
         record) = (record.locals.field,)
 
-_brm_mark_hyperparameters!(hyper, names, transforms, ::Val{:lkj_cholesky}, record) =
+_brm_mark_hyperparameters!(hyper, names, transforms,
+        ::Union{Val{:lkj_cholesky},Val{:horseshoe_scale}}, record) =
     _brm_mark_owned_except!(hyper, names, record.declaration, ())
+
+# A Horseshoe's standardized draw, and the draws of a term or factor without a
+# record of its own kind (`_rk_hyper_block_record!`).
+_brm_mark_hyperparameters!(hyper, names, transforms,
+        ::Union{Val{:horseshoe},Val{:scalar_horseshoe}}, record) =
+    _brm_mark_owned_except!(hyper, names, record.declaration,
+        (Symbol(record.declaration, ".", record.locals.raw),))
+_brm_mark_hyperparameters!(hyper, names, transforms, ::Val{:hyper_block}, record) =
+    _brm_mark_owned_except!(hyper, names, record.declaration,
+        Tuple(Symbol(record.declaration, ".", l) for l in record.draws))
 
 function _brm_mark_hyperparameters!(hyper, names, transforms, ::Val{:scalar}, record)
     for (i, name) in enumerate(names)

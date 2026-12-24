@@ -129,6 +129,10 @@ struct _BRMCollectionAxis <: AbstractVector{Int}
     # The member predictors in a parent block whose R2D2 budget also allocates
     # population coefficients, `(; target, id, include)`.
     budgets::Vector{NamedTuple}
+    # The code that tells this variant's generated names from its siblings', and
+    # those names. Print calls them by the variant's members (`_brm_shown_names`).
+    variant::Symbol
+    names::Vector{Symbol}
 end
 Base.size(axis::_BRMCollectionAxis) = size(axis.positions)
 Base.getindex(axis::_BRMCollectionAxis, i::Int) = axis.positions[i]
@@ -179,6 +183,7 @@ end
 function _brm_collection_variant!(out, frame, builder, occupied, loop, records, keys,
         positions, selected, value, variant, df, group_sources, public_names)
     name = loop.target
+    before = copy(occupied)
     fresh(parts...) = _rk_ast_fresh_name(string(parts...), occupied)
     axis_name = fresh(name, "_axis_", variant)
     fields_prefix = string(name, "_", variant, "_")
@@ -208,7 +213,8 @@ function _brm_collection_variant!(out, frame, builder, occupied, loop, records, 
     # Keep the selected branch's original record-field spelling in doc paths.
     documentation = _brm_source_documentation(Expr(:block, selected...))
     frame[axis_name] = _BRMCollectionAxis(builder, name, keys[positions], positions, (last(results), member),
-        Tuple(public_names), (; projection...), parent_groups, documentation, budgets)
+        Tuple(public_names), (; projection...), parent_groups, documentation, budgets,
+        variant, sort!(collect(setdiff(occupied, before))))
     call = Expr(:call, component, args...)
     reads = isnothing(returned) ? [member] :
         [Expr(:., member, QuoteNode(field)) for field in Base.keys(returned)]
@@ -258,7 +264,7 @@ function _brm_lower_collection!(out, frame, fields, builder, occupied, loop, df,
     end
     if isempty(groups)
         frame[loop.target] = _BRMCollectionAxis(builder, loop.target, keys, Int[], (),
-            Tuple(public_names), (;), Dict{Symbol,Symbol}(), (), NamedTuple[])
+            Tuple(public_names), (;), Dict{Symbol,Symbol}(), (), NamedTuple[], :all, Symbol[])
         for name in public_names
             frame[name] = frame[loop.target]
         end
@@ -327,6 +333,117 @@ Base.@nospecializeinfer function _brm_collection_axes(@nospecialize(brmi::BRMI))
         raw isa _BRMCollectionAxis && push!(axes, raw)
     end
     axes
+end
+
+# ---- What print calls a variant ---------------------------------------------
+#
+# A generated name tells its variant by a code, guard bits and sometimes a
+# digest (`endpoints_result_1_base`), so the emitted program depends on no
+# record key. A reader cannot tell a member from it. Printed models and
+# descriptions put the variant's member keys in place of the code
+# (`endpoints_result_pd2_base`); the program, its draws and the declaration a
+# fitted state stores keep the generated names.
+
+# A key as part of a name. A key that starts with a digit gets a word before
+# it, so that no shown name reads like another variant's code.
+function _brm_key_label(key)
+    text = replace(string(key), r"[^\p{L}\p{N}_]+" => "_")
+    isempty(text) || isdigit(first(text)) ? "member" * text : text
+end
+# The members of one variant: all their keys, or the first and a count where
+# the keys would make a long name.
+function _brm_members_label(keys)
+    labels = map(_brm_key_label, keys)
+    all_keys = join(labels, "_")
+    length(labels) == 1 || length(all_keys) <= 24 ? all_keys :
+        string(first(labels), "_and_", length(labels) - 1, "_more")
+end
+
+function _brm_variant_name(axis, name, label)
+    for part in ("_axis_", "_member_", "_result_", "_")
+        stem = string(axis.collection, part)
+        coded = string(stem, axis.variant)
+        startswith(string(name), coded) && return string(stem, label, chopprefix(string(name), coded))
+    end
+    nothing
+end
+
+# Generated name => shown name, for every name whose variant has a code. The
+# one variant of a component without conditions is already called `all`. A
+# shown name is no other name of the model.
+Base.@nospecializeinfer function _brm_shown_names(@nospecialize(brmi::BRMI))
+    recorded = getfield(brmi, :names)
+    isnothing(recorded) || return recorded
+    shown = Dict{Symbol,Symbol}()
+    axes = _brm_collection_axes(brmi)
+    all(axis -> axis.variant === :all, axes) && return shown
+    taken = Set{Symbol}(_brm_operation_names(brmi))
+    for axis in axes
+        union!(taken, axis.builder.occupied, axis.names)
+    end
+    labels = Set{Tuple{Symbol,String}}()
+    for axis in axes
+        axis.variant === :all && continue
+        members = _brm_members_label(axis.keys)
+        label, n = members, 1
+        while (axis.collection, label) in labels
+            label = string(members, "_", n += 1)
+        end
+        push!(labels, (axis.collection, label))
+        for name in axis.names
+            text = _brm_variant_name(axis, name, label)
+            isnothing(text) || (shown[name] = _rk_ast_fresh_name(text, taken))
+        end
+    end
+    shown
+end
+
+_brm_shown_name(::Nothing, name) = name
+function _brm_shown_name(names::Dict{Symbol,Symbol}, name::Symbol)
+    haskey(names, name) && return names[name]
+    # A margin's SD is addressed per member as `<margin>_dummy_<i>`.
+    margin = match(r"^(.+)(_dummy_\d+)$", string(name))
+    isnothing(margin) && return name
+    stem = Symbol(margin[1])
+    haskey(names, stem) ? Symbol(names[stem], margin[2]) : name
+end
+_brm_shown_name(io::IO, name) = _brm_shown_name(get(io, :brm_names, nothing), name)
+
+# Source with every generated name as print shows it. A component in call
+# position becomes its definition, whose inputs can be generated names too.
+_brm_shown_source(x, ::Nothing) = x
+_brm_shown_source(x, ::Dict{Symbol,Symbol}) = x
+_brm_shown_source(x::Symbol, names::Dict{Symbol,Symbol}) = _brm_shown_name(names, x)
+_brm_shown_source(x::BRMComponent, names::Dict{Symbol,Symbol}) = _brm_shown_source(brm_source(x), names)
+_brm_shown_source(x::Expr, names::Dict{Symbol,Symbol}) =
+    x.head === :quote ? x : Expr(x.head, (_brm_shown_source(arg, names) for arg in x.args)...)
+
+"""
+    brm_collections(model)
+
+The groups of members in a model's record collections, in the model's order.
+A loop `for entry in entries; endpoints[entry.id] ~ block(entry, …); end` is one
+collection. Members whose settings select the same statements of the component
+share one group, and the model declares each group once.
+
+Each group is `(; collection, members, names)`: the collection's name, its
+members' keys, and one `generated => shown` pair for each name BRM made for the
+group. The generated names are those of the program, its data and its draws.
+Printed models and descriptions show the other ones, which contain the members'
+keys.
+
+```julia
+group = only(g for g in brm_collections(model) if :pd2 in g.members)
+Dict(group.names)[:endpoints_result_1_base]   # :endpoints_result_pd2_base
+```
+
+`model` is a bound model or a backend built from one.
+"""
+Base.@nospecializeinfer function brm_collections(@nospecialize(model::BRMI))
+    shown = _brm_shown_names(model)
+    Tuple((; axis.collection, members=Tuple(axis.keys),
+            names=[name => _brm_shown_name(shown, name) for name in axis.names])
+        for axis in _brm_collection_axes(model) if !isempty(axis.path))
 end
 
 # The backend plate has one native component call per declaration variant,

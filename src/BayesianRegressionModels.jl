@@ -263,6 +263,7 @@ include("rk_adaptive_centering.jl")
 include("rk_adaptive_population.jl")
 include("adaptive_cdar_coordinates.jl")
 include("adaptive_centering_cells.jl")
+include("adaptive_centering_scales.jl")
 include("rk_centering_cells.jl")
 include("posterior_diagnostics.jl")
 include("rk_reporting.jl")
@@ -296,7 +297,7 @@ include("formula_screen.jl")
 # Public surface. The macros and value types everything downstream
 # (web-macro, downstream extensions, tests) reaches for.
 export @brm, @n, @x, @getproperty
-export BRMComponent, brm_components
+export BRMComponent, brm_components, brm_collections
 export brm_subject_value
 export assign, effect, r2d2, doublepipe, gr, mm, gp, offset, zscale, center, standardize, constant, protect, factor
 export restricted
@@ -470,6 +471,8 @@ export AbstractAdaptiveCenteringBlock, AdaptiveCenteringBlock,
        adaptive_centering_problem, adaptive_centering_controls,
        adaptive_centering_cells,
        adaptive_centering_frame,
+       adaptive_centering_log_scale,
+       adaptive_centering_scale_table,
        select_hsgp_centeredness,
        select_ranef_centeredness
 export brm_output_draws, brm_predictive_draws, brm_response_rows, hsgp_coordinate_draws, hsgp_transform_draws, hsgp_boundary_check

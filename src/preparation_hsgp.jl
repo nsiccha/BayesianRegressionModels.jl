@@ -879,7 +879,7 @@ end
 # through this (Enzyme 0.13 ships the `besselix` recurrence rule): one
 # formula, every consumer, including `StatisticalPreparation`'s periodic
 # weights.
-function _brm_hsgp_periodic_log_scale(harmonic::Real, sigma::Real, rho::Real)
+@_brm_source function _brm_hsgp_periodic_log_scale(harmonic::Real, sigma::Real, rho::Real)
     a = inv(rho^2)
     log(sigma) + (log(2) + _brm_log_besselix(harmonic, a)) / 2
 end

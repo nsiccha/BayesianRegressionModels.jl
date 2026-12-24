@@ -259,6 +259,15 @@ model = Main.BRMDocsComparisons.example_module(:RecordComponentGuide).model
 [call.path for call in brm_components(model)]
 ```
 
+Members whose settings select the same declarations form one group, and the
+model declares each group once. The generated names tell the groups apart by a
+code. A printed model and its description show the members' keys instead, and
+`brm_collections` lists both.
+
+```@example record_components
+first(brm_collections(model)).names
+```
+
 `channels` follows the order of the supplied records. Fitted parameters keep
 their labels when `reprocess` receives the same members in a different order.
 For example, `brm_outputs(brm_descriptor(SBBRMI(model)); submodel=(:channels,
