@@ -533,41 +533,6 @@ function _rk_callable_source!(definitions, bindings, entry, ::typeof(convolve_de
     :done
 end
 
-# ── delay distributions with both ends known to the day ──
-# Stan's Phi, branch for branch (`stan/math/prim/fun/Phi.hpp`).
-_rk_phi(z, erf, erfc) = quote
-    $z < -37.5 ? 0.0 : ($z < -5.0 ? 0.5 * $erfc(-$z / sqrt(2.0)) :
-        ($z > 8.25 ? 1.0 : 0.5 * (1.0 + $erf($z / sqrt(2.0)))))
-end
-# G(a) = a Phi((log a - mu) / sigma) - exp(mu + sigma^2 / 2) Phi((log a - mu) / sigma - sigma)
-_rk_lnorm_G(a, mu, sigma, erf, erfc) = quote
-    $a <= 0.0 ? 0.0 : let z = (log($a) - $mu) / $sigma
-        $a * $(_rk_phi(:z, erf, erfc)) -
-            exp($mu + 0.5 * $sigma * $sigma) * $(_rk_phi(:(z - $sigma), erf, erfc))
-    end
-end
-_rk_lnorm_F(x, mu, sigma, erf, erfc) = :($(_rk_lnorm_G(x, mu, sigma, erf, erfc)) -
-    $(_rk_lnorm_G(:($x - 1.0), mu, sigma, erf, erfc)))
-# P(delay = d | delay < D)
-_rk_censored_lognormal_mass(d, mu, sigma, D, erf, erfc) = :(
-    ($(_rk_lnorm_F(:($d + 1.0), mu, sigma, erf, erfc)) - $(_rk_lnorm_F(:($d + 0.0), mu, sigma, erf, erfc))) /
-        $(_rk_lnorm_F(:($D + 0.0), mu, sigma, erf, erfc)))
-
-function _rk_normal_leaves!(bindings, entry)
-    erf, erfc = Symbol(entry, :_erf), Symbol(entry, :_erfc)
-    push!(bindings, erf => SpecialFunctions.erf, erfc => SpecialFunctions.erfc)
-    erf, erfc
-end
-
-function _rk_callable_source!(definitions, bindings, entry, ::typeof(censored_lognormal_mass))
-    erf, erfc = _rk_normal_leaves!(bindings, entry)
-    push!(definitions, :(ReactiveKernels.@kernel $entry(d, mu, sigma, D) = begin
-        mass = $(_rk_censored_lognormal_mass(:d, :mu, :sigma, :D, erf, erfc))
-        return mass
-    end))
-    :done
-end
-
 # ── observation families, one row's log density ──
 # cases ~ NegBin(mean Y, variance Y + cluster^2 Y^2) on a row with observed == 1;
 # Stan's neg_binomial_2_lpmf(n | mu, phi) with phi = 1 / cluster^2.
@@ -579,16 +544,6 @@ function _rk_observation_source!(definitions, bindings, entry, ::typeof(nb_cases
             $lgamma(value + phi) - $lgamma(value + 1.0) - $lgamma(phi) +
                 (value == 0 ? 0.0 : value * log(Y)) - phi * log1p(Y / phi) - value * log(Y + phi)
         end : 0.0
-        return lp
-    end))
-    :done
-end
-
-# linelist delays, right-truncated at each event's window
-function _rk_observation_source!(definitions, bindings, entry, ::typeof(censored_delay))
-    erf, erfc = _rk_normal_leaves!(bindings, entry)
-    push!(definitions, :(ReactiveKernels.@kernel $entry(value, mu, sigma, window) = begin
-        lp = log($(_rk_censored_lognormal_mass(:value, :mu, :sigma, :window, erf, erfc)))
         return lp
     end))
     :done

@@ -25,7 +25,7 @@ Every operator takes its kernel FIRST, as a data vector or as a function, so a
 `do` block works and its body may read sampled parameters:
 
     Y = delay(I, past, 15) do d
-        censored_lognormal_mass(d, mu_delay, sigma_delay, 15)
+        p_delay * (1 - p_delay)^d / (1 - (1 - p_delay)^15)
     end
 
 The operators are Stan functions (`StanBlocks.@deffun`); a model that uses them
@@ -68,7 +68,7 @@ using Statistics: mean
 
 export censored_pmf, epi_frame
 export growth_rate, seeded_history, renewal, redistributed_renewal, delay, gravity, per_patch
-export censored_lognormal_mass, nb_cases, censored_delay, convolve_delays
+export nb_cases, convolve_delays
 
 # ── Julia side ────────────────────────────────────────────────────────────────
 
@@ -473,15 +473,6 @@ StanBlocks.@deffun begin
         D > 0 ? out / sum(out) : out
     end
 
-    # ── delay distributions with both ends known to the day ──
-    # F(x) = P(P + T < x) for P ~ Uniform(0, 1), T ~ LogNormal(mu, sigma), in closed form: G(x) - G(x - 1)
-    lnorm_G(a::real, mu::real, sigma::real)::real =
-        a <= 0.0 ? 0.0 : a * Phi((log(a) - mu) / sigma) - exp(mu + 0.5 * sigma * sigma) * Phi((log(a) - mu) / sigma - sigma)
-    lnorm_F(x::real, mu::real, sigma::real)::real = lnorm_G(x, mu, sigma) - lnorm_G(x - 1.0, mu, sigma)
-    # P(delay = d | delay < D): the daily mass `censored_pmf(LogNormal(mu, sigma); D)` has at lag d
-    censored_lognormal_mass(d::int, mu::real, sigma::real, D::int)::real =
-        (lnorm_F(d + 1.0, mu, sigma) - lnorm_F(d + 0.0, mu, sigma)) / lnorm_F(D + 0.0, mu, sigma)
-
     # ── observation family: negative-binomial counts on the rows marked observed ──
     # cases ~ NegBin(mean Y, variance Y + cluster^2 Y^2); a row with observed == 0 is not scored,
     # and the generator draws every row, so an unobserved row's draw is its forecast
@@ -505,34 +496,6 @@ StanBlocks.@deffun begin
         out::int[N]
         for i in 1:N
             out[i] = neg_binomial_2_rng(Y[i], 1.0 / (cluster * cluster))
-        end
-        out
-    end
-
-    # ── observation family: linelist delays, right-truncated at each event's window ──
-    @lhs @lpxf censored_delay_lpmf(d::int[N], mu::real, sigma::real, window::int[N])::real = begin
-        lp = 0.0
-        for j in 1:N
-            lp += log(censored_lognormal_mass(d[j], mu, sigma, window[j]))
-        end
-        lp
-    end
-    censored_delay_lpmfs(d::int[N], mu::real, sigma::real, window::int[N])::vector[N] = begin
-        lp::vector[N]
-        for j in 1:N
-            lp[j] = log(censored_lognormal_mass(d[j], mu, sigma, window[j]))
-        end
-        lp
-    end
-    censored_delay_rng(int[N], mu::real, sigma::real, window::int[N])::int[N] = begin
-        out::int[N]
-        for j in 1:N
-            W = window[j]
-            probs::vector[W]
-            for k in 1:W
-                probs[k] = censored_lognormal_mass(k - 1, mu, sigma, W)
-            end
-            out[j] = categorical_rng(probs / sum(probs)) - 1
         end
         out
     end
