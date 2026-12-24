@@ -3,6 +3,7 @@
 # source module identities never cross from one backend's implementation to
 # the other.
 brm_components(model::Union{SBBRMI,RKBRMI}) = brm_components(brm_source(model))
+brm_collections(model::Union{SBBRMI,RKBRMI}) = brm_collections(brm_source(model))
 function _brm_component_input_axis(input::_BRMComponentInput)
     value = input.value
     if value isa NamedColumn

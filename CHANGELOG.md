@@ -12,6 +12,33 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## Unreleased
+
+- A printed model names the members of a record collection. For
+  `endpoints[entry.id] ~ block(entry)` it prints `endpoints_result_pd2_base`
+  where it printed a code, `endpoints_result_1_base`. Members that share their
+  statements print together, `endpoints_result_alt_ast_base`, and a long list as
+  `endpoints_result_alt_and_3_more_base`. `structure_of`, `priors_of` and
+  descriptions use the same names. The generated program, its data and its
+  draws keep theirs.
+- New `brm_collections(model)` lists each group of members of a record
+  collection, and for each name BRM generated for it the name that print shows.
+- A printed component no longer contains the path and line of the file it was
+  loaded from, and a `@plate` inside it is indented like any other loop. The
+  declaration that a fitted state stores keeps its text, so states exported
+  before still replay.
+- `brm_description` rounds the numbers in its sentences and equations to four
+  significant digits and keeps all digits before the decimal point; its
+  Markdown says so. **Breaking** for a reader of the full numbers in that
+  text: pass `digits=nothing`. The priors, components and notation records
+  hold the numbers unrounded, as before.
+- `brm_description_markdown` leaves out notation entries without a symbol,
+  meaning, unit or axis, and the line `` Axis: `declared` ``. A part of a long
+  equation is listed as a part of its quantity, no longer by its place in the
+  model's code. `description.notation` still holds every quantity.
+- `brm_description_markdown` and `brm_documentation_markdown` take
+  `heading_level`, the level of their first heading.
+
 ## 0.3.158
 
 - `brm_description` states an `hsgp` term as the model computes it, on both

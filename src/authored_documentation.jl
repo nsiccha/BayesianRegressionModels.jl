@@ -306,32 +306,46 @@ function _brm_restore_indexed_documentation(x::Expr, docs, path)
     result
 end
 
-function _brm_print_documented_cell(io, source)
-    docs = get(io, :brm_cell_documentation, ())
-    isempty(docs) && return print(io, source)
-    statements = _brm_restore_documentation(_brm_source_block(source), docs).args
-    started = false
-    for statement in statements
-        statement isa LineNumberNode && continue
-        started && println(io)
-        started = true
-        _brm_print_source(io, statement)
-    end
-end
-
 """
-    brm_documentation_markdown(model)
+    brm_documentation_markdown(model; heading_level=3)
 
 Render authored declaration documentation as Markdown for HTML and PDF
 pipelines. The same records back source printing and semantic model views;
 the Markdown remains authored prose, not a claim of generated scientific
-description coverage.
+description coverage. Each declaration's name is a heading of `heading_level`.
+At another level than the default, the headings inside the authored prose move
+by the same number of levels.
 """
-function brm_documentation_markdown(model)
+function brm_documentation_markdown(model; heading_level::Integer=3)
     io = IOBuffer()
     for doc in brm_documentation(model)
         path = isempty(doc.path) ? (doc.owner,) : doc.path
-        println(io, "### `", join(string.(path), "."), "`\n\n", doc.markdown, "\n")
+        println(io, _brm_heading(heading_level), " `", join(string.(path), "."), "`\n\n",
+            _brm_move_headings(doc.markdown, heading_level - 3), "\n")
     end
     String(take!(io))
+end
+
+# Markdown has six heading levels.
+_brm_heading(level) = "#"^clamp(level, 1, 6)
+# `markdown` with its headings `by` levels deeper. A `#` line inside a fenced
+# code block is code.
+function _brm_move_headings(markdown, by)
+    iszero(by) && return markdown
+    fence = nothing
+    lines = map(split(markdown, '\n')) do line
+        mark = match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if !isnothing(mark)
+            if isnothing(fence)
+                fence = mark[1]
+            elseif startswith(mark[1], fence) && isempty(strip(mark[2]))
+                fence = nothing
+            end
+            return line
+        end
+        heading = isnothing(fence) ? match(r"^( {0,3})(#{1,6})(?=[ \t]|$)(.*)$", line) : nothing
+        isnothing(heading) ? line :
+            string(heading[1], _brm_heading(length(heading[2]) + by), heading[3])
+    end
+    join(lines, '\n')
 end

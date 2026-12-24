@@ -295,7 +295,7 @@ include("formula_screen.jl")
 # Public surface. The macros and value types everything downstream
 # (web-macro, downstream extensions, tests) reaches for.
 export @brm, @n, @x, @getproperty
-export BRMComponent, brm_components
+export BRMComponent, brm_components, brm_collections
 export brm_subject_value
 export assign, effect, r2d2, doublepipe, gr, mm, gp, offset, zscale, center, standardize, constant, protect, factor
 export restricted

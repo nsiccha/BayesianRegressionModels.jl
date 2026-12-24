@@ -13,10 +13,23 @@ A word in braces is a placeholder the description fills in, such as `{owner}`
 or `{n_groups}`. Braces directly after a letter, `\\`, `_` or `^` are LaTeX,
 not placeholders, so `\\textit{x}` and `a_{k}` stay literal. The texts named
 `math_*` are LaTeX inserted into an equation.
+
+[`brm_description`](@ref) adds how that description writes a number (`digits`)
+and the names BRM generated for the groups of a record collection
+([`brm_collections`](@ref)).
 """
 struct BRMDescriptionTexts
     locale::Symbol
     texts::NamedTuple
+    digits::Union{Nothing,Int}
+    names::Union{Nothing,Dict{Symbol,Symbol}}
+end
+BRMDescriptionTexts(locale, texts) = BRMDescriptionTexts(locale, texts, _BRMD_DIGITS, nothing)
+const _BRMD_DIGITS = 4
+function _brmd_written_with(t::BRMDescriptionTexts, digits, names)
+    isnothing(digits) || digits isa Integer && digits >= 1 || throw(ArgumentError(
+        "brm_description: `digits` is a positive number of significant digits, or `nothing` for all; got $(repr(digits))"))
+    BRMDescriptionTexts(t.locale, t.texts, digits, isempty(names) ? nothing : names)
 end
 
 const _BRMD_TEXT_LOCALES = (
@@ -261,7 +274,9 @@ const _BRMD_TEXT_LOCALES = (
         effective_priors_column = "Effective priors",
         component_reference_keys = "Component reference keys (complete logical IDs):",
         notation = "Notation:",
+        rounded_numbers = "Numbers are rounded to {digits} significant digits; digits before the decimal point are all kept.",
         quantity = "Quantity: {name}.",
+        expression_part = "a part of {name}",
         symbol = "Symbol: \${symbol}\$.",
         meaning = "Meaning: {meaning}",
         axis = "Axis: {axis}.",
@@ -505,7 +520,9 @@ const _BRMD_TEXT_LOCALES = (
         effective_priors_column = "Effektive A-priori-Verteilungen",
         component_reference_keys = "Schlüssel der Komponentenverweise (vollständige logische IDs):",
         notation = "Notation:",
+        rounded_numbers = "Zahlen sind auf {digits} signifikante Stellen gerundet; alle Stellen vor dem Dezimaltrennzeichen bleiben erhalten.",
         quantity = "Größe: {name}.",
+        expression_part = "ein Teil von {name}",
         symbol = "Symbol: \${symbol}\$.",
         meaning = "Bedeutung: {meaning}",
         axis = "Achse: {axis}.",
@@ -568,4 +585,46 @@ end
 
 # A text with its placeholders filled in. Inserted values are not rescanned.
 _brmd_text(t::BRMDescriptionTexts, name::Symbol; values...) =
-    replace(getfield(t.texts, name), _BRMD_PLACEHOLDER => m -> string(values[Symbol(m[2:end-1])]))
+    replace(getfield(t.texts, name), _BRMD_PLACEHOLDER => m -> _brmd_value_text(t, values[Symbol(m[2:end-1])]))
+# A value in a sentence. A collection that holds no number to round prints as
+# Julia prints it; in any other, each number prints as it does on its own.
+_brmd_value_text(t, x) = _brmd_rounds(t.digits, x) ? _brmd_element_text(t.digits, x) : string(x)
+_brmd_element_text(_digits, x) = repr(x)
+_brmd_element_text(digits, x::AbstractFloat) = _brmd_number(digits, x)
+_brmd_element_text(digits, xs::AbstractArray) = string(map(x -> _brmd_rounded(digits, x), xs))
+_brmd_element_text(digits, xs::AbstractVector) =
+    string("[", join((_brmd_element_text(digits, x) for x in xs), ", "), "]")
+_brmd_element_text(digits, xs::Tuple) =
+    string("(", join((_brmd_element_text(digits, x) for x in xs), ", "), length(xs) == 1 ? ",)" : ")")
+_brmd_element_text(digits, xs::NamedTuple) =
+    string("(", join((string(k, " = ", _brmd_element_text(digits, x)) for (k, x) in pairs(xs)), ", "),
+        length(xs) == 1 ? ",)" : ")")
+
+# Finished text with every name BRM generated for a group of a record collection
+# as print shows it (`_brm_shown_names`), in LaTeX (`endpoints\\_1\\_base`) as in
+# prose. Whole identifiers only, and never the target of a link.
+const _BRMD_IDENTIFIER = r"\]\([^)]*\)|\b(?:id|href)=\"[^\"]*\"|(?<![\p{L}\p{N}_\\])[\p{L}_](?:[\p{L}\p{N}_]|\\_)*"
+_brmd_shown_text(t::BRMDescriptionTexts, text::AbstractString) = isnothing(t.names) ? text :
+    replace(text, _BRMD_IDENTIFIER => function (token)
+        name = Symbol(replace(token, "\\_" => "_"))
+        shown = _brm_shown_name(t.names, name)
+        shown === name ? token : occursin("\\_", token) ? replace(string(shown), "_" => "\\_") : string(shown)
+    end)
+_brmd_shown_text(t, texts::Tuple) = map(text -> _brmd_shown_text(t, text), texts)
+
+# A number to `digits` significant digits that keeps every digit before the
+# decimal point. A number this leaves alone prints as Julia prints it; one
+# without decimals left prints without a point (`1493.37` as `1493`).
+_brmd_whole_digits(x::AbstractFloat) = ndigits(trunc(Int, x))
+_brmd_rounded(_digits, x) = x
+_brmd_rounded(digits::Int, x::AbstractFloat) = !isfinite(x) || isinteger(x) ? x :
+    round(x; sigdigits=max(digits, _brmd_whole_digits(x)))
+_brmd_number(_digits, x) = string(x)
+function _brmd_number(digits::Int, x::AbstractFloat)
+    rounded = _brmd_rounded(digits, x)
+    isequal(rounded, x) || _brmd_whole_digits(x) < digits ? string(rounded) : string(Int(rounded))
+end
+# Whether `digits` changes a number `x` holds, so that the page has to say so.
+_brmd_rounds(_digits, _x) = false
+_brmd_rounds(digits, x::AbstractFloat) = !isequal(_brmd_rounded(digits, x), x)
+_brmd_rounds(digits, xs::Union{Tuple,NamedTuple,AbstractArray}) = any(x -> _brmd_rounds(digits, x), values(xs))

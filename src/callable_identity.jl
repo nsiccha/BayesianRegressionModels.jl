@@ -204,13 +204,14 @@ _brm_unlocated_text(text::AbstractString) =
 # A function cell prints its statements as written, so a macro call or block in
 # one (`@plate for …`) prints its place: read without it, a declaration that a
 # fitted state stored in one checkout matches the model in another (snag
-# `fitted-state-dec-45b5893b`).
+# `fitted-state-dec-45b5893b`). `:brm_declaration` asks `show` for this text: a
+# reader's print names no place, and names a collection's groups by their members.
 _brm_stable_declaration(text::AbstractString) =
     replace(_brm_unlocated_text(text), r"#[^\s()\[\],;.\"]*\d" => "#generated")
 # `sprint(show, x; context)` written out: `sprint` compiles once per model's
 # type, this once for every model (snag `brm-methods-spec-39436695`).
 Base.@nospecializeinfer function _brm_declaration_text(@nospecialize(x))
     io = IOBuffer()
-    show(IOContext(io, :brm_documentation => false), x)
+    show(IOContext(io, :brm_documentation => false, :brm_declaration => true), x)
     _brm_stable_declaration(String(take!(io)))
 end

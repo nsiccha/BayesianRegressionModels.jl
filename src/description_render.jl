@@ -11,8 +11,10 @@ Return the LaTeX notation bound to an actual logical name. Default identifiers
 are escaped. An explicit notation `symbol` is trusted caller-supplied LaTeX.
 """
 function brm_description_symbol(context::BRMDescriptionContext, name::Union{Symbol,Tuple})
+    texts=get(context.provenance,:description_texts,nothing)
     fallback=name isa Symbol && name in get(context.provenance,:cell_names,()) ?
-        _brmd_identifier(string(context.provenance.cell_owner)*"."*string(name)) : _brmd_identifier(name)
+        _brmd_identifier(string(context.provenance.cell_owner)*"."*string(name)) :
+        _brmd_identifier(name isa Symbol && !isnothing(texts) ? _brm_shown_name(texts.names,name) : name)
     found = filter(n -> n.name == name, context.notation)
     isempty(found) || return get(only(found), :symbol, fallback)
     fallback
@@ -96,7 +98,7 @@ end
 _brmd_call_math(::Colon,args,_kwargs,_c)="\\operatorname{range}\\left("*join(args,",")*"\\right)"
 _brmd_builtin_call(::Colon,c)=BRMDescriptionFragment(
     prose=(_brmd_text(c,:colon_range),),covers=(c.id,))
-brm_description_math(_c::BRMDescriptionContext, x::Number) = string(x)
+brm_description_math(c::BRMDescriptionContext, x::Number) = _brmd_number(c,x)
 brm_description_math(_c::BRMDescriptionContext, x::AbstractString) =
     "\\text{" * _brmd_escape(x) * "}"
 brm_description_math(c::BRMDescriptionContext, xs::Tuple) =
@@ -413,14 +415,14 @@ end
 function _brmd_transformed_math(::typeof(center),c,x)
     anchor=_brmd_transform_constant(c,x,:center)
     isnothing(anchor) && return brm_description_math(c,x)
-    "(" * brm_description_math(c,only(x.arguments)) * "-" * string(anchor) * ")"
+    "(" * brm_description_math(c,only(x.arguments)) * "-" * _brmd_number(c,anchor) * ")"
 end
 function _brmd_scale_math(c,x,kind)
     anchor=_brmd_transform_constant(c,x,kind)
     isnothing(anchor) && return brm_description_math(c,x)
     fitted = anchor isa NamedTuple ? Tuple(values(anchor)) : anchor
     fitted isa Tuple && length(fitted)==2 || return brm_description_math(c,x)
-    "\\frac{" * brm_description_math(c,only(x.arguments)) * "-" * string(fitted[1]) * "}{" * string(fitted[2]) * "}"
+    "\\frac{" * brm_description_math(c,only(x.arguments)) * "-" * _brmd_number(c,fitted[1]) * "}{" * _brmd_number(c,fitted[2]) * "}"
 end
 _brmd_transformed_math(::typeof(zscale),c,x) = _brmd_scale_math(c,x,:zscale)
 _brmd_transformed_math(::typeof(standardize),c,x) = _brmd_scale_math(c,x,:standardize)
@@ -435,7 +437,7 @@ function _brmd_factor_math(c,name)
           brm_description_math(c,string(p.source.level)) * "\\}" for p in ps)," + ")
 end
 _brmd_term_math(c,x::Integer) = x==1 ? _brmd_beta(c,:Intercept) : string(x)
-_brmd_term_math(c,x::Number) = string(x)
+_brmd_term_math(c,x::Number) = _brmd_number(c,x)
 _brmd_term_math(c,x::BRMDescriptionReference) = something(_brmd_factor_math(c,x.name),
     _brmd_beta(c,x.name)*"\\,"*brm_description_math(c,x))
 _brmd_term_math(c,x) = brm_description_math(c,x)
@@ -655,7 +657,8 @@ function _brmd_builtin_call(::typeof(kernel),c)
     for (index,b) in enumerate(aliases)
         symbol="a_{"*string(c.provenance.description_number)*","*string(index)*"}"
         push!(notes,(;name=(:kernel_binding,c.id,b.name),symbol,
-            meaning=_brmd_text(c,:kernel_input_meaning;name=b.name,owner=c.provenance.owner)))
+            meaning=_brmd_text(c,:kernel_input_meaning;name=b.name,owner=c.provenance.owner),
+            part_of=c.provenance.owner))
         value=_brmd_compact_expression(outer,b.value,definitions,notes,counter;root=true)
         localcontext=_brmd_render_context(outer;notation=(c.notation...,notes...))
         push!(definitions,_brmd_assignment_equation(localcontext,symbol,value))
@@ -758,7 +761,8 @@ function _brmd_hsgp_fitted(c)
 end
 # A center and half-width to five digits of the half-width, so that a center of
 # 2005.5 keeps its digits and rounding noise around 0 is 0.
-function _brmd_fitted_domain(center,half_width)
+function _brmd_fitted_domain(c,center,half_width)
+    isnothing(brm_description_texts(c).digits) && return string(center),string(half_width)
     digits=4-floor(Int,log10(abs(half_width)))
     map((center,half_width)) do x
         value=round(x;digits)
@@ -771,7 +775,7 @@ function _brmd_hsgp_domain_prose(c,axes)
     fits=isnothing(fitted) ? nothing : get(fitted,:fits,nothing)
     isnothing(fits) && return String[]
     prose=map(zip(axes,fits,fitted.K)) do (axis,fit,size)
-        center,half_width=_brmd_fitted_domain(fit...)
+        center,half_width=_brmd_fitted_domain(c,fit...)
         _brmd_text(c,:approximation_domain;axis="\$"*brm_description_math(c,axis)*"\$",center,half_width,size)
     end
     length(fits)>1 && push!(prose,_brmd_text(c,:approximation_basis_size;size=prod(fitted.K[1:length(fits)])))
@@ -1128,17 +1132,17 @@ function _brmd_column_math(c,column)
         level=haskey(k,:ref) ? _brm_factor_level_value(k,k.level) : k.levels[k.level]
         return "\\mathbf1\\{"*brm_description_symbol(c,column.source)*"="*brm_description_math(c,level)*"\\}"
     elseif p.kind===:center
-        return "("*brm_description_math(c,p.raw_ref)*"-"*string(p.const_)*")"
+        return "("*brm_description_math(c,p.raw_ref)*"-"*_brmd_number(c,p.const_)*")"
     elseif p.kind in (:zscale,:standardize)
         anchor=p.const_
         fitted=anchor isa NamedTuple ? Tuple(values(anchor)) : anchor
-        return "\\frac{"*brm_description_math(c,p.raw_ref)*"-"*string(fitted[1])*"}{"*string(fitted[2])*"}"
+        return "\\frac{"*brm_description_math(c,p.raw_ref)*"-"*_brmd_number(c,fitted[1])*"}{"*_brmd_number(c,fitted[2])*"}"
     elseif p.kind===:protect
         return brm_description_math(c,p.raw_ref)
     elseif p.kind in (:missing_center,:missing_zscale,:missing_standardize)
         fit=p.const_.fit
-        centered="("*brm_description_math(c,p.raw_ref)*"-"*string(fit.mean)*")"
-        return p.kind===:missing_center ? centered : "\\frac{"*centered*"}{"*string(fit.scale)*"}"
+        centered="("*brm_description_math(c,p.raw_ref)*"-"*_brmd_number(c,fit.mean)*")"
+        return p.kind===:missing_center ? centered : "\\frac{"*centered*"}{"*_brmd_number(c,fit.scale)*"}"
     end
     "X_{"*_brmd_escape(column.label)*",j}"
 end
@@ -1207,7 +1211,8 @@ function _brmd_compact_expression(c,x,definitions,notes,counter;root=false,seen=
     key=(:description_expression,c.id,counter[])
     scope=get(c.provenance,:description_expression_scope,string(get(c.provenance,:description_number,0)))
     symbol="\\xi_{"*scope*","*string(counter[])*"}"
-    push!(notes,(;name=key,symbol,meaning=_brmd_text(c,:intermediate_expression_meaning)))
+    push!(notes,(;name=key,symbol,meaning=_brmd_text(c,:intermediate_expression_meaning),
+        part_of=get(c.provenance,:owner,nothing)))
     localcontext=_brmd_render_context(c;notation=(c.notation...,notes...))
     push!(definitions,_brmd_assignment_equation(localcontext,symbol,reduced))
     BRMDescriptionReference(:intermediate_expression,:local,key)
@@ -1286,10 +1291,10 @@ end
 # A known matrix (a correlation `cor(:, ID) = R`) keeps its rows and columns.
 _brmd_point_mass_math(c,x)=brm_description_math(c,x)
 _brmd_point_mass_math(c,x::NamedTuple)=haskey(x,:size) && haskey(x,:values) && length(x.size)==2 ?
-    _brmd_matrix_math(x) : brm_description_math(c,x)
-_brmd_matrix_math(x::NamedTuple)=begin
+    _brmd_matrix_math(c,x) : brm_description_math(c,x)
+_brmd_matrix_math(c,x::NamedTuple)=begin
     rows,cols=x.size
-    "\\begin{bmatrix}"*join((join((string(x.values[r+(j-1)*rows]) for j in 1:cols),"&") for r in 1:rows),"\\\\")*"\\end{bmatrix}"
+    "\\begin{bmatrix}"*join((join((_brmd_number(c,x.values[r+(j-1)*rows]) for j in 1:cols),"&") for r in 1:rows),"\\\\")*"\\end{bmatrix}"
 end
 function _brmd_builtin_kind(::Val{:total_effect},c)
     k=c.keywords
@@ -1306,7 +1311,7 @@ function _brmd_builtin_kind(::Val{:total_effect},c)
     group_columns=get(k,:group_columns,())
     isempty(group_columns) && return BRMDescriptionFragment(prose=Tuple(prose),equations=(
         "\\mathbf t_{i}=A\\boldsymbol\\beta+\\mathbf b_{i},\\quad "*beta*",\\quad "*deviations,
-        "A="*_brmd_matrix_math(k.A)*",\\quad m="*brm_description_math(c,k.location)*",\\quad q="*brm_description_math(c,k.precision),
+        "A="*_brmd_matrix_math(c,k.A)*",\\quad m="*brm_description_math(c,k.location)*",\\quad q="*brm_description_math(c,k.precision),
         "p(\\mathbf t\\mid\\mathrm{SD})="*_brmd_law_math(c,Val(:exact_total),(sds,)),
         "\\boldsymbol\\beta\\mid\\mathbf t\\sim\\mathcal N\\left(Q^{-1}h,Q^{-1}\\right),\\quad Q="*precision*"+J\\,A^{\\mathsf T}"*sd*"^{-2}A,\\quad h="*precision*"m+A^{\\mathsf T}"*sd*"^{-2}\\sum_{i=1}^{J}\\mathbf t_{i}"),
         covers=(c.id,))
@@ -1317,7 +1322,7 @@ function _brmd_builtin_kind(::Val{:total_effect},c)
     rows="\\mathbf a_{k}"
     BRMDescriptionFragment(prose=Tuple(prose),equations=(
         "\\mathbf t_{i}=A(\\mathbf w_{i}\\circ\\boldsymbol\\beta)+\\mathbf b_{i},\\quad "*beta*",\\quad "*weights*",\\quad "*deviations,
-        "A="*_brmd_matrix_math(k.A)*",\\quad m="*brm_description_math(c,k.location)*",\\quad q="*brm_description_math(c,k.precision),
+        "A="*_brmd_matrix_math(c,k.A)*",\\quad m="*brm_description_math(c,k.location)*",\\quad q="*brm_description_math(c,k.precision),
         "p(\\mathbf t\\mid\\mathrm{SD})="*_brmd_exact_total_math(sds,true),
         "\\boldsymbol\\beta\\mid\\mathbf t\\sim\\mathcal N\\left(Q^{-1}h,Q^{-1}\\right),\\quad Q="*precision*"+\\sum_{k}\\mathrm{SD}_{k}^{-2}\\,("*rows*rows*"^{\\mathsf T})\\circ(W^{\\mathsf T}W),\\quad h="*precision*"m+\\sum_{k}\\mathrm{SD}_{k}^{-2}\\,"*rows*"\\circ(W^{\\mathsf T}\\mathbf t_{\\cdot k})",
         _brmd_text(c,:math_total_row)*",\\quad \\mathbf t_{\\cdot k}=[t_{1k},\\ldots,t_{Jk}]^{\\mathsf T}"),
@@ -1438,7 +1443,7 @@ function _brmd_finish_parts!(roots,d,priors,constants,notation,texts,groups)
 end
 
 """
-    brm_description(d::BRMDescriptor; hooks=(), labels=Dict(), prior_anchors=Dict(), texts=description_texts())
+    brm_description(d::BRMDescriptor; hooks=(), labels=Dict(), prior_anchors=Dict(), texts=description_texts(), digits=4)
     brm_description(prepared::Union{SBBRMI,GenerativePlan}; ...)
 
 Describe the selected prepared model without fitting or sampling. Per-call hooks
@@ -1449,9 +1454,17 @@ report links. `texts` selects the language BRM writes in, e.g.
 read it with `brm_description_texts(context)`. Unsupported semantic nodes remain
 explicit coverage gaps; an incomplete result is never labeled a complete model
 description.
+
+Sentences and equations write a number with `digits` significant digits, and
+always with every digit before the decimal point; `digits=nothing` writes all
+digits. The components, priors and notation records keep the numbers as they
+are, and a hook gets the rounded text from `brm_description_math(context, x)`.
+The names BRM generated for the groups of a record collection are written with
+the members' keys ([`brm_collections`](@ref)).
 """
 function brm_description(d::BRMDescriptor; hooks=(),labels=Dict(),prior_anchors=Dict(),
-        texts::BRMDescriptionTexts=_BRMD_EN_TEXTS)
+        texts::BRMDescriptionTexts=_BRMD_EN_TEXTS,digits=_BRMD_DIGITS)
+    texts=_brmd_written_with(texts,digits,_brm_shown_names(d.plan.parent))
     parts=_brmd_model_parts(d,labels,prior_anchors,texts)
     _brmd_render(d.id,brm_documentation(d),parts,hooks,texts)
 end
@@ -1482,6 +1495,7 @@ function _brmd_render(model_id,documentation,parts,hooks,texts)
         fragments[c.id]=fragment
     end
     sections,added_notation=_brmd_sections(inventory,fragments,covered,texts)
+    sections=map(s->merge(s,(;prose=_brmd_shown_text(texts,s.prose),equations=_brmd_shown_text(texts,s.equations))),sections)
     prose=Tuple(p for section in sections for p in section.prose)
     equations=Tuple(e for section in sections for e in section.equations)
     coverage=Tuple(BRMDescriptionCoverage(c.id,c.id in covered ? :covered : :unsupported,
@@ -1507,7 +1521,7 @@ _brmd_path_markdown(part)="`"*replace(string(part),"|"=>"\\|")*"`"
 _brmd_prior_id_markdown(id)=_brmd_path_markdown(id)
 function _brmd_prior_definition(p,label)
     c=p.distribution
-    c isa BRMDescriptionComponent || return (string(p.distribution),)
+    c isa BRMDescriptionComponent || return (_brmd_number(brm_description_texts(p).digits,p.distribution),)
     definitions=String[]; notes=NamedTuple[]; counter=Ref(0)
     context=_brmd_render_context(c;provenance=merge(c.provenance,
         (;description_expression_scope=label)))
@@ -1520,6 +1534,23 @@ function _brmd_prior_definition(p,label)
     localcontext=_brmd_render_context(context;notation=(context.notation...,notes...))
     (_brmd_distribution_math(localcontext,reduced),support...,definitions...)
 end
+
+# What a notation entry says beyond its name. `:declared` is the axis of a
+# quantity whose axis nobody named.
+_brmd_meaning_supplied(n)=get(n,:meaning_supplied,haskey(n,:meaning))
+_brmd_axis_known(n)=get(n,:axis,:declared)!==:declared
+_brmd_notation_informs(n)=haskey(n,:symbol) || haskey(n,:unit) || _brmd_meaning_supplied(n) || _brmd_axis_known(n)
+# An intermediate expression is a part of the quantity whose equation it was
+# taken from: its own key is a place in the model's code.
+function _brmd_notation_name(t,n)
+    owner=get(n,:part_of,nothing)
+    isnothing(owner) && return _brmd_path_markdown(n.name)
+    id=n.name[2]
+    member=length(id)>=3 && first(id)===:member ? id[2:3] : ()
+    _brmd_text(t,:expression_part;name=_brmd_path_markdown((member...,owner)))
+end
+_brmd_rounds(digits,d::BRMDescription)=any(c->_brmd_rounds(digits,c),brm_description_components(d)) ||
+    any(p->_brmd_rounds(digits,p.support) || _brmd_rounds(digits,p.distribution),d.priors)
 
 # A gap is named by its callable; a component without one, by its kind.
 _brmd_gap_name(c)=isnothing(c.callable) ? c.kind : _brmd_call_name(c)
@@ -1543,16 +1574,25 @@ incomplete description opens by naming how many parts have no description and
 their callables. Every prior row owns a model-scoped
 anchor; component references link to these targets by default. `prior_anchors`
 remain additional outbound links. Use `prefix` for repeated model instances.
-The page is written in the description's language (`texts=` of `brm_description`).
+The page is written in the description's language and with its number of digits
+(`texts=` and `digits=` of `brm_description`), and says so once when it rounds
+a number. A notation entry needs a symbol, a supplied meaning, a unit or an
+axis; `description.notation` lists every quantity.
+
+The page's first heading has level `heading_level`, and all its headings move
+with it: pass one more than the level of the heading the page stands under.
 """
-function brm_description_markdown(description::BRMDescription;prefix=nothing)
+function brm_description_markdown(description::BRMDescription;prefix=nothing,heading_level::Integer=2)
     io=IOBuffer()
     t=description.texts
     text(name;values...)=_brmd_text(t,name;values...)
+    shown(text)=_brmd_shown_text(t,string(text))
     println(io,description.complete ? text(:complete_description) : _brmd_incomplete_line(description))
+    !isnothing(t.digits) && _brmd_rounds(t.digits,description) &&
+        println(io,"\n",text(:rounded_numbers;digits=t.digits))
     if !isempty(description.documentation)
-        println(io, "\n## ", text(:authored_documentation), "\n")
-        print(io, brm_documentation_markdown(description))
+        println(io, "\n", _brm_heading(heading_level), " ", text(:authored_documentation), "\n")
+        print(io, brm_documentation_markdown(description;heading_level=heading_level+1))
     end
     # Each described part: its sentences, then its own equations.
     for section in description.sections
@@ -1583,8 +1623,8 @@ function brm_description_markdown(description::BRMDescription;prefix=nothing)
         println(io,"\n",text(:prior_definitions))
         for (index,p) in enumerate(description.priors)
             label=text(:prior_prefix)*string(index)
-            println(io,"\n**",label,".** ",text(:prior_logical_parameter;id=_brmd_prior_id_markdown(p.id)))
-            for equation in _brmd_prior_definition(p,label)
+            println(io,"\n**",label,".** ",text(:prior_logical_parameter;id=shown(_brmd_prior_id_markdown(p.id))))
+            for equation in _brmd_shown_text(t,_brmd_prior_definition(p,label))
                 println(io,"\n\$\$\n",equation,"\n\$\$")
             end
         end
@@ -1608,25 +1648,25 @@ function brm_description_markdown(description::BRMDescription;prefix=nothing)
         if !isempty(component_ids)
             println(io,"\n",text(:component_reference_keys))
             for (index,id) in component_ids
-                println(io,"\n**",text(:component_prefix),index,".** ",_brmd_path_markdown(id),".")
+                println(io,"\n**",text(:component_prefix),index,".** ",shown(_brmd_path_markdown(id)),".")
             end
         end
     end
-    if !isempty(description.notation)
+    notation=filter(_brmd_notation_informs,collect(description.notation))
+    if !isempty(notation)
         println(io,"\n",text(:notation))
-        for (index,n) in enumerate(description.notation)
-            println(io,"\n**",text(:notation_prefix),index,".** ",text(:quantity;name=_brmd_path_markdown(n.name)))
-            haskey(n,:symbol) && println(io,"\n",text(:symbol;symbol=n.symbol))
-            meaning=get(n,:meaning,string(n.name))
-            get(n,:meaning_supplied,haskey(n,:meaning)) && println(io,"\n",text(:meaning;meaning))
-            println(io,"\n",text(:axis;axis=_brmd_path_markdown(get(n,:axis,:declared))))
+        for (index,n) in enumerate(notation)
+            println(io,"\n**",text(:notation_prefix),index,".** ",text(:quantity;name=shown(_brmd_notation_name(t,n))))
+            haskey(n,:symbol) && println(io,"\n",text(:symbol;symbol=shown(n.symbol)))
+            _brmd_meaning_supplied(n) && println(io,"\n",text(:meaning;meaning=shown(n.meaning)))
+            _brmd_axis_known(n) && println(io,"\n",text(:axis;axis=_brmd_path_markdown(n.axis)))
             haskey(n,:unit) && println(io,"\n",text(:supplied_unit;unit=n.unit))
         end
     end
     if !description.complete
         println(io,"\n",text(:coverage_gaps))
         for diagnostic in description.diagnostics
-            println(io,"\n- ",diagnostic)
+            println(io,"\n- ",shown(diagnostic))
         end
     end
     String(take!(io))

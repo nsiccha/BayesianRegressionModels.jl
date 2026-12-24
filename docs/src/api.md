@@ -26,6 +26,7 @@ MaybeData
 MissingColumn
 NamedColumn
 brm
+brm_collections
 brm_components
 brm_formula_calls
 brm_formula_violation
