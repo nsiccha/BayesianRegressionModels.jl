@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.162
+
+- `brm_description` states the bounds that a `@plate` cell gives by position,
+  as in `y[i] .~ censored.(Normal.(mu[i], s), lo[i], nothing)`, for `censored`
+  and `truncated`. It printed the density without bounds and called the
+  description complete. A call whose bounds it cannot read is now a coverage
+  gap.
+
 ## 0.3.161
 
 - A printed model names the members of a record collection. For
