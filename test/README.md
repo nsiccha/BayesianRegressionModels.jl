@@ -2883,9 +2883,13 @@ written density and its derivatives there. `gmrf_vecchia_stan.jl` checks
 valid Stan, the shared helper, RK/Stan parity through coordinate transport, replay
 and descriptions.
 
-`flatppl_forms.jl` checks the exact GP's latent as a FlatPPL program reads it. It
-compares the form with the native function, also where the covariance has no factor,
-and writes both programs of a model.
+`flatppl_forms.jl` checks the helpers that a FlatPPL program reads in another form
+than Julia's: the exact GP's latent and the daily masses of a lognormal delay
+(`censored_pmf`). It compares each form with the native function, in every branch of
+the tail integrals and for an invalid scale, and writes both programs of a model.
+To load the program of a delay in Python, FlatPPL's compiler (flatppl-rust) must be at
+commit `c33f095c` or later. In earlier versions the load time doubles with every
+function in a chain of calls that ends in `erfc`, and this program does not finish.
 
 `gmrf_laplace_start.jl` checks that the Laplace default start of a model-scope
 `gmrf` field equals its `brm_start(rk, (;); base=:prior_median)` medians, for

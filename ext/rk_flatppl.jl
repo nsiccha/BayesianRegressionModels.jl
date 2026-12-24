@@ -1,5 +1,5 @@
 # FlatPPL programs (`ReactiveKernels.flatppl_source`, `ReactiveKernelsPPL.flatppl_model`)
-# of a footprint `gmrf` field and an exact GP.
+# of a footprint `gmrf` field, an exact GP and the lognormal masses of `censored_pmf`.
 # A `_flatppl_function_call` method gives a form to FlatPPL alone. A source in
 # `_BRM_SOURCES` goes to JAX and C++ too.
 
@@ -133,3 +133,82 @@ end
 const _gp_latent_flat = ReactiveKernels.prepare(_gp_latent_graph)
 ReactiveKernels._flatppl_function_call(ctx, ::typeof(Prep.gp_chol_latent), args) =
     ReactiveKernels._FlatPPL.call!(ctx, _gp_latent_flat, args)
+
+# The daily masses of a lognormal delay (`censored_pmf`). `_cd_pmf_lognormal` fills
+# arrays in a loop, which FlatPPL has no form for. The loop is not a recurrence: a lag
+# only reuses a partial integral that an earlier lag computed. So a program computes
+# each lag's two integrals itself, from the same scalar definitions
+# (`src/censored_delays.jl`). FlatPPL has no incomplete gamma function, which the
+# gamma and Weibull delays need. `test/flatppl_forms.jl` compares the two.
+import LogExpFunctions, SpecialFunctions
+
+# The loops of these definitions run over literal ranges. RK's FlatPPL writer
+# translates no loop, so it reads them written out.
+_flat_statement(x, counter, i) = x === counter ? i : x isa Expr ?
+    Expr(x.head, (_flat_statement(a, counter, i) for a in x.args)...) : x
+function _flat_loops(x)
+    x isa Expr || return x
+    if x.head === :for
+        counter, range = x.args[1].args
+        body = _flat_loops(x.args[2])
+        return Expr(:block, (_flat_statement(body, counter, i) for
+            i in range.args[2]:range.args[3])...)
+    end
+    Expr(x.head, map(_flat_loops, x.args)...)
+end
+# `LogExpFunctions.logaddexp` for arguments that are not equal infinities. RK refuses
+# its body inside a branch.
+_flat_logaddexp(x, y) = x > y ? x + log1p(exp(y - x)) : y + log1p(exp(x - y))
+const _FLAT_DELAY_NAMES = (:_cd_valid_lognormal, :_cd_logprob, :_cd_logsubexp, :_cd_erfcx_c2,
+    :_cd_erfcx, :_cd_neg_erfcx_deriv, :_cd_log_erfcx_diff, :_cd_log_normcdf,
+    :_cd_log_G_lognormal, :_cd_log_H_lognormal, :_cd_above_median_lognormal)
+_flat_names(x) = x == :(LogExpFunctions.logaddexp) ? :_flat_logaddexp :
+    x isa Symbol && x in _FLAT_DELAY_NAMES ? Symbol(:_flat, x) :
+    x isa Expr ? Expr(x.head, map(_flat_names, x.args)...) : x
+for (def, _, _) in BRM._BRM_SOURCE_DEFINITIONS
+    def.args[1].args[1] in _FLAT_DELAY_NAMES || continue
+    @eval ReactiveKernels.@traceable $(_flat_names(_flat_loops(def)))
+end
+
+ReactiveKernels.@kernel function _cd_pmf_lognormal_graph(D, w, drop_zero, normalise, shift, mu, sigma)
+    before = (drop_zero ? 1 : 0) - 1 - shift
+    n = D - (drop_zero ? 1 : 0)
+    logw = log(w)
+    lags = plate(1:(n + 1)) do j
+        return 1.0 * (j + before)
+    end
+    m = n + 1
+    # The partial integrals at each lag, then a window's width before it. One plate per
+    # integral keeps its long text in the program once.
+    ends = vcat(lags, lags .- w)
+    # Whether a lag's probability is computed from the upper tail.
+    from_above = plate(vcat(lags, lags)) do d
+        return d >= w && _flat_cd_above_median_lognormal(d, mu, sigma)
+    end
+    below = plate(ends, from_above) do q, above
+        return above ? 0.0 : _flat_cd_log_G_lognormal(q, mu, sigma)
+    end
+    beyond = plate(ends, from_above) do q, above
+        return above ? _flat_cd_log_H_lognormal(q, mu, sigma) : 0.0
+    end
+    upper = from_above[1:m]
+    # The log probability of that tail: above the lag, or up to it.
+    tail = plate(lags, upper, below[1:m], below[(m + 1):(2 * m)], beyond[1:m],
+            beyond[(m + 1):(2 * m)]) do d, above, below_lag, below_start, beyond_lag, beyond_start
+        larger = above ? beyond_start : below_lag
+        smaller = above ? beyond_lag : below_start
+        return d <= 0.0 ? -Inf : _flat_cd_logprob(_flat_cd_logsubexp(larger, smaller) - logw)
+    end
+    # A mass lies between two lags. The second lag's probability is read on the side of
+    # the first.
+    log_masses = plate(tail[1:n], tail[2:(n + 1)], upper[1:n], upper[2:(n + 1)]) do here, second, above, next_above
+        return above ?
+            _flat_cd_logsubexp(here, next_above ? second : LogExpFunctions.log1mexp(second)) :
+            _flat_cd_logsubexp(next_above ? LogExpFunctions.log1mexp(second) : second, here)
+    end
+    # The native code divides by the largest mass first, which cancels here.
+    return normalise ? exp.(log_masses .- LogExpFunctions.logsumexp(log_masses)) : exp.(log_masses)
+end
+const _cd_pmf_lognormal_flat = ReactiveKernels.prepare(_cd_pmf_lognormal_graph)
+ReactiveKernels._flatppl_function_call(ctx, ::typeof(BRM._cd_pmf_lognormal), args) =
+    ReactiveKernels._FlatPPL.call!(ctx, _cd_pmf_lognormal_flat, args)
