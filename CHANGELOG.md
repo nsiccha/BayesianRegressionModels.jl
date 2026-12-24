@@ -33,7 +33,8 @@ instead of failing at run time.
 
 - Code of `RKBRMI` that a package image holds, from this workload or from a
   package's own, stays valid when LLVM.jl and JSON.jl load. Loading them used
-  to drop the largest compiled function.
+  to drop the largest compiled function. ReactiveKernels had a cause of its own
+  up to 0.2.235, so this needs ReactiveKernels 0.2.236 or later.
 
 ## 0.3.156
 

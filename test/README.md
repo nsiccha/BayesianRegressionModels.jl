@@ -2070,9 +2070,11 @@ julia --startup-file=no --project=test test/rk_planning_specialization.jl
 so this is the only place where a change that breaks that model shows before an
 environment that switched the workload on fails to build its image.
 
-`rk_llvm_invalidation.jl` compiles the lowering of a model in a fresh process,
-loads LLVM.jl and checks that the compiled code is still valid. A copy of part
-of a vector with an abstract element type makes it fail.
+`rk_load_invalidation.jl` compiles the lowering of a model in a fresh process,
+loads LLVM.jl and JSON.jl and checks that the compiled code is still valid. A
+copy of part of a vector with an abstract element type makes it fail, and so
+does `x[2:end]` on a value of unknown type. It checks BayesianRegressionModels'
+own part always, and the whole lowering from ReactiveKernels 0.2.236 on.
 
 ## NLME estimators
 
