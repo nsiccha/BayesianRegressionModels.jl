@@ -15,7 +15,7 @@
 #   iterations and serializes the result with what names its callable here.
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Enzyme
-using DifferentiationInterface, Serialization, Random
+using DifferentiationInterface, Serialization, Random, Treebars
 include(joinpath(@__DIR__, "nlme_svi_fixture.jl"))
 
 # `svi_shift` of test/nlme_svi_optimizer.jl from another driver: another position
@@ -25,10 +25,8 @@ const svi_unrelated = (x -> x + 1, x -> x + 2)
 serialize(IOBuffer(), first(svi_unrelated))
 const svi_shift = eta -> eta .+ 0.1
 
-function save_checkpoint(path, state)
-    temporary = path * ".partial"
+save_checkpoint(path, state) = Treebars.replace_file(path) do temporary
     open(io -> serialize(io, state), temporary, "w")
-    mv(temporary, path; force=true)
 end
 
 input = deserialize(ARGS[1])
@@ -45,8 +43,10 @@ elseif input.mode === :until_killed
             io = IOBuffer()
             serialize(io, state)
             bytes = take!(io)
-            write(input.path * ".partial", bytes[1:end÷2])
-            ccall(:_exit, Cvoid, (Cint,), 9)
+            Treebars.replace_file(input.path) do temporary
+                write(temporary, bytes[1:end÷2])
+                ccall(:_exit, Cvoid, (Cint,), 9)
+            end
         end
         save_checkpoint(input.path, state)
     end

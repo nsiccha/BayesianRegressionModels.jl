@@ -30,6 +30,8 @@ using SparseArrays: SparseMatrixCSC, sparse, spzeros, spdiagm, nonzeros, rowvals
 using Bessels: besselk, besselk0, besselk1
 import SparseArrays
 import PowerScaling
+import Treebars
+using Treebars: ProgressNode
 import FixedEffects
 # Fitting-time packages (KLU, Krylov, KrylovKit, LimitedLDLFactorizations,
 # MCMCDiagnosticTools, MUMPS, SelectedInversion, SparseMatrixColorings) are weak

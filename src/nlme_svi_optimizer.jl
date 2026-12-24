@@ -44,15 +44,13 @@ checkpoints.
 `brm_svi_fit` or `brm_svi_resume`; the `save` argument of those functions
 receives such copies while they run. Persist it with Julia
 `Serialization` to a trusted file; loading it needs the same Julia, package
-and model code versions. Write it atomically, so that an abrupt termination
-leaves the last complete checkpoint in place:
+and model code versions. Write it with `Treebars.replace_file`, so that an abrupt
+termination leaves the last complete checkpoint in place:
 
 ```julia
-using Serialization
-function save_checkpoint(path, state)
-    temporary = path * ".partial"
+using Serialization, Treebars
+save_checkpoint(path, state) = Treebars.replace_file(path) do temporary
     open(io -> serialize(io, state), temporary, "w")
-    mv(temporary, path; force=true)
 end
 ```
 

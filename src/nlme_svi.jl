@@ -2124,9 +2124,9 @@ end
 
 _brm_svi_deliver(f, snapshot) = (f(snapshot); nothing)
 function _brm_svi_deliver(path::AbstractString, snapshot)
-    temporary = path * ".partial"
-    open(io -> serialize(io, snapshot), temporary, "w")
-    mv(temporary, path; force=true)
+    Treebars.replace_file(path) do temporary
+        open(io -> serialize(io, snapshot), temporary, "w")
+    end
     nothing
 end
 

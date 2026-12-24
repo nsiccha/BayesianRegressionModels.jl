@@ -584,7 +584,7 @@ end
             state=brm_svi_optimizer_checkpoint(start), every=10, kill_at=P + 20, path))
         killed = run(ignorestatus(`$julia $input $output`))
         @test killed.exitcode == 9
-        @test isfile(path * ".partial")
+        @test any(startswith(".replace_file_"), readdir(dir))   # killed while writing
         committed = deserialize(path)
         @test committed.run.iteration == P + 10 && committed.run.polish_start == P
         @test svi_same_state(committed, states[P+10])

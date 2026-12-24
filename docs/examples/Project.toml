@@ -42,7 +42,7 @@ rev = "c997aa5e879554ac0f606614db5f970e9d403037"
 url = "https://github.com/nsiccha/StanBlocks.jl"
 
 [sources.Treebars]
-rev = "1e52b7845eb8033697e6a3884210ceba47ddc5c2"
+rev = "debb49e7f10991c3329df9e256c671e8ce7229a1"
 url = "https://github.com/nsiccha/Treebars.jl"
 
 [sources.WarmupHMC]

@@ -27,6 +27,7 @@ Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
 StatsFuns = "4c63d2b9-4356-54db-8cca-17b64c39e42c"
+Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 
 [weakdeps]
 StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
@@ -51,7 +52,6 @@ ReactiveKernels = "78e9f072-d36b-4c73-b7a3-751b0eb26cf9"
 ReactiveKernelsDistributionKernels = "4b169cd9-fc12-43fd-ba39-43e54ed8db7a"
 ReactiveKernelsPPL = "e266ea2a-6817-46cd-8bec-6238f0035f44"
 SequentialMonteCarlo = "8c675823-c5d5-50f8-acb2-29aff48dfc1d"
-Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [extensions]
@@ -67,7 +67,6 @@ BayesianRegressionModelsReactiveKernelsEnzymeExt = ["ReactiveKernels", "Reactive
 BayesianRegressionModelsReactiveKernelsStanBlocksExt = ["ReactiveKernels", "StanBlocks"]
 BayesianRegressionModelsSMCExt = ["ReactiveKernels", "ReactiveKernelsPPL", "SequentialMonteCarlo", "WarmupHMC", "Enzyme", "ADTypes", "DifferentiationInterface"]
 BayesianRegressionModelsFilterExt = ["ReactiveKernels", "ReactiveKernelsPPL", "SequentialMonteCarlo"]
-BayesianRegressionModelsTreebarsExt = "Treebars"
 BayesianRegressionModelsWarmupHMCEnzymeExt = ["WarmupHMC", "Enzyme"]
 BayesianRegressionModelsWarmupHMCExt = "WarmupHMC"
 BayesianRegressionModelsKLUExt = "KLU"
@@ -109,7 +108,7 @@ SelectedInversion = "0.2.2"
 SparseMatrixColorings = "0.4.25"
 StanBlocks = "0.2.112"
 StaticArrays = "1"
-Treebars = "0.1.12"
+Treebars = "0.1.18"
 WarmupHMC = "0.3.47"
 julia = "1.10"
 
@@ -135,6 +134,10 @@ rev = "e474d649249ab851ffef3e3aeff70f8f7d24533a"
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"
 rev = "f86504dee4c472511035c5ba25811bd02fc50a47"
+
+[sources.Treebars]
+url = "https://github.com/nsiccha/Treebars.jl"
+rev = "debb49e7f10991c3329df9e256c671e8ce7229a1"
 
 [sources.ReparametrizableDistributions]
 url = "https://github.com/nsiccha/ReparametrizableDistributions.jl"

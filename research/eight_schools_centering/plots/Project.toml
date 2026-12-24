@@ -87,7 +87,7 @@ rev = "e474d649249ab851ffef3e3aeff70f8f7d24533a"
 
 [sources.Treebars]
 url = "https://github.com/nsiccha/Treebars.jl.git"
-rev = "36a242687ea8c7634c3d89431e7c5b2aba017191"
+rev = "debb49e7f10991c3329df9e256c671e8ce7229a1"
 
 [sources.WarmupHMC]
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"

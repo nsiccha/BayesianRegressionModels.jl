@@ -3,6 +3,7 @@ BayesianRegressionModels = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
 PowerScaling = "ea5902b9-87b7-4ea4-9e46-f9c5bf9e0b31"
 ReparametrizableDistributions = "7d03e222-df96-4b80-bcdc-d089be88b5f2"
 StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
+Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 
 [compat]
 julia = "1.10"
@@ -21,3 +22,7 @@ rev = "8d58a9337328cc8c9bf2508c039c132cfa3535ed"
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl.git"
 rev = "c997aa5e879554ac0f606614db5f970e9d403037"
+
+[sources.Treebars]
+url = "https://github.com/nsiccha/Treebars.jl.git"
+rev = "debb49e7f10991c3329df9e256c671e8ce7229a1"
