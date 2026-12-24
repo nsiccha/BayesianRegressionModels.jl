@@ -7,11 +7,11 @@
 # + full-fit coefficient ranking on simulated sparse truth); projective
 # predictive inference has NO BRM counterpart (grep-clean in src/) and is
 # recorded as a capability gap in the brief, not worked around here.
-using Random, Statistics, Distributions, JSON, LogExpFunctions
-using PSIS
+using Random, Statistics, Distributions, JSON
 using BayesianRegressionModels, StanBlocks, BridgeStan, LogDensityProblems
 using WarmupHMC, Enzyme
 include(joinpath(@__DIR__, "quorum.jl"))  # chains through WarmupHMC's quorum sampler
+include(joinpath(@__DIR__, "psis_loo.jl"))  # leave-one-out scores, one observation at a time
 using DifferentiationInterface: AutoEnzyme
 
 const BRM = BayesianRegressionModels
@@ -50,18 +50,6 @@ function sample_fit(builder, dat, tag, seed; draws=800)
     end
     println("FIT_DONE tag=$tag draws=", size(C))
     return sb, problem
-end
-
-function psis_loo(ll)
-    ll3 = reshape(ll, size(ll, 1), 1, size(ll, 2))
-    res = psis(-ll3; normalize=true, warn=false)
-    lw = res.log_weights
-    pointwise = vec(dropdims(logsumexp(ll3 .+ lw; dims=(1, 2)); dims=(1, 2)))
-    lpd = vec(dropdims(logsumexp(ll3; dims=(1, 2)) .- log(size(ll, 1)); dims=(1, 2)))
-    elpd = sum(pointwise)
-    Dict("elpd" => elpd, "se" => sqrt(length(pointwise) * var(pointwise)),
-        "p_loo" => sum(lpd) - elpd, "kmax" => maximum(res.pareto_shape),
-        "pointwise" => pointwise)
 end
 
 function loo_of(builder, dat, tag, seed)
