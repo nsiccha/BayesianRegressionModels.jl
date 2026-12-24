@@ -14,7 +14,7 @@
 
 # Tagged NamedTuples returned by `_classify_arg`: one of
 #   (; role=:data, name)
-#   (; role=:linear_predictor, link_fn, link_lp)
+#   (; role=:linear_predictor, link_fn, link_lp, expr)
 #   (; role=:constant, value)
 #   (; role=:expression, expr)
 # `outcomes` uses these to expose every family arg, so distributional
@@ -31,19 +31,20 @@ _classify_named(a, ::DataColumn)  = (; role=:data, name=name(a))
 # feeds this outcome arg?".
 _classify_named(a, op::ExprColumn) =
     (getf(op) === (~) || getf(op) === assign) ?
-        (; role=:linear_predictor, link_fn=identity, link_lp=name(a)) :
+        (; role=:linear_predictor, link_fn=identity, link_lp=name(a), expr=a) :
         (; role=:expression, expr=a)
 _classify_named(a, _) = (; role=:expression, expr=a)
 
 # A unary wrapper around exactly one LP -- bare like `exp(loc)` or with
 # inline offset terms like `exp(loc + log(exposure))` -- classifies as
-# `:linear_predictor` with the outer function as `link_fn`. Anything
+# `:linear_predictor` with the outer function as `link_fn`. `expr` keeps the
+# whole argument, since `link_fn(link_lp)` drops such a term. Anything
 # more entangled (multiple LPs, LP buried inside a non-`+` op) stays
 # opaque. Walks the subtree and counts LP NamedColumns; >1 or 0 -> not
 # a clean wrapped LP.
 _classify_arg(a::ExprColumn) = let lps = _collect_lps(a)
     length(getargs(a)) == 1 && length(lps) == 1 ?
-        (; role=:linear_predictor, link_fn=getf(a), link_lp=lps[1]) :
+        (; role=:linear_predictor, link_fn=getf(a), link_lp=lps[1], expr=a) :
         (; role=:expression, expr=a)
 end
 
@@ -62,7 +63,7 @@ _classify_arg(a) = (; role=:expression, expr=a)
 # A class block (`_brm_class_logits`) is read row by row as the class logits
 # themselves, so its predictor enters on the linear scale.
 _classify_arg(a::ExprColumn{typeof(_brm_class_logits)}) =
-    (; role=:linear_predictor, link_fn=identity, link_lp=name(only(getargs(a))))
+    (; role=:linear_predictor, link_fn=identity, link_lp=name(only(getargs(a))), expr=a)
 
 # Two-level dispatch helpers used by every introspection walker. Each returns
 # either the narrowed value (the NamedColumn / the inner ExprColumn) or
@@ -109,11 +110,13 @@ Return one entry per `<response> .~ Family.(args...)` likelihood (i.e. every
 
 `args` is the family-arg list, classified per arg into one of:
 - `(; role=:data, name)` -- e.g. `Binomial`'s trials column.
-- `(; role=:linear_predictor, link_fn, link_lp)` -- a latent LP referenced
+- `(; role=:linear_predictor, link_fn, link_lp, expr)` -- a latent LP referenced
   bare (link_fn=identity) or via a unary wrap like `exp.(eta)` /
-  `logistic.(odds)`. Distributional models with multiple LPs (e.g.
-  `Normal.(loc, err)` where both `loc ~ ...` and `log(err) ~ ...`)
-  produce one entry per LP.
+  `logistic.(odds)`. `expr` is the whole argument: in
+  `exp.(eta + log.(exposure))` the wrap holds more than the predictor, and
+  `link_fn.(eta)` is not the argument's value. Distributional models with
+  multiple LPs (e.g. `Normal.(loc, err)` where both `loc ~ ...` and
+  `log(err) ~ ...`) produce one entry per LP.
 - `(; role=:joint_means, names)` -- the ordered row-aligned predictors of an
   `MvNormalCholesky` joint response.
 - `(; role=:covariance_factor, name)` -- that joint response's declared

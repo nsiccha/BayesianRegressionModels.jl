@@ -255,3 +255,22 @@ end
     @test only(of("0 + x + (1 | g)").re_terms).inner.intercept
     @test !of("0 + (x + (0 + w))").intercept
 end
+
+@testset "an outcome's argument keeps everything the predictor is wrapped in" begin
+    df = (; x=[0.1, 0.4, 0.2, 0.9], exposure=[1.0, 2.0, 4.0, 3.0], k=[1, 0, 2, 3],
+          y=[0.3, 0.1, 0.5, 0.2])
+    brmi = @brm df begin
+        eta ~ 1 + x
+        mu ~ 1 + x
+        k .~ Poisson.(exp.(eta + log.(exposure)))
+        y .~ Normal.(mu, 1.0)
+    end
+    count, normal = outcomes(brmi)
+    entry = only(linear_predictor_args(count))
+    @test (entry.link_lp, entry.link_fn) == (:eta, exp)
+    # `exp.(eta)` alone is not the rate: the exposure is in `expr` only.
+    @test occursin("exposure", string(entry.expr))
+    @test getf(entry.expr) === exp
+    bare = only(linear_predictor_args(normal))
+    @test (bare.link_lp, bare.link_fn, name(bare.expr)) == (:mu, identity, :mu)
+end

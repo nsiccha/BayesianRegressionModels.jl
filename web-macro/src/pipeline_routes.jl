@@ -244,50 +244,43 @@
         # the actual per-kind dispatch happens inside prior_spec /
         # posterior_spec / picker_dims / predictor_label / kind_tag.
         _build_one_ppc(kind, long, frame, which; id_prefix) = begin
-            link_lbl  = kind.link_fn === identity ? string(kind.loc) :
-                        "$(kind.link_fn)($(kind.loc))"
             pred_lbl  = predictor_label(kind)   # `label` is a @param; avoid shadowing
             kind_disp = display_name(kind)
 
             # Non-primary LPs (e.g. `err` in `Normal(loc, err)`) are not
             # likelihood locations -- framing them as a "predictive check
             # of <response>" is wrong, and there's nothing observed to
-            # overlay. Switch to a posterior-of-<link(loc)> framing.
+            # overlay. Head it as the posterior or prior of that argument.
+            subject = kind.is_primary ? string(kind.response) : argument_label(kind)
             heading = if which === :prior
-                kind.is_primary ? "Prior predictive" : "Prior of $link_lbl"
+                kind.is_primary ? "Prior predictive" : "Prior"
             else
-                kind.is_primary ? "Posterior predictive check" :
-                               "Posterior of $link_lbl"
+                kind.is_primary ? "Posterior predictive check" : "Posterior"
             end
-            subject = kind.is_primary ? string(kind.response) : link_lbl
             title   = "$subject$pred_lbl -- $heading"
-            spec = if which === :prior
-                prior_spec(kind, long, frame; title)
+            # Simulated Binomial outcomes are shown as shares of their trials
+            # (`_predicted`), so the observed counts are too. Only a primary
+            # posterior panel has an observed layer.
+            shares = !isnothing(kind.n_trials)
+            obs_y = if which === :posterior && kind.is_primary
+                data_dict = __parent__.context!().run.stan.fit.data_dict
+                obs_y_raw = data_dict[Symbol(kind.response)]
+                shares ? obs_y_raw ./ data_dict[Symbol(kind.n_trials)] : obs_y_raw
             else
-                # Binomial outcomes are counts; predicted `link(loc)` is
-                # a probability. Convert observed counts to proportions
-                # so both layers share the same response scale. Only
-                # primary LPs need the obs vector at all.
-                obs_y = if kind.is_primary
-                    obs_y_raw = __parent__.context!().run.stan.fit.data_dict[Symbol(kind.response)]
-                    is_binomial = kind.family === Binomial || kind.family === BinomialLogit
-                    is_binomial && !isnothing(kind.n_trials) ?
-                        obs_y_raw ./ __parent__.context!().run.stan.fit.data_dict[Symbol(kind.n_trials)] :
-                        obs_y_raw
-                else
-                    nothing
-                end
-                posterior_spec(kind, long, frame, obs_y; title)
+                nothing
             end
+            spec = panel_spec(kind, long, frame, obs_y; title)
             isnothing(spec) && return nothing
 
-            cap = if which === :prior
-                "Prior-predictive draws of $link_lbl$pred_lbl ($(kind.family) family, $kind_disp)"
-            elseif kind.is_primary
-                "Posterior draws of $link_lbl$pred_lbl, with observed $(kind.response) overlaid ($kind_disp)"
-            else
-                "Posterior draws of $link_lbl$pred_lbl ($kind_disp)"
-            end
+            drawn = kind.is_primary ?
+                "Outcomes $subject simulated from $which draws" *
+                    (shares ? ", as shares of $(kind.n_trials)" : "") *
+                    " ($(nameof(kind.family)) family, $kind_disp)" :
+                "$(uppercasefirst(string(which))) draws of $subject$pred_lbl ($kind_disp)"
+            cap = drawn *
+                (is_category_outcome(kind) ? ". Intervals hold 50% and 95% of the simulated shares" :
+                 has_bands(kind) ? ". Bands hold 50% and 95% of the draws" : "") *
+                (isnothing(obs_y) ? "" : ". $(observed_mark(kind)): observed $subject")
 
             dims = picker_dims(kind)
             plot_block = isnothing(dims) ?
