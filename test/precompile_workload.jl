@@ -9,13 +9,13 @@
 # failed image build in the environments that switched the workload on.
 using Test
 using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
-using Preferences: load_preference
 
 const BRM = BayesianRegressionModels
 const WORKLOAD = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)._RKWorkload
 
 @testset "the workload follows the preference and is off without one" begin
-    @test BRM._WORKLOADS === load_preference(BRM, "precompile_workload", false)
+    preferences = Base.get_preferences(Base.PkgId(BRM).uuid)
+    @test BRM._WORKLOADS === get(preferences, "precompile_workload", false)
 end
 
 @testset "the workload's model builds and has a point to start from" begin

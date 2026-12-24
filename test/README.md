@@ -2065,6 +2065,11 @@ representation may specialize:
 julia --startup-file=no --project=test test/rk_planning_specialization.jl
 ```
 
+`precompile_workload.jl` builds the model of the opt-in precompile workload
+(`ext/rk_workload.jl`) at run time. The preference is off in this environment,
+so this is the only place where a change that breaks that model shows before an
+environment that switched the workload on fails to build its image.
+
 ## NLME estimators
 
 `nlme_connected.jl` checks explicit `unit_partition=:connected` with generic

@@ -15,3 +15,24 @@ for executable examples, backend contracts, fitting, and prediction. The
 [Start page](docs/src/index.md) shows a fitted model alongside its generated
 representations. Development checks use the
 [test environment](test/README.md).
+
+## Precompile workload
+
+The first `RKBRMI` of a Julia process compiles much of the code that plans and
+lowers a model. An environment that pins its packages and starts several
+processes can keep that code in the package image instead. List
+BayesianRegressionModels under `[deps]` or `[extras]` and write this beside the
+environment's `Project.toml`:
+
+```toml
+# LocalPreferences.toml
+[BayesianRegressionModels]
+precompile_workload = true
+```
+
+The image of the ReactiveKernels extension then builds one small model
+(`ext/rk_workload.jl`). On one CPU that adds about five minutes to every build
+of this image, and a large model built in about 185 instead of 285 CPU
+seconds, so it pays from the third process per build. It is off by default,
+because the image is built again after every change to this package or to one
+of its dependencies.
