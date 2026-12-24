@@ -6,7 +6,7 @@ using BayesianRegressionModels
 using Distributions
 using StanBlocks
 import AlgebraOfVega
-import ReactiveKernels, ReactiveKernelsPPL
+import ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsJAX
 
 const BRM = BayesianRegressionModels
 const EXAMPLE_MODULES = Dict{Symbol,Module}()
@@ -266,7 +266,7 @@ function stan_emissions(brmi::BRM.BRMI, mod::Module;
 end
 
 const JAX_JULIA_USAGE = """
-using ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsJAX
 rk = RKBRMI(model)
 source = jax_source(rk.model, rk_bound_plan(rk))
 write("model.py", source)

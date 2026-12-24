@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.156
+## 0.3.157
 
 - New: `brm_backend_agreement(transport, rk_problem, stan_model, points)` reports
   whether an `RKBRMI` and an `SBBRMI` of the same model give the same log density
@@ -29,6 +29,28 @@ instead of failing at run time.
   probability to rounding, but its gradient was off by up to about 2e-5
   (relative) between 1 and 40 standard deviations. `SBBRMI` now emits
   StanBlocks' `normal_lcdf_stable` and `normal_lccdf_stable`.
+
+## 0.3.156
+
+- A runtime that implements `brm_svi_device_runner` reads and writes a run's
+  state by public names instead of BRM's internal types and fields. The new
+  functions are not exported; call them with the module name.
+  - `brm_svi_state(run; groups, whiten)` returns the state as named tuples of
+    new arrays, one entry per group of equally shaped units, and
+    `brm_svi_set_state!(run, state; groups)` writes it back into the arrays of
+    the run.
+  - `brm_svi_unit_factor(q, i)` returns one unit's factor, dense or structured,
+    for a run, a streaming prior or a view of some units.
+  - `brm_svi_record_iterate!(history, record)` adds a record to an iterate
+    history.
+- The problem given to the runner has the new fields `unit_curvature`,
+  `unit_reoptimize`, `coupling` (its rows, columns and step) and `adam` (its two
+  decay rates). `problem.centering` is a named tuple with the fields it had and
+  the two bounds of the HSGP scale rule, `log_scale_floor` and
+  `log_scale_exact`.
+- `BRMBoundRecord` is the type of the records among a model's bound data, such
+  as a `gmrf` term's fitted support. The order of their fields is part of the
+  interface from now on, because generated code reads them by position.
 
 ## 0.3.155
 

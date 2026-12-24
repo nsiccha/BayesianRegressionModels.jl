@@ -1,6 +1,7 @@
 # RK_JAX_PYTHON selects a provisioned interpreter. On an allocated GPU
 # lane, BRM_SVI_TEST_GPU=1 also checks the placement of every result.
 using Test, LinearAlgebra, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernelsJAX
 include("jax_module_driver.jl")
 using Enzyme, DifferentiationInterface
 const BRM = BayesianRegressionModels

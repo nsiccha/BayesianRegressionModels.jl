@@ -2,6 +2,7 @@
 # Run with RK_JAX_PYTHON=<Python with JAX> BRM_JAX_REQUIRE=1.
 include("rk_consumer_support.jl")
 include("jax_module_driver.jl")
+using ReactiveKernelsJAX, ReactiveKernelsCpp
 import boost_jll
 
 const FAMILY_BY_CXX = Sys.which("c++")

@@ -12,6 +12,7 @@
 using Test
 include(joinpath(@__DIR__, "jax_module_driver.jl"))
 using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Distributions, Random
+using ReactiveKernelsCpp, ReactiveKernelsJAX
 using ReactiveKernels: JAXSource
 using BayesianRegressionModels.StatisticalPreparation: hsgp_basis, hsgp_periodic_basis,
     hsgp_sqrt_spd, hsgp_periodic_sqrt_spd, hsgp_matern_sqrt_spd

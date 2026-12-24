@@ -4,6 +4,7 @@ include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, Random
 using BayesianRegressionModels, StanBlocks, Distributions
 using ReactiveKernels, ReactiveKernelsPPL, Enzyme, ADTypes, LogDensityProblems
+using ReactiveKernelsJAX
 
 include("jax_module_driver.jl")
 

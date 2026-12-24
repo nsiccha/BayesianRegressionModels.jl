@@ -1,6 +1,7 @@
 # Assemble one padded, selected row from the exported functions. The
 # reference is the model's unpadded indexed query and its Enzyme pullback.
 include("jax_module_driver.jl")
+using ReactiveKernelsJAX
 
 const _SWEEP_READER_CHECK = raw"""
 import jax

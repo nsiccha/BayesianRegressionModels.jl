@@ -15,7 +15,7 @@
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test
 using BayesianRegressionModels, Distributions
-using ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsJAX
 import CategoricalArrays
 
 include(joinpath(pkgdir(ReactiveKernels), "test", "jax_python.jl"))
