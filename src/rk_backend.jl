@@ -758,9 +758,11 @@ on that existing build.
 `parent(backend)` is that model after prior-address resolution.
 
 A backend constructs its program's definitions, lowers the model and binds its
-data once on first use. Every query reads that binding.
+data once on first use. Every query reads that binding. The data are the copy
+`brmi` holds (see [`@brm`](@ref)), so later changes to the table the model was
+built from reach no query, whether it was prepared before or after them.
 [`reprocess`](@ref) replays share the fit's translated program and bind only
-their own data.
+their own data, a copy of the columns they read from the new data.
 """
 struct RKBRMI{P<:BRMI,PL,M,S<:BRMI}
     parent::P

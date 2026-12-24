@@ -47,6 +47,13 @@ end
 
 The resulting `BRMI` feeds either backend: `SBBRMI(brmi)` (StanBlocks → Stan)
 or `RKBRMI(brmi)` (ReactiveKernels → RKPPL).
+
+The `BRMI` holds its own copy of every column the formula reads, made once when
+it is built. Changing `df` afterwards, also in place (`df.age ./= 10`), changes
+neither the model nor its fits; build the model again to use the changed data.
+Arrays inside a column (one vector per subject, the fields of named-tuple
+records) are copied too, a view becomes an array, and columns the formula does
+not read are not copied.
 """
 macro brm(x)
     esc(_brm(x))
@@ -1088,7 +1095,11 @@ function _brm_builder_code(x::Expr; df=nothing)
     # assigned name `let`-local so the builder can neither read nor clobber
     # enclosing state; reads of never-assigned names (call heads, spliced
     # values) still resolve outward exactly as before.
-    body = Expr(:let, Expr(:block, unique!([keys(alllocals)..., :__ddf__, :__caps__])...), body)
+    # The builder reads every column through one frame that copies it on first
+    # read (`_brm_owned_data`), so a later change to the caller's data reaches
+    # neither the model nor anything built from it.
+    body = Expr(:let, Expr(:block, :(__df__ = $_brm_owned_data(__df__)),
+        unique!([keys(alllocals)..., :__ddf__, :__caps__])...), body)
     columns = fragment ? _brm_inventory_columns_expr(inventory, captures, keys(alllocals)) :
         nothing
     (; named, lhs, body, source, columns)
@@ -3864,6 +3875,54 @@ elseif x.head == :->
 else
     Expr(x.head, map(arg -> _x(arg, owner), x.args)...)
 end
+# ---- the model's own copy of the data ------------------------------------------
+#
+# A model holds copies of the columns it reads, never the caller's arrays:
+# a column changed in place after building would otherwise reach the finished
+# model, and one prepared query read it beside an older copy of another column
+# (snag `purity-audit-brm-0f61d969`). The caller's data enter in two places, a
+# builder and a replay on new data. Both read them through this frame, which
+# copies a column when it is first asked for and answers every later read with
+# that copy. A column nothing reads is not copied.
+struct _BRMOwnedData
+    data::Any
+    columns::Dict{Symbol,Any}
+end
+_brm_owned_data(df) = _BRMOwnedData(df, Dict{Symbol,Any}())
+_brm_owned_data(df::_BRMOwnedData) = df
+# The frame of `columns` BRM computed itself, which need no copy.
+_brm_owned_columns(columns::Dict{Symbol,Any}) = _BRMOwnedData((;), columns)
+# The frame without the caller's data, for a replay that keeps it: it answers
+# as `df` answered so far, whatever happens to the caller's data afterwards.
+_brm_sealed_data(df) = df
+_brm_sealed_data(df::_BRMOwnedData) = _brm_owned_columns(copy(getfield(df, :columns)))
+
+# Asking for a column reads it, so a sealed frame holds each one asked for.
+function Base.hasproperty(df::_BRMOwnedData, key::Symbol)
+    haskey(getfield(df, :columns), key) && return true
+    hasproperty(getfield(df, :data), key) || return false
+    getproperty(df, key)
+    true
+end
+Base.getproperty(df::_BRMOwnedData, key::Symbol) = get!(getfield(df, :columns), key) do
+    _brm_owned_value(getproperty(getfield(df, :data), key))
+end
+
+# A copy of the arrays in a data value, nested ones included (per-subject
+# vectors, the fields of named-tuple records). Any other value, such as a number,
+# a label or a record's function, stays the same object. `copy` keeps what a
+# column's type states: a categorical column's levels, those no row has included,
+# a sparse matrix's pattern, a range. A view becomes an array.
+_brm_owned_value(x) = x
+_brm_owned_value(x::Union{Tuple,NamedTuple}) = map(_brm_owned_value, x)
+function _brm_owned_value(x::AbstractArray)
+    nested = typeintersect(eltype(x), Union{AbstractArray,Tuple,NamedTuple}) !== Union{}
+    nested && !isempty(x) || return copy(x)
+    owned = map(_brm_owned_value, x)
+    # `map` narrows the element type to the entries it saw.
+    eltype(owned) <: eltype(x) ? convert(AbstractArray{eltype(x)}, owned) : owned
+end
+
 """
     Data(df)
 

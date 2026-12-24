@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.159
+
+- A model holds its own copy of the data columns it reads. `builder(data)` and
+  `@brm data begin … end` copy each column once, and `reprocess` copies the
+  columns it reads from the new data, on `RKBRMI` and `SBBRMI`. A column changed
+  in place afterwards (`df.x ./= 10`) no longer reaches the model, its queries,
+  its Stan data or its replays. Before, a query prepared ahead of such a change
+  read the new `x` beside the old `y`, a likelihood of no data set there ever
+  was. To use changed data, build the model again. A model's columns are no
+  longer the caller's arrays (`===`), and a view becomes an array.
+
 ## 0.3.158
 
 - `term_draws` on a Stan descriptor finds a predictor's coefficients when the
