@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.156
+
+- RKBRMI scores a `Bernoulli` or `Binomial` whose probability has a cloglog
+  link (`cloglog(p) ~ ...`) from the linear predictor, as it already did for
+  logit. It used the rounded probability: with a predictor of 3.7 or more, an
+  observed 0 had log density `-Inf` instead of `-exp(3.7) = -40.4`, and digits
+  were lost from about 3.5. Densities elsewhere agree up to rounding. The
+  emitted programs are unchanged, so saved fits and checkpoints still load.
+  A probability read through an index first (`q = p[rows]`) is still scored
+  from its rounded value, and so is any probability under a probit link, for
+  which ReactiveKernels has no density in the predictor.
+  **Breaking:** C++ export of these cloglog models now raises
+  `CppEmissionError` (`global numerical value _LOG_HALF_EPS`), because the
+  exporter of ReactiveKernels does not accept a constant its own cloglog
+  density reads. It used to write a program with the wrong `-Inf`. JAX export
+  works.
+
 ## 0.3.155
 
 - `brm_description(rk::RKBRMI)` describes the structured terms `car`, `s`,
