@@ -78,6 +78,9 @@ instead of failing at run time.
   call keeps all of them with `--depwarn=error`, and gives no warning without it.
 - `reprocess` on `SBBRMI` replays a plate that reads whole rows of a data matrix,
   `X[p, :]` with `p in groups(g)`. It asked for a vector, on the fitted data too.
+- `1 + hsgp(x, z; at=pos)` works on `SBBRMI` when the numbers of rows and of
+  locations differ. The intercept had one entry per location, and every evaluation
+  failed.
 
 ## 0.3.159
 

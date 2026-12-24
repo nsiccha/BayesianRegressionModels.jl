@@ -13329,6 +13329,11 @@ end
 _n_obs_name_deep(t::ExprColumn{typeof(getindex)}, data) =
     length(getargs(t)) == 2 ? _n_obs_name_deep(last(getargs(t)), data) :
         invoke(_n_obs_name_deep, Tuple{ExprColumn,Any}, t, data)
+# So has a field read at positions: the axes of `hsgp(x, z; at=pos)` are a
+# table of locations, and `pos` has the rows.
+_n_obs_name_deep(t::ExprColumn{typeof(hsgp)}, data) =
+    haskey(getkwargs(t), :at) ? _n_obs_name_deep(getkwargs(t).at, data) :
+        invoke(_n_obs_name_deep, Tuple{ExprColumn,Any}, t, data)
 
 # Tier 1c of the intercept length probe (see `_sb_predictor_col(::Int, …)`):
 # a `(… | g)` term names this formula's row axis outright. The grouping factor
