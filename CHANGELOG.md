@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## Unreleased
+
+- When RKBRMI refuses a fitted state because this version emits the model
+  differently, the message now also says when to refit instead of exporting the
+  state again. An RKBRMI fit from before 0.3.106 with
+  `effect(lp, :) ~ r2d2(...)` and group effects is such a case: its draws are
+  of another model.
+
 ## 0.3.158
 
 - `term_draws` on a Stan descriptor finds a predictor's coefficients when the
