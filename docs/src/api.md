@@ -203,6 +203,7 @@ brm_powerscale_sensitivity
 brm_prediction_grid
 brm_predictionsplot
 brm_predictive_draws
+brm_response_rows
 brm_predictive_tree
 brm_ranef_draws
 brm_ranef_tree

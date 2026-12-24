@@ -70,6 +70,10 @@ instead of failing at run time.
   curve differed from the fitted one without a message.
 - Messages that quote a statement with a macro call, such as `@scan for …`, show
   it as it was written, without `#= file:line =#`.
+- `brm_predictive_draws(d, draws; problem, seed, data)` returns column `i` for row
+  `i` of `data`, also for a plate over `groups(g; order=t)`, whose draws are group
+  by group. `brm_response_rows(d, :y, data)` gives the row of each predicted value.
+  Without `data` the order is the program's, as before.
 
 ## 0.3.159
 

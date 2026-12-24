@@ -472,7 +472,7 @@ export AbstractAdaptiveCenteringBlock, AdaptiveCenteringBlock,
        adaptive_centering_frame,
        select_hsgp_centeredness,
        select_ranef_centeredness
-export brm_output_draws, brm_predictive_draws, hsgp_coordinate_draws, hsgp_transform_draws, hsgp_boundary_check
+export brm_output_draws, brm_predictive_draws, brm_response_rows, hsgp_coordinate_draws, hsgp_transform_draws, hsgp_boundary_check
 export brm_output_tree, brm_ranef_tree, brm_predictive_tree, brm_conditional_tree, rk_draw_tree
 export BRMPowerscaleSensitivity, brm_powerscale_sensitivity, brm_powerscale_inputs
 export brm_prediction_grid, brm_conditional_draws, brm_contrast_draws,

@@ -142,3 +142,38 @@ end
         check_ragged_bands(tree.y, [values], 1:6; dims=:draw)
     end
 end
+
+@testset "predictive draws in the order of the data rows" begin
+    model = @brm begin
+        theta ~ Normal(0, 1)
+        @plate for p in groups(g; order=t)
+            y[p] .~ Normal.(theta .+ x[p], 1e-6)
+        end
+        z .~ Normal.(theta .+ x, 1e-6)
+    end
+    data = (; g=["b", "a", "b", "a", "b"], t=[3, 2, 1, 1, 2], x=[10.0, 20.0, 30.0, 40.0, 50.0])
+    y = data.x .+ 0.5
+    sb = SBBRMI(model(merge(data, (; y, z=y))); mod=@__MODULE__)
+    order = [4, 2, 3, 5, 1]
+    U = reshape([-0.3, 0.4], :, 1)
+    # The fit's rows, fewer other rows, and a forecast without the responses.
+    new = (; g=["a", "b", "a"], t=[2, 1, 1], x=[1.0, 2.0, 3.0])
+    for (rows, expected) in ((merge(data, (; y, z=y)), order), (new, [3, 1, 2]))
+        replay = rows === new ? reprocess(sb, rows) : sb
+        d = brm_descriptor(replay)
+        problem = stan_instantiate(replay)
+        @test brm_response_rows(d, :y, rows) == expected
+        @test brm_response_rows(d, :z, rows) == eachindex(rows.x)
+        program = brm_predictive_draws(d, U; problem, seed=3)
+        drawn = brm_predictive_draws(d, U; problem, seed=3, data=rows)
+        @test drawn.y ≈ U .+ rows.x' atol=1e-4
+        @test drawn.y == program.y[:, invperm(expected)] && drawn.z == program.z
+        @test program.y ≈ U .+ rows.x[expected]' atol=1e-4
+        # refused: other data than the model's
+        @test_throws "built or replayed on" brm_predictive_draws(d, U; problem, seed=3,
+            data=map(c -> c[1:2], rows))
+    end
+    d = brm_descriptor(sb)
+    # refused: no such response
+    @test_throws "`w` is no predicted response" brm_response_rows(d, :w, data)
+end
