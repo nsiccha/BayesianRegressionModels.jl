@@ -12,6 +12,24 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.164
+
+- **Breaking:** `adaptive_centering_problem` samples the mean of each grouping's
+  effects apart from the population coefficient it trades off with, on RKBRMI and
+  SBBRMI. In `mu ~ 1 + (1 | a) + (1 | b)` a constant moves freely between the
+  intercept and either grouping's effects, which no centring of a level removes.
+  The sampler now moves in the intercept plus the groupings' weighted means, those
+  means and the contrasts between levels; the same holds for a slope. The model,
+  its priors, start values and returned draws do not change. What changes is the
+  sampler's own coordinates: the wrapper's `reparametrizer` is a WarmupHMC
+  `ComposedReparametrization` around the cells, `adaptive_centering_controls` rows
+  of such a block have `level = :mean` or `(:contrast, level)`, and controls or
+  warm-up checkpoints recorded before are refused. Pass `block_means = false` for
+  the previous coordinates, for example to resume such a checkpoint.
+- `adaptive_centering_frame(...; block_means = true)` describes that map as plain
+  data. Its default, and `adaptive_centering_cells`, keep describing the wrapper
+  under `block_means = false`.
+
 ## 0.3.163
 
 - **Breaking:** `x * z` of two columns in a formula means `x + z + x & z`, as in R

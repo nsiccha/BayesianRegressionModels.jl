@@ -3471,8 +3471,9 @@ no term has such a coefficient, and
   the finer grouping's levels are centred on the coarser one's, level by level;
 - for `mm(...; normalize = false)`: a row's weights do not sum to one, so a
   constant in the effects is none in the predictor;
-- for strata (`gr(g, by = b)`) and Student-t blocks: levels have scales of their
-  own, and a contrast between them has none that centring could use;
+- for strata (`gr(g, by = b)`) and Student-t blocks: their levels have different
+  scales, so no fixed rotation of the standardized effects has their common mean
+  as one coordinate;
 - when a `cdar` level walk's frame already separates its means.
 
 `block_means = false` keeps every block's coordinates. Controls recorded that
