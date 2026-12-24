@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.158
+
+- `term_draws` on a Stan descriptor finds a predictor's coefficients when the
+  model computes its columns. With `diet = f(code)` in the model,
+  `mu ~ 0 + mo(diet) + x` left `mu` without any coefficient label, so every
+  coefficient was refused with "population coefficient labels are ()". The
+  labels now come from the emitted design.
+- `term_draws` also takes a string factor or a numeric matrix by its column
+  name and removes the whole term, as `brm_population_effect_coordinates`
+  addresses it. Before, it knew only the single columns, such as `site_lvl_2`.
+
 ## 0.3.157
 
 - A runtime that implements `brm_svi_device_runner` reads and writes a run's
