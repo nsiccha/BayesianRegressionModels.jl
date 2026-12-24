@@ -57,7 +57,8 @@ function loo_of(builder, dat, tag, seed)
     sb = SBBRMI(builder(dat); mod=@__MODULE__)
     problem = StanBlocks.stan_instantiate(sb;
         path=joinpath(SCRATCH, ".out", "stan", "kulp_$tag.stan"))
-    Cc = hcat([Float64.(f["draws"][i]) for i in eachindex(f["names"])]...)
+    # The file also holds transformed parameters, which Stan lists after the parameters.
+    Cc = hcat([Float64.(f["draws"][i]) for i in 1:BridgeStan.param_num(problem.model)]...)
     P = permutedims(hcat([BridgeStan.param_unconstrain(problem.model, collect(Cc[i, :]))
         for i in axes(Cc, 1)]...))
     gq_names = BridgeStan.param_names(problem.model; include_gq=true)
