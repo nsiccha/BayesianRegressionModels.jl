@@ -3738,7 +3738,8 @@ function BRM.adaptive_centering_problem(model, problem, ad_backend; unc_names=no
         isempty(total_blocks) || return _mean_totals_centering_problem(
             model, problem, ad_backend, names, centeredness)
         state,ir = _adaptive_scalar_centering_reparametrizer(model,names)
-        _initial_centering!(state,ir,centeredness)
+        # `:midpoint` starts random-effect cells, and this wrapper has none.
+        _initial_centering!(state,ir,centeredness === :midpoint ? nothing : centeredness)
         return WarmupHMC.ReparametrizedProblem(ir,problem,ad_backend;
                                                scoring_plan=_candidate_scoring_plan(state))
     end

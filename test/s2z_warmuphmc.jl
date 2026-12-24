@@ -82,6 +82,15 @@ println("S2Z_WHMC_COMPILED ", names0); flush(stdout)
     @test_throws ArgumentError select_s2z_centeredness(plain, zeros(3, 1), ["a"])
 end
 
+# `:midpoint` moves random-effect cells: contrasts keep their compiled start.
+@testset "A contrasts-only model accepts centeredness = :midpoint" begin
+    for (sb, problem) in ((sb0, problem0), (sbm, problemm))
+        starts(; kwargs...) = WarmupHMC.reparam_sources(
+            adaptive_centering_problem(sb, problem, AutoEnzyme(); kwargs...))
+        @test starts(; centeredness=:midpoint) == starts()
+    end
+end
+
 @testset "Exact S2Z transport ($tag)" for (tag, sb, problem, names) in (
         (:ncp, sb0, problem0, names0), (:mixed, sbm, problemm, namesm),
         (:groups, sbg, problemg, namesg))
