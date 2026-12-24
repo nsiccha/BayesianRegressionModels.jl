@@ -17,8 +17,8 @@ const INCELL = @brm begin
     events = groups(event_subject => subject)
     @plate for i in eachindex(log_rate)
         location[i] = exp(log_rate[i]) .* event_time[events[i]]
-        y[events[i]] ~ censored(
-            Normal(location[i], sigma); lower=limit[events[i]])
+        y[events[i]] .~ censored.(
+            Normal.(location[i], sigma), limit[events[i]], nothing)
     end
 end
 

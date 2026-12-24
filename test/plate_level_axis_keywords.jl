@@ -286,7 +286,7 @@ end
     m = build(quote
         st ~ 0 + xg
         @plate for p in groups(g; order=t)
-            y[p] ~ Normal(st[p], 0.7)
+            y[p] .~ Normal.(st[p], 0.7)
         end
     end, df)
     for text in (refusal(() -> RKBRMI(m)), refusal(() -> StanBlocks.stan_code(SBBRMI(m; mod=@__MODULE__))))

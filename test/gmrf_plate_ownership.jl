@@ -6,12 +6,12 @@ include("gmrf_plate_priors.jl")
         @plate for p in groups(unit)
             field ~ 0 + gmrf((east[p], north[p]), time[p];
                 mesh=(vertices=xy, cells=triangles))
-            y[p] ~ Normal(field, 0.2)
+            y[p] .~ Normal.(field, 0.2)
         end
         @plate for q in groups(batch)
             field ~ 0 + gmrf((east[q], north[q]), time[q];
                 mesh=(vertices=xy, cells=triangles))
-            other[q] ~ Normal(field, 0.3)
+            other[q] .~ Normal.(field, 0.3)
         end
     end
     sb = SBBRMI(model; mod=@__MODULE__)

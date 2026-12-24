@@ -35,6 +35,25 @@ instead of failing at run time.
 
   The refusal comes from `RKBRMI(model)` and `SBBRMI(model)`. A stored fit of such a
   model still opens with `RKBRMI(builder(design), state)`.
+- **Breaking:** inside a `@plate` cell, a law without dots over a vector is refused
+  whatever the other arguments are, as at model scope. BRM did not see it when it
+  could not read another argument or input of the cell, or when a bound was a
+  vector too. Write the dots, and bounds by position:
+
+  ```julia
+  y[i] ~ Normal(loc[i], addprop(loc[i], a, b))                # refused now
+  y[i] .~ Normal.(loc[i], addprop(loc[i], a, b))
+  y[i] ~ censored(Normal(loc[i], 0.5); lower=lloq[i])         # refused now
+  y[i] .~ censored.(Normal.(loc[i], 0.5), lloq[i], nothing)
+  y[p] ~ Normal(field, 0.2)       # refused now, with `field ~ 0 + gmrf(...)` in the cell
+  y[p] .~ Normal.(field, 0.2)
+  ```
+
+  The dotted statement is the same model: density and coordinates do not change.
+  A cell with one number per law, a family that takes a vector, a law of your own
+  and Stan's own `normal(loc[i], s)` stay as they are. A stored fit still opens.
+- The advice for a bounded law in a cell gives the bounds by position. It suggested
+  `censored.(Normal.(loc[i], s); lower = 0.05)`, which a cell refuses.
 - The advice of this refusal names every list that the law reads, inside `censored`
   and in a computed argument too. For a flat response it is `reduce(vcat, loc)`. It
   no longer suggests `y .~ Normal.(loc, addprop(loc, a, b))` for the undotted law.

@@ -591,7 +591,7 @@ function _brm_julia_law_shape(@nospecialize(law::ExprColumn), state::_BRMJuliaVa
             push!(shapes, dotted && !shared ? shape : ())
             if (dotted && !shared) || isempty(shape)
                 push!(entries, _BRM_PROBE_PLACEHOLDER)
-                push!(reported, _BRM_PROBE_PLACEHOLDER)
+                push!(reported, _BRMLawOperand())
             else
                 push!(entries, fill(_BRM_PROBE_PLACEHOLDER, 2))
                 push!(reported, _BRMShapeOnly(shape))
@@ -826,10 +826,8 @@ function _brm_julia_law_entry(state::_BRMJuliaValues, @nospecialize(f), entries:
         # An argument whose shape BRM cannot read leaves the law open, unless
         # Julia has no such law of the arrays it can read, whatever the other
         # arguments are. Earlier versions accepted every such law, and every
-        # `LocationScale`. So a finished model is held to this only when a
-        # backend is built from it, and the replay of a stored fit is not:
-        # nobody can respell its model without a new fit.
-        state.final && _brm_frozen_replay() === nothing || return nothing
+        # `LocationScale`.
+        _brm_julia_new_fit(state) || return nothing
         return _brm_julia_has_law(f, map(entry -> entry isa AbstractArray, entries), entries) ?
             nothing : _BRMLawProblem(told * _brm_julia_operands_text(reported))
     end
@@ -853,11 +851,24 @@ _brm_julia_is_family(@nospecialize(f::Type)) = f <: Distributions.Distribution |
 # An argument BRM cannot read, in a message.
 struct _BRMUnreadOperand end
 
+# Whether a backend is being built for a new fit. What earlier versions accepted
+# is refused only then, not when data are bound and not on the replay of a
+# stored fit, whose model must bind and replay as it was written.
+_brm_julia_new_fit(state::_BRMJuliaValues) = state.final && _brm_frozen_replay() === nothing
+
+# A law, in a message that lists the arguments of another one.
+struct _BRMLawOperand end
+
 # Whether Julia has a method of the family `f` for the arguments `values`, of
 # which it knows those marked in `known`: `Normal` has none for a vector and
 # anything else, `DiscreteNonParametric` has one.
 _brm_julia_has_law(@nospecialize(f), known, values) = !isempty(methods(f,
-    Tuple{(use ? typeof(value) : Any for (use, value) in zip(known, values))...}))
+    Tuple{(use ? _brm_julia_argument_type(value) : Any for (use, value) in zip(known, values))...}))
+# An empty array of no numeric type (a computed slice without rows) says that
+# it is an array and not of what.
+_brm_julia_argument_type(@nospecialize(value)) = typeof(value)
+_brm_julia_argument_type(value::AbstractArray{T,N}) where {T,N} =
+    isempty(value) && !(T <: Number && T !== Union{}) ? AbstractArray{<:Any,N} : typeof(value)
 
 # The statement's target: its name as written, whether it is observed, and its
 # size where known. `nothing` for a target that is not one value of the model
@@ -1205,6 +1216,8 @@ _brm_julia_value_text(x::Union{Transpose{<:Any,<:AbstractVector},Adjoint{<:Any,<
     "a row of $(length(x)) $(length(x) == 1 ? "entry" : "entries")"
 _brm_julia_value_text(x::_BRMShapeOnly) = isempty(x.size) ? "a number" : _brm_julia_size_text(x.size)
 _brm_julia_value_text(::_BRMUnreadOperand) = "a value whose shape BRM cannot read"
+_brm_julia_value_text(::_BRMLawOperand) = "a law"
+_brm_julia_value_text(::Nothing) = "`nothing`"
 _brm_julia_value_text(x) = "a $(nameof(typeof(x)))"
 _brm_julia_size_text(size::Tuple{Int}) =
     "a vector of $(only(size)) $(only(size) == 1 ? "entry" : "entries")"

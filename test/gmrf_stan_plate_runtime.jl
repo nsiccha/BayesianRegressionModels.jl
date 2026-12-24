@@ -10,7 +10,7 @@ import BridgeStan as BS
             sd(field, gmrf((east[p], north[p]), time[p])) ~ Exponential(0.7)
             length_scale(field, gmrf((east[p], north[p]), time[p]), space) ~ LogNormal(0.5, 0.8)
             length_scale(field, gmrf((east[p], north[p]), time[p]), time) ~ LogNormal(0.7, 0.6)
-            y[p] ~ Normal(field, 0.2)
+            y[p] .~ Normal.(field, 0.2)
         end
         @plate for q in groups(batch)
             field ~ 0 + gmrf((east[q], north[q]), time[q];
@@ -18,7 +18,7 @@ import BridgeStan as BS
             sd(field, gmrf((east[q], north[q]), time[q])) ~ Exponential(0.7)
             length_scale(field, gmrf((east[q], north[q]), time[q]), space) ~ LogNormal(0.5, 0.8)
             length_scale(field, gmrf((east[q], north[q]), time[q]), time) ~ LogNormal(0.7, 0.6)
-            other[q] ~ Normal(field, 0.2)
+            other[q] .~ Normal.(field, 0.2)
         end
     end
     sb = SBBRMI(model; mod=@__MODULE__)

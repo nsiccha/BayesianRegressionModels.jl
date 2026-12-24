@@ -281,7 +281,7 @@ panel = (; subject=collect(1:NS), obs_subject, y=randn(rng, length(obs_subject))
         key = derived_same(obs_subject)
         rows = groups(key => subject)
         @plate for i in eachindex(m)
-            y[rows[i]] ~ Normal(m[i], sigma)
+            y[rows[i]] .~ Normal.(m[i], sigma)
         end
     end
     host = @brm merge(panel, (; key=copy(obs_subject))) begin
@@ -308,7 +308,7 @@ end
         rows = groups(key => subject)
         obs = groups(obs_subject => subject)
         @plate for i in eachindex(m)
-            y[obs[i]] ~ Normal(m[i] + sum(h[rows[i]]), sigma)
+            y[obs[i]] .~ Normal.(m[i] + sum(h[rows[i]]), sigma)
         end
     end
     host = @brm merge(panel, (; pts=panel.pt_raw .+ 0.5, key=copy(pt_subject))) begin
@@ -338,7 +338,7 @@ end
         xs = derived_shift(xo)
         rows = groups(key => cell)
         @plate for i in eachindex(m)
-            y[rows[i]] ~ Normal(m[i] + b * sum(xs[rows[i]]), sigma)
+            y[rows[i]] .~ Normal.(m[i] + b * sum(xs[rows[i]]), sigma)
         end
     end
     host = @brm merge(cells, (; cell=copy(cells.subject), key=copy(obs_subject),

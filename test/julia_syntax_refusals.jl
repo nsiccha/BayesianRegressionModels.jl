@@ -1079,6 +1079,87 @@ end
     @test occursin("y[i_] .~ Normal.(x[i_], i)", message)
 end
 
+# A scale whose value BRM cannot compute when it reads the model.
+unread_scale(x, a) = error("no value for these arguments")
+caller_law(x, scale) = Normal(sum(x), 1.0)
+
+@testset "an undotted law in a cell is refused whatever its other arguments are" begin
+    rows = (; x=[[0.2, 0.7], [0.1], [-0.4, 0.3, 0.9]], y=[[0.1, -0.2], [0.3], [0.4, 0.0, 0.2]],
+        lloq=[[-1.0, -1.0], [-1.0], [-1.0, -1.0, -1.0]], w=[1.0, 2.0, 3.0], total=[0.3, 0.1, 0.8])
+    cell(statements...) = brm(quote
+        a ~ Exponential(1)
+        b ~ Exponential(1)
+        @plate for i in eachindex(x)
+            loc[i] = a .* x[i]
+            $(statements...)
+        end
+    end; mod=@__MODULE__)
+    read_law(model) = BayesianRegressionModels._brm_julia_values(model; final=true)
+    backends = (RKBRMI, model -> SBBRMI(model; mod=@__MODULE__))
+    for (statement, advice) in (
+            :(y[i] ~ Normal(loc[i], addprop(loc[i], a, b))) =>
+                "y[i] .~ Normal.(loc[i], addprop(loc[i], a, b))",
+            :(y[i] ~ Normal(loc[i], unread_scale(loc[i], b))) =>
+                "y[i] .~ Normal.(loc[i], unread_scale(loc[i], b))",
+            # A dotted cell law takes its bounds by position.
+            :(y[i] ~ censored(Normal(loc[i], 0.5); lower=lloq[i])) =>
+                "y[i] .~ censored.(Normal.(loc[i], 0.5), lloq[i], nothing)",
+            :(y[i] ~ censored(Normal(loc[i], addprop(loc[i], a, b)); lower=lloq[i])) =>
+                "y[i] .~ censored.(Normal.(loc[i], addprop(loc[i], a, b)), lloq[i], nothing)",
+            :(y[i] ~ censored(Normal(loc[i], unread_scale(loc[i], b)); lower=-1.0)) =>
+                "y[i] .~ censored.(Normal.(loc[i], unread_scale(loc[i], b)), -1.0, nothing)",
+            :(y[i] ~ truncated(Normal(a, b); lower=lloq[i], upper=5.0)) =>
+                "y[i] .~ truncated.(Normal.(a, b), lloq[i], 5.0)",
+            :(y[i] ~ LocationScale(loc[i], unread_scale(loc[i], b), TDist(5.0))) =>
+                "y[i] .~ LocationScale.(loc[i], unread_scale(loc[i], b), TDist(5.0))",
+            # One draw is one number, whatever the law's arguments are.
+            :(y[i] ~ Normal(a, unread_scale(loc[i], b))) =>
+                "y[i] .~ Normal.(a, unread_scale(loc[i], b))")
+        builder = cell(statement)
+        # The data bind, as those of a stored fit do. A new fit is refused.
+        bound = builder(rows)
+        for backend in backends
+            message = refusal(() -> backend(bound))
+            @test message !== nothing && occursin("Write `$advice`", message)
+        end
+        # The advice is a law of every entry, which this pass has no word against.
+        @test read_law(cell(Meta.parse(advice))(rows)) isa BRMI
+        frozen = BayesianRegressionModels._BRMFrozenReplay(Dict{Symbol,Any}(), Set{Symbol}())
+        @test BayesianRegressionModels._brm_with_frozen_replay(() -> read_law(bound), frozen) isa BRMI
+    end
+    message = refusal(() -> RKBRMI(cell(:(y[i] ~ Normal(loc[i], unread_scale(loc[i], b))))(rows)))
+    @test occursin("a vector of 2 entries and a value whose shape BRM cannot read", message)
+    # The value may come from a statement of its own, or from another response
+    # of the cell that the data do not hold.
+    message = refusal(() -> RKBRMI(cell(:(s[i] = unread_scale(loc[i], b)),
+        :(y[i] ~ Normal(loc[i], s[i])))(rows)))
+    @test message !== nothing && occursin("Write `y[i] .~ Normal.(loc[i], s[i])`", message)
+    absent = cell(:(total[i] ~ Normal(a, 1.0)), :(y[i] ~ Normal(loc[i], exp(total[i]))))
+    without_total = (; rows.x, rows.y)
+    for data in (rows, without_total)
+        message = refusal(() -> RKBRMI(absent(data)))
+        @test message !== nothing &&
+            occursin("Write `y[i] .~ Normal.(loc[i], exp(total[i]))`", message)
+    end
+    # A predictor without a column has no rows for BRM to read.
+    message = refusal(() -> RKBRMI(brm(quote
+        level ~ 1
+        @plate for i in eachindex(x)
+            loc[i] = exp(level[i]) .* x[i]
+            y[i] ~ Normal(loc[i], 0.5)
+        end
+    end; mod=@__MODULE__)(rows)))
+    @test message !== nothing && occursin("Write `y[i] .~ Normal.(loc[i], 0.5)`", message)
+    # Nothing BRM can read rules these out: one number per cell, a family that
+    # takes a vector, and the caller's own law.
+    for statement in (:(total[i] ~ Normal(a, unread_scale(a, b))),
+            :(total[i] ~ censored(Normal(a, unread_scale(a, b)); lower=0.05)),
+            :(total[i] ~ DiscreteNonParametric(loc[i], unread_scale(loc[i], b))),
+            :(y[i] ~ caller_law(loc[i], unread_scale(loc[i], b))))
+        @test read_law(cell(statement)(rows)) isa BRMI
+    end
+end
+
 # `_brm_julia_stand_ins` probes arrays longer than `_BRM_JULIA_PROBE_LENGTH`
 # (64) on short stand-ins so whole-array calls stay O(1), and an undotted
 # wrapper around a dotted law probes a 2-entry stand-in. Refusal messages and
@@ -1416,7 +1497,7 @@ end
                     loc[i] = exp.(-exp(log_k[i]) .* t[i])
                     y[i] ~ censored(Normal(loc[i], sigma); lower=0.05)
                 end
-            end), "Write `y[i] .~ censored.(Normal.(loc[i], sigma); lower = 0.05)`"),
+            end), "Write `y[i] .~ censored.(Normal.(loc[i], sigma), 0.05, nothing)`"),
             (() -> @brm(data, begin
                 @plate for i in eachindex(subject)
                     y[i] ~ Uniform(lo[i], hi[i])
