@@ -3377,10 +3377,20 @@ _population_cells(cells, car_blocks, level_blocks, cdar_logicals) =
 _check_population(population) = population isa Bool ||
     throw(ArgumentError("population must be true or false"))
 
+_check_block_means(block_means) = block_means isa Bool ||
+    throw(ArgumentError("block_means must be true or false"))
+
+# What `BRM._adaptive_ranef_locations` needs to split the blocks' means: where to
+# record them (`nothing` for `block_means = false`) and what keeps its coordinate.
+_split_request(block_means, blocks, population_blocks, level_blocks, predictors) =
+    block_means ? BRM._AdaptiveBlockMeans[] : nothing,
+    BRM._adaptive_held_coefficients(blocks, population_blocks, level_blocks, predictors)
+
 """
     adaptive_centering_problem(model, problem, ad_backend;
         unc_names=nothing, centeredness=nothing, s2z_rule=:cells,
-        ranef_order=:declared, cdar_coordinates=:level, population=true)
+        ranef_order=:declared, cdar_coordinates=:level, population=true,
+        block_means=true)
 
 Wrap a compiled BRM log-density in WarmupHMC's strictly-online adaptive
 centering for exact total-coefficient blocks, S2Z free contrasts, ordinary
@@ -3441,6 +3451,33 @@ cannot be read as a containing cell, when its block groups by multi-membership,
 and when its block is compiled centred (`centered_groups`, whose `c=1` stays the
 model-scale effect). [`adaptive_centering_controls`](@ref) reports each cell's
 `location`, with every weight.
+
+With `block_means = true` (the default) the mean of a grouping's effects is a
+coordinate of its own. In `mu ~ 1 + (1 | a) + (1 | b)` a constant moves freely
+between the intercept and the mean of either grouping's effects, and no centring
+of a level removes that direction. So for every term of a block with a matching
+sampled, unbounded population coefficient, the sampler moves in the coefficient
+plus the block's weighted mean effect, in that mean, and in the contrasts between
+the block's levels. The weights are the coefficient's own row weights (a level's
+share of the rows for an intercept, `sum(x^2)` within the level for a slope),
+read from the design. This is a fixed, volume-preserving change of coordinates
+before the centring: the model, its priors, start values and returned draws are
+the same. The contrasts are centred on the projections above without the
+coefficient, and the mean on 0. The coordinates of a block stay as they are when
+no term has such a coefficient, and
+- when the coefficient has its own population cell, or a scale reads it: that
+  cell or scale needs the coefficient itself;
+- when its grouping is nested in, or contains, another grouping of the predictor:
+  the finer grouping's levels are centred on the coarser one's, level by level;
+- for `mm(...; normalize = false)`: a row's weights do not sum to one, so a
+  constant in the effects is none in the predictor;
+- for strata (`gr(g, by = b)`) and Student-t blocks: levels have scales of their
+  own, and a contrast between them has none that centring could use;
+- when a `cdar` level walk's frame already separates its means.
+
+`block_means = false` keeps every block's coordinates. Controls recorded that
+way, such as a warm-up checkpoint from BRM 0.3.163 or earlier, belong to that
+wrapper and are refused by the other.
 
 For exact totals, `c=1` is the sampled group total. Each total is centred on
 its column's own location: the least-squares fit of that column's totals on the group-level
@@ -3692,9 +3729,10 @@ the wrapped density and Jacobian still represent the original BRM prior exactly.
 function BRM.adaptive_centering_problem(model, problem, ad_backend; unc_names=nothing,
                                        centeredness=nothing, s2z_rule=:cells,
                                        ranef_order=:declared, cdar_coordinates=:level,
-                                       population=true)
+                                       population=true, block_means=true)
     names = isnothing(unc_names) ? _problem_unc_names(problem) : unc_names
     _check_population(population)
+    _check_block_means(block_means)
     s2z_rule in (:cells, :fisher) ||
         throw(ArgumentError("s2z_rule must be :cells or :fisher"))
     ranef_order in (:declared, :learned) ||
@@ -3724,9 +3762,6 @@ function BRM.adaptive_centering_problem(model, problem, ad_backend; unc_names=no
     # adaptive-centrin-647119ba).
     walks = BRM._adaptive_walk_terms(model, names)
     walk_blocks = BRM._adaptive_walk_blocks(walks)
-    # Hierarchical centring: each eligible cell's population coefficient, plus
-    # the projection of the predictor's other summands on the level's design.
-    locations = BRM._adaptive_ranef_locations(model, blocks, names; walks)
     hsgp_blocks = BRM._adaptive_hsgp_centering_blocks(model, names)
     level_blocks = BRM._adaptive_hsgp_level_centering_blocks(model, names)
     cdar_blocks = BRM._adaptive_cdar_centering_blocks(model, names)
@@ -3767,23 +3802,31 @@ function BRM.adaptive_centering_problem(model, problem, ad_backend; unc_names=no
             "re-draws those, so there is nothing to adapt; bind the response " *
             "that reads them, or sample this model without adaptive centering."))
     end
+    # Hierarchical centring: each eligible cell's population coefficient, plus
+    # the projection of the predictor's other summands on the level's design.
+    means, held = _split_request(block_means, blocks, population_blocks, level_blocks,
+        BRM._adaptive_cdar_predictors(cdar_blocks, cdar_coordinates))
+    locations = BRM._adaptive_ranef_locations(model, blocks, names; walks, means, held)
     # Walk cells first: the random-effect cells read them at their model values.
     ordinary, r2d2_blocks = BRM._adaptive_pair_blocks(blocks, walk_blocks, locations)
     # Totals beside other cells: mean-located totals next to the wrapper the
     # other cells would have without them.
-    isempty(total_blocks) || return _totals_beside_centering_problem(model, problem,
-        ad_backend, names, centeredness, ordinary, hsgp_blocks, r2d2_blocks, car_blocks,
-        ranef_order === :learned && any(b -> b.ranef.n_terms > 1, blocks); locations,
-        level_blocks, population_blocks)
+    isempty(total_blocks) || return _with_block_means(
+        _totals_beside_centering_problem(model, problem,
+            ad_backend, names, centeredness, ordinary, hsgp_blocks, r2d2_blocks, car_blocks,
+            ranef_order === :learned && any(b -> b.ranef.n_terms > 1, blocks); locations,
+            level_blocks, population_blocks), means)
     # Totals and S2Z cells beside cdar walks were refused above.
     cdar_coordinates === :level && !isempty(cdar_blocks) &&
-        return _cdar_level_cells_problem(model, problem, ad_backend, names, ordinary,
-            r2d2_blocks, hsgp_blocks, level_blocks, cdar_blocks, car_blocks, locations;
-            walks, centeredness, ranef_order, population_blocks)
-    _cells_centering_problem(problem, ad_backend, ordinary, r2d2_blocks, hsgp_blocks,
-        level_blocks, cdar_blocks, car_blocks, locations,
-        scalar ? _scalar_centering_cells(model, names) : _NO_SCALAR_CELLS;
-        centeredness, ranef_order, population_blocks)
+        return _with_block_means(
+            _cdar_level_cells_problem(model, problem, ad_backend, names, ordinary,
+                r2d2_blocks, hsgp_blocks, level_blocks, cdar_blocks, car_blocks, locations;
+                walks, centeredness, ranef_order, population_blocks), means)
+    _with_block_means(
+        _cells_centering_problem(problem, ad_backend, ordinary, r2d2_blocks, hsgp_blocks,
+            level_blocks, cdar_blocks, car_blocks, locations,
+            scalar ? _scalar_centering_cells(model, names) : _NO_SCALAR_CELLS;
+            centeredness, ranef_order, population_blocks), means)
 end
 
 # The wrapper over a model's resolved cells, without exact totals: the learned-
@@ -3858,7 +3901,8 @@ _rk_problem_layout(rk, target::BRM.BRMSparseLaplaceProblem, names) =
 """
     adaptive_centering_problem(rk::RKBRMI, problem, ad_backend;
         unc_names=nothing, centeredness=nothing, ranef_order=:declared, hsgp=true,
-        hsgp_levels=false, fields=false, cdar_coordinates=:level, population=true)
+        hsgp_levels=false, fields=false, cdar_coordinates=:level, population=true,
+        block_means=true)
 
 A sparse `target = brm_laplace_problem(rk; ad_backend, integrate)` can be
 wrapped with `adaptive_centering_problem(rk, target, ad_backend)`. Cells and
@@ -3897,6 +3941,9 @@ its `raw` draw. RKBRMI takes only a literal or data scale in `Normal(m, s)`, so
 no `Normal` coefficient has a sampled scale there. Random-effect locations use
 the model values of coefficients under joint and whole-predictor R2D2 budgets
 even with `population = false`, which omits the separate population cells.
+`block_means = true` (the default) gives the mean of a grouping's effects a
+coordinate of its own, apart from the population coefficient it trades off with,
+as on SBBRMI; `block_means = false` keeps every block's coordinates.
 Every other coordinate (population coefficients with constant scales,
 scales, mixing weights, correlation factors, car/cdar/gmrf fields, cell
 latents, completions) passes through unchanged, and returned draws stay in the
@@ -3956,8 +4003,10 @@ with no cell to adapt raises.
 """
 function BRM.adaptive_centering_problem(model::BRM.RKBRMI, problem, ad_backend;
         unc_names=nothing, centeredness=nothing, ranef_order=:declared, hsgp=true,
-        hsgp_levels=false, fields=false, cdar_coordinates=:level, population=true)
+        hsgp_levels=false, fields=false, cdar_coordinates=:level, population=true,
+        block_means=true)
     _check_population(population)
+    _check_block_means(block_means)
     layout = _rk_problem_layout(model, problem, unc_names)
     ranef_order in (:declared, :learned) ||
         throw(ArgumentError("ranef_order must be :declared or :learned"))
@@ -4002,17 +4051,21 @@ function BRM.adaptive_centering_problem(model::BRM.RKBRMI, problem, ad_backend;
               (held ? "; its `car` fields or `cdar` walks adapt only with `fields = true` " *
                       "(off by default: see the docstring)." : "."))
     end
-    locations = BRM._adaptive_ranef_locations(model, blocks, layout; walks)
+    means, held = _split_request(block_means, blocks, population_blocks, level_blocks,
+        BRM._adaptive_cdar_predictors(cdar_blocks, cdar_coordinates))
+    locations = BRM._adaptive_ranef_locations(model, blocks, layout; walks, means, held)
     # Walk cells first: the random-effect cells read them at their model values.
     ordinary, r2d2_blocks = BRM._adaptive_pair_blocks(blocks, walk_blocks, locations)
     cdar_coordinates === :level && !isempty(cdar_blocks) &&
-        return _cdar_level_cells_problem(model, problem, ad_backend, layout, ordinary,
-            r2d2_blocks, hsgp_blocks, level_blocks, cdar_blocks, car_blocks, locations;
-            walks, centeredness, ranef_order, population_blocks)
-    _cells_centering_problem(problem, ad_backend, ordinary, r2d2_blocks,
-        hsgp_blocks, level_blocks, cdar_blocks,
-        car_blocks, locations, _NO_SCALAR_CELLS; centeredness, ranef_order,
-        population_blocks)
+        return _with_block_means(
+            _cdar_level_cells_problem(model, problem, ad_backend, layout, ordinary,
+                r2d2_blocks, hsgp_blocks, level_blocks, cdar_blocks, car_blocks, locations;
+                walks, centeredness, ranef_order, population_blocks), means)
+    _with_block_means(
+        _cells_centering_problem(problem, ad_backend, ordinary, r2d2_blocks,
+            hsgp_blocks, level_blocks, cdar_blocks,
+            car_blocks, locations, _NO_SCALAR_CELLS; centeredness, ranef_order,
+            population_blocks), means)
 end
 
 # ---- Controls report --------------------------------------------------------
@@ -4218,14 +4271,16 @@ _control_names(_, problem) = _problem_unc_names(problem)
 
 function BRM.adaptive_centering_controls(adaptive::WarmupHMC.ReparametrizedProblem,
                                          model; unc_names=nothing)
-    ir = adaptive.reparametrizer
+    ir = _reported_map(adaptive.reparametrizer)
     state = _centering_state(ir)
     rows = NamedTuple[]
     isnothing(state) && return rows
     names = _control_names(model, adaptive.problem, unc_names)
     _control_rows!(rows, state, _centering_orders(ir), 0, _centering_values(ir), names,
                    _control_margins(model))
-    rows
+    _label_split_cells(rows, adaptive.reparametrizer)
 end
+
+include("adaptive_block_means.jl")
 
 end # module

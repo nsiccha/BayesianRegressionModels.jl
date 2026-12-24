@@ -258,6 +258,7 @@ using SHA: sha256
 include("description.jl")
 include("adaptive_centering.jl")
 include("adaptive_centering_projection.jl")
+include("adaptive_centering_means.jl")
 include("adaptive_population_centering.jl")
 include("rk_adaptive_centering.jl")
 include("rk_adaptive_population.jl")
