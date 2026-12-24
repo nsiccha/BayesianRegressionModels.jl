@@ -238,6 +238,8 @@ function public_map(x, plan, controls)
         end
         if c.family === :hsgp   # centred on 0, at its own target
             log_s, t, cc = hsgp_log_scale(c, x), c.target, controls[c.cell]
+            # The exported function reads the same record.
+            @test adaptive_centering_log_scale(x, c.scale) ≈ log_s rtol=1e-10
             y[c.effect] = x[c.effect] * exp((t - cc) * log_s)
             ljac += (t - cc) * log_s
             s[c.cell] = exp(log_s)

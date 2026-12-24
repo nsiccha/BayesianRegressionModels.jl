@@ -1230,11 +1230,12 @@ end
 # Stan Math's `inv_logit` (`stan/math/prim/fun/inv_logit.hpp`), so a
 # lower-upper-bounded coordinate reads the value the compiled model constrains
 # to rather than a reassociated approximation of it.
+# The constant stands in the body as a literal: RK's C++ emitter refuses a global.
 const _ADAPTIVE_LOG_EPSILON = log(eps(Float64))
-function _adaptive_inv_logit(x)
+@eval @_brm_source function _adaptive_inv_logit(x)
     if x < 0
         e = exp(x)
-        x < _ADAPTIVE_LOG_EPSILON && return e
+        x < $_ADAPTIVE_LOG_EPSILON && return e
         return e / (1 + e)
     end
     inv(1 + exp(-x))
@@ -1242,7 +1243,7 @@ end
 
 # Stan's `lb_constrain` (`exp(x) + lower`) and finite `lub_constrain`
 # (`(upper - lower) * inv_logit(x) + lower`) for a `_adaptive_bounds` pair.
-_adaptive_constrain(x, lower, upper) =
+@_brm_source _adaptive_constrain(x, lower, upper) =
     isfinite(upper) ? (upper - lower) * _adaptive_inv_logit(x) + lower :
                       exp(x) + lower
 
@@ -1362,7 +1363,7 @@ end
 
 # One length scale or marginal SD of an HSGP block at the unconstrained point
 # `x`: its constrained coordinate, or its known value at coordinate 0.
-_adaptive_hsgp_hyper(x, coordinate::Int, lower, upper) =
+@_brm_source _adaptive_hsgp_hyper(x, coordinate::Int, lower, upper) =
     iszero(coordinate) ? lower : _adaptive_constrain(x[coordinate], lower, upper)
 
 # Whether a formula term is emitted in generated quantities: no observed
@@ -2161,9 +2162,10 @@ end
 const _ADAPTIVE_HSGP_LOG_SCALE_FLOOR = -150.0
 const _ADAPTIVE_HSGP_LOG_SCALE_EXACT = _ADAPTIVE_HSGP_LOG_SCALE_FLOOR + 40.0
 
-_adaptive_hsgp_floor(value) = value > _ADAPTIVE_HSGP_LOG_SCALE_EXACT ? value :
-    _ADAPTIVE_HSGP_LOG_SCALE_FLOOR +
-    log1pexp(value - _ADAPTIVE_HSGP_LOG_SCALE_FLOOR)
+# Literals for RK's C++ emitter, as in `_adaptive_inv_logit`.
+@eval @_brm_source _adaptive_hsgp_floor(value) = value > $_ADAPTIVE_HSGP_LOG_SCALE_EXACT ? value :
+    $_ADAPTIVE_HSGP_LOG_SCALE_FLOOR +
+    log1pexp(value - $_ADAPTIVE_HSGP_LOG_SCALE_FLOOR)
 
 function _adaptive_hsgp_log_scale(x::AbstractVector,
                                   block::_HSGPAdaptiveCenteringBlock,
@@ -2224,14 +2226,15 @@ end
 # A Matérn HSGP's log spectral scale (`brm_hsgp_matern_log_sqrt_spd`) from the
 # log marginal SD, the kernel's log constant `c`, the summed log length scales
 # and `spread = 2nu + sum_j rho_j^2 omega2[b, j]` over the `d` axes. Shared by
-# the per-basis and the per-level HSGP cells.
-@inline _adaptive_hsgp_matern_log_scale(log_sigma, c, log_rho, nu, d, spread) =
+# the per-basis and the per-level HSGP cells and by the table of
+# `adaptive_centering_log_scale`, whose emitted code reads these definitions.
+@_brm_source _adaptive_hsgp_matern_log_scale(log_sigma, c, log_rho, nu, d, spread) =
     log_sigma + 0.5 * ((c + log_rho) - (nu + 0.5 * d) * log(spread))
 
 # One axis's term of an exp-quad HSGP's log spectral scale, `log(sqrt(2 pi) *
 # rho) / 2 - rho^2 * omega2 / 4` (`brm_hsgp_log_sqrt_spd`), added to `value`
 # one summand at a time. Shared by the per-basis and the per-level HSGP cells.
-@inline _adaptive_hsgp_axis_log_scale(value, rho, omega2) =
+@_brm_source _adaptive_hsgp_axis_log_scale(value, rho, omega2) =
     (value + 0.5 * log(rho * 2.5066282746310002)) - 0.25 * rho * rho * omega2
 
 # The cdar path has its own metadata type for the same reason the HSGP path
