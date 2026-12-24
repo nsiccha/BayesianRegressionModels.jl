@@ -585,7 +585,8 @@ or a scaled `:icar` island's `theta`), `effect`, `name`,
 `(; coordinate, lower, upper)`; `rho.coordinate == 0` for `:icar`; the cell's scale
 is `sigma`, times `sqrt(1 - rho)` when `share`, times `exp(log_scale_shift)`,
 which is `1 / sqrt(s_c)` for a scaled `:icar` `phi` cell) and
-`location = (; intercept, phi, log_inv_scale)`.
+`location = (; intercept, phi, log_inv_scale)`. A field whose marginal SD or
+mixing share is a known or computed value has no cells.
 
 A `cdar` cell (`family = :cdar`, one per group × step innovation, group
 fastest) has `cell`, `family`, `block`, `binding`, `margin`, `level` (`nothing`),

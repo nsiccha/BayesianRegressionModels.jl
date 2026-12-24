@@ -993,6 +993,54 @@ end
     end
 end
 
+# A field whose SD or mixing share is a fixed or computed value keeps its emitted
+# frame, beside the cells of other terms and of another field.
+@stestset "RKBRMI and SBBRMI: a car field with a fixed or computed SD or share" begin
+    data = (; car_data()..., g=[1, 2, 3, 1, 2, 3, 1, 2, 3])
+    @testset "$label" for (label, brmi) in (
+            ("fixed SD", @brm data begin
+                mu ~ 1 + (1 | g) + car(area; edges=(from, to), type=:icar)
+                sd(mu, car(area)) = 0.5
+                y .~ Normal.(mu, 1.0)
+            end),
+            ("fixed share", @brm data begin
+                mu ~ 1 + (1 | g) + car(area; edges=(from, to), type=:bym2)
+                mixing(mu, car(area)) = 0.4
+                y .~ Normal.(mu, 1.0)
+            end),
+            ("computed SD", @brm data begin
+                a ~ Normal(0.0, 1.0)
+                mu ~ 1 + (1 | g) + car(area; edges=(from, to), type=:bym2)
+                sd(mu, car(area)) = exp(a)
+                y .~ Normal.(mu, 1.0)
+            end),
+            ("computed share", @brm data begin
+                r ~ Beta(2.0, 3.0)
+                mu ~ 1 + (1 | g) + car(area; edges=(from, to), type=:bym2)
+                mixing(mu, car(area)) = r
+                y .~ Normal.(mu, 1.0)
+            end))
+        _, rk_plan, _ = rk_parity(brmi; fields=true)
+        sb_plan, _ = sb_parity(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
+        for plan in (rk_plan, sb_plan)
+            @test [c.family for c in plan.cells] == fill(:ranef, 3)
+        end
+    end
+    both = @brm data begin
+        mu ~ 1 + car(area; edges=(from, to), type=:icar)
+        nu ~ 0 + car(area; edges=(from, to), type=:icar)
+        sd(nu, car(area)) = 0.5
+        m = mu .+ nu
+        y .~ Normal.(m, 1.0)
+    end
+    _, rk_plan, _ = rk_parity(both; fields=true)
+    sb_plan, _ = sb_parity(SBBRMI(both; mod=@__MODULE__))
+    for plan in (rk_plan, sb_plan)
+        @test only(b for b in plan.blocks if b.family === :car).binding === :mu
+        @test count(c -> c.family === :car, plan.cells) == 7
+    end
+end
+
 @stestset "RKBRMI: multi-membership blocks, centred on 0" begin
     df = panel(; seed=25)
     shift(v) = "g" * lpad(mod1(parse(Int, String(v)[2:end]) + 1, 12), 2, '0')

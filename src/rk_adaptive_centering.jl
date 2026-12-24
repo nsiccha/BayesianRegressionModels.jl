@@ -742,6 +742,8 @@ function _rk_adaptive_car_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_nam
             "built on RKBRMI yet. Sample it without adaptive centering, or ",
             "without `car_units`.")
         o = _rk_adaptive_term(rk, :car, r.declaration).options
+        # an SD or share the model sets with `=` has no coordinate
+        any(_brm_is_assigned_term_value, (o.sigma_param, o.rho_param)) && continue
         bym2 = r.type === :bym2
         scaled = _brm_car_scaled_icar(r)
         S = o.n_struct

@@ -2674,7 +2674,9 @@ inside `[0, 1]`. The metadata is fail-closed: a missing or misnumbered
 `struct_idx`, a non-positive scaling factor, a share interval leaving `[0, 1]`
 and declaration/artifact coordinate drift all raise before a reparametrizer is
 built. A field emitted in generated quantities (no observed likelihood reaches
-it) has no sampler coordinate and is skipped.
+it) has no sampler coordinate and is skipped. A field whose marginal SD or
+mixing share is a known or computed value (`mixing(mu, car(g)) = 0.4`) is left
+out too and keeps its emitted frame.
 """
 function _adaptive_car_centering_blocks(model, unc_names)
     descriptor = brm_descriptor(model)
@@ -2686,6 +2688,9 @@ function _adaptive_car_centering_blocks(model, unc_names)
         for entry in _brm_term_coordinate_entries(plan.parent, logical)
             getf(entry.value) === car || continue
             _adaptive_term_generated(car, descriptor, logical, entry) && continue
+            # an SD or share the model sets with `=` has no coordinate
+            all(role -> isnothing(_brm_term_assigned_value(
+                plan.parent, logical, entry.value, role)), (:sd, :mixing)) || continue
             _, _, _, type, scaled = _brm_car_arguments(entry.value)
             bym2 = type === :bym2
             scaled = scaled && !bym2
