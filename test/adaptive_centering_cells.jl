@@ -113,7 +113,7 @@ constrain(h, x) = isfinite(h.upper) ? h.lower + (h.upper - h.lower) * logistic(x
 # A `car` or `cdar` cell's location and log scale, from its row alone.
 function scalar_cell(c, x)
     T = eltype(x)
-    sigma = constrain(c.scale.sigma, x)
+    sigma = hyper(c.scale.sigma, x)
     if c.family === :car
         rho = c.scale.rho.coordinate == 0 ? zero(T) : constrain(c.scale.rho, x)
         log_s = log(sigma) + (c.scale.share ? log1p(-rho) / 2 : zero(T))
@@ -122,7 +122,7 @@ function scalar_cell(c, x)
             (loc += sigma * sqrt(rho * exp(c.location.log_inv_scale)) * x[c.location.phi])
         return loc, log_s
     end
-    rho = constrain(c.scale.rho, x)
+    rho = hyper(c.scale.rho, x)
     w = c.scale.step
     v = 1 - rho^2 <= 1e-12 ? T(w) : (1 - rho^(2w)) / (1 - rho^2)
     zero(T), log(sigma) + log(c.scale.cdiag) / 2 + log(v) / 2
@@ -930,6 +930,29 @@ end
     @test only(sb.fixed.paths).sigma.lower == 0.05
 end
 
+# A persistence set by `=` has no coordinate; the walk's cells read its value.
+@stestset "RKBRMI and SBBRMI: a cdar walk with a fixed persistence" begin
+    data = (; t=[1, 1, 2, 2, 3, 3], g=[1, 2, 1, 2, 1, 2],
+        y=[0.1, 0.2, -0.3, 0.4, 0.1, 0.0])
+    brmi = @brm data begin
+        mu ~ 1 + (1 | g) + cdar(t; by=g)
+        ar(mu, cdar(t)) = 0.6
+        y .~ Normal.(mu, 1)
+    end
+    for backend in (:rk, :sb)
+        _, _, frame = check_level_frame(brmi, backend)
+        @test only(frame.fixed.paths).rho == (; coordinate=0, lower=0.6, upper=0.6)
+        @test only(frame.fixed.paths).sigma.coordinate > 0
+    end
+    _, rk_plan, _ = rk_parity(brmi; fields=true)
+    sb_plan, _ = sb_parity(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
+    for plan in (rk_plan, sb_plan)
+        walk = [c for c in plan.cells if c.family === :cdar]
+        @test length(walk) == 6
+        @test all(c -> c.scale.rho == (; coordinate=0, lower=0.6, upper=0.6), walk)
+    end
+end
+
 @stestset "RKBRMI: multi-membership blocks, centred on 0" begin
     df = panel(; seed=25)
     shift(v) = "g" * lpad(mod1(parse(Int, String(v)[2:end]) + 1, 12), 2, '0')
@@ -1144,6 +1167,33 @@ end
         y .~ Normal.(mu, sigma)
     end); mod=@__MODULE__, total_groups=(), s2z_groups=[:trip], s2z_rho=0.0))
     @test [c.family for c in s2z_plan.cells] == vcat([:rw, :rw], fill(:scalar, NT - 1))
+end
+
+# A walk whose SD is a value has no scale coordinate: both backends leave the
+# walk out and adapt the rest of the model.
+@stestset "RKBRMI and SBBRMI: an rw walk with a fixed or computed SD" begin
+    df = panel(; seed=24)
+    week = repeat(1:4, length(df.y) ÷ 4)
+    data = merge(df, (; week))
+    for brmi in (
+            (@brm data begin
+                mu ~ 1 + rw(week) + (1 | g)
+                sd(mu, rw(week)) = 0.5
+                y .~ Normal.(mu, se)
+            end),
+            (@brm data begin
+                a ~ Normal(0.0, 1.0)
+                mu ~ 1 + rw(week) + (1 | g)
+                sd(mu, rw(week)) = exp(a)
+                y .~ Normal.(mu, se)
+            end))
+        _, rk_plan, _ = rk_parity(brmi)
+        sb_plan, _ = sb_parity(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
+        for plan in (rk_plan, sb_plan)
+            @test unique(c.family for c in plan.cells) == [:ranef]
+            @test length(plan.cells) == length(levels(df.g))
+        end
+    end
 end
 
 @stestset "SBBRMI: factor levels and crossed containing groupings" begin

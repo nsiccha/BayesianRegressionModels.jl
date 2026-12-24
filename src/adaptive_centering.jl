@@ -2285,18 +2285,18 @@ Base.show(io::IO, b::_CDARAdaptiveCenteringBlock) = print(
     ", ", b.n_groups, "×", b.n_steps, " walk cells)",
 )
 
-# Both backends keep a known SD in the block itself. Only a sampled SD
-# needs a lookup in the backend's unconstrained coordinates.
-_adaptive_cdar_sd(sampled, prior) = sampled()
-_adaptive_cdar_sd(sampled, known::_BRMKnownTermValue) = (0, known.value, known.value)
+# Both backends keep a known SD or persistence in the block itself, as
+# coordinate 0 with both bounds at the value. Only a sampled one needs a lookup
+# in the backend's unconstrained coordinates.
+_adaptive_cdar_hyper(sampled, prior) = sampled()
+_adaptive_cdar_hyper(sampled, known::_BRMKnownTermValue) = (0, known.value, known.value)
 
 _adaptive_cdar_sigma(block, x) = iszero(block.sigma) ? block.sigma_lower :
     _adaptive_constrain(x[block.sigma], block.sigma_lower, block.sigma_upper)
 
 function _adaptive_cdar_physical(block::_CDARAdaptiveCenteringBlock, x::AbstractVector)
     sigma = _adaptive_cdar_sigma(block, x)
-    rho = _adaptive_constrain(x[block.rho], block.rho_lower, block.rho_upper)
-    sigma, rho
+    sigma, _adaptive_cdar_rho(block, x)
 end
 
 function _adaptive_cdar_log_scale(x::AbstractVector,
@@ -2343,7 +2343,7 @@ following the same descriptor-to-declaration route as
 [`_adaptive_hsgp_centering_blocks`](@ref). Each of the `P * W` innovations is
 one scalar cell with zero location and its marginal prior spread
 `sigma * sqrt(C[p, p] * (1 - rho^(2w)) / (1 - rho^2))`; `c=0` is the emitted
-`eta` frame. A known marginal SD is read directly. A sampled marginal SD
+`eta` frame. A known marginal SD or persistence is read directly. A sampled marginal SD
 may be `<lower=a>` or `<lower=a, upper=b>` and the
 persistence any declared interval inside `[0, 1]` (an explicit `Uniform(a, b)`
 prior narrows either); the cells read both through Stan's own transform. The
@@ -2395,7 +2395,7 @@ function _adaptive_cdar_centering_blocks(model, unc_names)
             )
 
             prior = _brm_term_assigned_value(plan.parent, logical, entry.value, :sd)
-            sigma = _adaptive_cdar_sd(prior) do
+            sigma = _adaptive_cdar_hyper(prior) do
                 sd = _adaptive_same_hsgp_owner(brm_term_coordinates(
                     descriptor, logical, unc_names;
                     term=entry.term, parameter=:sd,
@@ -2406,13 +2406,18 @@ function _adaptive_cdar_centering_blocks(model, unc_names)
                 bounds = only.(_adaptive_bounds(descriptor, sd.output, 1, entry.term, "marginal SD"))
                 (only(sd.coordinates), bounds...)
             end
-            rho = _adaptive_same_hsgp_owner(brm_term_coordinates(
-                descriptor, logical, unc_names;
-                term=entry.term, parameter=:ar,
-            ), owner, "persistence")
-            length(rho.coordinates) == 1 || error(
-                "BRM adaptive centering: cdar `$(entry.term)` must have one persistence coordinate.",
-            )
+            ar_prior = _brm_term_assigned_value(plan.parent, logical, entry.value, :ar)
+            rho = _adaptive_cdar_hyper(ar_prior) do
+                ar = _adaptive_same_hsgp_owner(brm_term_coordinates(
+                    descriptor, logical, unc_names;
+                    term=entry.term, parameter=:ar,
+                ), owner, "persistence")
+                length(ar.coordinates) == 1 || error(
+                    "BRM adaptive centering: cdar `$(entry.term)` must have one persistence coordinate.",
+                )
+                (only(ar.coordinates),
+                 _adaptive_cdar_rho_bounds(descriptor, ar.output, entry.term)...)
+            end
 
             isnothing(l_key) || l_key isa Symbol || error(
                 "BRM adaptive centering: cdar `$(entry.term)` declaration does " *
@@ -2448,13 +2453,10 @@ function _adaptive_cdar_centering_blocks(model, unc_names)
                 "has a non-finite or non-positive marginal variance.",
             )
 
-            rho_lower, rho_upper =
-                _adaptive_cdar_rho_bounds(descriptor, rho.output, entry.term)
             push!(out, _CDARAdaptiveCenteringBlock(
                 logical, entry.term, P, W,
                 collect(innovations.coordinates),
-                sigma...,
-                only(rho.coordinates), rho_lower, rho_upper,
+                sigma..., rho...,
                 cdiag, isnothing(l_raw) ? nothing : Matrix{Float64}(l_raw),
             ))
         end
@@ -2464,7 +2466,7 @@ function _adaptive_cdar_centering_blocks(model, unc_names)
     for block in out
         append!(claimed, block.effects)
         iszero(block.sigma) || push!(claimed, block.sigma)
-        push!(claimed, block.rho)
+        iszero(block.rho) || push!(claimed, block.rho)
     end
     length(unique(claimed)) == length(claimed) || error(
         "BRM adaptive centering: emitted cdar blocks claim overlapping " *

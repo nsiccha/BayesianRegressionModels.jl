@@ -591,7 +591,8 @@ A `cdar` cell (`family = :cdar`, one per group × step innovation, group
 fastest) has `cell`, `family`, `block`, `binding`, `margin`, `level` (`nothing`),
 `level_index` (the group), `term` (the innovation's position), `effect`,
 `name`, `scale = (; sigma, rho, cdiag, step)` and `location = (;)`. A known
-marginal SD has `sigma.coordinate == 0` and `sigma.lower == sigma.upper`.
+marginal SD has `sigma.coordinate == 0` and `sigma.lower == sigma.upper`, and a
+known persistence `rho.coordinate == 0` and `rho.lower == rho.upper`.
 
 A population cell's block: `block`, `family` (`:pop`), `binding`, `margin`,
 `target`, `log_scale` and `location`, as its one cell has them.
@@ -724,8 +725,8 @@ log-Jacobian `(target - c) * x[scale.log_coordinate]`.
 A `car` or `cdar` cell is a scalar cell with target 0: with its location `loc`
 and scale `s`, `y = (x[effect] - c * loc) * s^(-c)` and the log-Jacobian adds
 `-c * log s`. Write `σ = sigma.lower` for a known marginal SD, otherwise
-`σ = constrain(x[sigma.coordinate])`. Write
-`ρ = constrain(x[rho.coordinate])`, where `constrain(v) = lower + exp(v)` for an
+`σ = constrain(x[sigma.coordinate])`. Write `ρ = rho.lower` for a known
+persistence, otherwise `ρ = constrain(x[rho.coordinate])`, where `constrain(v) = lower + exp(v)` for an
 infinite `upper` and `lower + (upper - lower) * σ(v)` otherwise:
 
 - `car`: `log s = log σ + share * log(1 - ρ) / 2`, and `loc` is
