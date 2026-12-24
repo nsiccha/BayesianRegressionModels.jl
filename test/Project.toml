@@ -73,7 +73,7 @@ LinearSolve = "5.19.0"
 KLU = "0.6.2"
 ReparametrizableDistributions = "0.3.2, 0.4"
 TreeArrays = "0.2.6"
-AlgebraOfVega = "0.2.207"
+AlgebraOfVega = "0.2.210"
 Distributions = "0.25.136"
 BridgeStan = "2.9"
 Enzyme = "0.13.222"
@@ -141,7 +141,9 @@ rev = "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"
 
 [sources.AlgebraOfVega]
 url = "https://github.com/nsiccha/AlgebraOfVega.jl"
-rev = "a61bae86c4c13b4afd97026898443af7bf261078"
+# 9c15cb22 is 0.2.216. From 0.2.208 vdraw refuses `weights=` for linear(),
+# smooth() and density(); BRM's plots pass none.
+rev = "9c15cb228d85e94266d2ff1d455dde16ba5e779d"
 
 [sources.Distributions]
 url = "https://github.com/nsiccha/Distributions.jl.git"
