@@ -28,12 +28,33 @@ include("gmrf_vecchia_kernels.jl")
 # so no temporal block is cut.
 
 """
+    BayesianRegressionModels.BRMBoundRecord
+
+A record among a model's bound data, such as the fitted support of a `gmrf`
+term. `problem.bound_data` of
+[`BayesianRegressionModels.brm_svi_device_runner`](@ref) returns such values as
+model inputs, alone or in arrays.
+
+A bound record is plain data. Every field is a number, an array of numbers or
+labels, a dictionary or another bound record, never a function or a sampled
+value. Generated code reads a record's fields by their position, so a runtime
+that moves the data elsewhere converts a record to the tuple of its converted
+fields, in the order of `fieldnames(typeof(record))`. That order is part of
+the interface.
+"""
+abstract type BRMBoundRecord end
+
+"""
 The fitted footprint of a Vecchia `gmrf` term: data only, no sampled value.
 Conditionals with the same geometry (target position, conditioning positions,
 lags) share a pattern, so a term solves each distinct geometry once per
 evaluation however many states repeat it.
+
+Generated code reads these fields by position ([`BRMBoundRecord`](@ref)): their
+order is part of the interface. Add a field at the end, and say so in the
+changelog.
 """
-struct _BRMGMRFFootprint
+struct _BRMGMRFFootprint <: BRMBoundRecord
     east::Vector{Float64}
     north::Vector{Float64}
     # (east, north) → position, in the maximin order.

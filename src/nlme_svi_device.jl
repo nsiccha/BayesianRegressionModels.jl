@@ -11,9 +11,33 @@ is available, puts its state on that device, calls `advance(step!, synchronize!)
 returns a named tuple `(; device=:gpu, backend, device_name)` identifying the
 device used. The fit exposes it as `diagnostics.execution`.
 
+Four functions and one type beside this one belong to the interface. They are not
+exported:
+
+- [`BayesianRegressionModels.brm_svi_state`](@ref) and
+  [`BayesianRegressionModels.brm_svi_set_state!`](@ref) copy the state out of
+  `run` and back into it. Upload the first, and call the second with the
+  downloaded values on `synchronize!(:state)`.
+- [`BayesianRegressionModels.brm_svi_unit_factor`](@ref) reads one unit's
+  factor.
+- [`BayesianRegressionModels.brm_svi_record_iterate!`](@ref) adds a record to an
+  iterate history.
+- [`BayesianRegressionModels.BRMBoundRecord`](@ref) is the type of the records
+  among the bound data.
+
+Of the fields of `run` the runner itself reads `q` (only to pass it on),
+`polish_start` and `sampling.stationarity`. It updates `iteration`, `trace`,
+`rng`, `unit_gradient_calls`, `sampling.visits`, `sampling.draws` and with a
+field sweep `sampling.field_neighbor_calls`. The other fields of `run`, and
+those of `q`, can change between versions of BRM.
+
 `problem.partition` holds the built RK model, binding, observation names, key
 mapping and partition declarations. `problem.bound_data(source)` provides the
 inputs of the partition module's `prepare_data` in its declared order.
+`problem.unit_curvature` (`:pair` or `:orthogonal`) and
+`problem.unit_reoptimize` (the number of extra designs per visit) are the
+controls that fix the shape of a unit's draws. They equal `curvature` and
+`reoptimize` of every iteration's `problem.iteration_controls`.
 The `kernels` named tuple contains RK graphs for the global draw, entropy
 gradient, variance bound, antithetic pair, work weights, Adam, clipping,
 dense-factor triangular solves, curvature, trust bounds and linear coupling.
@@ -35,21 +59,30 @@ variate uses the unit gradient evaluated at the global and unit means.
 `coupling_row_update` returns the scale from previous visits, the updated
 mean square and the visit count. Use the factor from before the unit step.
 
-For a structured station factor with covariance `Diagonal(exp.(2ρ)) + B*B'`,
-split its unit noise into the first `d` entries (`epsilon`) and the remaining
-rank entries (`eta`). Use `structured_offset(ρ, B, epsilon, eta)` for the
-antithetic offset. Pass the mean and half-difference of the two local target
-gradients to `structured_gradient(ρ, B, mean_gradient, difference, epsilon, eta)`.
+`brm_svi_unit_factor(run.q, i)` tells a structured unit from a dense one. For a
+structured station factor with covariance `Diagonal(exp.(2ρ)) + B*B'`, where
+`ρ` is its `log_scale` and `B` its `loading`, split its unit noise into the
+first `d` entries (`epsilon`) and the remaining rank entries (`eta`). Use
+`structured_offset(ρ, B, epsilon, eta)` for the antithetic offset. Pass the
+mean and half-difference of the two local target gradients to
+`structured_gradient(ρ, B, mean_gradient, difference, epsilon, eta)`.
 Pack its parameters as `x = vcat(mean, ρ, vec(B))`.
 `structured_adam(ρ, B, x, gradient, moment, variance, count, beta1, beta2,
 rate, rank_step, clip)` returns the proposed parameters, next moments, next
-visit count and a Boolean clip indicator. Use the unit's own Adam state, the phase controls
-`structured_step` and `structured_rank`, and `problem.global_clip`. Apply `structured_trust(ρ, B, x, proposed)`
+visit count and a Boolean clip indicator. Use the unit's own Adam state (`adam`
+in its group of `brm_svi_state`), `beta1` and `beta2` of `problem.adam`, the
+phase controls `structured_step` and `structured_rank`, and
+`problem.global_clip`. Apply `structured_trust(ρ, B, x, proposed)`
 before unpacking. For structured coupling, pass the selected rows of `ρ`
 and `B` to `structured_direction`, `structured_variances` and
 `structured_metric`. Their direction and squared-distance operands use
 the same row ordering. The structured unit's entropy contribution is
 `global_logdet(ρ, B) / 2`.
+
+`problem.coupling` is `nothing` without linear coupling. Otherwise `rows[i]`
+are the coordinates of unit `i` that its coupling matrix moves and `columns[i]`
+the globals whose noise its first columns read. Its last columns read the
+global rank's noise. Multiply `step` by the iteration control `coupling_scale`.
 
 `global_entropy`, `global_logdet` and the `structured_*` kernels hold the
 Cholesky form of a diagonal-plus-low-rank factor. They apply while
@@ -67,8 +100,10 @@ For ordinary reader sites, `problem.sites.globals` indexes `problem.globals`.
 For entry `e` of unit `i`, use `p = problem.touched[i][sites.entries[i][e]]`.
 The layout is `nothing` without sites. Collapsed sites require the CPU.
 
-Upload `run.sites.precision[i][e]` and `pull[i][e]` (the natural parameter ν),
-`seen[i]`, and the two totals `precision_sum` and `pull_sum` indexed by slot.
+The `sites` of `brm_svi_state` hold `precision` and `pull` (the natural
+parameter ν) with the entries of all units end to end, `seen[i]`, and the two
+totals `precision_sum` and `pull_sum` indexed by slot. Entry `e` of unit `i` is
+at `e + sum(length, sites.entries[1:i-1]; init=0)`.
 Visit units in batch order, including repeats. For each entry call
 `site_visit(precision, pull, seen, mean, log_scale, draw, epsilon,
 gradient_sum, site_step, site_scale)` with that global's parameters and
@@ -76,9 +111,9 @@ draw, the reader's unweighted antithetic gradient sum including its own
 centering contribution, and both site controls from `iteration_controls`.
 Store the returned precision and pull and add the last two outputs to the
 totals. Mark the unit seen after all its entries, skipping empty units.
-On `synchronize!(:state)` copy all five buffers back into `run.sites`,
-including the accumulated totals with their original rounding. Transfer
-once per completed `step!` so a repeated sync cannot overwrite host changes.
+On `synchronize!(:state)` return all five buffers, the accumulated totals with
+their original rounding. Transfer once per completed `step!` so a repeated sync
+cannot overwrite host changes.
 
 Skip the minibatch contributions for these globals. To the gradient from
 the global term and entropy apply `site_gradient(mean, log_scale,
@@ -94,35 +129,41 @@ and polishing) and `ones(D)` in exploration.
 
 On a whitened step with `r > 0`, append `global_mean_projection(B, grad[1:D])`
 to `scale .* grad`. The projection uses the unscaled mean gradient.
-If `run.adam.m` and `v` still have length `n` (including older checkpoints),
-append `r` zeros to each before this step. Preserve existing entries and
-`t`. Reuse the full `n + r` entries on subsequent steps and on resume.
+These steps need `n + r` entries in each Adam moment. Read the state with
+`brm_svi_state(run; whiten=true)`: it returns the entries the run has and `r`
+zeros where it still has `n` (including older checkpoints). Reuse the full
+`n + r` entries on subsequent steps and on resume.
 Exploration and rank zero use only `n` entries.
 
 Apply `clip_gradient` to the full vector with the previous variance
-correction when `t > 0` and the clip is finite. Count at most
-one clipped step. Call `adam` from a zero step with the corrections for
-`t + 1`. Add `scale .* step[1:n]` to `x` and, for the extra entries, add
+correction when the step count `t` (`globals.adam.count`) is positive and the
+clip is finite. Count at most one clipped step. Call `adam` from a zero step
+with `beta1` and `beta2` of `problem.adam` and the corrections for `t + 1`.
+Add `scale .* step[1:n]` to `x` and, for the extra entries, add
 `global_mean_displacement(B, step[n+1:end], lr)` to its first `D` entries.
 This limits the joint coefficient norm to the current learning rate before
 multiplying by the **pre-step** loading matrix. Apply `bound_sd` afterward.
-On `synchronize!(:state)` resize the host moment vectors as needed and
-copy back all entries, `t` and `clipped`. Honor BRM's phase and recovery
-resets when uploading state again.
+On `synchronize!(:state)` return all entries, `count` and `clipped`.
+`brm_svi_set_state!` resizes the host moments as needed. Honor BRM's phase and
+recovery resets: read the state from `run` again after a synchronization.
 
 For the ELBO, `unit_entropy(root)` is the unit's entropy contribution and
 `global_logdet(log_scale, loading) / 2` is the globals' contribution, both
 up to constants. Polishing initializes a dense unit's covariance average with
 `unit_covariance(precision)`. Use `weighted_average(previous, current, weight)`
 for lazy unit means, covariances and coupling loadings, and
-`running_average(previous, current, count)` for the global factors.
+`running_average(previous, current, count)` for the global factors. The count
+at iteration `it` is `it - run.polish_start`.
 
 A stationarity slot contains the mean followed by marginal log standard
 deviations. For globals use `marginal_logsd(log_scale, loading_row)` per row.
 A dense unit starts from `dense_logsd(precision)`. For each coupled row, apply
 `marginal_logsd` to its conditional log width and the matching coupling row.
 Append the unit's `centering_control(x)` values and its coupling loadings in
-Julia column-major order. Record a unit only on its visits.
+Julia column-major order. Pass each record to `brm_svi_record_iterate!`, for the
+globals with `run.sampling.stationarity.globals`, for unit `i` with
+`run.sampling.stationarity.units[i]` and only on its visits. Fits without
+stationarity checks have no `sampling.stationarity`.
 
 `global_factors` and the unit-indexed `unit_factors` are selections on
 the model's original factor catalogue. `expected_layout` is that model's
@@ -135,6 +176,18 @@ coordinate indices, and `touched[i]` indexes the globals unit `i` reads.
 indices with observations. Units outside this set can still own prior factors.
 The remaining fields carry the native centering, field and streaming plans
 and the prior projection. All problem fields are read-only.
+
+`problem.centering` is `nothing` without learned centering. Otherwise
+`ncells[i]` is the number of centering controls of unit `i`. A group of units
+without controls has `centering=nothing` in `brm_svi_state`. For a family with
+`spectral` set (an HSGP), `problem.centering` also gives the rule for a log
+scale `s` that is very small: use `s` itself above `log_scale_exact`, and
+otherwise `log_scale_floor + log1p(exp(s - log_scale_floor))`.
+
+`problem.bound_data` can contain a
+[`BayesianRegressionModels.BRMBoundRecord`](@ref), such as a field's fitted
+support. The partition module reads its fields by position, so upload it as the
+tuple of its fields in declared order.
 
 For packed `field_states=:units` fits, `problem.fields` contains `fields`
 and `blanket`. Entry `i+1` of the blanket lists owners read by owner `i`
@@ -257,10 +310,10 @@ For a carried unit take its point `z` in the old coordinates (use
 `carried_density(z, coupled, carried)` is its normalized log density. With
 `c = prior.coupling[i]`, `coupled` is `g[c.columns]` and `carried` is
 `(; mean=prior.units.M[i], precision, root, log_scale, loading, coupling)`
-with `coupling=(; c.rows, weights=c.W, c.center)`. A dense unit fills
-`precision=prior.units.Λ[i]` and `root=prior.units.U[i]`, a structured one
-`log_scale` and `loading` with its `factor.ρ` and `factor.Β`. The other two
-are `nothing`, as are `coupled` and `coupling` for a unit without coupling.
+with `coupling=(; c.rows, weights=c.W, c.center)`. Take `precision` and `root`
+of a dense unit, and `log_scale` and `loading` of a structured one, from
+`brm_svi_unit_factor(prior.units, i)`. The other two are `nothing`, as are
+`coupled` and `coupling` for a unit without coupling.
 In reverse mode the slopes of `carried_density` in `z` and `coupled` are the
 gradients the CPU fit adds, so differentiate the whole term, transport
 included. `carried_term` takes the same arguments and returns the density
@@ -310,11 +363,13 @@ in-place square-root update and require the CPU.
 `synchronize!(:histories)` transfers the iterate histories used to assess
 drift and stationarity. `synchronize!(:state)` transfers the complete current
 state before a phase change, save, snapshot, or return, and when BRM saves
-or compares a recovery factor. It includes the
-factors, moments, sampling counts, random stream, entropy and polishing
-average. A repeated synchronization at the same iteration must preserve any
-updates BRM has since made to the host state. Providers that already update
-the complete host run in `step!` can call `advance(step!)`.
+or compares a recovery factor. It includes what `brm_svi_state` returns (the
+factors, moments, entropy, sites and polishing average), which
+`brm_svi_set_state!` writes back, and the sampling counts and random stream,
+which the runner keeps in `run` itself. A repeated synchronization at the same
+iteration must preserve any updates BRM has since made to the host state.
+Providers that already update the complete host run in `step!` can call
+`advance(step!)`.
 Partitioning calls to `step!` differently must preserve the
 random stream and the updates. BRM owns window summaries, phase transitions,
 stopping, checkpoint/snapshot callbacks and the final packed draws. A phase
@@ -550,7 +605,8 @@ function _brm_svi_device_problem(t, sites=nothing)
         expected_layout=t.m.backend.model.layout, owner,
         levels=_brm_svi_unit_levels(t), observation_units=t.plan.labels,
         point=t.m.unit, coordinates=t.m.view.coordinates, t.globals, t.units,
-        t.touched, t.prior_mean, t.sd_prior, centering=_brm_svi_centering(t),
+        t.touched, t.prior_mean, t.sd_prior,
+        centering=_brm_svi_device_centering(_brm_svi_centering(t)),
         fields=_brm_svi_device_fields(t),
         field_geometry=_brm_svi_device_fields(t, get(t, :field_geometry, nothing)),
         field_sweep=_brm_svi_device_sweep(get(t, :field_sweep, nothing)), t.previous)
@@ -604,7 +660,7 @@ function _brm_svi_execute!(fit!, runner, target, run, controls)
         advanced = true
         nothing
     end
-    execution = runner(advance, _brm_svi_device_problem(target, run.sites), run, controls)
+    execution = runner(advance, _brm_svi_device_problem(target, run, controls), run, controls)
     advanced || error("GPU fitting runtime returned before advancing the fit")
     _brm_gpu_execution(execution)
 end

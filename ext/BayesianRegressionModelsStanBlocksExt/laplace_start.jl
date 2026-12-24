@@ -19,6 +19,5 @@ function brm_start(sb::SBBRMI, stan_model; chains::Union{Nothing,Integer}=nothin
     t = brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan_model))
     U = _brm_laplace_start_draws(rk, _brm_start_count(chains); rng, ad_backend,
         subject_group, nested_groups, shared_groups, integrate)
-    S = reduce(hcat, [brm_rk_point_to_stan(t, view(U, :, k)) for k in axes(U, 2)])
-    _brm_start_result(S, chains)
+    _brm_start_result(brm_rk_point_to_stan(t, U), chains)
 end

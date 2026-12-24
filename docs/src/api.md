@@ -44,6 +44,7 @@ Choose a backend, construct an inference problem and retain fitted state. See [B
 ```@docs
 AbstractAdaptiveCenteringBlock
 AdaptiveCenteringBlock
+BayesianRegressionModels.BRMBoundRecord
 BRMCoordinatePair
 BRMCoordinateTransport
 BRMCoordinateTransportError
@@ -83,6 +84,7 @@ adaptive_centering_cells
 adaptive_centering_frame
 adaptive_centering_controls
 adaptive_centering_problem
+brm_backend_agreement
 brm_check_coordinate_transport
 brm_coordinate_transport
 brm_cut_family
@@ -137,7 +139,11 @@ brm_svi_combine
 BayesianRegressionModels.brm_svi_device_runner
 brm_svi_fit
 brm_svi_optimizer_checkpoint
+BayesianRegressionModels.brm_svi_record_iterate!
 brm_svi_resume
+BayesianRegressionModels.brm_svi_set_state!
+BayesianRegressionModels.brm_svi_state
+BayesianRegressionModels.brm_svi_unit_factor
 rk_logdensity_problem
 rk_sampler_query
 s2z_effect_blocks
@@ -174,8 +180,8 @@ operation below.
 
 ### [`brm_stan_point_to_rk`](@id brm_stan_point_to_rk)
 
-Transform a Stan unconstrained point into RK coordinates, including the
-transport's nonlinear blocks. Its contract is documented with the inverse,
+Transform a Stan unconstrained point, or a matrix of draws (coordinates × draws),
+into RK coordinates, including the transport's nonlinear blocks. Its contract is documented with the inverse,
 [`brm_rk_point_to_stan`](@ref).
 
 ## Draws and summaries

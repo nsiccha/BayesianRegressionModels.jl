@@ -11,15 +11,29 @@
 
 using Dates: now, Dates, DateTime, Day, @dateformat_str
 import Serialization
+using SHA: sha256
 
 # ---- sampling -----------------------------------------------------------------
+
+"""
+The name of the file `sample_quorum` keeps a fit's draws in. It names the Stan
+program, the data the program receives, the chain and draw counts, the seed and
+the sampler settings, so a reuse never returns draws sampled from other data or
+under other settings. Equal inputs give the same name in another Julia session.
+"""
+function draws_file_name(sb, tag; n_chains, n_draws, seed, settings)
+    code = hash(StanBlocks.stan_code(sb.model))
+    data = bytes2hex(sha256(StanBlocks.stan_data_json(sb.model)))[1:16]
+    "$(tag)_$(code)_$(data)_$(n_chains)x$(n_draws)_$(seed)_$(hash(settings)).jls"
+end
 
 """
 Run the quorum sampler on `sb`; return the BridgeStan problem and each kept
 chain's draws. The draws are serialized to the cache directory as soon as
 sampling ends, before anything is summarized, so a defect in the
 post-processing never costs the sampling: with `BRM_DOCS_FIT_REUSE=1` a
-later run of the script loads them instead of sampling again.
+later run of the script on the same model, data and settings
+([`draws_file_name`](@ref)) loads them instead of sampling again.
 """
 function sample_quorum(sb, tag; n_chains, n_draws, seed, cache="brm-docs-fits",
                        inits=nothing, adaptive_centering=true, sampler_kwargs...)
@@ -27,10 +41,8 @@ function sample_quorum(sb, tag; n_chains, n_draws, seed, cache="brm-docs-fits",
     dir = joinpath(tempdir(), cache)
     isdir(dir) || mkpath(dir)
     problem = StanBlocks.stan_instantiate(sb.model; path=joinpath(dir, "$(tag)_$(hash(code)).stan"))
-    # The file name carries every setting that changes the draws, so a reuse
-    # never returns draws sampled under other settings.
-    settings = hash((inits, adaptive_centering, (; sampler_kwargs...)))
-    draws_file = joinpath(dir, "$(tag)_$(hash(code))_$(n_chains)x$(n_draws)_$(seed)_$(settings).jls")
+    draws_file = joinpath(dir, draws_file_name(sb, tag; n_chains, n_draws, seed,
+        settings=(inits, adaptive_centering, (; sampler_kwargs...))))
     if get(ENV, "BRM_DOCS_FIT_REUSE", "0") == "1" && isfile(draws_file)
         saved = Serialization.deserialize(draws_file)
         println("REUSED draws from ", draws_file)
