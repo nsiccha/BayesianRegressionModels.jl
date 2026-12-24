@@ -2925,8 +2925,9 @@ function _adaptive_ranef_locations(model, blocks, unc_names;
     isempty(blocks) && return out
     d = model isa BRMDescriptor ? model : brm_descriptor(model)
     margins = _adaptive_block_margins(d)
-    rows = _adaptive_group_rows(d.plan, blocks)
-    nested = _adaptive_nested_bindings(d.plan, blocks, margins)
+    index = _adaptive_group_index(d.plan, blocks)
+    rows = _adaptive_group_rows(index, blocks)
+    nested = _adaptive_nested_bindings(index, margins)
     projector = _AdaptiveProjector(d.plan.parent, walks,
         (predictor, label) -> _adaptive_population_coordinate(d, predictor, label,
                                                               unc_names),
@@ -3028,8 +3029,7 @@ end
 # The row codes of the blocks whose codes are their own levels `1:n_groups`. One
 # stratum of a stratified block is left out (its codes number every stratum's
 # levels), so it is never placed in or around another block.
-function _adaptive_group_rows(plan, blocks)
-    index = _adaptive_group_index(plan, blocks)
+function _adaptive_group_rows(index, blocks)
     rows = Dict{Symbol,AbstractVector}()
     for block in blocks
         value = get(index, block.ranef.binding, nothing)
@@ -3108,11 +3108,12 @@ end
 # `(binding, predictor)` pairs whose grouping is nested in a coarser grouping of
 # another block on the same predictor: every level of the first occurs with one
 # level of the second on the predictor's rows, and the second has fewer levels.
-# Rows are compared through the blocks' group-index data, which index the same
-# rows when they have the same length; blocks whose rows cannot be aligned
-# (different lengths, a resampled index) are not compared.
-function _adaptive_nested_bindings(plan, blocks, margins)
-    index = _adaptive_group_index(plan, blocks)
+# `index` holds each binding's level per row (`_adaptive_group_index`, or
+# `_rk_adaptive_group_index` on RKBRMI), a stratified block's over the levels of
+# every stratum. Two of them index the same rows when they have the same length;
+# blocks whose rows cannot be aligned (different lengths, a resampled index) are
+# not compared.
+function _adaptive_nested_bindings(index, margins)
     by_predictor = Dict{Symbol,Vector{Symbol}}()
     for (binding, labels) in margins, label in labels
         haskey(index, binding) || continue

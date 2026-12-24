@@ -801,6 +801,30 @@ function check_level_frame(builder, backend; centered_groups=())
     model, problem, frame
 end
 
+# A stratum's row codes do not number its own levels, so no containing cell is
+# read for it: a stratified block inside a coarser grouping stays centred on 0,
+# on both backends, while the coarser block takes the population coefficient.
+@stestset "RKBRMI and SBBRMI: a stratified block inside a coarser grouping" begin
+    df = nested_panel(; seed=21)
+    arm(u) = isodd(parse(Int, String(u)[2:end])) ? "odd" : "even"
+    data = merge(df, (; b=categorical(arm.(df.unit))))
+    brmi = @brm data begin
+        mu ~ 1 + (1 | gr(unit, by=b)) + (1 | band)
+        sigma ~ Exponential(1.0)
+        y .~ Normal.(mu, sigma)
+    end
+    _, rk_plan, _ = rk_parity(brmi)
+    sb_plan, _ = sb_parity(SBBRMI(brmi; mod=@__MODULE__, total_groups=()))
+    for plan in (rk_plan, sb_plan)
+        @test sort([(b.group, b.by, b.n_levels) for b in plan.blocks]; by=string) ==
+            [(:band, nothing, 4), (:unit, :b, 6), (:unit, :b, 6)]
+        for c in plan.cells
+            @test isempty(c.location.containers)
+            @test (c.location.coefficient == 0) == (c.group === :unit)
+        end
+    end
+end
+
 @stestset "public cdar frame, projected walks and common contrasts" begin
     data = (; t=[1, 1, 2, 2, 3, 3], g=["a", "b", "a", "b", "a", "b"],
         x=[-1.0, 2.0, 1.0, 4.0, 6.0, 0.5], C=[1.0 0.4; 0.4 2.0],
