@@ -9,6 +9,9 @@
 # approximations are.
 #
 # RUN: julia --project=test test/nlme_svi.jl [testset-filter...]
+#
+# The four space-time panel sets, the longest, come last. "space-time panel" runs
+# them all, "space-time panel: per level" one of them.
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "nlme_fixtures.jl"))
 include(joinpath(@__DIR__, "nlme_panel_fixture.jl"))
@@ -54,8 +57,10 @@ end
 
 # The minibatch split of `m` at the packed point `u`: the global term plus
 # every subject's term equals the full RK target in value, in the globals'
-# gradient and in each subject's gradient. Returns the terms.
-function check_svi_split(rk, m, u)
+# gradient and in each subject's gradient. Returns the terms. `whole(u)` gives the
+# target's value and gradient, by default from a density prepared for it alone.
+function check_svi_split(rk, m, u; whole=u -> LogDensityProblems.logdensity_and_gradient(
+        rk_logdensity_problem(rk; ad_backend=NLME_AD), u))
     t = BRM._brm_svi_target(m)
     @test sort(vcat(t.globals, reduce(vcat, t.units))) == eachindex(u)
     g = u[t.globals]
@@ -66,8 +71,7 @@ function check_svi_split(rk, m, u)
         value = BRM._brm_svi_unit_term!(gg, gz, t, i, g, u[t.units[i]])
         (; value, gg=copy(gg), gz)
     end
-    full = rk_logdensity_problem(rk; ad_backend=NLME_AD)
-    value, gradient = LogDensityProblems.logdensity_and_gradient(full, u)
+    value, gradient = whole(u)
     @test P + sum(x -> x.value, terms) ≈ value rtol = 1e-12
     @test gP .+ sum(x -> x.gg, terms) ≈ gradient[t.globals] rtol = 1e-10
     for (i, block) in enumerate(t.units)
@@ -363,72 +367,6 @@ end
     end
 end
 
-# Daily rows of `G` probes, interleaved, with per-probe positions: a space-time
-# panel (snag brm-svi-fit-refu-be4efadf).
-@stestset "a space-time panel with a grouped HSGP fits by minibatch SVI" begin
-    # Long-format rows with a plate over each probe's rows: one AR(1) series
-    # per probe is that probe's cell (snag brm-svi-fit-refu-be4efadf; before,
-    # its density could not be attributed and no subject cell existed).
-    rng = Xoshiro(8)
-    data = svi_spacetime_data(rng)
-    omega = :(Omega ~ LKJCholesky(6, 2.0))
-    variants = [
-        "multigroup coordinates" => svi_spacetime_model(
-            :(hsgp(day; k=4, by=probe, cor=multigroup((probe_x, probe_y); k=3)))),
-        "per level" => svi_spacetime_model(:(hsgp(day; k=4, by=probe))),
-        "cor = Omega" => svi_spacetime_model(:(hsgp(day; k=4, by=probe, cor=Omega)), omega),
-        "multigroup(Omega, tau)" => svi_spacetime_model(
-            :(hsgp(day; k=4, by=probe, cor=multigroup(Omega, 1.0))), omega),
-    ]
-    for (tag, builder) in variants
-        @testset "$tag" begin
-            rk = RKBRMI(builder(data))
-            m = brm_nlme_model(rk; ad_backend=NLME_AD)
-            names = String.(m.view.coordinates)
-            field = findall(n -> startswith(n, "hsgp_day."), names)
-            @test !isempty(field)
-            # A `cor=` couples the levels, so the whole term is shared; without
-            # one each probe's weights are its own unit draws (BRM 0.2.11).
-            shared = filter(i -> m.view.role[i] === :shared_latent, field)
-            @test all(r -> r in (:shared_latent, :subject_effect), m.view.role[field])
-            @test (length(shared) == length(field)) == (tag != "per level")
-            @test all(==(:shared_latent),
-                m.view.role[findall(n -> startswith(n, "Omega."), names)])
-            @test shared ⊆ m.theta
-            @test length(m.view.levels) == 6
-            u = m.unit .+ 0.3 .* randn(rng, length(m.unit))
-            @test shared ⊆ check_svi_split(rk, m, u).t.globals
-            # Each probe's cell is its share of the lockstep likelihoods: one
-            # AR(1) series per probe, attributed to the probe owning its rows.
-            @test [only(c) for c in only(m.cell_query).positions] == 1:6
-            θ, σ = u[m.theta], u[m.sigma]
-            H = reduce(hcat, [u[b] for b in m.view.subject_coordinates])
-            @test [brm_nlme_loglikelihood(m, i, θ, σ, H[:, i]) for i in axes(H, 2)] ≈
-                brm_nlme_loglikelihoods(m, θ, σ, H) rtol = 1e-12
-            # Reuse the same prepared queries across local moves, a shared
-            # move, and a return to the original point. Both value and AD
-            # paths must refresh shared intermediates without stale values.
-            for point in (u, u .+ 0.03, u)
-                θ, σ = point[m.theta], point[m.sigma]
-                H = reduce(hcat, [point[b] for b in m.view.subject_coordinates])
-                values, gradients = brm_nlme_loglikelihoods_and_gradients(m, θ, σ, H)
-                for i in (1, 4)
-                    value, gradient = brm_nlme_loglikelihood_and_gradient(m, i, θ, σ, H[:, i])
-                    @test value ≈ values[i] rtol=1e-10
-                    @test gradient ≈ gradients[:, i] atol=1e-8 rtol=1e-9
-                    @test brm_nlme_loglikelihood(m, i, θ, σ, H[:, i]) ≈ values[i] rtol=1e-10
-                end
-            end
-        end
-    end
-    rk = RKBRMI(last(first(variants))(data))
-    result = brm_svi_fit(rk; rng=Xoshiro(9), batch_size=2, ndraws=10,
-        max_iterations=200, min_windows=1)
-    @test result.coordinates == brm_nlme_view(rk).coordinates
-    @test size(result.draws, 2) == 10
-    @test all(isfinite, result.draws)
-end
-
 @stestset "starts: prior medians, a packed point, or address-keyed inits" begin
     rk = RKBRMI(svi_pois_model(svi_pois_data(Xoshiro(6), 12)))
     m = brm_nlme_model(rk; ad_backend=NLME_AD)
@@ -554,4 +492,104 @@ end
     @test 0.75 < mean(subjects.sd_ratio) < 1.25
     # refused: a prepared model already fixes its subject groupings.
     @test_throws ArgumentError brm_svi_fit(m; SVI_NESTED..., max_iterations=1)
+end
+
+# Daily rows of `G` probes, interleaved, with per-probe positions: a space-time
+# panel (snag brm-svi-fit-refu-be4efadf). Long-format rows with a plate over each
+# probe's rows: one AR(1) series per probe is that probe's cell (before that snag, its
+# density could not be attributed and no subject cell existed).
+#
+# The variants differ in how the levels of the field share their weights. The first
+# runs in the whole reported model. The others keep what sharing touches: the field,
+# the AR(1) cell and one correlated block.
+spacetime_core_model(field, extra...) = BRM.brm(quote
+    $(extra...)
+    mu ~ 1 + (1 + c1 | lv | probe) + $field
+    sigma ~ Exponential(1)
+    phi ~ Uniform(-1.0, 1.0)
+    @plate for p in groups(probe; order = day)
+        y[p] ~ AR1Normal(mu[p], sigma, phi; time = day[p])
+    end
+end; mod=@__MODULE__)
+
+const SPACETIME_VARIANTS = let omega = :(Omega ~ LKJCholesky(6, 2.0))
+    ["multigroup coordinates" => () -> svi_spacetime_model(
+         :(hsgp(day; k=4, by=probe, cor=multigroup((probe_x, probe_y); k=3)))),
+     "per level" => () -> spacetime_core_model(:(hsgp(day; k=4, by=probe))),
+     "cor = Omega" => () -> spacetime_core_model(:(hsgp(day; k=4, by=probe, cor=Omega)), omega),
+     "multigroup(Omega, tau)" => () -> spacetime_core_model(
+         :(hsgp(day; k=4, by=probe, cor=multigroup(Omega, 1.0))), omega)]
+end
+const _SPACETIME_RK = Dict{String,RKBRMI}()
+spacetime_rk(tag, build) = get!(() -> RKBRMI(build()(svi_spacetime_data(Xoshiro(8)))),
+    _SPACETIME_RK, tag)
+spacetime_field(v) = findall(n -> startswith(String(n), "hsgp_day."), v.coordinates)
+
+# The view prepares no gradient, so a wrong role shows before any variant compiles one.
+@stestset "space-time panel: the roles of the field's weights, every variant" begin
+    @testset "$tag" for (tag, build) in SPACETIME_VARIANTS
+        v = brm_nlme_view(spacetime_rk(tag, build))
+        field = spacetime_field(v)
+        @test !isempty(field)
+        # A `cor=` couples the levels, so the whole term is shared; without
+        # one each probe's weights are its own unit draws (BRM 0.2.11).
+        shared = filter(i -> v.role[i] === :shared_latent, field)
+        @test all(r -> r in (:shared_latent, :subject_effect), v.role[field])
+        @test (length(shared) == length(field)) == (tag != "per level")
+        @test all(==(:shared_latent),
+            v.role[findall(n -> startswith(String(n), "Omega."), v.coordinates)])
+        @test length(v.levels) == 6
+    end
+end
+
+for (tag, build) in SPACETIME_VARIANTS
+    @stestset "space-time panel: $tag" begin
+        rk = spacetime_rk(tag, build)
+        m = brm_nlme_model(rk; ad_backend=NLME_AD)
+        shared = filter(i -> m.view.role[i] === :shared_latent, spacetime_field(m.view))
+        @test shared ⊆ m.theta
+        u = m.unit .+ 0.3 .* randn(Xoshiro(9), length(m.unit))
+        # The lockstep gradients below compile the target with its pointwise values;
+        # its value and gradient are the split's reference too. The first variant splits
+        # a density prepared alone, and compares the two references.
+        retained(u) = BRM._rk_value_gradient_and_pointwise!(m.sampler, similar(u), u)[1:2]
+        split = if tag == "multigroup coordinates"
+            alone = check_svi_split(rk, m, u)
+            value, gradient = retained(u)
+            @test value ≈ alone.value rtol = 1e-12
+            @test gradient ≈ alone.gradient rtol = 1e-10
+            alone
+        else
+            check_svi_split(rk, m, u; whole=retained)
+        end
+        @test shared ⊆ split.t.globals
+        # Each probe's cell is its share of the lockstep likelihoods: one
+        # AR(1) series per probe, attributed to the probe owning its rows.
+        @test [only(c) for c in only(m.cell_query).positions] == 1:6
+        θ, σ = u[m.theta], u[m.sigma]
+        H = reduce(hcat, [u[b] for b in m.view.subject_coordinates])
+        @test [brm_nlme_loglikelihood(m, i, θ, σ, H[:, i]) for i in axes(H, 2)] ≈
+            brm_nlme_loglikelihoods(m, θ, σ, H) rtol = 1e-12
+        # Reuse the same prepared queries across local moves, a shared
+        # move, and a return to the original point. Both value and AD
+        # paths must refresh shared intermediates without stale values.
+        for point in (u, u .+ 0.03, u)
+            θ, σ = point[m.theta], point[m.sigma]
+            H = reduce(hcat, [point[b] for b in m.view.subject_coordinates])
+            values, gradients = brm_nlme_loglikelihoods_and_gradients(m, θ, σ, H)
+            for i in (1, 4)
+                value, gradient = brm_nlme_loglikelihood_and_gradient(m, i, θ, σ, H[:, i])
+                @test value ≈ values[i] rtol=1e-10
+                @test gradient ≈ gradients[:, i] atol=1e-8 rtol=1e-9
+                @test brm_nlme_loglikelihood(m, i, θ, σ, H[:, i]) ≈ values[i] rtol=1e-10
+            end
+        end
+        if tag == "multigroup coordinates"
+            result = brm_svi_fit(rk; rng=Xoshiro(9), batch_size=2, ndraws=10,
+                max_iterations=200, min_windows=1)
+            @test result.coordinates == brm_nlme_view(rk).coordinates
+            @test size(result.draws, 2) == 10
+            @test all(isfinite, result.draws)
+        end
+    end
 end
