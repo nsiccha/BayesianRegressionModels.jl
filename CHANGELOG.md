@@ -81,6 +81,9 @@ instead of failing at run time.
 - `1 + hsgp(x, z; at=pos)` works on `SBBRMI` when the numbers of rows and of
   locations differ. The intercept had one entry per location, and every evaluation
   failed.
+- `population_draws(...; groups=:g)` also sets the ordinary effects of `g` to zero
+  when another predictor has an exact total block of `g`. It left them at their
+  fitted values without a message.
 
 ## 0.3.159
 
