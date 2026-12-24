@@ -299,7 +299,8 @@ end
         src = jax_source(rk.model, rk_bound_plan(rk))
         @test src isa JAXSource
         if brm_jax_require_python()
-            run = brm_jax_run(src, [brm_jax_inputs(rk, src)], [finite])
+            run = brm_jax_run(src, [brm_jax_inputs(rk, src)], [finite];
+                forms = BRM_JAX_DENSITY_FORMS)
             for (j, u) in enumerate(finite)
                 lp, g = LogDensityProblems.logdensity_and_gradient(problem, u)
                 res = run.datasets[1]["points"][j]
@@ -413,6 +414,7 @@ function check_rk_cells(named_and_oracle, source, tag; npoints = 3, scale = 0.4)
         src = jax_source(rk.model, rk_bound_plan(rk))
         @test src isa JAXSource
         if brm_jax_require_python()
+            # Every form of this file's smaller module has to run in Python.
             run = brm_jax_run(src, [brm_jax_inputs(rk, src)], [us])
             for (j, u) in enumerate(us)
                 lp, g = LogDensityProblems.logdensity_and_gradient(problem, u)

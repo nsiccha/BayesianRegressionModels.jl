@@ -2,12 +2,15 @@
 # Python/JAX process and compare it with the native RKPPL queries of the same
 # binding (brm-use references/reactivekernels.md, "A Python/JAX module").
 #
-# One Python process per module evaluates every dataset and point given:
+# One Python process per module evaluates, at every dataset and point given, the
+# forms the caller names (`BRM_JAX_FORMS`; all of them by default):
 # `log_density`, `log_prior`, `log_likelihood`, `log_jacobian` eagerly, under
 # `jax.jit` with the prepared data closed over (the documented sampler form)
 # and under `jax.jit` with the prepared data traced as arguments (`jit_args`,
 # one executable for new data of the same shapes; failures are recorded, not
-# raised), `jax.grad` of `log_density` in both jit forms, and `constrain`. It also
+# raised), `jax.grad` of `log_density` eagerly and in both jit forms, and
+# `constrain`. Each form costs a trace or a compile per dataset, so a test names
+# the forms it reads; a form it did not name is absent from the results. It also
 # records the interpreter, jax/jaxlib/numpy versions and devices, and whether
 # importing the module alone enables float64.
 #
@@ -73,7 +76,7 @@ x64_module = bool(jax.config.jax_enable_x64)
 jax.config.update("jax_enable_x64", True)
 import jax.numpy as jnp
 import jaxlib
-exec(open(sys.argv[2]).read())  # DATASETS, POINTS
+exec(open(sys.argv[2]).read())  # DATASETS, POINTS, FORMS, EAGER_POINTS
 
 def enc(x):
     if isinstance(x, dict):
@@ -104,10 +107,16 @@ def untranslated(u):
     return {str(k): str(v) for k, v in pairs}
 
 FUNCS = ["log_density", "log_prior", "log_likelihood", "log_jacobian"]
+WANTED = set(FORMS)  # the forms to evaluate, checked against BRM_JAX_FORMS in Julia
+# The forms without `jax.jit` run at the points EAGER_POINTS names (from 1), or at
+# every point where it is `None`.
+def wanted(form, number):
+    uncompiled = form.endswith("eager")
+    return form in WANTED and (not uncompiled or EAGER_POINTS is None or number in EAGER_POINTS)
 # `jit_args`: one executable per function, the prepared data traced as
 # arguments (new data of the same shapes reuse it). Its failure is recorded,
 # not raised, so the closure form below is still measured.
-jit_args = {f: jax.jit(getattr(m, f)) for f in FUNCS + ["constrain"]}
+jit_args = {f: jax.jit(getattr(m, f)) for f in FUNCS}
 grad_args = jax.jit(jax.grad(m.log_density))
 out = {
     "versions": {"python": platform.python_version(), "jax": jax.__version__,
@@ -145,17 +154,20 @@ for data, points in zip(DATASETS, POINTS):
     grad = jax.jit(jax.grad(lambda u: m.log_density(u, **prepared)))
     r = {"prepared": {k: shapes(v) for k, v in prepared.items()}, "called": called,
          "dimension": int(m.dimension(prepared)) if hasattr(m, "dimension") else None, "points": []}
-    for u in points:
+    for number, u in enumerate(points, 1):
         u = jnp.asarray(u, dtype=jnp.float64)
         p = {}
         for f in FUNCS:
-            p[f] = {"eager": enc(getattr(m, f)(u, **prepared)), "jit": enc(jit[f](u)),
-                    "jit_args": attempt(lambda: jit_args[f](u, **prepared))}
-        p["grad"] = enc(grad(u))
-        p["grad_eager"] = enc(jax.grad(m.log_density)(u, **prepared))
-        p["grad_args"] = attempt(lambda: grad_args(u, **prepared))
-        p["constrain_eager"] = enc(m.constrain(u, **prepared))
-        p["constrain_jit"] = enc(jit["constrain"](u))
+            forms = {"eager": lambda: enc(getattr(m, f)(u, **prepared)),
+                     "jit": lambda: enc(jit[f](u)),
+                     "jit_args": lambda: attempt(lambda: jit_args[f](u, **prepared))}
+            p[f] = {k: thunk() for k, thunk in forms.items() if wanted(f + "." + k, number)}
+        forms = {"grad": lambda: enc(grad(u)),
+                 "grad_eager": lambda: enc(jax.grad(m.log_density)(u, **prepared)),
+                 "grad_args": lambda: attempt(lambda: grad_args(u, **prepared)),
+                 "constrain_eager": lambda: enc(m.constrain(u, **prepared)),
+                 "constrain_jit": lambda: enc(jit["constrain"](u))}
+        p.update({k: thunk() for k, thunk in forms.items() if wanted(k, number)})
         r["points"].append(p)
     out["datasets"].append(r)
 print("BRM_JAX_RESULT " + json.dumps(out))
@@ -175,14 +187,32 @@ end
 _jax_decode(x::AbstractVector) = [_jax_decode(v) for v in x]
 _jax_decode(x) = x
 
+# Every form the driver evaluates, by the keys that read it from a point `p`:
+# `p["log_prior"]["jit"]` is "log_prior.jit", `p["grad"]` is "grad".
+const BRM_JAX_FORMS = (
+    ("$f.$form" for f in ("log_density", "log_prior", "log_likelihood", "log_jacobian")
+        for form in ("eager", "jit", "jit_args"))...,
+    "grad", "grad_eager", "grad_args", "constrain_eager", "constrain_jit")
+# The density, eager and compiled, and its compiled gradient.
+const BRM_JAX_DENSITY_FORMS = ("log_density.eager", "log_density.jit", "grad")
+
 """
-    brm_jax_run(src, datasets, points) -> NamedTuple
+    brm_jax_run(src, datasets, points; forms = BRM_JAX_FORMS, eager_points = nothing) -> NamedTuple
 
 Run module `src` once in Python over `datasets` (each a `NamedTuple` of the
 raw columns `prepare_data` takes, by name) with `points[k]` the unconstrained
 points of dataset `k`. Returns the decoded results (see the driver above).
+
+`forms` names what the caller reads, for example `BRM_JAX_DENSITY_FORMS`. The
+rest is neither traced nor compiled, and reading it is a `KeyError`.
+
+`eager_points` numbers the points of each dataset at which the forms without
+`jax.jit` run too; `nothing` means every point.
 """
-function brm_jax_run(src, datasets, points)
+function brm_jax_run(src, datasets, points; forms=BRM_JAX_FORMS, eager_points=nothing)
+    unknown = setdiff(forms, BRM_JAX_FORMS)
+    isempty(unknown) || throw(ArgumentError("brm_jax_run: no form $(join(repr.(unknown), ", ")); " *
+        "the forms are $(join(repr.(BRM_JAX_FORMS), ", "))"))
     # `BRM_JAX_WORKDIR` keeps each run's module, inputs and stderr for reading.
     dir = haskey(ENV, "BRM_JAX_WORKDIR") ?
         mktempdir(mkpath(ENV["BRM_JAX_WORKDIR"]); cleanup=false) : mktempdir()
@@ -196,7 +226,8 @@ function brm_jax_run(src, datasets, points)
     for us in points
         push!(lines, "  [" * join(("[" * join(map(_py, u), ", ") * "]" for u in us), ", ") * "],")
     end
-    push!(lines, "]")
+    push!(lines, "]", "FORMS = " * _py(collect(String, forms)),
+        "EAGER_POINTS = " * (eager_points === nothing ? "None" : _py(Tuple(eager_points))))
     args_path = joinpath(dir, "brm_jax_inputs.py")
     write(args_path, join(lines, "\n") * "\n")
     driver = joinpath(dir, "brm_jax_driver.py")
@@ -284,4 +315,119 @@ function brm_jax_nuts(src, data, init; chains, warmup, samples, seed, target_acc
     u = reshape(Float64.(raw["draws"]), C, N, d)          # column-major of the C×N×d array
     (; draws=permutedims(u, (3, 2, 1)), divergences=raw["divergences"],
         versions=raw["versions"], elapsed=raw["elapsed_seconds"], dir)
+end
+
+# ---- a module with a chart (`jax_source(c.model, c.plan; cells = c.cells)`) ----
+
+const _BRM_JAX_CHARTED_DRIVER = raw"""
+import importlib.util, json, math, sys
+import numpy as np
+import jax
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+m = load(sys.argv[1], "charted")
+p = load(sys.argv[2], "plain")
+# After both modules: one that makes a constant while it loads makes it in 32 bit.
+jax.config.update("jax_enable_x64", True)
+import jax.numpy as jnp
+exec(open(sys.argv[3]).read())  # DATA, POINTS, CHARTS
+
+def enc(x):
+    if isinstance(x, dict):
+        return {str(k): enc(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [enc(v) for v in x]
+    a = np.asarray(x)
+    flat = [(v if math.isfinite(v) else repr(v)) for v in a.astype(np.float64).flatten(order="F").tolist()]
+    return {"shape": list(a.shape), "data": flat, "dtype": str(a.dtype)}
+
+def untranslated(u):
+    pairs = u.items() if isinstance(u, dict) else ((x, "") for x in u)
+    return sorted(str(k) for k, _ in pairs)
+
+pm = m.prepare_data(**DATA)
+pp = p.prepare_data(**DATA)
+layout = m.parameters(pm) if hasattr(m, "parameters") else m.PARAMETERS
+target = {c["name"]: float(c["target"]) for c in m.CELLS}
+density = jax.jit(lambda q, c: m.log_density(q, c, **pm))
+grad = jax.jit(jax.grad(lambda q, c: m.log_density(q, c, **pm)))
+out = {"CELLS": [dict(c) for c in m.CELLS],
+       "layout": {c["name"]: {"start": int(layout[c["name"]]["start"]),
+                              "stop": int(layout[c["name"]]["stop"]),
+                              "dims": [int(d) for d in layout[c["name"]]["dims"]]}
+                  for c in m.CELLS},
+       "DATA": [list(m.DATA), list(p.DATA)],
+       "UNTRANSLATED": [untranslated(getattr(m, "UNTRANSLATED", {})),
+                        untranslated(getattr(p, "UNTRANSLATED", {}))],
+       "points": []}
+for number, u in enumerate(POINTS):
+    u = jnp.asarray(u, dtype=jnp.float64)
+    r = {"plain": float(p.log_density(u, **pp)),
+         "at_target": float(m.log_density(u, target, **pm)),
+         "endpoints": enc(m.endpoints(u, target, **pm)), "charts": []}
+    for chart in CHARTS:
+        c = {k: jnp.asarray(v, dtype=jnp.float64) for k, v in chart.items()}
+        q = m.from_model(u, c, **pm)
+        back = m.to_model(q, c, **pm)
+        # A centred HSGP weight can be as small as exp(-150). An absolute
+        # step there would take the model coordinate far outside the prior.
+        direction = jnp.cos(jnp.arange(q.size, dtype=q.dtype) + 1) * jnp.minimum(1., jnp.abs(q))
+        directional = (density(q + 1e-5 * direction, c) - density(q - 1e-5 * direction, c)) / 2e-5
+        g = grad(q, c)
+        r["charts"].append({"q": enc(q), "to_model": enc(back),
+            "roundtrip": enc(m.from_model(back, c, **pm)),
+            "jit": float(density(q, c)), "grad": enc(g),
+            "directional": float(directional), "ad_directional": float(jnp.dot(g, direction)),
+            "endpoints": enc(m.endpoints(q, c, **pm))})
+    if number == 0 and CHARTS:
+        r["charts"][-1]["eager"] = float(m.log_density(q, c, **pm))
+    out["points"].append(r)
+print("BRM_JAX_RESULT " + json.dumps(out))
+"""
+
+_py_chart(v::Real) = _py(Float64(v))
+_py_chart(v::AbstractArray) = _py(Float64.(v))
+
+"""
+    brm_jax_charted_run(charted, plain, data, points, charts) -> Dict
+
+Run the module with cells and the one without in one Python process, at the model
+points `points` and, for each, the `charts`: dictionaries from a cell's name to one
+number or to an array of the latent's shape. JAX compiles once per argument shape,
+so charts given as arrays share one compilation and a number costs another.
+
+Each entry of `out["points"][i]["charts"]` holds the coordinates `q`, the round trip
+through the model point, the endpoints, and the compiled density (`jit`) with its
+gradient and one directional derivative. The density without `jax.jit` runs once, at
+the first point and the last chart (`eager`).
+"""
+function brm_jax_charted_run(charted, plain, data, points, charts)
+    dir = haskey(ENV, "BRM_JAX_WORKDIR") ?
+        mktempdir(mkpath(ENV["BRM_JAX_WORKDIR"]); cleanup=false) : mktempdir()
+    paths = map(("charted.py" => charted, "plain.py" => plain)) do (file, src)
+        path = joinpath(dir, file)
+        write(path, src)
+        path
+    end
+    inputs = joinpath(dir, "inputs.py")
+    write(inputs, "DATA = $(_py(data))\n" *
+        "POINTS = [" * join(("[" * join(map(_py, u), ", ") * "]" for u in points), ", ") * "]\n" *
+        "CHARTS = [" * join(("{" * join(("$(repr(String(k))): $(_py_chart(v))" for (k, v) in chart), ", ") * "}"
+                              for chart in charts), ", ") * "]\n")
+    driver = joinpath(dir, "driver.py")
+    write(driver, _BRM_JAX_CHARTED_DRIVER)
+    errors = joinpath(dir, "stderr.txt")
+    output = try
+        read(pipeline(`$BRM_JAX_PYTHON $driver $(paths[1]) $(paths[2]) $inputs`; stderr=errors), String)
+    catch e
+        e isa ProcessFailedException || rethrow()
+        error("the charted module failed in Python (files in ", dir, "):\n",
+            join(last(readlines(errors), 40), "\n"))
+    end
+    line = only(l for l in split(output, '\n') if startswith(l, "BRM_JAX_RESULT "))
+    raw = JSON.parse(line[length("BRM_JAX_RESULT ")+1:end])
+    merge(raw, Dict("points" => [Dict(k => _jax_decode(v) for (k, v) in r) for r in raw["points"]]))
 end
