@@ -56,6 +56,9 @@ instead of failing at run time.
   and the replay gave these values to the new rows by their position. The fitted
   rows, or the first of them, still replay. Use `hsgp(x)` to predict at new `x`,
   or `freeze_constants=false` for a new fit.
+- The C++ data entry of a first fit (`replay=false`) refuses a model that
+  `reprocess` made. It computed centring, scales and levels from the new rows
+  without a message. Pass `replay=true`, or export from the fitted `RKBRMI`.
 
 ## 0.3.159
 
