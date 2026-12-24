@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.164
+
+- `brm_description(rk::RKBRMI)` describes a model whose formula uses `nothing`,
+  `Inf`, `pi` or `length_scale_floor`, for example the open bound in
+  `censored.(Normal.(mu, 1.0), lo, nothing)` or the prior
+  `truncated(Normal(0, 1), 0, Inf)`. It raised `unsupported RK declaration
+  nothing`, because it took the name for something the model declares.
+
 ## 0.3.156
 
 - RKBRMI scores a `Bernoulli` or `Binomial` whose probability has a cloglog

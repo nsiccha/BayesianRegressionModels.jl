@@ -1,6 +1,7 @@
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
-using Distributions: Normal, Exponential, Beta, Gamma, LocationScale, TDist
+using Distributions: Normal, Exponential, Beta, Gamma, LocationScale, LogNormal, TDist,
+    censored, truncated
 using StanBlocks
 import BridgeStan as BS
 
@@ -194,5 +195,48 @@ described(builder) = (brmi = builder(TERM_DATA);
             :(mo(c)) => "monotonic", :(me(x, 0.1)) => "me")
         @test_throws "brm_description: unsupported RK term $name in mu" brm_description(
             RKBRMI(location(term)(TERM_DATA)))
+    end
+end
+
+# `nothing`, `Inf`, `pi` and `length_scale_floor` stand in a formula like the
+# names of columns, but the model declares none of them.
+@testset "a formula's constants are no declarations" begin
+    builders = (;
+        censored_below=(@brm begin
+            mu ~ 1 + x
+            y .~ censored.(Normal.(mu, 1.0), 1.2, nothing)
+        end),
+        truncated_above=(@brm begin
+            mu ~ 1 + x
+            y .~ truncated.(Normal.(mu, 1.0), nothing, 3.0)
+        end),
+        truncated_below=(@brm begin
+            mu ~ 1 + x
+            y .~ truncated.(Normal.(mu, 1.0), 0.5, Inf)
+        end),
+        half_normal=(@brm begin
+            sigma ~ truncated(Normal(0, 1), 0, Inf)
+            mu ~ 1 + x
+            y .~ Normal.(mu, sigma)
+        end),
+        season=(@brm begin
+            wave = cos.(2 .* pi .* t ./ 12)
+            mu ~ 1 + wave
+            y .~ Normal.(mu, 1.0)
+        end),
+        floored=(@brm begin
+            mu ~ 1 + hsgp(x; k=3)
+            length_scale(mu, hsgp(x)) ~ truncated(LogNormal(0, 1); lower=length_scale_floor)
+            y .~ Normal.(mu, 1.0)
+        end))
+    @testset "$name" for (name, builder) in pairs(builders)
+        report, stan = described(builder)
+        @test report.complete && stan.complete
+        @test report.prose == stan.prose
+        @test report.equations == stan.equations
+        @test [p.id for p in report.priors] == [p.id for p in stan.priors]
+        @test [p.support for p in report.priors] == [p.support for p in stan.priors]
+        @test isdisjoint((n.name for n in report.notation),
+            (:nothing, :Inf, :pi, :length_scale_floor))
     end
 end
