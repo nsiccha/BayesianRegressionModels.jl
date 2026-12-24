@@ -92,6 +92,8 @@ instead of failing at run time.
   `rk_restore_draws`, returns the population coefficients of an `RKBRMI` fit by
   name: `coefficients` as `popcoefnames` lists them and factor contrasts, `draws`,
   `link` and `inverse_link`. `coefficient=:x` reads one.
+- `popcoefnames` and `ranefcoefnames` name the coefficients of `mo(c)` and
+  `me(x, sd)` without StanBlocks loaded. They stopped with a `MethodError`.
 - `SBBRMI` accepts a column of whole numbers as the response of `primary_censored`,
   `double_interval_censored`, `InverseGaussian`, `truncated` and `censored`
   continuous laws, such as delays in days, and as new rows of a column that held
