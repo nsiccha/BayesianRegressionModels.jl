@@ -150,14 +150,59 @@ reversed_names = names_rk[perm]
         b = brm_population_effect_draws(shrunk, rk_restore_draws(shrunk, u), :mu)
         @test b.coefficients == [:Intercept, :x, :z]
         @test vec(b.draws * [ones(4) rows.x rows.z]') ≈ only(rk_draw_values(shrunk, u, (:mu,)).mu)
-        # Terms with a coefficient of their own have the names of `popcoefnames`.
-        for builder in ((@brm begin mu ~ 1 + x + mo(c); y .~ Normal.(mu, 1) end),
-                        (@brm begin mu ~ 1 + ar(t); y .~ Normal.(mu, 1) end))
+        # Terms with a coefficient of their own, and columns made from the data:
+        # the draws have the names of `popcoefnames`, read without StanBlocks.
+        for (builder, names) in (
+                (@brm(begin mu ~ 1 + x + mo(c); y .~ Normal.(mu, 1) end), [:Intercept, :x, :mo_c]),
+                (@brm(begin mu ~ 1 + ar(t); y .~ Normal.(mu, 1) end), [:Intercept, :ar_t]),
+                (@brm(begin mu ~ 1 + me(x, 0.5); y .~ Normal.(mu, 1) end), [:Intercept, :me_x]),
+                (@brm(begin mu ~ 1 + zscale(x) + log(t) + x & z + g; y .~ Normal.(mu, 1) end),
+                 [:Intercept, :zscale_x, :log_t, :int_x_x_z, :g_lvl_2, :g_lvl_3]))
             fit = RKBRMI(builder(rows))
             u = reshape(collect(0.1:0.1:0.1 * fit.model.layout.total), :, 1)
-            @test brm_population_effect_draws(fit, rk_restore_draws(fit, u), :mu).coefficients ==
-                popcoefnames(brm_source(fit), :mu)
+            @test popcoefnames(brm_source(fit), :mu) == names
+            @test brm_population_effect_draws(fit, rk_restore_draws(fit, u), :mu).coefficients == names
         end
+    end
+
+    # A name needs no prior, so it needs no StanBlocks: every other term that can
+    # stand alone in a formula, also the ones RKBRMI does not build.
+    @testset "coefficient names of every term without Stan" begin
+        rows = (; x=[-1.0, 0.0, 2.0, 3.0], z=[1.0, 2.0, 0.0, 1.0], t=[1.0, 2.0, 3.0, 4.0],
+            y=[1.0, 1.4, 1.9, 2.1], c=[1, 3, 2, 1], g=["a", "c", "b", "a"], site=["p", "q", "p", "q"],
+            X=[1.0 2.0; 0.0 1.0; 3.0 1.0; 1.0 1.0], at=[1, 2, 2, 1], w=[1.0, missing, 0.5, 2.0],
+            conc=[0.7, 0.25, 1.2, 0.4], lloq=[0.25, 0.25, 0.4, 0.4], from=[1, 2], to=[2, 3])
+        for (builder, names) in (
+                (@brm(begin mu ~ 1 + interval_censored(conc; upper=lloq); y .~ Normal.(mu, 1) end),
+                 [:Intercept, :conc]),
+                (@brm(begin mu ~ 0 + standardize(x) + center(z) + x^2 + protect(x * z) + x[at]
+                            y .~ Normal.(mu, 1) end),
+                 [:standardize_x, :center_z, :x_pow_2, :protect_x_times_z, :x_at]),
+                (@brm(begin mu ~ 1 + X + factor(c) + x * z; y .~ Normal.(mu, 1) end),
+                 [:Intercept, :X_col_1, :X_col_2, :x, :z, :int_x_x_z]),
+                (@brm(begin mi(w) .~ Normal.(0, 1); mu ~ 1 + w + center(w) + w & z
+                            y .~ Normal.(mu, 1) end),
+                 [:Intercept, :w, :center_w, :int_w_x_z]),
+                # These have no population coefficient.
+                (@brm(begin mu ~ 1 + offset(z) + mo1(c) + s(x) + t2(x, z) + gp(x) +
+                                 hsgp(x; k=3) + hsgp(z; k=3, by=site)
+                            y .~ Normal.(mu, 1) end), [:Intercept]),
+                (@brm(begin mu ~ 1 + dar(t) + rw(t) + cdar(t; by=site) + car(c; edges=(from, to))
+                            y .~ Normal.(mu, 1) end), [:Intercept]))
+            @test popcoefnames(builder(rows), :mu) == names
+        end
+        block = @brm begin
+            mu ~ 1 + (1 + x + mo(c) + me(z, 0.5) + ar(t) | p | site)
+            y .~ Normal.(mu, 1)
+        end
+        @test [m.coefficient for m in ranefcoefnames(block(rows), :p)] ==
+            [:Intercept, :x, :mo_c, :me_z, :ar_t]
+        # The refusal is the formula's own, not a missing method.
+        product = @brm begin
+            mu ~ 1 + mo(c) & z
+            y .~ Normal.(mu, 1)
+        end
+        @test_throws "`mo(...)` is parameter-owning" popcoefnames(product(rows), :mu)
     end
 
     @testset "whole categorical block and HSGP basis weights" begin
