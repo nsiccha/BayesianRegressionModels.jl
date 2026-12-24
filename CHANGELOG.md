@@ -76,6 +76,8 @@ instead of failing at run time.
   Without `data` the order is the program's, as before.
 - On Julia 1.12 and later, a precompile workload that builds several models in one
   call keeps all of them with `--depwarn=error`, and gives no warning without it.
+- `reprocess` on `SBBRMI` replays a plate that reads whole rows of a data matrix,
+  `X[p, :]` with `p in groups(g)`. It asked for a vector, on the fitted data too.
 
 ## 0.3.159
 

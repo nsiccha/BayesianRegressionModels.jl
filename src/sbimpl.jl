@@ -3471,18 +3471,21 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
             new_data[key] = rows
         else
             flat = _brm_df_column(df, arg_name)
-            flat isa AbstractVector || error(
+            # Whole rows of a data matrix (`X[p, :]`): one matrix per cell.
+            matrix_rows = get(e.const_, :matrix_rows, false)
+            flat isa (matrix_rows ? AbstractMatrix : AbstractVector) || error(
                 "sbimpl: reprocess: kernel ragged source `$arg_name` must be a " *
-                "vector, got $(typeof(flat))")
-            length(flat) == length(event_groups) || error(
+                "$(matrix_rows ? "matrix" : "vector"), got $(typeof(flat))")
+            size(flat, 1) == length(event_groups) || error(
                 "sbimpl: reprocess: kernel ragged source `$arg_name` has " *
-                "$(length(flat)) rows but grouping column `$event_group` has " *
+                "$(size(flat, 1)) rows but grouping column `$event_group` has " *
                 "$(length(event_groups)); they must describe the same event axis.")
             into = get(e.const_, :into, nothing)
             isnothing(into) || (flat = _brm_kernel_rebase_index(
                 arg_name, flat, event_group, event_groups,
                 into, _brm_df_column(df, into); prefix="sbimpl: reprocess"))
-            new_data[key] = _brm_gather_cells(flat, rows)
+            new_data[key] = matrix_rows ? [flat[r, :] for r in rows] :
+                _brm_gather_cells(flat, rows)
         end
         new_preproc[key] = e
     elseif e.kind === :multi_membership
