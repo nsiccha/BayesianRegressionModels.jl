@@ -84,6 +84,10 @@ instead of failing at run time.
 - `population_draws(...; groups=:g)` also sets the ordinary effects of `g` to zero
   when another predictor has an exact total block of `g`. It left them at their
   fitted values without a message.
+- `brm_predictive_draws(fit::SBBRMI, draws, names, rows; seed, new_levels=[:g])`
+  predicts rows that name fitted and new levels of `g` together. A fitted level
+  keeps its effects, a new one is drawn from the fitted population, and column `i`
+  is row `i`. `reprocess` keeps the effects of all levels or redraws all of them.
 
 ## 0.3.159
 

@@ -1939,6 +1939,15 @@ StanBlocks revision pinned by `setup_env.jl` and checks the public flat
 predictive segments, bound pointwise likelihood, and refusal of a missing
 non-response ragged input.
 
+`predict_new_levels.jl` predicts rows of an `SBBRMI` fit that name fitted and
+new group levels together. Fitted levels keep their effects, new ones are drawn
+for every posterior draw, rows that are new in the same groupings equal the
+replay and transport written out, and a new level of a grouping that
+`new_levels` does not name, or a divided `@plate` cell, is refused.
+
+`prior_constants_replay.jl` replays priors whose constants are data on `SBBRMI`,
+with the fit's constants and refitted.
+
 `s2z_omitted_response.jl` checks `s2z_groups` when a response is omitted. A
 predictor that no observed likelihood reaches keeps its block conventional, in
 generated quantities. It covers an intercept-only predictor, a grouping that a
