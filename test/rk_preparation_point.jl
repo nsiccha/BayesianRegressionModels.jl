@@ -15,6 +15,8 @@
 # - two preparation points give identical densities and gradients;
 # - a prior without a median keeps its zero-point value, top level and in a
 #   component, where `brm_start(...; base = :prior_median)` refuses;
+# - `ad_backend = nothing` prepares the same density without a gradient, reports
+#   order 0, and refuses to give a gradient;
 # - BRM's own preparations: the NLME pointwise sampler and both cut forms.
 # Public synthetic models only.
 #
@@ -140,6 +142,21 @@ end
     @test isfinite(value) && all(isfinite, gradient)
     @test_throws "guarded_rate" rk_logdensity_problem(rk; ad_backend=AD,
         u0=zeros(length(point)))
+end
+
+@stestset "a density prepared without a gradient reports none" begin
+    order(problem) = LogDensityProblems.capabilities(problem)
+    with_gradient = rk_logdensity_problem(RK; ad_backend=AD)
+    alone = rk_logdensity_problem(RK; ad_backend=nothing)
+    @test order(with_gradient) == LogDensityProblems.LogDensityOrder{1}()
+    @test order(alone) == LogDensityProblems.LogDensityOrder{0}()
+    @test LogDensityProblems.dimension(alone) == N
+    u = BRM._rk_preparation_point(RK) .+ [0.1, -0.2]
+    @test LogDensityProblems.logdensity(alone, u) ==
+        LogDensityProblems.logdensity(with_gradient, u)
+    @test_throws ArgumentError LogDensityProblems.logdensity_and_gradient(alone, u)
+    @test_throws ArgumentError ReactiveKernelsPPL.sampler_value_and_gradient!(
+        alone, zeros(N), u)
 end
 
 @stestset "the NLME pointwise sampler prepares at the preparation point" begin

@@ -868,6 +868,12 @@ A `LogDensityProblems`-compatible density over the backend's packed
 unconstrained coordinates (order 1: value + gradient). `ad_backend` is a
 `DifferentiationInterface` AD type (e.g. reverse-mode `AutoEnzyme`).
 
+`ad_backend = nothing` prepares the density alone, for a check at a fixed point
+or a sampler without gradients: no gradient is compiled and no AD package is
+needed. Such a problem reports order 0, and asking it for a gradient throws an
+`ArgumentError`. The keyword stays required, so a gradient is never left out by
+omission.
+
 `LogDensityProblems.logdensity_and_gradient(problem, u)` returns a fresh
 gradient on each call. To supply the output storage, use
 `ReactiveKernelsPPL.sampler_value_and_gradient!(problem, g, u)`. It returns
