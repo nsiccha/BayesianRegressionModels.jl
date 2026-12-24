@@ -8294,9 +8294,10 @@ function _sb_emit_direct_expr!(stmts, data, target::Symbol, ::typeof(mo1), t, su
                                term_overrides=Dict{Symbol,Any}(),
                                mod::Module=@__MODULE__)
     inner_name, raw = _sb_inner_data(:mo1, only(getargs(t)))
-    prepared = _brm_prepare_term(t, target,
-        (; data=Dict{Symbol,Any}(inner_name => raw)))
-    n_levels, idx = length(prepared.state.levels), prepared.state.idx
+    idx_name = Symbol(inner_name, :_idx)
+    prepared = _sb_monotonic_state(data, t, target, inner_name, raw, idx_name)
+    levels, idx = prepared.state.levels, prepared.state.idx
+    n_levels = length(levels)
     # Carrier disambiguation follows `mo` (see `_sb_predictor_term!`): the
     # first `mo1(c)` keeps `mo1_<c>`; repeats take `mo1_<target>_<c>`.
     col_name = last(_sb_unique_structured_term_names(
@@ -8314,9 +8315,9 @@ function _sb_emit_direct_expr!(stmts, data, target::Symbol, ::typeof(mo1), t, su
         push!(summands, 0.0)
         return
     end
-    idx_name = Symbol(inner_name, :_idx)
     data[idx_name] = idx
-    prior = _sb_mo_prior_plan(term_overrides, t, prepared.state.levels, data,
+    _sb_record_preproc!(data, idx_name, PreprocEntry(:mo, levels, inner_name, true))
+    prior = _sb_mo_prior_plan(term_overrides, t, levels, data,
         col_name, inner_name)
     push!(stmts, Expr(:call, :~, col_name,
         _sb_term_model_call(prior.model, term_overrides, t;
@@ -11714,6 +11715,22 @@ _predictor_col_for(t, d, _) = error("sbimpl: expected data-backed NamedColumn fo
 _sb_predictor_col(t::ExprColumn, data, stmts, _pop_terms=(); kwargs...) = _sb_predictor_term!(stmts, data, getf(t), t; kwargs...)
 _sb_predictor_col(t, _data, _stmts, _pop_terms=(); kwargs...) = error("sbimpl: unsupported predictor term $(typeof(t)): $t")
 
+# The levels and codes of a `mo(c)` or `mo1(c)` term. The FITTED level set
+# drives the increment-simplex dimension. On a frozen resample re-emission it
+# comes from the recorded `PreprocEntry(:mo)`, so a prediction frame carrying
+# only a SUBSET of the training levels keeps the fitted `simplex[n_levels-1]`
+# rather than shrinking it and indexing a frozen `<c>_idx` code past the simplex
+# (snag reprocess-freeze-80ddd7e4).
+function _sb_monotonic_state(data, t, target, inner_name, raw, idx_name)
+    frozen = _sb_frozen_preproc_entry(data, idx_name, :mo, inner_name)
+    isnothing(frozen) && return _brm_prepare_term(t, target,
+        (; data=Dict{Symbol,Any}(inner_name => raw)))
+    levels = frozen.const_
+    _BRMPreparedTerm(getf(t), inner_name,
+        (; target, levels, idx=_brm_apply_levels(levels, raw),
+         alpha=ones(length(levels) - 1)), (inner_name,))
+end
+
 # Monotonic-effect predictor: emit `<mo> ~ _sb_mo(; x=<c>_idx)` and return
 # `<mo>` as the column. Scope: single NamedColumn inner arg backed by raw
 # data. Other wrapped terms dispatch to their own methods below.
@@ -11731,21 +11748,7 @@ _sb_predictor_term!(stmts, data, ::typeof(mo), t;
                     term_scope::Symbol=:population, kwargs...) = begin
     inner_name, raw = _sb_inner_data(:mo, only(getargs(t)))
     idx_name = Symbol(inner_name, :_idx)
-    # The FITTED level set drives the increment-simplex dimension. On a frozen
-    # resample re-emission it comes from the recorded `PreprocEntry(:mo)`, so a
-    # prediction frame carrying only a SUBSET of the training levels keeps the
-    # fitted `simplex[n_levels-1]` rather than shrinking it and indexing a frozen
-    # `<c>_idx` code past the simplex (snag reprocess-freeze-80ddd7e4).
-    frozen = _sb_frozen_preproc_entry(data, idx_name, :mo, inner_name)
-    prepared = if isnothing(frozen)
-        _brm_prepare_term(t, :__sb_term__,
-            (; data=Dict{Symbol,Any}(inner_name => raw)))
-    else
-        idx = _brm_apply_levels(frozen.const_, raw)
-        _BRMPreparedTerm(mo, inner_name,
-            (; target=:__sb_term__, levels=frozen.const_, idx,
-             alpha=ones(length(frozen.const_) - 1)), (inner_name,))
-    end
+    prepared = _sb_monotonic_state(data, t, :__sb_term__, inner_name, raw, idx_name)
     levels = prepared.state.levels
     n_levels = length(levels)
     col_name = isnothing(target) ? Symbol(:mo_, inner_name) :

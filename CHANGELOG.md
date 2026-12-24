@@ -46,6 +46,7 @@ instead of failing at run time.
 - `RKBRMI` accepts `1 + x^2 + x^3 & g`, `1 + log(x + 1) + log(x + 2) & g` and
   other products whose factors differ from a main effect by a number inside a
   power or a function. It refused them as the same column twice.
+- `reprocess` replays a model with `mo1(c)` on `SBBRMI`, as it does `mo(c)`.
 
 ## 0.3.159
 
