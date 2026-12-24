@@ -8403,13 +8403,9 @@ _sb_ranef_cols!(cols, data, stmts, t::ExprColumn{typeof(cdar)}, gterms=(); kwarg
 # the graph is not built.
 _sb_ranef_cols!(cols, data, stmts, t::ExprColumn{typeof(car)}, gterms=(); kwargs...) =
     error("sbimpl: `car(...)` is a direct areal effect and cannot appear inside a random-effects term; write it as a predictor summand, `mu ~ 1 + car(area; edges=(from, to), type=...)`")
-# `a & b` in a random-effects LHS lowers through the SAME interaction expander
-# as the population path (treatment coding; cont×cont / cont×cat / cat×cat).
-# Without this the term falls through to the protect-style materializer, which
-# broadcasts `&` over raw vectors and dies with
-# `MethodError: no method matching &(::Float64, ::Float64)`.
+# `a & b` in a random-effects LHS has the columns of the population design.
 _sb_ranef_cols!(cols, data, stmts, t::ExprColumn{typeof(&)}, gterms=(); kwargs...) =
-    _sb_interaction_cols!(cols, t, data, stmts)
+    _sb_product_cols!(cols, t, data, stmts)
 # A structured term inside the block records its carrier as `:group` scope
 # (`_sb_record_term_binding!`), never as an occurrence of the predictor's own
 # population term of the same spelling.
@@ -10230,21 +10226,11 @@ _sb_ranef_term_ncols(t::_SBCellMeansTerm, _data) =
     _brm_level_index(_sb_ranef_levels(t.term))[1]
 _sb_ranef_named_ncols(::Nothing) = 1
 _sb_ranef_named_ncols(levels) = _brm_level_index(levels)[1] - 1
-# `a & b` expands to one column per operand-contrast product (the population
-# `_sb_interaction_cols!` rule), so the shared-`|ID|` bucket pre-sizer must
-# count it exactly: the emitter later asserts expanded == reserved.
-_sb_ranef_term_ncols(t::ExprColumn{typeof(&)}, _) = begin
-    args = getargs(t)
-    length(args) == 2 ||
-        error("sbimpl: interaction `&` expects exactly 2 operands, got $(length(args))")
-    prod(_sb_interaction_operand_ncols(a) for a in args; init=1)
-end
-_sb_interaction_operand_ncols(t::NamedColumn) =
-    _sb_ranef_named_ncols(_sb_cat_levels(t))
-_sb_interaction_operand_ncols(::ExprColumn) = 1
-_sb_interaction_operand_ncols(t) = error(
-    "sbimpl: interaction operand must be a raw-data NamedColumn or data-materialized ExprColumn, got $(typeof(t)); " *
-    "interactions with parameter-owning terms such as `mo` / `me` / `s` / `gp` / `ar` are not supported")
+# `a & b` has one column per pair of its operands' columns, so the
+# shared-`|ID|` bucket pre-sizer counts the columns the emitter will make: it
+# later asserts expanded == reserved.
+_sb_ranef_term_ncols(t::ExprColumn{typeof(&)}, data) =
+    length(_sb_product_cols!(Any[], t, _sb_label_scratch(_sb_frozen_preproc(data)), Any[]))
 _sb_ranef_term_ncols(::ExprColumn, _) = 1
 _sb_ranef_term_ncols(t, _) = error("sbimpl: unsupported ranef term $(typeof(t)): $t")
 
@@ -11411,7 +11397,7 @@ end
 # which on its own has no intercept. The per-level decision belongs to the
 # ORIGINAL left-hand side, so every categorical term that is not the one it
 # selects is pinned to treatment coding here, with the same switch a user
-# would write.
+# would write, and a product keeps the coding it has there.
 function _sb_zerocorr_terms(lhs, gname::Symbol)
     inner = filter(!_sb_is_drop_intercept, _zerocorr_inner(lhs))
     isempty(inner) && error(
@@ -11429,7 +11415,7 @@ function _sb_zerocorr_terms(lhs, gname::Symbol)
                 term = _sb_treatment_coded(term)
             end
         end
-        push!(terms, term)
+        push!(terms, _brm_settled_product(term))
     end
     terms
 end
@@ -11468,36 +11454,51 @@ _sb_pop_cols!(cols, t::ExprColumn, data, stmts, pop_terms=(); obs_n=nothing, ran
 _sb_pop_cols_expr!(cols, ::Any, t, data, stmts, pop_terms=(); obs_n=nothing, ran_terms=(), direct_terms=(), target=nothing, group_block_lookup=Dict(), term_overrides=Dict{Symbol,Any}()) =
     _sb_maybe_push_col!(cols, _sb_predictor_col(t, data, stmts, pop_terms; obs_n, ran_terms, direct_terms, target, group_block_lookup, term_overrides))
 _sb_pop_cols_expr!(cols, ::typeof(&), t, data, stmts, pop_terms=(); kwargs...) =
-    _sb_interaction_cols!(cols, t, data, stmts;
-        first_level=_brm_slope_per_level(t, pop_terms) ? 1 : 2)
+    _sb_product_cols!(cols, t, data, stmts)
 
-# `a & b` interaction expansion. Three supported operand-type combinations:
-#   cont x cont -> 1 column (elementwise product)
-#   cont x cat  -> K-1 columns (a .* (c == k ? 1 : 0) for k=2..K), or K from
-#                  `first_level=1` on (`_brm_slope_per_level`)
-#   cat  x cat  -> (K1-1)*(K2-1) columns (product of level-k1, level-k2 dummies)
-# Reference level is always 1 (treatment coding; matches brms).
-# Observed operands are materialised at walker time. Completed covariates
-# remain Stan expressions, multiplied by observed vectors or factor contrasts
-# before their column references enter the downstream design matrix.
-function _sb_interaction_cols!(cols, t::ExprColumn, data, stmts; first_level::Int=2)
-    args = getargs(t)
-    length(args) == 2 ||
-        error("sbimpl: interaction `&` expects exactly 2 operands, got $(length(args))")
-    l = _sb_interaction_operand(args[1], data, stmts)
-    r = _sb_interaction_operand(args[2], data, stmts)
-    _sb_interaction_expand!(cols, data, stmts, l, r; first_level)
+# The columns of one `a & b` term, coded as the formula settled it
+# (`_BRMProductCoding`): the shared design's, with their fitted records. A product
+# with a completed covariate is a Stan expression and expands here instead.
+function _sb_product_cols!(cols, t::ExprColumn, data, stmts)
+    length(getargs(t)) == 2 || error(
+        "sbimpl: interaction `&` expects exactly 2 operands, got $(length(getargs(t)))")
+    columns = _sb_term_refs_mi(t) ? nothing : _sb_population_columns(data)(t)
+    isnothing(columns) && return _sb_interaction_cols!(cols, t, data, stmts)
+    for column in columns
+        push!(cols, _sb_shared_population_column!(data, column))
+    end
+    cols
+end
+
+# The product of every column of the one operand with every column of the other.
+# Observed operands are materialised at walker time. Completed covariates remain
+# Stan expressions, multiplied by observed vectors or factor indicators before
+# their column references enter the downstream design matrix.
+function _sb_interaction_cols!(cols, t::ExprColumn, data, stmts;
+                               coding=_brm_product_coding(t))
+    left, right = map(getargs(t)) do operand
+        _sb_interaction_operand(operand, data, stmts, coding)
+    end
+    for l in left, r in right
+        # The continuous operand comes first in the name, whatever the order.
+        (l, r) = l.kind === :cat && r.kind === :cont ? (r, l) : (l, r)
+        _sb_interaction_product!(cols, data, stmts, Symbol(:int_, l.name, :_x_, r.name),
+            l.name, l.vec, r.name, r.vec; continuous=l.kind === r.kind === :cont)
+    end
+    cols
 end
 
 struct _SBInteractionValue{T}
     expression::T
 end
 
-_sb_interaction_operand(t::NamedColumn, _data, _stmts) = begin
+# One operand of `&` as the columns it stands for: itself, or the indicators
+# `<g>_lvl_<k>` of a factor's coded levels.
+function _sb_interaction_operand(t::NamedColumn, data, _stmts, coding)
     if _sb_term_refs_mi(t)
         _sb_term_refs_param(t) && error(
             "sbimpl: interaction operand `$(name(t))` references a sampled coefficient")
-        return (; kind=:cont, name=name(t), vec=_SBInteractionValue(name(t)))
+        return [(; kind=:cont, name=name(t), vec=_SBInteractionValue(name(t)))]
     end
     d_raw = parent(t)
     d = _as_data_column(d_raw)
@@ -11505,7 +11506,16 @@ _sb_interaction_operand(t::NamedColumn, _data, _stmts) = begin
         "sbimpl: interaction operand `$(name(t))` must be a raw data column, got $(typeof(d_raw))"
     )
     v = parent(d)
-    _sb_interaction_operand_kind(t, v, _sb_cat_levels(t))
+    _brm_is_categorical_data(v) && return _sb_interaction_indicators(t, data, coding)
+    rv = _as_real_vec(v)
+    isnothing(rv) && error("sbimpl: interaction operand `$(name(t))` has unsupported eltype $(eltype(v))")
+    [(; kind=:cont, name=name(t), vec=collect(Float64, rv))]
+end
+function _sb_interaction_indicators(t, data, coding)
+    columns = _sb_population_columns(data)(t; cellmeans=_brm_codes_every_level(coding, t))
+    map(columns) do column
+        (; kind=:cat, name=_sb_shared_population_column!(data, column), vec=column.values)
+    end
 end
 # A transformed raw-data term (for example `zscale(math)`) first uses the
 # ordinary predictor-term lowering. Pure/data-derived terms leave a concrete
@@ -11513,12 +11523,18 @@ end
 # return a Stan variable name instead and are rejected below. This keeps
 # transformed interactions on the same fit/reprocess constants as their
 # standalone term without ever snapshotting a latent parameter as data.
-_sb_interaction_operand(t::ExprColumn, data, stmts) = begin
+function _sb_interaction_operand(t::ExprColumn, data, stmts, coding)
+    if _brm_is_product(t)
+        return map(_sb_interaction_cols!(Any[], t, data, stmts; coding)) do col
+            (; kind=:cont, name=col, vec=get(() -> _SBInteractionValue(col), data, col))
+        end
+    end
+    isnothing(_brm_categorical_term_block(t)) || return _sb_interaction_indicators(t, data, coding)
     if _sb_term_refs_mi(t)
         _sb_term_refs_param(t) && error(
             "sbimpl: interaction operand `$(getf(t))(...)` references a sampled coefficient")
         col_name = _sb_predictor_col(t, data, stmts)
-        return (; kind=:cont, name=col_name, vec=_SBInteractionValue(col_name))
+        return [(; kind=:cont, name=col_name, vec=_SBInteractionValue(col_name))]
     end
     col_name = _sb_predictor_col(t, data, stmts)
     haskey(data, col_name) || error(
@@ -11531,55 +11547,26 @@ _sb_interaction_operand(t::ExprColumn, data, stmts) = begin
     isnothing(rv) && error(
         "sbimpl: transformed interaction operand `$col_name` has unsupported eltype $(eltype(v))"
     )
-    (; kind=:cont, name=col_name, vec=collect(Float64, rv))
+    [(; kind=:cont, name=col_name, vec=collect(Float64, rv))]
 end
-_sb_interaction_operand_kind(t, v, levels) = begin
-    n_levels, idx = _brm_level_index(levels)
-    # Single-level factor: the expander's `2:n_levels` loops are empty, so this
-    # contributes 0 interaction columns uniformly (no shape special-case).
-    (; kind=:cat, name=name(t), n_levels, idx)
-end
-_sb_interaction_operand_kind(t, v, ::Nothing) = begin
-    rv = _as_real_vec(v)
-    isnothing(rv) && error("sbimpl: interaction operand `$(name(t))` has unsupported eltype $(eltype(v))")
-    (; kind=:cont, name=name(t), vec=collect(Float64, rv))
-end
-_sb_interaction_operand(t, _data, _stmts) = error(
+_sb_interaction_operand(t, _data, _stmts, _coding) = error(
     "sbimpl: interaction operand must be a raw-data NamedColumn or data-materialized ExprColumn, got $(typeof(t)); ",
     "interactions with parameter-owning terms such as `mo` / `me` / `s` / `gp` / `ar` are not supported"
 )
 
-# cont x cont
-_sb_interaction_expand!(cols, data, stmts, l::NamedTuple{<:Any,<:Tuple}, r::NamedTuple{<:Any,<:Tuple};
-                        first_level::Int=2) = begin
-    if l.kind === :cont && r.kind === :cont
-        col_name = Symbol(:int_, l.name, :_x_, r.name)
-        _sb_interaction_product!(cols, data, stmts, col_name,
-            l.name, l.vec, r.name, r.vec; continuous=true)
-    elseif l.kind === :cont && r.kind === :cat
-        for lvl in first_level:r.n_levels
-            col_name = Symbol(:int_, l.name, :_x_, r.name, :_lvl_, lvl)
-            dummy = Float64.(r.idx .== lvl)
-            _sb_interaction_product!(cols, data, stmts, col_name,
-                l.name, l.vec, Symbol(r.name, :_lvl_, lvl), dummy)
-        end
-    elseif l.kind === :cat && r.kind === :cont
-        # Symmetric: reuse the :cont × :cat branch with swapped operands so
-        # column names consistently put the cont term first.
-        _sb_interaction_expand!(cols, data, stmts, r, l; first_level)
-    elseif l.kind === :cat && r.kind === :cat
-        n = length(l.idx)
-        length(r.idx) == n || error(
-            "sbimpl: interaction `$(l.name):$(r.name)`: operand lengths mismatch ($n vs $(length(r.idx)))"
-        )
-        for lvl1 in 2:l.n_levels, lvl2 in 2:r.n_levels
-            col_name = Symbol(:int_, l.name, :_lvl_, lvl1, :_x_, r.name, :_lvl_, lvl2)
-            data[col_name] = Float64[(l.idx[i] == lvl1 && r.idx[i] == lvl2) ? 1.0 : 0.0 for i in 1:n]
-            push!(cols, col_name)
-        end
-    else
-        error("sbimpl: unsupported interaction operand combination (`$(l.kind)` x `$(r.kind)`)")
+# The recorded interactions, each after the ones it multiplies.
+function _sb_interaction_order(preproc)
+    order, seen = Symbol[], Set{Symbol}()
+    function visit(key)
+        entry = get(preproc, key, nothing)
+        (isnothing(entry) || entry.kind !== :interaction || key in seen) && return nothing
+        push!(seen, key)
+        foreach(visit, entry.raw_ref)
+        push!(order, key)
+        nothing
     end
+    foreach(visit, keys(preproc))
+    order
 end
 
 # Static interactions retain their fitted preprocessing. Completed operands

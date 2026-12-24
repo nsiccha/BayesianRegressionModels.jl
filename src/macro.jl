@@ -4580,12 +4580,13 @@ declaration: `merge(lp_fragment, obs_fragment)` and
 likelihood. The fragment's reads then refer to the declaration, as they would
 in one block.
 """
-Base.merge(a::BRMI, b::BRMI) = _brm_julia_values(_brm_bind_plate_products(
-    _brm_refuse_observed_model_values(_brm_resolve_forward_reads(
-        BRMI(Base.merge(a.operations,
-            _brm_drop_shadowing_reads(b.operations, a.operations)),
-            _brm_merge_documentation(a, b)),
-        _brm_read_binding_names(a, b)), ())))
+Base.merge(a::BRMI, b::BRMI) = _brm_resolve_products(
+    _brm_julia_values(_brm_bind_plate_products(
+        _brm_refuse_observed_model_values(_brm_resolve_forward_reads(
+            BRMI(Base.merge(a.operations,
+                _brm_drop_shadowing_reads(b.operations, a.operations)),
+                _brm_merge_documentation(a, b)),
+            _brm_read_binding_names(a, b)), ()))))
 Base.merge(a::BRMI, b::BRMI, rest::BRMI...) =
     foldl(Base.merge, rest; init=Base.merge(a, b))
 
@@ -4912,7 +4913,8 @@ Base.@nospecializeinfer function _brm_finalize_operations(
     operations = _brm_restricted_operations(operations, restricted)
     brmi = _brm_resolve_forward_reads(_expand_nested_predictor_formulas(operations), forward)
     _brm_refuse_observed_model_values(brmi, locations)
-    _brm_julia_values(_brm_bind_plate_products(brmi); locations, restricted)
+    _brm_resolve_products(
+        _brm_julia_values(_brm_bind_plate_products(brmi); locations, restricted))
 end
 
 # `ly = log.(yp)` followed by `ly .~ Normal.(mu, s)` observes a value computed
@@ -5333,7 +5335,9 @@ function _brm_infix_symbol(x::ExprColumn)
     dotted = _brm_is_dotted(x)
     f isa _BRMBroadcastCall && ((f, dotted) = (f.f, true))
     f isa _BRMJuliaCall && (f = f.f)
-    f isa Function && length(getargs(x)) >= 2 && isempty(getkwargs(x)) || return nothing
+    # A product `x & g` prints as written, without the coding it holds.
+    f isa Function && length(getargs(x)) >= 2 &&
+        (isempty(getkwargs(x)) || _brm_is_product(x)) || return nothing
     # A range `1:n` lowers to a call of `Colon()`, whose name is `Colon`.
     op = f isa Colon ? :(:) : nameof(f)
     Base.isbinaryoperator(op) || return nothing

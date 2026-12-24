@@ -5101,33 +5101,8 @@ end
             y .~ Normal.(mu, s)
         end)
     end
-    # Categorical `&` operands in a ranef LHS stay deferred: SB codes
-    # ranef crosses treatment-coded while the shared recipe is full-rank.
-    rk_throws_admission("categorical") do
-        BRM._brm_rk_plan(@brm df begin
-            mu ~ 1 + x + (1 + x & c | g)
-            s ~ Exponential(1)
-            y .~ Normal.(mu, s)
-        end)
-    end
-    rk_throws_admission("categorical") do
-        BRM._brm_rk_plan(@brm df begin
-            mu ~ 1 + x + (1 + c & h | g)
-            s ~ Exponential(1)
-            y .~ Normal.(mu, s)
-        end)
-    end
-    # The gate recurses through nested crosses.
-    rk_throws_admission("categorical") do
-        BRM._brm_rk_plan(@brm df begin
-            mu ~ 1 + x + (1 + (x & z) & c | g)
-            s ~ Exponential(1)
-            y .~ Normal.(mu, s)
-        end)
-    end
-    # `factor()` inside ranef `&` names the ranef respell, not the bare
-    # column the population path suggests (bare categoricals defer here).
-    rk_throws_admission("inside `&` is not in the draws regime") do
+    # `factor()` inside `&` names the bare column to write instead.
+    rk_throws_admission("not admitted inside `&` operands") do
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (1 + x & factor(h; ref=1) | g)
             s ~ Exponential(1)

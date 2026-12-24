@@ -12,6 +12,24 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.160
+
+- **Breaking:** `g & h` of two factors has as many coefficients as the formula's
+  other terms leave open, as in R. `0 + g & h` has one per combination. SBBRMI
+  gave it (K₁−1)·(K₂−1) and dropped the first level of each factor.
+  `1 + g + h + g & h` has (K₁−1)·(K₂−1) on both back ends; RKBRMI refused it.
+  `1 + g + g & h` has contrasts of `h` within each level of `g`. `1 + g & h` has
+  one coefficient too many and is refused when the model is built, on SBBRMI too:
+  write `0 + g & h`, or `1 + g + h + g & h` for the old SBBRMI coding with its
+  main effects.
+- **Breaking:** the effects of a group block follow the same rule.
+  `(1 + x & g | s)` has one slope per level of `g`; SBBRMI gave contrasts with the
+  first level, and RKBRMI refused factors in a block's interactions. Write
+  `(1 + x + x & g | s)` for contrasts. `(1 + g & h | s)` is refused.
+- `x & factor(g; cmc=false)` keeps contrasts, also without `x` in the formula.
+- `popcoefnames` and prior addresses read a product of three columns, such as
+  `x & g & h`.
+
 ## 0.3.159
 
 - **Breaking:** `factor(x; ref=k)` on integer codes takes the level whose value

@@ -322,7 +322,7 @@ end
     )
     brmi = (@brm begin
         sigma ~ Exponential(2)
-        mu ~ 1 + x & g + g & h
+        mu ~ 1 + x & g + g + h + g & h
         effect(mu, int_x_x_g_lvl_2) ~ Normal(0.5, 0.25)
         y .~ Normal.(mu, sigma)
     end)(df)
@@ -335,6 +335,9 @@ end
         :int_x_x_g_lvl_1,
         :int_x_x_g_lvl_2,
         :int_x_x_g_lvl_3,
+        :g_lvl_2,
+        :g_lvl_3,
+        :h_lvl_2,
         :int_g_lvl_2_x_h_lvl_2,
         :int_g_lvl_3_x_h_lvl_2,
     )
@@ -343,6 +346,9 @@ end
         df.x .* (df.g .== 1),
         df.x .* (df.g .== 2),
         df.x .* (df.g .== 3),
+        df.g .== 2,
+        df.g .== 3,
+        df.h .== 2,
         (df.g .== 2) .* (df.h .== 2),
         (df.g .== 3) .* (df.h .== 2),
     )
@@ -351,7 +357,7 @@ end
 
     sb = SBBRMI(brmi)
     @test sb.data[:int_x_x_g_lvl_2] == expected[:, 3]
-    @test sb.data[:int_g_lvl_3_x_h_lvl_2] == expected[:, 6]
+    @test sb.data[:int_g_lvl_3_x_h_lvl_2] == expected[:, 9]
     @test sb.preproc[:g_lvl_2].kind === :population_factor_dummy
     @test sb.preproc[:int_x_x_g_lvl_2].kind === :interaction
 

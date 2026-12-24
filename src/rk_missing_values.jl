@@ -702,34 +702,20 @@ function _rk_model_population_columns(term; cellmeans=false, context=nothing)
     # (`_rk_model_offset_spec`): it adds no design column.
     term isa ExprColumn && getf(term) === offset && length(getargs(term)) == 1 &&
         _rk_offset_is_summand(only(getargs(term))) && return ()
-    cellmeans |= _rk_cell_product(term)
-    _rk_completed_interaction(term) && return _rk_model_interaction_columns(term,
-        operand -> _rk_model_population_columns(operand; cellmeans, context))
+    _rk_completed_interaction(term) && return _brm_product_columns(term,
+        (operand; cellmeans) -> _rk_model_population_columns(operand; cellmeans, context))
     column = _rk_model_population_column(term, context)
     column === nothing ? _brm_design_columns(term; cellmeans) : (column,)
 end
-
-# A product of several categorical columns has one coefficient per cell here
-# (`_rk_gate_cover_identified!`), where the shared design has contrasts.
-_rk_cell_product(term) = term isa ExprColumn && getf(term) === (&) &&
-    length(_brm_product_names(term).categorical) > 1
 
 # An `&` term that reads a completed covariate: its geometry takes each operand's
 # model columns.
 _rk_completed_interaction(term) =
     term isa ExprColumn && getf(term) === (&) && _sb_term_refs_mi(term)
-function _rk_model_interaction_columns(term, operand_columns)
-    args = getargs(term)
-    length(args) == 2 || return nothing
-    left, right = map(operand_columns, args)
-    (isnothing(left) || isnothing(right) ||
-        any(c -> isnothing(c.source), (left..., right...))) && return nothing
-    Tuple(_brm_interaction_population_column(l, r) for l in left for r in right)
-end
 
 function _rk_model_random_effect_columns(term; cellmeans=false, context)
-    _rk_completed_interaction(term) && return _rk_model_interaction_columns(term,
-        operand -> _rk_model_random_effect_columns(operand; context))
+    _rk_completed_interaction(term) &&
+        return _rk_model_population_columns(term; context)
     column = _rk_model_population_column(term, context)
     column === nothing ? _brm_random_effect_columns(term; cellmeans) : (column,)
 end

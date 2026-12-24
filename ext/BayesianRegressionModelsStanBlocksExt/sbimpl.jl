@@ -5177,10 +5177,11 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
             end
         end
     end
-    # 3. Derived interactions depend on operands regenerated in steps 1-2.
-    for (key, e) in sb.preproc
-        e.kind === :interaction || continue
-        _sb_reprocess_entry!(new_data, new_preproc, handled, key, e, new_df, freeze_constants)
+    # 3. Derived interactions depend on operands regenerated in steps 1-2, and a
+    #    product inside a product (`x & z & g`) on the inner one.
+    for key in _sb_interaction_order(sb.preproc)
+        _sb_reprocess_entry!(new_data, new_preproc, handled, key, sb.preproc[key], new_df,
+            freeze_constants)
     end
     # The cell recipes above use raw labels/coordinates to regenerate their
     # numeric inputs. StanBlocks types every data key, including unused ones.
