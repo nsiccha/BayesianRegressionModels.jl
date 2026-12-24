@@ -549,6 +549,47 @@ end
     end
 end
 
+# A point at which the multigroup coherence has no Cholesky factor: -Inf natively
+# (test/rk_rejected_factorization.jl), status 11 from the compiled sampler, which
+# then evaluates the next point.
+@stestset "C++ status of a point without a Cholesky factor" begin
+    rk = RKBRMI(@brm (; t = collect(-1.0:0.25:1.0), g = repeat(1:3, 3), y = sin.(1:9)) begin
+        Omega ~ LKJCholesky(3, 2.0)
+        tau ~ LogNormal(0.0, 1.0)
+        mu ~ 1 + hsgp(t; k = 3, by = g, cor = multigroup(Omega, tau))
+        y .~ Normal.(mu, 1.0)
+    end)
+    plan = rk_bound_plan(rk)
+    names = string.(coordinate_names(rk.model.layout))
+    good = point(dimension(rk))
+    bad = copy(good)
+    # An infinite squared length scale times a zero Gram scale is NaN.
+    bad[only(findall(occursin("rho"), names))] = 800.0
+    bad[only(findall(==("tau"), names))] = -800.0
+    entry = cpp_entry(rk.model, plan; want = :sampler, name = :coherence_lp)
+    if COMPILER === nothing
+        @test_skip "a C++17 compiler is needed to call the entry"
+    else
+        mktempdir() do dir
+            handle = compile(dir, "coherence_lp", entry.source; flags = BOOST_FLAGS)
+            try
+                f = Libdl.dlsym(handle, :coherence_lp)
+                raw, prepared = tables(plan)
+                call_at(u) = sampler_value(entry, f, u, raw, collect(prepared))
+                expected = Base.invokelatest(prepare_query(rk.model, plan, :sampler), good)
+                for _ in 1:2
+                    status, value = call_at(good)
+                    @test status == 0
+                    @test value ≈ expected rtol = 1e-12
+                    @test first(call_at(bad)) == 11
+                end
+            finally
+                Libdl.dlclose(handle)
+            end
+        end
+    end
+end
+
 @stestset "C++ entries of grouped reads and a second-order walk" begin
     # The partitions the data entry must return, by hand.
     rows(d) = [findall(==(s), d.dose_subject) for s in d.subject]

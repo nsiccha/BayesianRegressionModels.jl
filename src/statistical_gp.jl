@@ -107,6 +107,15 @@ function _gp_exp_quad_cov_vector end
 function _gp_periodic_cov_vector end
 function _gp_cholesky_lower end
 
+# The exception for a matrix without a Cholesky factor at a trial point.
+# With ReactiveKernels loaded it is a `ReactiveKernels.FactorizationFailure`
+# (the extension's method for `nothing`), where a sampler rejects the point.
+_no_factor(message) = _no_factor(nothing, message)
+_no_factor(_, message) = ErrorException(message)
+
+const _GP_NO_FACTOR =
+    "gp_chol_latent covariance is not positive definite (increase jitter)"
+
 """
     gp_chol_latent(K, z)
 
@@ -114,21 +123,24 @@ Multiply the lower Cholesky factor of covariance `K` by standard-normal
 coordinates `z`. Only the lower triangle is read. Inputs are converted to
 Float64, matching the adopted covariance/latent helper contract. General
 factorization uses `ReactiveKernels.rk_cholesky_lower` through the RK extension.
+
+A `K` without a factor is a `ReactiveKernels.FactorizationFailure`: a sampler
+rejects that point and goes on. Sizes that do not match are an `ArgumentError`.
 """
-function gp_chol_latent(K::AbstractMatrix, z::AbstractVector)
+gp_chol_latent(K::AbstractMatrix, z::AbstractVector) =
+    _gp_chol_latent(K, z, _no_factor(_GP_NO_FACTOR))
+
+# `failure`: the exception where `K` has no factor. A covariance of known values
+# alone has none at any point, so its model raises instead of rejecting them all.
+gp_known_chol_latent(K::AbstractMatrix, z::AbstractVector) =
+    _gp_chol_latent(K, z, ArgumentError(_GP_NO_FACTOR))
+function _gp_chol_latent(K, z, failure::Exception)
     n = size(K, 1)
     size(K, 2) == n || throw(ArgumentError(
         "gp_chol_latent needs a square covariance, got $(size(K))"))
     length(z) == n || throw(ArgumentError(
         "gp_chol_latent z has length $(length(z)) for a $n×$n covariance"))
-    L = try
-        _gp_cholesky_lower(K)
-    catch err
-        err isa PosDefException || rethrow()
-        throw(ArgumentError(
-            "gp_chol_latent covariance is not positive definite " *
-            "(non-positive pivot at $(err.info) — increase jitter)"))
-    end
+    L = _gp_cholesky_lower(K, failure)
     f = Vector{Float64}(undef, n)
     @inbounds for i in 1:n
         acc = 0.0

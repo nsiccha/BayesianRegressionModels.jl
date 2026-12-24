@@ -94,8 +94,12 @@ end
     @test Prep.gp_chol_latent(zeros(0, 0), Float64[]) == Float64[]
     @test_throws ArgumentError("gp_chol_latent needs a square covariance, got (2, 3)") Prep.gp_chol_latent(zeros(2, 3), zeros(2))
     @test_throws ArgumentError("gp_chol_latent z has length 1 for a 2×2 covariance") Prep.gp_chol_latent(Matrix{Float64}(I, 2, 2), zeros(1))
-    @test_throws ArgumentError("gp_chol_latent covariance is not positive definite (non-positive pivot at 2 — increase jitter)") Prep.gp_chol_latent([1.0 0.0; 0.0 0.0], zeros(2))
-    @test_throws ArgumentError("gp_chol_latent covariance is not positive definite (non-positive pivot at 1 — increase jitter)") Prep.gp_chol_latent([NaN 0.0; 0.0 1.0], zeros(2))
+    # A sampler rejects a point without a factor. A covariance of known values raises.
+    no_factor = "gp_chol_latent covariance is not positive definite (increase jitter)"
+    for singular in ([1.0 0.0; 0.0 0.0], [NaN 0.0; 0.0 1.0])
+        @test_throws ReactiveKernels.FactorizationFailure(no_factor) Prep.gp_chol_latent(singular, zeros(2))
+        @test_throws ArgumentError(no_factor) Prep.gp_known_chol_latent(singular, zeros(2))
+    end
     for name in (:gp_exp_quad_cov, :gp_periodic_cov)
         graph = BRM.rk_model(name)
         @test :plate in [e.kind for e in recipe_inventory(graph)]

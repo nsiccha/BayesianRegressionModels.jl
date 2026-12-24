@@ -1803,6 +1803,9 @@ function _rk_ast_gp_block!(definitions, taken, term; bindings=Pair{Symbol,Any}[]
     covariance = _rk_ast_gp_covariance!(definitions, taken, axes, sigma, rho,
         options.cov === :periodic ? options.period : 0.0, options.jitter;
         periodic=options.cov === :periodic, iso=options.iso)
+    # Without a factor, a covariance of known values has none at any point.
+    latent = options.rho_param isa _BRMKnownTermValue &&
+        options.sigma_param isa _BRMKnownTermValue ? :brm_known_gp_latent : :brm_gp_latent
     scales = options.iso ? "the length scale `$rho`" :
         "a length scale per axis, `$rho[1:$(length(axes))]`,"
     doc = @_rk_definition_doc """
@@ -1810,10 +1813,10 @@ function _rk_ast_gp_block!(definitions, taken, term; bindings=Pair{Symbol,Any}[]
 
         Draws $scales the marginal scale `$sigma` and standardized innovations
         `$z[eachindex($(first(axes)))] ~ Normal(0, 1)`, and returns the latent value at each
-        location, `brm_gp_latent(covariance, $z)`: the $(options.cov === :periodic ? "periodic" :
+        location, `$latent(covariance, $z)`: the $(options.cov === :periodic ? "periodic" :
             "exponentiated-quadratic") covariance's Cholesky factor times `$z`."""
     _rk_ast_block_call!(definitions, taken, "brm_gp", block,
-        Expr(:call, :brm_gp_latent, covariance, z); doc), (; length_scale=rho, sigma), (z,)
+        Expr(:call, latent, covariance, z); doc), (; length_scale=rho, sigma), (z,)
 end
 
 function _rk_ast_gp_names(plan::_RKStructuralPlan)

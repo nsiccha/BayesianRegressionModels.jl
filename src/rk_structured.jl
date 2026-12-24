@@ -257,6 +257,10 @@ function _rk_ast_hsgp_level_weights!(block, z, lc::_BRMLevelCorrelation, _option
     push!(block.statements, Expr(:(=), weights, Expr(:call, :*, L, z)))
     (weights, nothing)
 end
+const _RK_COHERENCE_FACTOR = :(ReactiveKernels.rk_cholesky_lower(coherence))
+const _RK_REJECTING_COHERENCE_FACTOR = :(ReactiveKernels.rk_cholesky_lower(coherence,
+    ReactiveKernels.FactorizationFailure(
+        "multigroup HSGP: the coherence is not positive definite")))
 function _rk_ast_hsgp_level_weights!(block, z, lc::_BRMMultigroupCorrelation, options)
     L = _rk_block_argument!(block, :L_level, _rk_ast_level_factor_value(lc.base))
     tau = _rk_block_argument!(block, :tau_level, something(lc.tau_source, lc.tau))
@@ -269,10 +273,15 @@ function _rk_ast_hsgp_level_weights!(block, z, lc::_BRMMultigroupCorrelation, op
     # One independent Cholesky-times-vector product per frequency. Set the
     # diagonal explicitly, as in brm_hsgp_multigroup_weights, so it has no
     # derivative with respect to the sampled level factor.
+    # A sampler rejects a point at which a sampled coherence has no factor. One of
+    # known values only has none at any point, and raises.
+    known = lc.base.kind === :data && lc.tau isa Real &&
+        options.rho_prior isa _BRMKnownTermValue
+    factor = deepcopy(known ? _RK_COHERENCE_FACTOR : _RK_REJECTING_COHERENCE_FACTOR)
     columns = _rk_ast_graph_plate([:(axes(z, 2))], [:b], quote
         exponent = $exponent
         coherence = ifelse.(same_level, 1.0 + 1e-6, exp.((-exponent * tau_level) .* distance))
-        factor = ReactiveKernels.rk_cholesky_lower(coherence)
+        factor = $factor
         factor * z[:, b]
     end)
     weights = quote
