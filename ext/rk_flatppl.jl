@@ -1,5 +1,9 @@
-# FlatPPL programs of a footprint `gmrf` field (`ReactiveKernels.flatppl_source`,
-# `ReactiveKernelsPPL.flatppl_model`). The native density is one in-place pass over
+# FlatPPL programs (`ReactiveKernels.flatppl_source`, `ReactiveKernelsPPL.flatppl_model`)
+# of a footprint `gmrf` field and an exact GP.
+# A `_flatppl_function_call` method gives a form to FlatPPL alone. A source in
+# `_BRM_SOURCES` goes to JAX and C++ too.
+
+# A footprint field. The native density is one in-place pass over
 # the footprint (`_brm_vecchia_logdensity`), which has no translation. A program
 # reads the same footprint as plain padded tables, and its density is the graph
 # below, built from the scalar definitions the native code uses
@@ -119,3 +123,13 @@ function ReactiveKernels._flatppl_elementwise(ctx, ::typeof(BRM._brm_vecchia_mat
             "$(id)_large(ifelse(x < 0.1, 1.0, x))), 1.0)"
     end
 end
+
+# An exact GP's latent. `gp_chol_latent` throws where the covariance has no factor. A
+# program answers NaN there, which rejects the trial point: RK's factor is then NaN.
+ReactiveKernels.@kernel function _gp_latent_graph(K, z)
+    (L, factored) = ReactiveKernels.rk_try_cholesky_lower(K)
+    return L * z
+end
+const _gp_latent_flat = ReactiveKernels.prepare(_gp_latent_graph)
+ReactiveKernels._flatppl_function_call(ctx, ::typeof(Prep.gp_chol_latent), args) =
+    ReactiveKernels._FlatPPL.call!(ctx, _gp_latent_flat, args)

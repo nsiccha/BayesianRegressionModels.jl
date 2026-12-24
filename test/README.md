@@ -2883,6 +2883,10 @@ written density and its derivatives there. `gmrf_vecchia_stan.jl` checks
 valid Stan, the shared helper, RK/Stan parity through coordinate transport, replay
 and descriptions.
 
+`flatppl_forms.jl` checks the exact GP's latent as a FlatPPL program reads it. It
+compares the form with the native function, also where the covariance has no factor,
+and writes both programs of a model.
+
 `gmrf_laplace_start.jl` checks that the Laplace default start of a model-scope
 `gmrf` field equals its `brm_start(rk, (;); base=:prior_median)` medians, for
 declared laws, a known hyperparameter and a law reading a model-scope parameter.
