@@ -11802,9 +11802,11 @@ end
 # occurrence owns an independent increment simplex (brms semantics; snag
 # mo-term-in-sever-fe459870). The `<c>_idx` data key stays shared: it carries
 # the same codes for every occurrence (the categorical `<c>_idx` precedent).
-# `target === nothing` is label-derivation mode (`popcoefnames`, which drives
-# this emitter without a target): the returned `mo_<c>` is the STABLE PUBLIC
-# beta label, never a minted carrier — real emission always passes `target`.
+# `target === nothing` is label-derivation mode (`popcoefnames` and
+# `ranefcoefnames`, which drive this emitter without a target): the returned
+# `mo_<c>` is the STABLE PUBLIC beta label, never a minted carrier — real emission
+# always passes `target`. A name needs no prior, and the prior's submodel exists
+# only with StanBlocks loaded, so this mode returns before building it.
 _sb_predictor_term!(stmts, data, ::typeof(mo), t;
                     term_overrides=Dict{Symbol,Any}(), target=nothing,
                     term_scope::Symbol=:population, kwargs...) = begin
@@ -11827,6 +11829,7 @@ _sb_predictor_term!(stmts, data, ::typeof(mo), t;
     end
     data[idx_name] = prepared.state.idx
     _sb_record_preproc!(data, idx_name, PreprocEntry(:mo, levels, inner_name, true))
+    isnothing(target) && return col_name
     prior = _sb_mo_prior_plan(term_overrides, t, levels, data, col_name, inner_name)
     push!(stmts, Expr(:call, :~, col_name,
         _sb_term_model_call(prior.model, term_overrides, t;
@@ -11838,8 +11841,9 @@ end
 # likelihood `x_obs ~ normal(me_<x>, sd_x)`. Returns `me_<x>` as the predictor
 # column so popefs supplies a free beta. `sd_x` must be a positive constant;
 # per-row error sizes would require a vector kwarg and a tweaked submodel.
+# Without a `target` it returns the name alone, as `mo` does.
 _sb_predictor_term!(stmts, data, ::typeof(me), t;
-                    term_overrides=Dict{Symbol,Any}(), kwargs...) = begin
+                    term_overrides=Dict{Symbol,Any}(), target=nothing, kwargs...) = begin
     args = getargs(t)
     length(args) == 2 || error("sbimpl: `me(x, sd)` expects 2 args, got $(length(args))")
     inner, sd_arg = args
@@ -11852,6 +11856,7 @@ _sb_predictor_term!(stmts, data, ::typeof(me), t;
     sd_name = Symbol(:sd_, xname)
     data[sd_name] = Float64(sd_arg)
     col_name = Symbol(:me_, xname)
+    isnothing(target) && return col_name
     prior = _sb_me_submodel(term_overrides, t)
     stmt = Expr(:call, :~, col_name,
         _sb_term_model_call(prior.model, term_overrides, t;
