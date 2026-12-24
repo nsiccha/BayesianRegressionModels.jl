@@ -25,6 +25,10 @@ function _brm_prepare_space_periodic_term(term::ExprColumn{typeof(hsgp)},
     haskey(kw, :k) || error(
         "hsgp: spatial × periodic `hsgp(...; periodic=...)` needs `k=` " *
         "for each spatial axis and the periodic axis")
+    # A frozen replay keeps the fitted basis, which these settings shaped.
+    for key in (:k, :domain, :period)
+        _brm_check_frozen_setting(:hsgp, key, get(kw, key, nothing))
+    end
     n_space = n_axes - 1
     K = _brm_axis_option(:hsgp, :k, get(kw, :k, 20), n_axes,
         x -> x isa Integer && !(x isa Bool) && x >= 1, "positive integers")
@@ -52,6 +56,9 @@ function _brm_prepare_space_periodic_term(term::ExprColumn{typeof(hsgp)},
     n_locations = length(first(spatial_axes))
     all(axis -> length(axis) == n_locations, spatial_axes) || error(
         "hsgp: spatial axes must have equal lengths")
+    # Past the box the sine basis continues as a mirrored copy of the field with
+    # the opposite sign, so a location there has no value of this field.
+    _brm_check_hsgp_domain(fits, spatial_axes; prefix="BRM term preparation")
     _, raw_time = _brm_term_data(:hsgp, last(args), context)
     time = _brm_axis_values(raw_time, nothing,
         "BRM term preparation: periodic HSGP axis `$periodic`")

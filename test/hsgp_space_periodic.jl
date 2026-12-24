@@ -90,6 +90,23 @@ end
     @test replay.data[:cell_pos] == replay_data.cell_pos
 end
 
+const space_periodic_data = (; east=[-0.8, 0.1, 0.9], north=[0.2, -0.6, 0.7],
+    month=[1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0], cell_pos=[1, 2, 3, 1, 2, 3, 2], y=zeros(7))
+
+@testset "a space × periodic field refuses locations outside its domain" begin
+    data = space_periodic_data
+    outside = merge(data, (; east=[-0.8, 0.1, 2.5]))
+    refused = "axis 1 contains values outside its fixed domain (-2.0, 2.0)"
+    @test_throws refused SBBRMI(space_periodic(outside); mod=@__MODULE__)
+    @test_throws refused RKBRMI(space_periodic(outside))
+    @test_throws refused reprocess(SBBRMI(space_periodic(data); mod=@__MODULE__), outside)
+    rk = RKBRMI(space_periodic(data))
+    @test_throws refused reprocess(rk, outside)
+    @test_throws refused RKBRMI(space_periodic(outside), brm_fitted_state(rk))
+    # The edge belongs to the domain.
+    @test reprocess(rk, merge(data, (; east=[-2.0, 0.1, 2.0]))) isa RKBRMI
+end
+
 @testset "separable spatial × periodic HSGP stays differentiable where besselix underflows" begin
     space_periodic_128 = @brm begin
         mu ~ 0 + hsgp(east, north, month; periodic=:month, period=12.0,

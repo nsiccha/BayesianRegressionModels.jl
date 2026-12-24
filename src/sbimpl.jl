@@ -3498,6 +3498,7 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         n_locations = length(first(spatial_axes))
         all(x -> length(x) == n_locations, spatial_axes) || error(
             "sbimpl: reprocess: spatial HSGP axes must have equal lengths")
+        _brm_check_hsgp_domain(c.fits, spatial_axes; prefix="sbimpl: reprocess")
         time = collect(Float64, _brm_df_column(df, last(e.raw_ref)))
         at = _brm_df_column(df, c.at)
         at isa AbstractVector{<:Integer} &&

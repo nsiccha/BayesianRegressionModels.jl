@@ -168,8 +168,8 @@ function _brm_check_hsgp_domain(fits, axes; prefix="BRM replay")
         center, half_width = fits[axis]
         lower, upper = center - half_width, center + half_width
         all(value -> lower <= value <= upper, axes[axis]) || error(
-            "$prefix: `hsgp(...; domain=...)` axis $axis contains training " *
-            "values outside its fixed domain ($lower, $upper)")
+            "$prefix: `hsgp(...; domain=...)` axis $axis contains values " *
+            "outside its fixed domain ($lower, $upper)")
     end
     nothing
 end
