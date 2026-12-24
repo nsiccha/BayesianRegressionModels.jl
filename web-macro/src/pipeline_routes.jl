@@ -555,24 +555,10 @@
 
     @get stan() = h.pre(context!().run.stan.src)
 
-    # Serve AoV's vega-embed runtime as plain JS so the docs page can
-    # `<script src="...">` it before a gallery card swaps in. The
-    # gallery card response embeds inline `<script>AoV.embed(…)>` calls
-    # for the auto-PPC plot; htmx evaluates those on swap, but they
-    # need `window.AoV` already defined. The docs theme loads this URL
-    # via setupHtmxoEmbed. (Mirrors AoV's own `aov_runtime_js` route.)
-    @get aov_runtime_js() = let
-        wrapped = sprint(show, MIME"text/html"(), vega_runtime())
-        body = replace(wrapped, r"^\s*<script[^>]*>"i => "")
-        body = replace(body, r"</script>\s*$"i => "")
-        MIMEResponse("application/javascript; charset=utf-8", body)
-    end
-
     # Gallery bundle, mounted at /pipeline/gallery. `index` is the shell
     # (card grid of placeholder articles); `card(slug)` returns the full
     # rendered content for one example (formula + SLIC + auto-PPC + Stan
-    # source); `record` triggers the AppData IP that walks every gallery
-    # URL through `compute_steps` and dumps the static HTML for deploy.
+    # source).
     @include gallery = begin
         # Showable subset of `examples.entries()` (drops markdown-only
         # notes and confidential <prefix>-* entries when their <prefix>-ext.jl isn't on disk).
@@ -594,19 +580,15 @@
             )
         end
 
-        # Card content for one example/preset, addressed by slug.
-        # Path-based so static-deploy recording works -- query-string
-        # URLs lose their differentiator when GitHub Pages strips the
-        # query before file lookup. Formula is set up under the example's
-        # namespace (so a `<prefix>-*` item gets `dataset_extras(::Val{:<prefix>},
-        # df)` extras) and run through `compute_steps` to terminal state
-        # via `polling_fetchindex` -- same machinery the stage buttons
-        # use, so the user sees the progress treebar during compile + fit.
+        # Card content for one example/preset, addressed by slug. Formula is
+        # set up under the example's namespace (so a `<prefix>-*` item gets
+        # `dataset_extras(::Val{:<prefix>}, df)` extras) and run through
+        # `compute_steps` to terminal state via `polling_fetchindex` -- same
+        # machinery the stage buttons use, so the user sees the progress
+        # treebar during compile + fit.
         #
         # The rendered card contains: input formula, SLIC body, Stan
-        # source, auto-PPC section. One self-contained HTML response,
-        # recorded as `live-brm/pipeline/gallery/card/<slug>.html` for
-        # static deploy.
+        # source, auto-PPC section, in one self-contained HTML response.
         #
         # `force=true` invalidates both caches; gated on `is_htmx(__req__)`
         # so direct reloads don't blow the cache.
@@ -653,49 +635,6 @@
                         h.pre(h.code(run.stan.src; class="language-stan")),
                     )
                 end
-            end
-        end
-
-        # Drive the AppData IP to dump every gallery URL (gallery shell +
-        # library + per-card content x full + HX shapes) into
-        # `docs/src/public/live-brm/`. Long-running (Stan compile + fit
-        # per item, serialised), so it goes through `polling_fetchindex`:
-        # first hit kicks off a Task and returns a polling progress
-        # fragment; subsequent polls show the per-path
-        # `prepare_progress!` markers; when finished, the do-block
-        # renders the summary article.
-        #
-        # Override the deploy URL prefix via `RECORD_BASE_PREFIX` env var
-        # (default `/BayesianRegressionModels.jl/dev/live-brm`); override
-        # the output directory via the `record_dir` query param.
-        @get record(; record_dir::String="", record_base::String="", force::Bool=false) = begin
-            rd = isempty(record_dir) ?
-                joinpath(dirname(dirname(@__DIR__)), "docs", "src", "public", "live-brm") :
-                record_dir
-            rb = isempty(record_base) ?
-                get(ENV, "RECORD_BASE_PREFIX", "/BayesianRegressionModels.jl/dev/live-brm") :
-                record_base
-            polling_fetchindex(__appdata__.record_gallery, rd, rb;
-                               poll_url=query_url(__self__/"record"; record_dir=rd, record_base=rb),
-                               label="Recording BRM gallery",
-                               force) do summary
-                h.article(
-                    h.header(h.h2("Gallery recorded")),
-                    h.p("Wrote ", h.code(string(summary.n_paths)),
-                        " routes (x full + HX shapes) into ",
-                        h.code(summary.record_dir), "."),
-                    h.ul(
-                        h.li(h.code(string(summary.n_html)),  " .html"),
-                        h.li(h.code(string(summary.n_other)), " other"),
-                        h.li(h.code(string(summary.n_items)), " gallery items"),
-                    ),
-                    h.p(h.strong("Next: "),
-                        h.code("git add docs/src/public/live-brm && git commit && git push"),
-                        " -- CI deploys the rest."),
-                    h.p("Re-record (overwrites cache): ",
-                        h.a("/pipeline/gallery/record?force=true";
-                            href=__self__/"record?force=true")),
-                )
             end
         end
     end
