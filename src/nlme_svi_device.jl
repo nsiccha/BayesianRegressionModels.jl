@@ -177,10 +177,12 @@ indices with observations. Units outside this set can still own prior factors.
 The remaining fields carry the native centering, field and streaming plans
 and the prior projection. All problem fields are read-only.
 
-`problem.centering` is `nothing` without learned centering. For a family with
-`spectral` set (an HSGP), it also gives the rule for a log scale `s` that is
-very small: use `s` itself above `log_scale_exact`, and otherwise
-`log_scale_floor + log1p(exp(s - log_scale_floor))`.
+`problem.centering` is `nothing` without learned centering. Otherwise
+`ncells[i]` is the number of centering controls of unit `i`. A group of units
+without controls has `centering=nothing` in `brm_svi_state`. For a family with
+`spectral` set (an HSGP), `problem.centering` also gives the rule for a log
+scale `s` that is very small: use `s` itself above `log_scale_exact`, and
+otherwise `log_scale_floor + log1p(exp(s - log_scale_floor))`.
 
 `problem.bound_data` can contain a
 [`BayesianRegressionModels.BRMBoundRecord`](@ref), such as a field's fitted

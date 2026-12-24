@@ -520,6 +520,7 @@ end
         @test problem.coupling.rows === run.q.coupling.rows && problem.coupling.columns === run.q.coupling.columns
         plan = t.centering
         @test all(n -> getfield(problem.centering, n) === getfield(plan, n), fieldnames(typeof(plan)))
+        @test problem.centering.ncells == length.(run.q.centering.x)
         (; log_scale_floor, log_scale_exact) = problem.centering
         @test log_scale_floor == BRM._ADAPTIVE_HSGP_LOG_SCALE_FLOOR
         @test log_scale_exact == BRM._ADAPTIVE_HSGP_LOG_SCALE_EXACT
