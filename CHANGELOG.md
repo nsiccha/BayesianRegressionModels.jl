@@ -12,6 +12,24 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.159
+
+- New: `brm_backend_agreement(transport, rk_problem, stan_model, points)` reports
+  whether an `RKBRMI` and an `SBBRMI` of the same model give the same log density
+  and gradient. It moves Stan's values into RK's coordinates, so it also covers
+  centered blocks, standardized completions and separated `car` fields. The
+  report has `agree`, the largest errors and a `detail` text; a disagreement
+  does not throw. A point where only one backend is finite is a disagreement, and
+  so is a call without any comparable point. RK must also answer as before after
+  an evaluation at a far point. The tolerances are keywords.
+- `brm_rk_point_to_stan` and `brm_stan_point_to_rk` also take a matrix of draws
+  (coordinates × draws) and move it column by column.
+- Fixed: on Stan, probit `Ordinal` responses with a cumulative or stopping-ratio
+  structure have an accurate gradient. Stan's own `normal_lcdf` gives the log
+  probability to rounding, but its gradient was off by up to about 2e-5
+  (relative) between 1 and 40 standard deviations. `SBBRMI` now emits
+  StanBlocks' `normal_lcdf_stable` and `normal_lccdf_stable`.
+
 ## 0.3.158
 
 - `term_draws` on a Stan descriptor finds a predictor's coefficients when the

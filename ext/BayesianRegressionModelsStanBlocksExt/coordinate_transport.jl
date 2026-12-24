@@ -206,3 +206,114 @@ function brm_check_coordinate_transport(t::BRMCoordinateTransport, rk::RKBRMI,
        simplexes=length(t.simplexes), centered=length(t.centered),
        completions=length(t.completions), fields=length(t.fields), max_error)
 end
+
+# One backend's log density at a point, with its own copy of the gradient: a
+# problem may write every gradient into one buffer. A backend that raises there
+# (Stan rejects a point by raising) has no density at the point: `NaN`, with the
+# message kept for the report.
+function _brm_density_at(evaluate, n)
+    try
+        value, gradient = evaluate()
+        (; value=Float64(value), gradient=collect(Float64, gradient), message="")
+    catch err
+        err isa InterruptException && rethrow()
+        (; value=NaN, gradient=fill(NaN, n), message=" (" * sprint(showerror, err) * ")")
+    end
+end
+
+_brm_finite(density) = isfinite(density.value) && all(isfinite, density.gradient)
+_brm_relative_error(a::Real, b::Real) = abs(a - b) / max(1.0, abs(b))
+_brm_relative_error(a, b) =
+    maximum(abs, a .- b; init=0.0) / max(1.0, maximum(abs, b; init=0.0))
+
+"""
+    brm_backend_agreement(t, rk_problem, stan_model, points;
+        value_rtol=1e-8, gradient_rtol=1e-8, state_rtol=1e-12, extreme=1e3)
+        -> (; agree, value_error, gradient_error, state_error, n_points, n_compared, detail)
+
+Do both backends give the same log density and gradient? `rk_problem` is
+[`rk_logdensity_problem`](@ref) of the `RKBRMI`, `stan_model` the compiled
+`BridgeStan.StanModel` of the `SBBRMI`, and `t` their
+[`brm_coordinate_transport`](@ref). `points` holds unconstrained points in RK's
+coordinates, for example `brm_start(rk, (;); base=:prior_median)` plus noise.
+
+At each point Stan's normalized log density with Jacobian and its gradient are
+moved into RK's coordinates and compared with RK's. Then RK is evaluated at a
+far point, the first compared one times `extreme` (a zero coordinate becomes
+`extreme`), and again at that first point: an evaluation must leave nothing
+behind that changes a later one.
+
+The result is a report; a disagreement does not throw. `agree` is `true` when
+every check below passed, and `detail` says in words which did not (`""`
+otherwise):
+
+- **Log density**: `value_error`, the largest `abs(rk - stan) / max(1, abs(stan))`,
+  is at most `value_rtol`.
+- **Gradient**: `gradient_error`, the largest difference of a coordinate over
+  `max(1, maximum(abs, rk_gradient))`, is at most `gradient_rtol`.
+- **Repeated evaluation**: `state_error`, the same two measures for RK before
+  and after the far point, is at most `state_rtol`.
+- **Finite at the same points**: a point where only one backend has a finite
+  log density and gradient is a disagreement. A backend that raises an error at
+  a point, as Stan does to reject it, is not finite there. A point where neither
+  is finite is not compared.
+- **Something compared**: without any compared point the backends do not agree,
+  and the three errors are `NaN`.
+
+`n_points` counts the points and `n_compared` those compared.
+[`brm_check_coordinate_transport`](@ref) checks the parameters themselves.
+"""
+function brm_backend_agreement(t::BRMCoordinateTransport, rk_problem, stan_model, points;
+        value_rtol::Real=1e-8, gradient_rtol::Real=1e-8, state_rtol::Real=1e-12,
+        extreme::Real=1e3)
+    rk(u) = _brm_density_at(length(u)) do
+        LogDensityProblems.logdensity_and_gradient(rk_problem, u)
+    end
+    stan(u) = _brm_density_at(length(u)) do
+        BridgeStan.log_density_gradient(stan_model, u; propto=false, jacobian=true)
+    end
+    problems = String[]
+    value_error, gradient_error, state_error = 0.0, 0.0, NaN
+    n_points, n_compared = 0, 0
+    first_compared, skipped = nothing, ""
+    for point in points
+        n_points += 1
+        u = collect(Float64, point)
+        ours, theirs = rk(u), stan(brm_rk_point_to_stan(t, u))
+        expected = brm_stan_logdensity_to_rk(t, u, theirs.value)
+        finite = _brm_finite(ours)
+        if finite != _brm_finite(theirs)
+            push!(problems, "point $n_points: only $(finite ? "RK" : "Stan") is finite " *
+                "(log density $(ours.value) on RK$(ours.message), " *
+                "$expected on Stan$(theirs.message))")
+        elseif finite
+            n_compared += 1
+            first_compared === nothing && (first_compared = (; index=n_points, u, density=ours))
+            value_error = max(value_error, _brm_relative_error(ours.value, expected))
+            gradient_error = max(gradient_error, _brm_relative_error(
+                brm_stan_gradient_to_rk(t, u, theirs.gradient), ours.gradient))
+        elseif isempty(skipped)
+            skipped = "; at point $n_points the log density is $(ours.value) on " *
+                "RK$(ours.message) and $expected on Stan$(theirs.message)"
+        end
+    end
+    if first_compared === nothing
+        value_error = gradient_error = NaN
+        push!(problems, "no point has a finite log density and gradient on both backends" * skipped)
+    else
+        value_error <= value_rtol || push!(problems,
+            "the log densities differ by up to $value_error (tolerance $value_rtol)")
+        gradient_error <= gradient_rtol || push!(problems,
+            "the gradients differ by up to $gradient_error (tolerance $gradient_rtol)")
+        (; index, u, density) = first_compared
+        rk(extreme .* ifelse.(iszero.(u), 1.0, u))
+        again = rk(u)
+        state_error = max(_brm_relative_error(again.value, density.value),
+            _brm_relative_error(again.gradient, density.gradient))
+        state_error <= state_rtol || push!(problems,
+            "RK's log density or gradient at point $index changed by $state_error after " *
+            "an evaluation at a far point (tolerance $state_rtol)$(again.message)")
+    end
+    (; agree=isempty(problems), value_error, gradient_error, state_error,
+       n_points, n_compared, detail=join(problems, "; "))
+end

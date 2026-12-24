@@ -2772,9 +2772,23 @@ function _brm_completions_to_rk!(out, t, y)
         "draws in a cycle; the point has no unique RK draws")
 end
 
+# `move(t, u)` over the columns of a matrix of draws, coordinates × draws.
+function _brm_move_draws(move, t, U::AbstractMatrix, n::Int)
+    size(U, 1) == n || error(
+        "$move: got a matrix of $(size(U, 1)) rows for $n coordinates; " *
+        "a matrix holds one draw per column (coordinates × draws)")
+    out = Matrix{eltype(U)}(undef, size(U))
+    for (k, u) in enumerate(eachcol(U))
+        out[:, k] = move(t, collect(u))
+    end
+    out
+end
+
 """
     brm_rk_point_to_stan(t::BRMCoordinateTransport, u_rk) -> Vector
     brm_stan_point_to_rk(t::BRMCoordinateTransport, u_stan) -> Vector
+    brm_rk_point_to_stan(t::BRMCoordinateTransport, U_rk::AbstractMatrix) -> Matrix
+    brm_stan_point_to_rk(t::BRMCoordinateTransport, U_stan::AbstractMatrix) -> Matrix
 
 Move an unconstrained POINT between the RK and Stan coordinate frames. Paired
 coordinates, a simplex's included, move by `t.permutation`; each `t.centered`
@@ -2790,6 +2804,10 @@ functions are inverses and both describe the same physical parameter point. They
 separated-field blocks. Neither mutates its input. Use
 [`brm_stan_gradient_to_rk`](@ref) for gradients and
 [`brm_stan_logdensity_to_rk`](@ref) for log densities.
+
+A matrix holds one draw per column (coordinates × draws) and is moved column by
+column: column `k` of the result is the moved column `k`. A matrix without
+columns gives a matrix without columns.
 """
 function brm_rk_point_to_stan(t::BRMCoordinateTransport, u::AbstractVector)
     out = _brm_rk_order_to_stan(t, u)
@@ -2810,6 +2828,9 @@ function brm_rk_point_to_stan(t::BRMCoordinateTransport, u::AbstractVector)
     out
 end
 
+brm_rk_point_to_stan(t::BRMCoordinateTransport, U::AbstractMatrix) =
+    _brm_move_draws(brm_rk_point_to_stan, t, U, length(t.rk_names))
+
 function brm_stan_point_to_rk(t::BRMCoordinateTransport, y::AbstractVector)
     out = _brm_stan_order_to_rk(t, y)
     # A block's scales, correlation factor and mixing weights are already in
@@ -2823,6 +2844,9 @@ function brm_stan_point_to_rk(t::BRMCoordinateTransport, y::AbstractVector)
     end
     _brm_completions_to_rk!(out, t, y)
 end
+
+brm_stan_point_to_rk(t::BRMCoordinateTransport, Y::AbstractMatrix) =
+    _brm_move_draws(brm_stan_point_to_rk, t, Y, length(t.stan_names))
 
 """
     brm_stan_gradient_to_rk(t::BRMCoordinateTransport, u_rk, stan_gradient) -> Vector
