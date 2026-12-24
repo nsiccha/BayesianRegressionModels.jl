@@ -93,6 +93,29 @@ end
 const space_periodic_data = (; east=[-0.8, 0.1, 0.9], north=[0.2, -0.6, 0.7],
     month=[1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0], cell_pos=[1, 2, 3, 1, 2, 3, 2], y=zeros(7))
 
+@testset "a space × periodic field keeps its fitted centring at new locations" begin
+    data = space_periodic_data
+    model = space_periodic(data)
+    sb, rk = SBBRMI(model; mod=@__MODULE__), RKBRMI(model)
+    u = 0.2 .* sin.(1:rk.model.layout.total)
+    value(backend) = prepare_query(backend.model, rk_bound_plan(backend), (:mu,))(u)
+    fitted = value(rk)
+    PHI = sb.data[:PHI_space_hsgp_east_north_month]
+    # Location 3 and 1 in another order, and one location alone: a basis centred
+    # over the request itself would be another function, and zero for one location.
+    for locations in ([3, 1], [2])
+        rows = findall(in(locations), data.cell_pos)
+        design = (; east=data.east[locations], north=data.north[locations],
+            month=data.month[rows], y=zeros(length(rows)),
+            cell_pos=[findfirst(==(p), locations) for p in data.cell_pos[rows]])
+        @test value(reprocess(rk, design)) ≈ fitted[rows] atol=1e-12 rtol=1e-12
+        @test reprocess(sb, design).data[:PHI_space_hsgp_east_north_month] ≈
+            PHI[locations, :] atol=1e-12
+        free = RKBRMI(space_periodic(design), brm_fitted_state(rk))
+        @test value(free) ≈ fitted[rows] atol=1e-12 rtol=1e-12
+    end
+end
+
 @testset "a space × periodic field refuses locations outside its domain" begin
     data = space_periodic_data
     outside = merge(data, (; east=[-0.8, 0.1, 2.5]))
