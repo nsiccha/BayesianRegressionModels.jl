@@ -52,6 +52,7 @@ function _sb_gmrf_submodel_expr end
 function _sb_gp_submodel end
 function _sb_horseshoe_popefs_model end
 function _sb_hsgp_by_hyper_model end
+function _sb_keep_fitted_terms end
 function _sb_level_correlated_input end
 function _sb_level_correlated_ranef end
 function _sb_marginal_id_probe end

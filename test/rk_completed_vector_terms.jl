@@ -198,7 +198,8 @@ end
 
 @stestset "fit and replay of completed vectors" begin
     rk = RKBRMI(VT.scaled(TRAIN))
-    new = (; lx=[0.6, -0.1, missing, 0.5, 0.2], y=TRAIN.y[1:5])
+    # A replay keeps the fit's missing rows, here row 4.
+    new = (; lx=[0.6, -0.1, 0.5, missing, 0.2], y=TRAIN.y[1:5])
     x = cumsum(coalesce.(new.lx, 0.0))
     refit = reprocess(rk, new; freeze_constants=false)
     @test concrete_inputs(rk) && concrete_inputs(refit)

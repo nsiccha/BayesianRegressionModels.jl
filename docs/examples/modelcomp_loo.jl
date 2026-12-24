@@ -2,11 +2,11 @@
 # Run: julia --project=. modelcomp_loo.jl   (from docs/examples/, after Pkg.instantiate())
 # Inputs: data/ (vendored). Outputs: .out/results/<model>/ + .out/stan/ (gitignored).
 # PSIS-LOO for the saved model_comparison fits (no refit): rebuild descriptors,
-# recover unconstrained draws by round-trip, read pointwise loglik, smooth with
-# PSIS.jl in (draws, chains=1, params) orientation.
-using Random, Statistics, Distributions, CSV, DataFrames, JSON, LogExpFunctions
-using PSIS
+# recover unconstrained draws by round-trip, read pointwise loglik, score them
+# with the same `psis_loo.jl` as model_comparison.jl.
+using Random, Statistics, Distributions, CSV, DataFrames, JSON
 using BayesianRegressionModels, StanBlocks, BridgeStan, LogDensityProblems
+include(joinpath(@__DIR__, "psis_loo.jl"))  # leave-one-out scores, one observation at a time
 
 const BRM = BayesianRegressionModels
 SCRATCH = @__DIR__  # docs/examples root (data/ vendored, outputs under .out/)
@@ -37,20 +37,6 @@ end
 b3 = @brm begin
     eta ~ 1 + male + white + agez + age2 + age3 + hrsz + hrs2 + hrs3
     income .~ BernoulliLogit.(eta)
-end
-
-function psis_loo(ll)
-    # ll: draws x obs -> (draws, 1 chain, obs params)
-    ll3 = reshape(ll, size(ll, 1), 1, size(ll, 2))
-    res = psis(-ll3; normalize=true, warn=false)
-    lw = res.log_weights
-    pointwise = vec(dropdims(logsumexp(ll3 .+ lw; dims=(1, 2)); dims=(1, 2)))
-    lpd = vec(dropdims(logsumexp(ll3; dims=(1, 2)) .- log(size(ll, 1)); dims=(1, 2)))
-    elpd = sum(pointwise)
-    se = sqrt(length(pointwise) * var(pointwise))
-    Dict("elpd" => elpd, "se" => se, "p_loo" => sum(lpd) - elpd,
-        "kmax" => maximum(res.pareto_shape), "kbad" => sum(res.pareto_shape .> 0.7),
-        "pointwise" => pointwise)
 end
 
 loos = Dict{String,Any}()

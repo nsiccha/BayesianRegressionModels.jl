@@ -36,8 +36,8 @@ function me end
 """
     s(x)
 
-Add a penalized one-dimensional thin-plate regression spline to an `SBBRMI`
-linear predictor. The fixed rank-10 basis contains the
+Add a penalized one-dimensional thin-plate regression spline to a linear
+predictor. The fixed rank-10 basis contains the
 unpenalized null space `{1, x}` and eight penalty-whitened range columns whose
 shared smoothing standard deviation has a standard half-normal prior.
 
@@ -47,8 +47,8 @@ unique training values are required; keyword arguments such as `k=` and
 does not receive an additional population coefficient.
 
 Prediction and replay through [`reprocess`](@ref) or [`restan_data`](@ref) use
-the frozen training basis by default. This marker is implemented only by the
-StanBlocks backend; it is not a deterministic B-spline expansion.
+the frozen training basis by default. Both backends (`RKBRMI` and `SBBRMI`)
+implement this marker; it is not a deterministic B-spline expansion.
 
 See [Formula terms](@ref) for an example and a comparison with
 `bs(...)` formulas. Dispatch tag — see `_sb_s`.
@@ -71,9 +71,11 @@ function t2 end
 """
     ar(time; p=1)
 
-Autoregressive-noise predictor marker. Adds an AR(p) noise process
-ordered by `time`. Only `p=1` is supported in the current sbimpl
-emitter. Dispatch tag — see `_sb_ar1`.
+Autoregressive-noise predictor marker. Adds one AR(1) noise series along the
+rows: each row is one step after the row before it, whatever the gap between
+their times. The time values must be finite and strictly increasing, so the rows
+are in the order of time and none share a time. Use `cdar(time; by=group)` for a
+series per group. Only `p=1` is supported. Dispatch tag — see `_sb_ar1`.
 """
 function ar end
 

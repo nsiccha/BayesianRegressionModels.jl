@@ -70,7 +70,7 @@ function _rk_hsgp_variant(term)
         empty=get(options, :empty_basis, false),
         fixed=!periodic && options.fixed_fits !== nothing,
         masked=_rk_hsgp_mask(term) !== nothing,
-        # A fixed domain with nothing to fit has no observed range to clamp to.
+        # The observed range is fitted; a model-derived axis has none.
         clamped=fitted && _rk_hsgp_clamped(options),
         anchored=get(options, :anchor, nothing) !== nothing,
         orthogonal=periodic ? nothing : _rk_hsgp_orthogonal(options),
@@ -328,10 +328,17 @@ function _rk_ast_hsgp_basis_fit_body!(definitions, taken, body, term, v, argumen
             :(center = interval[:, 1]), :(width = interval[:, 2]))
     end
     if v.clamped
-        cell = v.masked ? Expr(:block, :(x = X_fit[:, j]),
-                :(return [minimum(ifelse.(mask_fit .> 0, x, Inf)),
-                    maximum(ifelse.(mask_fit .> 0, x, -Inf))])) :
-            Expr(:block, :(x = X_fit[:, j]), :(return [minimum(x), maximum(x)]))
+        lower, upper = v.masked ?
+            (:(minimum(ifelse.(mask_fit .> 0, x, Inf))), :(maximum(ifelse.(mask_fit .> 0, x, -Inf)))) :
+            (:(minimum(x)), :(maximum(x)))
+        # A fixed domain admits an axis with no fit rows (decision 1fk9b29),
+        # which clamps to the domain: the law of `_brm_hsgp_support`.
+        if v.fixed
+            none = v.masked ? :(sum(mask_fit) == 0) : :(isempty(x))
+            lower = :($none ? center[j] - width[j] : $lower)
+            upper = :($none ? center[j] + width[j] : $upper)
+        end
+        cell = Expr(:block, :(x = X_fit[:, j]), :(return [$lower, $upper]))
         push!(body.args,
             :(ranges = $(_rk_hsgp_plate(:(1:size(X_fit, 2)), :j, cell))),
             :(range = stack(ranges; dims=1)),
@@ -618,6 +625,7 @@ function _rk_ast_hsgp_row_basis_body!(definitions, taken, body, v)
     settings = v.cyclic ? (:modes, :center, :width, :period, :spectrum) :
         (:modes, :center, :width)
     at = v.clamped ? :(clamp.(X, transpose(lower), transpose(upper))) : :X
+    row_axis = v.clamped ? :(clamp.(X[:, 1], lower[1], upper[1])) : :(X[:, 1])
     # The steps between the eigenfunctions and the term's basis, in order: an
     # anchored term subtracts the basis at its anchor, a masked one zeroes the
     # rows outside its mask (decision 1fk9b29), `orthogonal_to=` projects.
@@ -652,11 +660,13 @@ function _rk_ast_hsgp_row_basis_body!(definitions, taken, body, v)
         centered = :($value .- $means)
         push!(steps, :PHI => (v.masked ? :(mask .* ($centered)) : centered))
     elseif v.orthogonal === :linear && fitted_projection && v.by_level
-        push!(steps, :axis_centered => :(X[:, 1] .- axis_means[group_index]),
+        # The axis is read where the basis is: a clamped value has no trend
+        # past its training range either.
+        push!(steps, :axis_centered => :($row_axis .- axis_means[group_index]),
             :PHI => :(($value .- transpose(column_means[:, group_index])) .-
                 axis_centered .* transpose(slopes[:, group_index])))
     elseif v.orthogonal === :linear && fitted_projection
-        push!(steps, :axis_centered => :(X[:, 1] .- axis_mean),
+        push!(steps, :axis_centered => :($row_axis .- axis_mean),
             :centered => :($value .- transpose(column_means)),
             :PHI => :(axis_ss > 1e-12 ? centered .- axis_centered .* transpose(slopes) :
                 centered))

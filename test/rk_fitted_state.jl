@@ -1311,11 +1311,11 @@ end
 @stestset "a value RK preparation folds is frozen too" begin
     # A completed covariate's anchors are read only by the parameter-dependent
     # completion, so RKPPL folds them at preparation, not at binding. The
-    # design keeps every missing entry, as on `reprocess`.
+    # design keeps every missing entry in its row, as on `reprocess`.
     rk = RKBRMI(FM.completed(TRAIN))
     state = brm_fitted_state(rk)
     @test !isempty(state.fitted)
-    check_data_free(FM.completed, state, rk, rows(TRAIN, [1, 5, 10, 15, 20, 21]))
+    check_data_free(FM.completed, state, rk, rows(TRAIN, 1:21))
 end
 
 @stestset "a data-free binder binds what the training binder binds" begin

@@ -7,11 +7,11 @@
 # + full-fit coefficient ranking on simulated sparse truth); projective
 # predictive inference has NO BRM counterpart (grep-clean in src/) and is
 # recorded as a capability gap in the brief, not worked around here.
-using Random, Statistics, Distributions, JSON, LogExpFunctions
-using PSIS
+using Random, Statistics, Distributions, JSON
 using BayesianRegressionModels, StanBlocks, BridgeStan, LogDensityProblems
 using WarmupHMC, Enzyme
 include(joinpath(@__DIR__, "quorum.jl"))  # chains through WarmupHMC's quorum sampler
+include(joinpath(@__DIR__, "psis_loo.jl"))  # leave-one-out scores, one observation at a time
 using DifferentiationInterface: AutoEnzyme
 
 const BRM = BayesianRegressionModels
@@ -52,24 +52,13 @@ function sample_fit(builder, dat, tag, seed; draws=800)
     return sb, problem
 end
 
-function psis_loo(ll)
-    ll3 = reshape(ll, size(ll, 1), 1, size(ll, 2))
-    res = psis(-ll3; normalize=true, warn=false)
-    lw = res.log_weights
-    pointwise = vec(dropdims(logsumexp(ll3 .+ lw; dims=(1, 2)); dims=(1, 2)))
-    lpd = vec(dropdims(logsumexp(ll3; dims=(1, 2)) .- log(size(ll, 1)); dims=(1, 2)))
-    elpd = sum(pointwise)
-    Dict("elpd" => elpd, "se" => sqrt(length(pointwise) * var(pointwise)),
-        "p_loo" => sum(lpd) - elpd, "kmax" => maximum(res.pareto_shape),
-        "pointwise" => pointwise)
-end
-
 function loo_of(builder, dat, tag, seed)
     f = JSON.parsefile(joinpath(OUT, "$tag.json"))
     sb = SBBRMI(builder(dat); mod=@__MODULE__)
     problem = StanBlocks.stan_instantiate(sb;
         path=joinpath(SCRATCH, ".out", "stan", "kulp_$tag.stan"))
-    Cc = hcat([Float64.(f["draws"][i]) for i in eachindex(f["names"])]...)
+    # The file also holds transformed parameters, which Stan lists after the parameters.
+    Cc = hcat([Float64.(f["draws"][i]) for i in 1:BridgeStan.param_num(problem.model)]...)
     P = permutedims(hcat([BridgeStan.param_unconstrain(problem.model, collect(Cc[i, :]))
         for i in axes(Cc, 1)]...))
     gq_names = BridgeStan.param_names(problem.model; include_gq=true)

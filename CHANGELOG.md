@@ -12,6 +12,129 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.159
+
+- **Breaking:** `factor(x; ref=k)` on integer codes takes the level whose value
+  is `k` as the reference, whatever codes the column holds. It swapped `k` with
+  code 1, which is the reference only when the codes start at 1. On codes 0
+  and 1, `factor(sex; ref=1)` compared with 0; it now compares with 1, so the
+  coefficient changes its sign and the intercept is the mean of the other
+  group. A `k` that no fitted row has is refused; on codes 1, 2 and 4,
+  `ref=3` silently compared with 2. Models whose codes start at 1 and contain
+  `k`, and `factor(x)` without `ref`, are unchanged. If a fit relied on the old
+  reference, name that level: `ref=0` in the first example. On `RKBRMI`, `k`
+  is looked up among the fitted levels, so new rows without that level replay.
+- **Breaking:** `generative_plan(plan, new_df)` keeps the fitted preprocessing:
+  factor levels, scaling, and the domains and projections of a basis. Only the
+  grouping levels come from `new_df`. It refitted all of them on the new rows,
+  so draws moved with `transport_draws` met another design. With `zscale(x)`
+  fitted on 0, 10 and 20, the new rows 20 and 30 read `x = 20` as -0.71
+  instead of 1. A factor level the fit has never seen is refused. For a new fit
+  on other data use `generative_plan(builder, new_df; mod=@__MODULE__)`.
+- **Breaking:** `x & g` with a categorical `g` gives one slope per level when
+  the formula does not contain `x`, on both backends and as in R. `SBBRMI` gave
+  K-1 slopes, which left the first level without one: with levels a, b and c,
+  `mu ~ 1 + x & g` had slopes for b and c, and the rows of a got none. It now
+  has three. `RKBRMI` had three already. A prior stated for `x & g` applies to
+  all of them. In `x & g + x & h` only the first product has a slope per level.
+  Formulas that contain `x` are unchanged on `SBBRMI`, and `RKBRMI` now accepts
+  `x + x & g` as well.
+- **Breaking:** `ar(t)` refuses unsorted or repeated times, as `dar(t)` does.
+  The path has one step per row, so on times 1, 3, 2 the value at time 2
+  followed that of time 3. Sort the rows by `t`. For several series use
+  `cdar(t; by=series)`, and for rows that share a time `rw(t)`. To keep the old
+  meaning, one step per row in the order of the rows, use a row number.
+- **Breaking:** On `RKBRMI`, `reprocess` refuses new data in which an `mi(x)`
+  covariate is missing in other rows than in the fit, as `SBBRMI` does. The
+  fit's draws hold one value per missing row, and with as many missing entries
+  in other rows each value went to another row. Predict on such data with
+  `reprocess(rk, new_data; resample_covariates=[:x], keep_observed=true)`. The
+  same holds for `RKBRMI(brmi, state)` and `rk_design_binder`. A fitted state
+  stored by an earlier version does not record the rows and warns.
+- With `resample_groups`, `RKBRMI(brmi, state)` still accepts an `mi(x)`
+  covariate that is missing in other rows than in the fit. It is a model of its
+  own rows, and draws of the fit do not apply to it. `brm_svi_fit` goes on to a
+  window of new units this way. `brm_smc_update` also takes data in which the
+  missing entries have moved to other rows, because it weighs the draws by the
+  density of the new data. The update of a Laplace fit starts from `reprocess`
+  and refuses them.
+- `RKBRMI` refuses a `CategoricalVector` inside `&` and asks for its integer
+  codes. It stopped with an internal error that did not name the cause.
+- `transport_draws` gives each predictor its own random effects when two of
+  them have a plain `(1 | g)` on the same grouping. Both got those of one
+  predictor.
+- On `SBBRMI`, `reprocess` refuses other times for `ar(t)` and `dar(t)` than
+  the fitted ones or a leading part of them. It gave the new rows the fitted
+  path by their position, whatever their times were. `RKBRMI` refused already.
+- A space by period `hsgp(x, y, time; period=P, domain=…)` refuses locations
+  outside its domain, when the model is built and on replay, on both backends.
+  It evaluated the basis there without a message.
+- On `RKBRMI`, a replayed space by period `hsgp` with
+  `orthogonal_to=:intercept` keeps the centring of the fitted locations. It
+  centred again over the new ones, so a prediction depended on which locations
+  were asked for together.
+- On `RKBRMI`, `hsgp(x; domain=…, extrapolate=:clamp)` holds the curve at the
+  edge of the fitted data range, as it does without `domain=` and as `SBBRMI`
+  does. The option had no effect.
+- A fitted state (`brm_fitted_state`) stored by an earlier version for a model
+  with one of these last two terms lacks the values they now keep, and is
+  refused with a message. Export it again from the fit.
+
+## 0.3.158
+
+- `brm_description` states an `hsgp` term as the model computes it, on both
+  backends. For each axis it gives the centre and the fitted half-width of the
+  domain and the number of basis functions, and with `cov_by` the covariance
+  of the kernel the data value selects. The options `periodic`, `multiply`, `anchor`,
+  `rows`, `at` and `extrapolate=:clamp` now appear in the definition. Before,
+  the text named the approximation without its range or size and printed a
+  field with such an option like one without it.
+- The predictor equation of a description contains a `gmrf(...)` term, without
+  a coefficient. The term was missing, or had a coefficient the model does not
+  have.
+- An interaction with `factor(g; ref="b")` names the level its coefficient
+  belongs to. It named the level at that position before the reference moved.
+- `predictors(brmi, lp)` classifies every data column. A column of text, a
+  categorical vector and an integer or Boolean column are categorical, a real
+  column is continuous, and a column with missing values counts as the type of
+  its other values. One such column made the call return nothing for the whole
+  formula.
+- `predictors` reports an intercept only where the formula has one: `0 + x` and
+  `(0 + x | g)` have none.
+- `outcomes(brmi)` adds `expr` to each `:linear_predictor` argument: the whole
+  argument as written. In `Poisson.(exp.(eta + log.(exposure)))` the existing
+  `link_fn` and `link_lp` do not contain the exposure.
+- `brm_predictionsplot`, `brm_slopesplot` and `brm_comparisonsplot` draw one
+  curve and ribbon for each combination of the other grid columns that vary,
+  with a legend. They drew a single ribbon through all rows at the same x.
+- Help texts that a comment or blank line separated from their function are
+  attached again, and the help of `s(x)` says that both backends implement it.
+- The web app's predictive panels show outcomes simulated by the model next to
+  the observed ones, so ordinal, Bernoulli, zero-inflated and offset models have
+  a real check. They showed draws of the linear predictor. For outcomes that
+  name a category the panel compares shares of rows. A panel for a second
+  parameter, such as `sigma`, evaluates the whole argument. Each element of a
+  matrix parameter has its own row in the draw tables, and the example list
+  sorts by the tier number. The points of the Pathfinder fit lie around the
+  centre of the fit; they lay around one random draw from it. The web app needs
+  WarmupHMC 0.3.59 or newer.
+- `brm_formula_violation(source; calls)` checks a model that somebody typed
+  before it is built, and `brm_formula_calls()` gives the names such a model may
+  call. The web app had both to itself, and its list refused 50 functions BRM
+  exports for formulas, such as `rw`, `car`, `gmrf`, `r2d2` and `restricted`. An
+  application adds its own functions with `calls`, and a `BRMFormulaViolation`
+  carries a `kind` for the application's own wording. `constant`, `ode_rk45`,
+  `ode_bdf` and `kernel` stay refused: they do more than calculate from their
+  arguments.
+- Posterior and effect plots name the interval they draw on the axis, for
+  example `Response (95/80/50% HDI)`, and in the tooltip.
+- `docs/examples/model_comparison.jl` smooths the importance weights of each
+  observation over the draws. It smoothed over the observations, so its scores
+  were wrong. The three leave-one-out examples share one function, and
+  `alternative_samplers.jl` and `kulprit.jl` run again.
+- The plotting extension needs AlgebraOfVega 0.2.207 or newer (before, 0.2.108).
+  An environment that plots BRM results raises its own `[compat]` entry.
+
 ## 0.3.157
 
 - New: `brm_backend_agreement(transport, rk_problem, stan_model, points)` reports

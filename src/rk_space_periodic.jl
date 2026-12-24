@@ -15,6 +15,11 @@ function _rk_plan_space_periodic_hsgp_term!(prepared, target, data, columns, tak
         _rk_plan_spline_axis!(axis, target, "hsgp", data, columns)
     end
     columns[state.at.source] = data[state.at.source]
+    # `orthogonal_to=` centres the spatial basis over the training locations:
+    # fit-role copies of the axes, so a frozen `reprocess` keeps that centring
+    # while the basis reads the new locations.
+    fit_axes = state.orthogonal === nothing ? nothing :
+        Tuple(_rk_fit_twin!(derived, columns, taken, data, axis) for axis in axes[1:end-1])
     id = _rk_mint_smooth_id!(taken, columns,
         "hsgp_" * join(string.(axes), "_"))
     modes = _rk_fit_input!(derived, columns, taken, Symbol(id, :_modes),
@@ -31,7 +36,7 @@ function _rk_plan_space_periodic_hsgp_term!(prepared, target, data, columns, tak
     options = (; id, k=state.K, cov=:space_periodic, iso=state.iso,
         spatial_axes=axes[1:end-1], periodic_axis=last(axes),
         fits=state.fits, fixed_fits=state.fits, latent=false,
-        orthogonal=state.orthogonal,
+        orthogonal=state.orthogonal, fit_axes,
         at=state.at.source, modes, settings, period_modes, period_settings,
         setting_sources=get(state, :setting_sources, nothing),
         rho_prior=state.rho_prior, sigma_prior=state.sigma_prior,
@@ -45,7 +50,8 @@ function _rk_space_periodic_proxy(term, cov, columns, modes, settings)
     options = merge(term.options, (; cov, k, modes, settings,
         fixed_fits=cov === :periodic ? nothing : term.options.fixed_fits,
         orthogonal=cov === :periodic ? nothing : term.options.orthogonal,
-        mask=nothing, fit_axes=nothing, anchor=nothing))
+        mask=nothing, fit_axes=cov === :periodic ? nothing : term.options.fit_axes,
+        anchor=nothing))
     _RKTermSpec(:hsgp, collect(columns), options, term.addressee, term.label)
 end
 
@@ -60,6 +66,8 @@ function _rk_ast_value_space_periodic_hsgp(definitions, term, taken, bindings)
     spatial = _rk_space_periodic_proxy(term, :exp_quad, o.spatial_axes,
         o.modes, o.settings)
     temporal = _rk_space_periodic_proxy(term, :periodic, (o.periodic_axis,), pm, ps)
+    fit = _rk_hsgp_fitted(spatial) ?
+        _rk_ast_hsgp_fit!(definitions, stmts, spatial, taken) : nothing
     space_basis = _rk_ast_hsgp_basis_graph!(definitions, spatial, taken)
     period_basis = _rk_ast_hsgp_periodic_basis_graph!(definitions, temporal, taken)
     P = _rk_ast_fresh_name(string(o.id, "_space_basis"), taken)
@@ -68,7 +76,9 @@ function _rk_ast_value_space_periodic_hsgp(definitions, term, taken, bindings)
     H = _rk_ast_fresh_name(string(o.id, "_harmonics"), taken)
     push!(stmts,
         Expr(:(=), Expr(:tuple, P, W),
-            Expr(:call, space_basis, o.spatial_axes..., o.modes, o.settings)),
+            Expr(:call, space_basis, o.spatial_axes..., (fit === nothing ? () : (fit,))...,
+                _rk_hsgp_setting_actuals(spatial.options,
+                    _rk_hsgp_basis_setting_formals(spatial))...)),
         Expr(:(=), Expr(:tuple, Q, H),
             Expr(:call, period_basis, o.periodic_axis, pm, ps)))
     sf = _rk_ast_hsgp_floor!(definitions, stmts, spatial, taken)

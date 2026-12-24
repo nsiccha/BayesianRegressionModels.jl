@@ -5,11 +5,11 @@
 # (linear / quadratic / cubic in scaled age+hours) compared by PSIS-LOO
 # (elpd; az.compare equivalent) from BRM pointwise likelihoods + PSIS.jl,
 # then P(>50K) over age for model 2.
-using Random, Statistics, Distributions, CSV, DataFrames, JSON, LogExpFunctions
-using PSIS
+using Random, Statistics, Distributions, CSV, DataFrames, JSON
 using BayesianRegressionModels, StanBlocks, BridgeStan, LogDensityProblems
 using WarmupHMC, Enzyme
 include(joinpath(@__DIR__, "quorum.jl"))  # chains through WarmupHMC's quorum sampler
+include(joinpath(@__DIR__, "psis_loo.jl"))  # leave-one-out scores, one observation at a time
 using DifferentiationInterface: AutoEnzyme
 
 const BRM = BayesianRegressionModels
@@ -65,18 +65,6 @@ function fit_model(builder, data, tag, seed; draws=800)
     Dict("n_draws" => size(P, 2), "divergences" => fit.n_divergent_samples,
         "params" => rows, "names" => string.(con_names),
         "draws" => [C[:, i] for i in eachindex(con_names)], "ll" => LL)
-end
-
-function psis_loo(ll)
-    res = psis(-ll; normalize=true, warn=false)
-    lw = res.log_weights
-    pointwise = vec(logsumexp(ll .+ lw; dims=1))
-    lpd = vec(logsumexp(ll; dims=1) .- log(size(ll, 1)))
-    elpd = sum(pointwise)
-    se = sqrt(length(pointwise) * var(pointwise))
-    Dict("elpd" => elpd, "se" => se, "p_loo" => sum(lpd) - elpd,
-        "kmax" => maximum(res.pareto_shape), "kbad" => sum(res.pareto_shape .> 0.7),
-        "pointwise" => pointwise)
 end
 
 b1 = @brm begin

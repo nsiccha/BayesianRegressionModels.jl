@@ -202,13 +202,13 @@ end
     @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
 end
 
-@stestset "completed covariates use categorical contrasts and transformed interaction operands" begin
+@stestset "completed covariates take a slope per level and transformed interaction operands" begin
     df = merge(PRODUCT_DATA, (; group=[1,2,3,1,2]))
     builders = (COMPLETED_CATEGORY, CATEGORY_COMPLETED,
         LOG_COMPLETED_CATEGORY, STANDARDIZED_COMPLETED_CATEGORY)
     for (index, builder) in enumerate(builders)
         sb = SBBRMI(builder(df); mod=@__MODULE__, total_groups=())
-        @test length(popcoefnames(sb.parent, :mu)) == 3
+        @test length(popcoefnames(sb.parent, :mu)) == 4
         @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
         problem = StanBlocks.stan_instantiate(sb.model)
         names = BridgeStan.param_unc_names(problem.model)
@@ -226,8 +226,9 @@ end
         values = index == 3 ? log.(completed) : index == 4 ?
             (completed .- mean(skipmissing(df.x))) ./ std(collect(skipmissing(df.x))) : completed
         mu = at["pop_mu_beta_pop.1"] .+ values .* (
-            at["pop_mu_beta_pop.2"] .* (df.group .== 2) .+
-            at["pop_mu_beta_pop.3"] .* (df.group .== 3))
+            at["pop_mu_beta_pop.2"] .* (df.group .== 1) .+
+            at["pop_mu_beta_pop.3"] .* (df.group .== 2) .+
+            at["pop_mu_beta_pop.4"] .* (df.group .== 3))
         full_names = BridgeStan.param_names(problem.model; include_tp=true, include_gq=true)
         full = BridgeStan.param_constrain(problem.model, q; include_tp=true, include_gq=true,
             rng=BridgeStan.StanRNG(problem.model, 72))

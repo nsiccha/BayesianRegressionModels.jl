@@ -28,10 +28,11 @@ Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [compat]
-AlgebraOfVega = "0.2.108"
+AlgebraOfVega = "0.2.207"
 BayesianRegressionModels = "0.3"
 HTMXObjects = "0.1.311"
 BridgeStan = "2.9"
+WarmupHMC = "0.3.59"
 
 [extras]
 RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
@@ -69,5 +70,5 @@ rev = "5470bb186f9ea73efa2807a9fafd11b866d832f8"
 url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl.git"
 
 [sources.WarmupHMC]
-rev = "18c18c30035da7f3c4c91469a5be64cd904f72ae"
+rev = "983cb757f8fae721b264535492bdbfab44a6d51b"
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"

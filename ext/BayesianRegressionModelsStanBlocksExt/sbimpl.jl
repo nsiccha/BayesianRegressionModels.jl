@@ -4314,6 +4314,13 @@ _sb_holds_restricted(x::Expr) =
 # the public newest-world entry for consumer-defined method-based families
 # and extensions. This boundary is used only while compiling a model,
 # never during sampling.
+"""
+    stan_code(sb::SBBRMI) -> String
+
+Return the transpiled Stan source generated from `sb.model`. Forwards
+to `StanBlocks.stan_code`. Useful for inspecting what the sbimpl walker
+emitted before compiling.
+"""
 StanBlocks.stan_code(sb::SBBRMI) = Base.invokelatest(StanBlocks.stan_code, sb.model)
 
 """
@@ -4736,6 +4743,33 @@ function _sb_reprocess_resample(sb::SBBRMI, new_df, groups, freeze::Bool, held_o
     prepared = reprocess(hybrid, new_df; freeze_constants=freeze, held_out)
     conditioned = isempty(conditions) ? prepared : _sb_condition_groups(prepared, conditions, groups)
     _sb_mark_resample_groups(conditioned, groups; members=members.selection)
+end
+
+# The records whose emission prepares them from the rows it is given even when
+# fitted ones are at hand: a walk's step grid and levels, an areal graph, a
+# field's mesh, a space × period basis' centring and an outcome's levels.
+const _SB_ROW_PREPARED_KINDS = (:rw, :cdar, :car, :gmrf, :space_periodic_hsgp,
+    :categorical_outcome, :ordinal_outcome)
+
+# `sb`, a model emitted on `new_df`, with each such record replayed from the
+# fitted one, as `reprocess` does. A record the emission lacks (an outcome the
+# new rows do not hold) has nothing to replay.
+function _sb_keep_fitted_terms(sb::SBBRMI, fitted, new_df)
+    kept = sort!(Symbol[key for (key, e) in fitted if e.kind in _SB_ROW_PREPARED_KINDS &&
+        haskey(sb.preproc, key) && sb.preproc[key].kind === e.kind])
+    isempty(kept) && return sb
+    df = _sb_replay_data(sb, new_df, true)
+    data, preproc = Dict{Symbol,Any}(sb.data), Dict{Symbol,PreprocEntry}(sb.preproc)
+    handled = Set{Symbol}()
+    for key in kept
+        mark = _sb_unmarked_value(sb, key, sb.data[key])
+        isnothing(mark) && continue
+        _sb_reprocess_entry!(data, preproc, handled, key, fitted[key], df, true)
+        # A held-out outcome keeps its mark over the values it now holds.
+        key in sb.held_out && (data[key] = StanBlocks.stan.maybecv(key, data[key]))
+    end
+    model = _sb_slic(sb.model.model, data, sb.model)
+    SBBRMI(sb.parent, model, data, preproc, copy(sb.held_out), sb.bindings, sb.source)
 end
 
 # The steps a walk replay appends past the fitted grid (`_sb_rw1`, `_sb_cdar`):
