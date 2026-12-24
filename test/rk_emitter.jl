@@ -1241,12 +1241,14 @@ end
         s ~ Exponential(1)
         y .~ Normal.(mu, s)
     end)
-    # Product mains meet product sums: (x & g) & z sums to x * z.
-    @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
+    # `x * z` holds `x & z`, so `(x & g) & z` has contrasts of `g` beside it.
+    starred = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x * z + (x & g) & z
         s ~ Exponential(1)
         y .~ Normal.(mu, s)
     end)
+    @test [t.label for t in only(starred.predictors).terms] ==
+        [:Intercept, :x, :z, :int_x_x_z, :int_int_x_x_g_lvl_2_x_z, :int_int_x_x_g_lvl_3_x_z]
     # Negated affine cousins collide with an intercept (1 - x).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + (1 - x) + x & g

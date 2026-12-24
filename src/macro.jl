@@ -4768,7 +4768,7 @@ function _nested_rewrite_categorical!(target, lhs, rhs, pending, occupied)
               "marker: `CategoricalLogit(@brm(formula))`. Do not mix marked " *
               "and explicit class predictors.")
 
-    formula = parent(only(args))
+    formula = _brm_resolve_formula_products(parent(only(args)), target)
     if _nested_class_block_formula(formula)
         # One predictor for every class: the class count is the response's
         # level count at binding, not a property of this declaration.
@@ -4807,7 +4807,7 @@ _nested_class_block_formula(x::NamedColumn) = parent(x) isa DataColumn &&
     _nested_class_block_column(eltype(parent(parent(x))))
 _nested_class_block_column(::Type{T}) where {T} = T <: Real && !(T <: Integer)
 _nested_class_block_formula(x::ExprColumn) =
-    getf(x) in (+, &) && isempty(getkwargs(x)) &&
+    getf(x) in (+, &) && (isempty(getkwargs(x)) || _brm_is_product(x)) &&
     all(_nested_class_block_formula, getargs(x))
 
 # The class predictors a concise `y ~ CategoricalLogit(@brm(formula))` expanded

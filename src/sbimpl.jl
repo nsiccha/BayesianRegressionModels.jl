@@ -11290,12 +11290,12 @@ _sb_collect_terms_expr!(acc, ::typeof(+), x) = foreach(a -> _sb_collect_terms!(a
 # `(expr | group)` is kept as-is; `_sb_linear_predictor!` splits it off into
 # the ranef side of the additive linear predictor.
 _sb_collect_terms_expr!(acc, ::typeof(|), x) = push!(acc, x)
-# `a * b` -- kept whole for the predictor-term layer. Under `~`, a `*` over raw
-# data columns is a protect-style materialised term (popefs supplies its beta);
-# a `*` that references a sampled coefficient is NOT a formula term at all and is
-# rejected in `_sb_predictor_term!(::typeof(*))` with a pointer to the assignment
-# (`=`) form. The old `scalar*data` LP escape hatch was dropped in 84434c7 so `~`
-# stays formula-only and `coef * col` has exactly one spelling (`lp = coef * col`).
+# `a * b` is a term of its own here: the product of two columns was replaced by its
+# main effects and interaction when the model was built (`_brm_resolve_products`).
+# What is left is a column times numbers, one materialised column (popefs supplies
+# its beta), or a `*` that references a sampled coefficient. That is NOT a formula
+# term and is rejected in `_sb_predictor_term!(::typeof(*))` with a pointer to the
+# assignment (`=`) form, so that `coef * col` has exactly one spelling.
 _sb_collect_terms_expr!(acc, ::typeof(*), x) = push!(acc, x)
 # `factor(c, ref=k)`: configurable reference level for a categorical
 # column. Re-encode at term-collection time (swap level k <-> the lowest code)

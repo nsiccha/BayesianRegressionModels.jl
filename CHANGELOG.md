@@ -14,6 +14,16 @@ instead of failing at run time.
 
 ## 0.3.160
 
+- **Breaking:** `x * z` of two columns in a formula means `x + z + x & z`, as in R
+  and as the documentation said. It was one product column with one coefficient.
+  Write `x & z` or `protect(x * z)` for that model. The rule holds for factors
+  (an integer column is one), for transformed and completed columns, and in a
+  group block, `(1 + x * z | s)`. A term the formula has already is not added
+  again, and `a * b * c` has all seven terms. A sum in the product is its terms:
+  `(x + w) * z` is `x + w + z + x & z + w & z`. A column times numbers
+  (`x * 2`, `slope * x`) and everything inside a call (`offset(slope * x)`,
+  `log(x * z)`) stay as they were. Refused are `x * x` (write `x^2`) and a number
+  beside several columns (`2 * x * z`; write `protect(2 * x * z)`).
 - **Breaking:** `g & h` of two factors has as many coefficients as the formula's
   other terms leave open, as in R. `0 + g & h` has one per combination. SBBRMI
   gave it (K₁−1)·(K₂−1) and dropped the first level of each factor.
