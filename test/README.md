@@ -1423,7 +1423,8 @@ with a centered block on Stan and one with a standardized completion on RK. Both
 agree as built. Wrappers around RK's problem then make each check of the report
 fail: another log density or gradient, a point where one backend alone is
 finite or raises, no comparable point, and an answer that changes after a far
-point.
+point. It also moves matrices of draws both ways and compares them with the
+moved columns.
 
 `nlme_shares_units.jl` (test environment) reads such a completion with region
 units: the centred reading refused, the non-centered grouped coordinates as

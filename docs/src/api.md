@@ -177,8 +177,8 @@ operation below.
 
 ### [`brm_stan_point_to_rk`](@id brm_stan_point_to_rk)
 
-Transform a Stan unconstrained point into RK coordinates, including the
-transport's nonlinear blocks. Its contract is documented with the inverse,
+Transform a Stan unconstrained point, or a matrix of draws (coordinates × draws),
+into RK coordinates, including the transport's nonlinear blocks. Its contract is documented with the inverse,
 [`brm_rk_point_to_stan`](@ref).
 
 ## Draws and summaries

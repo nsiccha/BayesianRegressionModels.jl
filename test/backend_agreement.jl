@@ -1,5 +1,6 @@
 # test/backend_agreement.jl — `brm_backend_agreement`, the report on whether
-# RKBRMI and SBBRMI give the same log density and gradient.
+# RKBRMI and SBBRMI give the same log density and gradient, and the coordinate
+# maps over whole matrices of draws.
 #
 # Two models: one with a centered random-effect block on Stan, one with a
 # standardized completion on RK, so in both the densities differ by a
@@ -176,4 +177,27 @@ end
         @test occursin("after an evaluation at a far point", r.detail)
     end
     @test report(CENTERED; problem=leaking(CENTERED.problem), extreme=10.0).agree
+end
+
+@testset "a matrix of draws moves as its columns do" begin
+    for (; t, points) in (CENTERED, COMPLETION)
+        U = reduce(hcat, points[2:3])
+        saved = copy(U)
+        S = brm_rk_point_to_stan(t, U)
+        @test S isa Matrix{Float64}
+        @test S == [brm_rk_point_to_stan(t, U[:, 1]) brm_rk_point_to_stan(t, U[:, 2])]
+        # Not a permutation of the same numbers.
+        @test sort(vec(S)) != sort(vec(U))
+        back = brm_stan_point_to_rk(t, S)
+        @test back == [brm_stan_point_to_rk(t, S[:, 1]) brm_stan_point_to_rk(t, S[:, 2])]
+        @test back ≈ U atol=1e-12 rtol=1e-12
+        @test brm_rk_point_to_stan(t, view(U, :, 2:2)) == S[:, 2:2]
+        @test U == saved
+        for move in (brm_rk_point_to_stan, brm_stan_point_to_rk)
+            none = move(t, zeros(length(t), 0))
+            @test none isa Matrix{Float64} && size(none) == (length(t), 0)
+            @test_throws "one draw per column" move(t, permutedims(U))
+            @test_throws "one draw per column" move(t, zeros(0, 0))
+        end
+    end
 end
