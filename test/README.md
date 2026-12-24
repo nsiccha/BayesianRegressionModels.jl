@@ -2420,6 +2420,12 @@ where q* is known, settling brings the returned factor closer to q* and its glob
 means within half an optimal sd (the earlier schedule: about one). About 6 minutes
 warm, most of it the exact Hessian; it accepts testset substring filters.
 
+`nlme_svi_device_state.jl` checks what a device runner reads and writes by name:
+a unit's factor, the state out of a run and back into it, the iterate histories,
+the problem's controls and scale rule, and the field order of the bound records.
+Fits advanced through the state alone must equal the native ones. Most sets use an
+analytic toy, the last two one small model. It accepts testset substring filters.
+
 `nlme_svi_stationarity.jl` checks the bounded parameter-iterate guard: stationary
 autocorrelated series, 1,000-coordinate multiplicity, slow drift, an unvisited
 unit, exact thinning clocks, serialization, and marginal scales without a dense
