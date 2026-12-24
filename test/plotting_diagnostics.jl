@@ -24,6 +24,15 @@ spec_objects(value) = value isa AbstractDict ?
 datatables(spec) = filter(d -> get(d, "values", nothing) isa AbstractVector &&
     all(r -> r isa AbstractDict, d["values"]), spec_objects(spec))
 
+# The value axis title of a ribbon figure and what its tooltip calls the estimate.
+function intervals_named(spec)
+    axis = only(unique(string(d["y"]["title"]) for d in objects(spec)
+                       if get(d, "y", nothing) isa AbstractDict && get(d["y"], "title", nothing) isa AbstractString))
+    rows = unique(string(d["title"]) for d in objects(spec)
+                  if startswith(string(get(d, "title", "")), axis * ": "))
+    axis, chopprefix(only(rows), axis * ": ")
+end
+
 @testset "optional AoV diagnostic specifications" begin
     @test !isnothing(Base.get_extension(BayesianRegressionModels,
                                        :BayesianRegressionModelsAlgebraOfVegaExt))
@@ -38,6 +47,20 @@ datatables(spec) = filter(d -> get(d, "values", nothing) isa AbstractVector &&
     @test_throws ErrorException brm_posteriorplot(draws; probs=[0.5, 0.9])
     @test_throws ErrorException brm_posteriorplot(draws; probs=Float64[])
     @test_throws ErrorException brm_posteriorplot(fill(NaN, 2, 3))
+
+    # The figure says which intervals it draws: on the axis their masses and
+    # kind, and in the tooltip the point and the widest band.
+    @test intervals_named(posterior) == ("Response (90/80/50% ETI)", "median (90% interval)")
+    saved = [(; time, q05=0.0, q10=0.1, q25=0.2, q50=0.5, q75=0.8, q90=0.9, q95=1.0)
+             for time in 1:3]
+    @test intervals_named(to_vegalite(brm_posteriorplot(saved; ylabel="Level"); interactive=false)) ==
+        ("Level (90/80/50% ETI)", "median (90% interval)")
+    # Bands the caller names without their masses are not guessed.
+    own = to_vegalite(brm_posteriorplot(saved; bands=[:q10 => :q90]); interactive=false)
+    @test intervals_named(own) == ("Response", "median (q10–q90)")
+    @test_throws ArgumentError brm_posteriorplot(saved; how=:other)
+    # A draws matrix is summarized by equal tails only.
+    @test_throws ArgumentError brm_posteriorplot(draws; how=:hdi)
 
     observations = (; x=[2, 4, 6], response=[5.0, 8.0, 11.0])
     observed = to_vegalite(brm_posteriorplot(draws; x=observations.x, observations);
@@ -145,6 +168,10 @@ end
                   for key in keys(summary))
     end
     @test any(d -> get(d, "field", nothing) == "q50", objects(pred))
+    @test intervals_named(pred) == ("Response (95/80/50% HDI)", "median (95% interval)")
+    equal_tailed = brm_predictionsplot(cond; probs=[0.975, 0.5], how=:eti)
+    @test intervals_named(to_vegalite(equal_tailed; interactive=false))[1] ==
+        "Response (97.5/50% ETI)"
     @test_throws ErrorException brm_predictionsplot((; grid=cond.grid))
     @test_throws ErrorException brm_predictionsplot(cond; by=:nope)
     nofocal = merge(cond, (; focal=nothing))
@@ -154,8 +181,8 @@ end
 
     slope = merge(cond, (; wrt=:x))
     slope_spec = to_vegalite(brm_slopesplot(slope); interactive=false)
-    @test any(d -> get(d, "title", nothing) == "Slope wrt x",
-              objects(slope_spec))
+    @test intervals_named(slope_spec) ==
+        ("Slope wrt x (95/80/50% HDI)", "median (95% interval)")
     @test_throws ErrorException brm_slopesplot(cond)
 
     contrast = (; draws=[Float64(i + j) for i in 1:20, j in 1:6],
@@ -165,6 +192,7 @@ end
     comp = to_vegalite(brm_comparisonsplot(contrast; x_by=:x); interactive=false)
     @test all(d -> !haskey(d, "params"), objects(comp))
     @test any(d -> get(d, "field", nothing) == "pair", objects(comp))
+    @test intervals_named(comp) == ("Difference (95% HDI)", "median (95% interval)")
     comp_tables = datatables(comp)
     # AoV merges the ribbon and null-reference layers into one table with
     # `__src` provenance: 6 ribbon rows plus 6 reference rows here.

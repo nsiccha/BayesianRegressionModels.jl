@@ -8,17 +8,34 @@ const BRM = BayesianRegressionModels
 
 const COLORS = ["#0B7BEC", "#E67E22", "#16877A", "#984EA3"]
 const BANDS = [:q05 => :q95, :q10 => :q90, :q25 => :q75]
+const BANDS_PROBS = [0.9, 0.8, 0.5]
+
+# The axis label with the intervals the bands hold: `Response (95/80/50% HDI)`.
+# Bands whose masses or kind the caller does not state stay unnamed.
+function _interval_label(label, probs, how)
+    (isnothing(probs) || isnothing(how)) && return label
+    haskey(_INTERVAL_KINDS, how) || throw(ArgumentError(
+        "Posterior plot: `how` must be `:hdi` or `:eti` (got `$how`)."))
+    percent(p) = (v = round(100p; digits=2); isinteger(v) ? string(Int(v)) : string(v))
+    string(label, " (", join(percent.(probs), "/"), "% ", _INTERVAL_KINDS[how], ")")
+end
+const _INTERVAL_KINDS = (; hdi="HDI", eti="ETI")
 
 """
 Posterior quantile ribbons; these are not automatically predictive intervals.
-`series` (`_conditional_series`) draws one coloured ribbon per level of `:series`.
+`probs` and `how` (`:hdi` or `:eti`) state what the `bands` hold, for the axis
+label and the tooltip. `series` (`_conditional_series`) draws one coloured
+ribbon per level of `:series`.
 """
 function posteriorplot(curves; x=:time, ylabel="Response", title="",
                        observations=nothing, observed_y=:response, logscale=false,
-                       xlabel="Observation", bands=BANDS, observation_markersize=7,
-                       series=nothing)
+                       xlabel="Observation", bands=BANDS,
+                       probs=bands == BANDS ? BANDS_PROBS : nothing,
+                       how=bands == BANDS ? :eti : nothing,
+                       observation_markersize=7, series=nothing)
+    ylabel = _interval_label(ylabel, probs, how)
     ribbon = data(curves) * mapping(x => xlabel, :q50 => ylabel) *
-        _series_color(series) * lineribbon(bands=bands)
+        _series_color(series) * lineribbon(; bands, probs, point=:median)
     layers = isnothing(observations) ? ribbon : ribbon +
         data(observations) * mapping(x => xlabel, observed_y => ylabel) *
         visual(Scatter; color="#252525", opacity=0.65, markersize=observation_markersize)
@@ -106,6 +123,8 @@ function BRM.brm_posteriorplot(draws::AbstractMatrix; x=axes(draws, 2),
         "Posterior interval probabilities must lie strictly between zero and one")
     !isempty(probs) && issorted(probs; rev=true) || error(
         "Posterior interval probabilities must be nonempty and ordered outermost first")
+    haskey(kwargs, :how) && throw(ArgumentError(
+        "A posterior plot of a draws matrix draws equal-tailed intervals and takes no `how`"))
     bands = [Symbol(:lower_, i) => Symbol(:upper_, i) for i in eachindex(probs)]
     interval_names = Tuple(Iterators.flatten((first(b), last(b)) for b in bands))
     rows = map(eachindex(x)) do i
@@ -115,7 +134,7 @@ function BRM.brm_posteriorplot(draws::AbstractMatrix; x=axes(draws, 2),
                                              quantile(values, (1+p)/2)) for p in probs))
         merge((; x=x[i], q50=quantile(values, 0.5)), NamedTuple{interval_names}(intervals))
     end
-    posteriorplot(rows; x=:x, bands, kwargs...)
+    posteriorplot(rows; x=:x, bands, probs, how=:eti, kwargs...)
 end
 
 BRM.brm_posteriorplot(curves::AbstractVector{<:NamedTuple}; kwargs...) =
@@ -263,7 +282,7 @@ function _conditional_ribbon(result::NamedTuple, x_column;
     series = _conditional_series(result.grid, x_column)
     rows, bands = _conditional_rows(result.draws, result.grid[x_column], series;
                                     probs, how)
-    posteriorplot(rows; x=:x, bands, ylabel, series, kwargs...)
+    posteriorplot(rows; x=:x, bands, probs, how, ylabel, series, kwargs...)
 end
 
 function BRM.brm_predictionsplot(cond::NamedTuple; by=:auto,
@@ -314,11 +333,11 @@ function BRM.brm_comparisonsplot(contrast::NamedTuple; x_by,
     null = contrast.how === :diff ? 0.0 : 1.0
     reference = [(; x, y=null, pair=label)
                  for label in contrast.labels for x in unique(xs)]
-    label = isnothing(ylabel) ?
-        (contrast.how === :diff ? "Difference" : "Ratio") : ylabel
+    label = _interval_label(isnothing(ylabel) ?
+        (contrast.how === :diff ? "Difference" : "Ratio") : ylabel, probs, how)
     ribbon = data(rows) * mapping(:x => xlabel, :q50 => label;
                                   col=:pair => "Comparison") *
-        _series_color(series) * lineribbon(bands=bands)
+        _series_color(series) * lineribbon(; bands, probs, point=:median)
     null_layer = data(reference) * mapping(:x => xlabel, :y => label;
                                            col=:pair => "Comparison") *
         visual(Lines; linewidth=1.5, linestyle=:dash)
