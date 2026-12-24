@@ -91,6 +91,8 @@ julia --project=test test/run.jl rk_law_overlay rk_law_checkpoints changelog
 A test that asks for JAX, C++ or JavaScript code loads the back end that writes
 it: `ReactiveKernelsJAX` for `jax_source`, `ReactiveKernelsCpp` for `cpp_source`,
 `cpp_entry` and the bindings, `ReactiveKernelsJS` for `js_source` and `js_run`.
+`entry_data`, `entry_kernel`, `entry_signature` and `rk_new_population_query` need
+`ReactiveKernelsCpp` too, also when the kernel runs in Julia.
 `setup_env.jl` takes them from the pinned ReactiveKernels checkout.
 
 Each file runs in a fresh module of its own, but BRM, ReactiveKernels, Enzyme
