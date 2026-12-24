@@ -195,8 +195,12 @@ _brm_stable_bindings(bindings::Vector{Pair{Symbol,Any}}) =
 # `#= file:line =#`, or `#= line n =#` without a file. The same model loaded from
 # another checkout, depot or host prints another place, so an identity text
 # reads every place as `#= line 0 =#`.
-_brm_unlocated_text(text::AbstractString) =
-    replace(text, r"#= (?:line \d+|[^\n]*?:\d+) =#" => "#= line 0 =#")
+const _BRM_PLACE = r"#= (?:line \d+|[^\n]*?:\d+) =#"
+const _BRM_PLACE_LINE = Regex("(?m)^[ \\t]*" * _BRM_PLACE.pattern * "[ \\t]*\\n")
+_brm_unlocated_text(text::AbstractString) = replace(text, _BRM_PLACE => "#= line 0 =#")
+# The text without places, and without the lines that hold nothing else.
+_brm_without_places(text::AbstractString) =
+    replace(text, _BRM_PLACE_LINE => "", _BRM_PLACE * r" ?" => "")
 
 # A model's declaration as source text. Outside a plate cell a callable prints as
 # what names it in this process (`Normal(#3(mu), 0.8)`), which a rebuilt model

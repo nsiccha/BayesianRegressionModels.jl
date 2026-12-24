@@ -1268,8 +1268,9 @@ end
 # finds its laws as `~` statements of undotted calls, which is how
 # `_brm_plate_kernel` lowers a plate's, so the outer dots come off here, before
 # any of them reads the cell (snag kernel-do-cell-d-bb365c90). The lambda keeps
-# the closure as written for `show`. Its undotted laws keep the meaning they
-# have in this deprecated spelling.
+# the closure as a declaration stores it (`_brm_declaration_text`), which `show`
+# prints without places. Its undotted laws keep the meaning they have in this
+# deprecated spelling.
 _brm_closure_cell(x, _checks) = x
 function _brm_closure_cell(x::Expr, checks)
     at = _is_brm_legacy_kernel_doblock(x) ? 2 :
@@ -1278,7 +1279,7 @@ function _brm_closure_cell(x::Expr, checks)
     lambda = x.args[at]
     body = _brm_closure_draws(lambda.args[2], checks)
     body == lambda.args[2] && return x
-    source = sprint(print, _brm_display_source(lambda, true))
+    source = sprint(print, Base.remove_linenums!(deepcopy(lambda)))
     cell = copy(x)
     cell.args[at] = Expr(:->, lambda.args[1], body, (; source, outputs=(), plate=nothing))
     cell
@@ -3524,9 +3525,17 @@ _brm_julia_body(x::_BRMInlineBody) = isnothing(x.julia) ? x :
     _BRMInlineBody(x.julia, x.scope, x.source, x.outputs, x.plate, x.follows_julia, nothing)
 _brm_inline_outputs(x) = ()
 _brm_inline_outputs(x::_BRMInlineBody) = x.outputs
-Base.show(io::IO, x::_BRMInlineBody) =
-    print(io, isnothing(x.plate) && !isnothing(x.source) ? x.source :
-        _brm_display_source(x.expression, true))
+# A fitted state stores and compares the text of a closure cell with the place of
+# every macro call in it. A reader sees the cell without places.
+function Base.show(io::IO, x::_BRMInlineBody)
+    declared = get(io, :brm_declaration, false)
+    if isnothing(x.plate) && !isnothing(x.source)
+        print(io, declared ? x.source : _brm_without_places(x.source))
+    else
+        print(io, declared ? Base.remove_linenums!(deepcopy(x.expression)) :
+            _brm_display_source(x.expression, true))
+    end
+end
 Base.deepcopy_internal(x::_BRMInlineBody, stack::IdDict) =
     _BRMInlineBody(Base.deepcopy_internal(x.expression, stack), x.scope, x.source,
                    x.outputs, Base.deepcopy_internal(x.plate, stack), x.follows_julia,
