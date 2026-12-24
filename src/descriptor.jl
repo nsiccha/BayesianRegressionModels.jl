@@ -3494,6 +3494,15 @@ _brm_is_design_block_column(column) =
     column.preprocess isa _BRMPopulationPreprocess &&
     column.preprocess.kind in (:population_factor_dummy, :matrix_column)
 
+# The block addresses of a population design: the column name of each string
+# factor and numeric matrix, which claims all the columns the term emitted.
+function _brm_design_block_addresses(bindings, block::Symbol)
+    columns = _brm_population_design_columns(bindings, block)
+    isnothing(columns) && return Symbol[]
+    sort!(unique!(Symbol[a for c in columns if _brm_is_design_block_column(c)
+                         for a in c.effect_addresses if a !== c.label]))
+end
+
 function _brm_design_block_columns(d::BRMDescriptor, logical::Symbol,
                                    coefficient::Symbol, entry)
     bindings = hasproperty(d.plan, :bindings) ? d.plan.bindings : Dict()
@@ -3780,11 +3789,8 @@ function brm_population_effect_coordinates(d::BRMDescriptor, logical::Symbol,
     # available labels too. Models without an absorbing block for this
     # predictor report exactly the conventional set, as before.
     recovered_labels = Symbol[c for b in blocks for c in b.population_columns]
-    design_columns = _brm_population_design_columns(
+    design_blocks = _brm_design_block_addresses(
         hasproperty(d.plan, :bindings) ? d.plan.bindings : Dict(), entry.block)
-    design_blocks = isnothing(design_columns) ? Symbol[] :
-        sort!(unique!(Symbol[a for c in design_columns if _brm_is_design_block_column(c)
-                             for a in c.effect_addresses if a !== c.label]))
     available = unique!(vcat(copy(labels), sort!(collect(keys(categorical))),
                              design_blocks, recovered_labels))
     length(label_indices) == 1 || error(
