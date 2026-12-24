@@ -2733,6 +2733,13 @@ plan = generative_plan(builder, schedule; mod=@__MODULE__)
 new_population_plan = generative_plan(plan, new_schedule)
 ```
 
+The plan form evaluates the fit's draws on `new_df`, so it keeps the fitted
+preprocessing, as [`reprocess`](@ref) does: the mean and SD of `zscale(x)`, the
+levels of a factor, the interval of an `hsgp(x)` basis, and the times of an
+`ar(time)` or `dar(time)` path. Only the levels of the grouping factors come
+from `new_df`. A factor level the fit did not see is refused. For a new fit on
+`new_df`, with preprocessing of its own, call `generative_plan(builder, new_df)`.
+
 The `SBBRMI` form has no reusable formula builder to apply to genuinely new
 groups; use [`reprocess`](@ref) on that plan for the existing frozen-constant
 replay semantics instead.
@@ -2795,17 +2802,17 @@ function generative_plan(plan::GenerativePlan, new_df;
     # conventional blocks of one group rebuilds mixed. An empty selection also
     # preserves an explicit conventional opt-out.
     selected = [b.group => b.predictor for b in total_effect_blocks(plan)]
-    # A rebuild for new groups keeps every `constant(...)` at its fitted value;
-    # the new data need not carry what it was computed from. It evaluates the
-    # fit's draws on the new rows (`_replay`).
-    constants = filter(((_, entry),) -> entry.kind === :constant, plan.preproc)
-    isempty(selected) && return generative_plan(plan.builder,new_df;
-        mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=(),
-        _frozen_preproc=isempty(constants) ? nothing : constants, _replay=true)
+    # A rebuild evaluates the fit's draws on the new rows (`_replay`), so it
+    # keeps the fitted preprocessing: a coefficient means what it meant in the
+    # fit only on the fitted scaling, levels and basis. Grouping levels alone
+    # come from the new rows, and `transport_draws` matches those by label. The
+    # exact-total blocks read their fitted grouping records themselves.
+    fitted = isempty(selected) ? filter(((_, entry),) ->
+        !(entry.kind in (:group_index, :multi_membership)), plan.preproc) : plan.preproc
     brmi = Base.invokelatest(plan.builder,new_df)
     sb = SBBRMI(brmi;mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=selected,
-                _frozen_preproc=plan.preproc, _replay=true)
-    _generative_plan(sb,plan.builder,cv_groups)
+                _frozen_preproc=isempty(fitted) ? nothing : fitted, _replay=true)
+    _generative_plan(_sb_keep_fitted_terms(sb,fitted,new_df),plan.builder,cv_groups)
 end
 
 
