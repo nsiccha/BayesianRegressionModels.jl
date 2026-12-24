@@ -9,6 +9,7 @@ using Distributions
 using LogDensityProblems
 using LogExpFunctions: logistic
 using Random
+using SpecialFunctions: erfc
 using StanBlocks
 const BridgeStan = StanBlocks.BridgeStan
 
@@ -230,6 +231,33 @@ if RUN_ORDINAL_BRIDGESTAN
                 StoppingRatio(), CloglogLink(), stage_eta, cuts_stopping)
             @test pointwise.y_stopping_likelihood[i] ≈
                   logpdf(ds, ordinal_df.y_stopping[i]) atol=1e-9
+        end
+    end
+
+    # A probit model's first category has log probability log Φ(z), its last one
+    # log(1 - Φ(z)), with z = cut - eta. The gradient must stay as accurate as
+    # the value far out in either tail. The reference is 256-bit arithmetic:
+    # log Φ(-t) = log(erfc(t / √2) / 2), with derivative -φ(t) / Φ(-t) in t.
+    @testset "probit tail probabilities and their gradients" begin
+        # Row 1 is in the first category and row 2 in the last. At slope b both
+        # are t = b + 0.25 standard deviations out in their tail.
+        tails = @brm (; y=[1, 3], x=[1.0, -1.0], cuts=[-0.25, 0.25]) begin
+            eta ~ 0 + x
+            effect(eta, x) ~ Normal(0, 1000)
+            y .~ Ordinal.(Cumulative(), ProbitLink(), eta, Ref(cuts))
+        end
+        cache = joinpath(tempdir(), "brm-ordinal-links")
+        mkpath(cache)
+        model = StanBlocks.stan_instantiate(SBBRMI(tails; mod=@__MODULE__).model;
+            path=joinpath(cache, "probit_tails.stan")).model
+        for t in (0.5, 5.0, 10.0, 20.0, 34.0, 36.0, 40.0)
+            b = t - 0.25
+            value, gradient = BridgeStan.log_density_gradient(model, [b]; propto=false)
+            log_tail = log(erfc(big(t) / sqrt(big(2))) / 2)
+            slope = -exp(-big(t)^2 / 2 - log(2 * big(pi)) / 2 - log_tail)
+            log_prior = -big(b)^2 / (2 * big(1000)^2) - log(1000 * sqrt(2 * big(pi)))
+            @test value ≈ Float64(2 * log_tail + log_prior) rtol=1e-13
+            @test only(gradient) ≈ Float64(2 * slope - big(b) / big(1000)^2) rtol=1e-12
         end
     end
 else
