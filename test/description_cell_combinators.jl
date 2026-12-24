@@ -52,19 +52,15 @@ end
 end
 
 @testset "in-cell censoring shares the formula wrapper's law" begin
-    # The formula wrapper over the collected plate result and per-subject data.
+    # The formula wrapper has one number per row: a law over a vector per
+    # subject would be a `Normal` of a vector.
     formula = @brm begin
         sigma_add ~ Exponential(1)
         sigma_prop ~ Exponential(1)
-        eta ~ 1 + (1 | p | subject)
-        obs = groups(obs_subject => subject)
-        @plate for i in eachindex(subject)
-            loc[i] = exp(eta[i]) .+ time[obs[i]]
-        end
-        y .~ censored.(Normal.(loc, addprop(loc, sigma_add, sigma_prop)), lloq, nothing)
+        mu ~ 1 + time
+        y .~ censored.(Normal.(mu, addprop(mu, sigma_add, sigma_prop)), lloq, nothing)
     end
-    data = merge(combinator_data, (; lloq=[[0.1, 0.1], [0.1]]))
-    top = describe(formula, data)
+    top = describe(formula, (; time=[0.2, 0.3, 0.8], y=[0.4, 1.2, 0.6], lloq=[0.1, 0.1, 0.1]))
     cell = describe(call_censored)
     @test top.complete && cell.complete
     prose(r) = filter(p -> startswith(p, "Censoring contributes"), r.prose)
