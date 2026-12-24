@@ -165,7 +165,7 @@ inactive_cell(data) = @brm data begin
     yc .~ Normal.(reduce(vcat, c_cell), 1.0)
 end
 
-StanBlocks.@deffun rk_marginal_helper(x::vector[n])::vector[n] = 2.0 .* x
+rk_marginal_helper(x) = 2.0 * x
 helper_cell(data) = @brm data begin
     a_loc ~ 1 + x + (1 | p | subject)
     @plate for i in eachindex(a_loc)
@@ -185,8 +185,8 @@ macro whole_block(fname, statements...)
             @plate for i in eachindex(a_loc)
                 c_mu = a_loc[i] .+ c_loc[i]
                 c_out[i] = c_mu
-                yc[i] ~ Normal(c_mu, 1.0)
-                ya[i] ~ Normal(a_loc[i] .+ b_loc[i], 0.5)
+                yc[i] .~ Normal.(c_mu, 1.0)
+                ya[i] .~ Normal.(a_loc[i] .+ b_loc[i], 0.5)
             end
         end
     end)
@@ -201,8 +201,8 @@ stratified(data) = @brm data begin
     @plate for i in eachindex(a_loc)
         c_mu = a_loc[i] .+ c_loc[i]
         c_out[i] = c_mu
-        yc[i] ~ Normal(c_mu, 1.0)
-        ya[i] ~ Normal(a_loc[i], 0.5)
+        yc[i] .~ Normal.(c_mu, 1.0)
+        ya[i] .~ Normal.(a_loc[i], 0.5)
     end
 end
 end
@@ -310,36 +310,62 @@ end
 end
 
 @stestset "RK and Stan sample the same reduced block" begin
-    for (name, builder) in (("plain", RKM.plain), ("configured", RKM.configured)),
-            centered_groups in ((), [:subject])
+    for (name, builder) in (("plain", RKM.plain), ("configured", RKM.configured))
         brmi = builder(RKM.OMIT_B)
+        # Which groups Stan centers does not change the RK model.
         rk, problem = consumer_problem(brmi)
-        sb = SBBRMI(brmi; mod=RKM, total_groups=(), centered_groups)
-        path = joinpath(tempdir(), "brm-rk-marginal-ranef",
-            name * (isempty(centered_groups) ? "" : "_centered") * ".stan")
-        mkpath(dirname(path))
-        stan = StanBlocks.stan_instantiate(sb; path)
-        names = BridgeStan.param_unc_names(stan.model)
-        @test any(startswith(isempty(centered_groups) ? "b_p_subject_active_z_flat." :
-            "b_p_subject_active_b_cols_bc."), names)
-        transport = brm_coordinate_transport(rk, sb, names)
-        @test length(transport) == length(names) ==
-              length(coordinate_names(rk.model.layout))
-        @test length(transport.centered) == length(centered_groups)
-        for u in (zeros(length(transport)),
-                  collect(range(-0.43, 0.51; length=length(transport))),
-                  [0.37sin(i) for i in 1:length(transport)])
-            stan_u = brm_rk_point_to_stan(transport, u)
-            @test brm_check_coordinate_transport(transport, rk, stan.model, u).max_error <=
-                1e-12
-            value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
-            stan_gradient = similar(stan_u)
-            stan_value, _ = BridgeStan.log_density_gradient!(stan.model, stan_u,
-                stan_gradient; propto=false, jacobian=true)
-            @test value ≈ brm_stan_logdensity_to_rk(transport, u, stan_value) atol=2e-11 rtol=2e-11
-            @test gradient ≈ brm_stan_gradient_to_rk(transport, u, stan_gradient) atol=2e-10 rtol=2e-10
+        for centered_groups in ((), [:subject])
+            sb = SBBRMI(brmi; mod=RKM, total_groups=(), centered_groups)
+            stan = build_stan(sb, "marginal-ranef-" * name *
+                (isempty(centered_groups) ? "" : "-centered"))
+            names = BridgeStan.param_unc_names(stan.model)
+            @test any(startswith(isempty(centered_groups) ? "b_p_subject_active_z_flat." :
+                "b_p_subject_active_b_cols_bc."), names)
+            transport = brm_coordinate_transport(rk, sb, names)
+            @test length(transport) == length(names) ==
+                  length(coordinate_names(rk.model.layout))
+            @test length(transport.centered) == length(centered_groups)
+            for u in (zeros(length(transport)),
+                      collect(range(-0.43, 0.51; length=length(transport))),
+                      [0.37sin(i) for i in 1:length(transport)])
+                stan_u = brm_rk_point_to_stan(transport, u)
+                @test brm_check_coordinate_transport(transport, rk, stan.model, u).max_error <=
+                    1e-12
+                value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
+                stan_gradient = similar(stan_u)
+                stan_value, _ = BridgeStan.log_density_gradient!(stan.model, stan_u,
+                    stan_gradient; propto=false, jacobian=true)
+                @test value ≈ brm_stan_logdensity_to_rk(transport, u, stan_value) atol=2e-11 rtol=2e-11
+                @test gradient ≈ brm_stan_gradient_to_rk(transport, u, stan_gradient) atol=2e-10 rtol=2e-10
+            end
         end
     end
+end
+
+# RK and Stan sample one target on paired coordinates. `check_gradient=false` keeps a
+# case to the density: each Enzyme pass of a new model compiles for minutes.
+function same_rk_stan_target(brmi, name; check_gradient=false)
+    rk, problem = consumer_problem(brmi;
+        ad_backend=check_gradient ? AutoEnzyme(; mode=Enzyme.Reverse) : nothing)
+    sb = SBBRMI(brmi; mod=RKM, total_groups=())
+    stan = build_stan(sb, "marginal-ranef-" * name)
+    names = BridgeStan.param_unc_names(stan.model)
+    transport = brm_coordinate_transport(rk, sb, names)
+    @test length(transport) == length(names) == length(coordinate_names(rk.model.layout))
+    for u in (zeros(length(transport)), collect(range(-0.43, 0.51; length=length(transport))))
+        stan_u = brm_rk_point_to_stan(transport, u)
+        if check_gradient
+            value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
+            stan_value, stan_gradient = BridgeStan.log_density_gradient(stan.model, stan_u;
+                propto=false, jacobian=true)
+            @test gradient ≈ brm_stan_gradient_to_rk(transport, u, stan_gradient) atol=2e-10 rtol=2e-10
+        else
+            value = LogDensityProblems.logdensity(problem, u)
+            stan_value = BridgeStan.log_density(stan.model, stan_u; propto=false, jacobian=true)
+        end
+        @test value ≈ brm_stan_logdensity_to_rk(transport, u, stan_value) atol=2e-11 rtol=2e-11
+    end
+    rk, sb
 end
 
 @stestset "an omitted in-cell response narrows the shared block" begin
@@ -348,53 +374,8 @@ end
     omitted = rk_bucket(RKM.cell(RKM.CELL_OMIT_C))
     @test rk_margins(omitted) == [(:a_loc, :Intercept), (:b_loc, :Intercept)]
     @test omitted.lkj_eta == 1.5
-    brmi = RKM.cell(RKM.CELL_OMIT_C)
-    rk, problem = consumer_problem(brmi)
+    rk, _ = same_rk_stan_target(RKM.cell(RKM.CELL_OMIT_C), "cell_omit_c"; check_gradient=true)
     @test !any(n -> startswith(string(n), "c_loc"), coordinate_names(rk.model.layout))
-    sb = SBBRMI(brmi; mod=RKM, total_groups=())
-    path = joinpath(tempdir(), "brm-rk-marginal-ranef", "cell_omit_c.stan")
-    mkpath(dirname(path))
-    stan = StanBlocks.stan_instantiate(sb; path)
-    names = BridgeStan.param_unc_names(stan.model)
-    transport = brm_coordinate_transport(rk, sb, names)
-    @test length(transport) == length(names) == length(coordinate_names(rk.model.layout))
-    for u in (zeros(length(transport)),
-              collect(range(-0.43, 0.51; length=length(transport))))
-        stan_u = brm_rk_point_to_stan(transport, u)
-        value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
-        stan_gradient = similar(stan_u)
-        stan_value, _ = BridgeStan.log_density_gradient!(stan.model, stan_u,
-            stan_gradient; propto=false, jacobian=true)
-        @test value ≈ brm_stan_logdensity_to_rk(transport, u, stan_value) atol=2e-11 rtol=2e-11
-        @test gradient ≈ brm_stan_gradient_to_rk(transport, u, stan_gradient) atol=2e-10 rtol=2e-10
-    end
-end
-
-# RK and Stan sample one target on paired coordinates. `check_gradient=false`
-# keeps a case to the primal: each Enzyme pass of a new model compiles for minutes.
-function same_rk_stan_target(brmi, name; check_gradient=false)
-    rk, problem = consumer_problem(brmi)
-    sb = SBBRMI(brmi; mod=RKM, total_groups=())
-    path = joinpath(tempdir(), "brm-rk-marginal-ranef", name * ".stan")
-    mkpath(dirname(path))
-    stan = StanBlocks.stan_instantiate(sb; path)
-    names = BridgeStan.param_unc_names(stan.model)
-    transport = brm_coordinate_transport(rk, sb, names)
-    @test length(transport) == length(names) == length(coordinate_names(rk.model.layout))
-    for u in (zeros(length(transport)), collect(range(-0.43, 0.51; length=length(transport))))
-        stan_u = brm_rk_point_to_stan(transport, u)
-        stan_gradient = similar(stan_u)
-        stan_value, _ = BridgeStan.log_density_gradient!(stan.model, stan_u,
-            stan_gradient; propto=false, jacobian=true)
-        if check_gradient
-            value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
-            @test gradient ≈ brm_stan_gradient_to_rk(transport, u, stan_gradient) atol=2e-10 rtol=2e-10
-        else
-            value = LogDensityProblems.logdensity(problem, u)
-        end
-        @test value ≈ brm_stan_logdensity_to_rk(transport, u, stan_value) atol=2e-11 rtol=2e-11
-    end
-    rk, sb
 end
 
 @stestset "a cell keeps every statement; what only an omitted response needs is generated" begin
@@ -464,13 +445,33 @@ end
     end
 end
 
+# Whole, the block is the one of the fully observed model: the same law on the same
+# coordinates, on both backends. The law itself is compared with Stan by density and
+# gradient in rk_coordinate_transport.jl (Student-t and stratified blocks) and
+# fixed_ranef_scales.jl (known scales); here one of the three is, without `yc`.
+same_law(a, b) = isequal(a, b) || (typeof(a) == typeof(b) && (a isa AbstractArray || a isa Tuple ?
+    length(a) == length(b) && all(same_law.(a, b)) :
+    fieldcount(typeof(a)) > 0 && all(f -> same_law(getfield(a, f), getfield(b, f)), 1:fieldcount(typeof(a)))))
+stan_parameters(brmi) = match(r"(?ms)^parameters \{(.*?)^\}",
+    StanBlocks.stan_code(SBBRMI(brmi; mod=RKM, total_groups=())))[1]
 @stestset "a block SBBRMI keeps whole stays whole on RK" begin
     for (name, builder) in (("student_t", RKM.student_t), ("known_scales", RKM.known_scales),
             ("stratified", RKM.stratified))
-        brmi = builder(RKM.WHOLE_OMIT_C)
-        @test any(m -> m.predictor === :c_loc, rk_bucket(brmi).margins)
-        same_rk_stan_target(brmi, name)
+        @testset "$name" begin
+            omitted, full = builder(RKM.WHOLE_OMIT_C), builder(RKM.WHOLE)
+            block = rk_bucket(omitted)
+            @test any(m -> m.predictor === :c_loc, block.margins)
+            @test same_law(block, rk_bucket(full))
+            # Without `yc` nothing else about `c_loc` is fitted.
+            block_names(brmi) = filter(startswith("b_p_"),
+                string.(coordinate_names(RKBRMI(brmi).model.layout)))
+            @test !isempty(block_names(omitted)) && block_names(omitted) == block_names(full)
+            @test filter(contains("b_p_"), split(stan_parameters(omitted), '\n')) ==
+                filter(contains("b_p_"), split(stan_parameters(full), '\n'))
+        end
     end
+    @test !same_law(rk_bucket(RKM.student_t(RKM.WHOLE)), rk_bucket(RKM.known_scales(RKM.WHOLE)))
+    same_rk_stan_target(RKM.student_t(RKM.WHOLE_OMIT_C), "student_t")
 end
 
 # `brm_coordinate_transport` does not pair R2D2 blocks, omitted response or not, so
@@ -482,10 +483,8 @@ end
         brmi = builder(RKM.WHOLE_OMIT_C)
         K = length(rk_bucket(brmi).margins)
         @test K == 3
-        rk, problem = consumer_problem(brmi)
-        path = joinpath(tempdir(), "brm-rk-marginal-ranef", name * ".stan")
-        mkpath(dirname(path))
-        stan = StanBlocks.stan_instantiate(SBBRMI(brmi; mod=RKM, total_groups=()); path)
+        rk, problem = consumer_problem(brmi; ad_backend=nothing)
+        stan = build_stan(SBBRMI(brmi; mod=RKM, total_groups=()), "marginal-ranef-" * name)
         names = BridgeStan.param_unc_names(stan.model)
         function stan_name(rk_name)
             z = match(r"^b_p_subject\.z\.(\d+)\.(\d+)$", rk_name)
@@ -512,8 +511,17 @@ end
 # Every response omitted: the prior program is built from the cells' own module,
 # which holds the functions they call (here, one `Main` does not see).
 @stestset "a prior program finds the functions its cells call" begin
-    plan = BRM._brm_rk_plan(RKM.helper_cell((; RKM.LONG.subject, RKM.LONG.x)))
-    @test isempty(BRM._rk_conditioned_names(plan))
+    prior = RKBRMI(RKM.helper_cell((; RKM.LONG.subject, RKM.LONG.x)))
+    @test isempty(BRM._rk_conditioned_names(prior.plan))
+    # `ya` is drawn around the function's value, twice its predictor.
+    (; backend, points) = rk_generated_replay(prior, rk_prior_draws(prior, 500; seed=1))
+    a_loc = rk_draw_values(backend, points, (:a_loc,)).a_loc
+    predict = prepare_predictive(backend.model, rk_bound_plan(backend))
+    rng = Xoshiro(2)
+    residuals = reduce(vcat, (predict(points[:, k], rng).ya .- 2 .* a_loc[k]) ./ 0.5
+        for k in axes(points, 2))
+    @test length(residuals) == 2000
+    @test abs(mean(residuals)) < 0.1 && abs(std(residuals) - 1) < 0.08
 end
 
 # Fully observed programs keep their cell statements: a replay design without
