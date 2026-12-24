@@ -335,8 +335,6 @@ stan_program(brmi) = StanBlocks.stan_code(SBBRMI(brmi; mod=RSM).model)
 stan_inputs(brmi) = BRM.stan_data(SBBRMI(brmi; mod=RSM))
 rk_program(brmi) = BRM._rk_program_statements(BRM._rk_emit_ast(RKBRMI(brmi).plan))
 rk_point(rk) = collect(range(-0.6, 0.8; length=rk.model.layout.total))
-rk_density(rk, u) = LogDensityProblems.logdensity(
-    rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
 
 # The models of `values`, built from `build(value)` over `data(value)`, emit
 # one Stan program and one RK program.
