@@ -41,6 +41,8 @@ instead of failing at run time.
   `x & g & h`.
 - `RKBRMI` accepts `norminvcdf(p) ~ …`, the probit link under the name BRM
   exports. Only `SBBRMI` did.
+- `effect(mu, :) ~ r2d2()` beside `ar(time)` or `me(x, sd)` on `RKBRMI` says that
+  the term has no share in the allocation. It ended in a `KeyError`.
 
 ## 0.3.159
 

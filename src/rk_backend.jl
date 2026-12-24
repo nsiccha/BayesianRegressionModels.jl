@@ -6567,6 +6567,12 @@ Base.@nospecializeinfer function _rk_plan_r2d2_prior(@nospecialize(brmi::BRMI), 
         term.kind === :gp && error(
             "$prefix: predictor `$target` combines `gp` with `r2d2`; " *
             "gp latents have no R2D2 term rule in slice 1")
+        # The path and the true covariate are latent too, and have a
+        # coefficient that the allocation has no share for.
+        term.kind in (:ar, :me) && error(
+            "$prefix: predictor `$target` combines `$(term.kind)` with `r2d2`; " *
+            "the column of `$(term.kind)(...)` holds latent values, so no data " *
+            "variance exists to decompose (drop one of them)")
     end
     n = length(design.columns)
     cell_overrides = _brm_simple_population_effect_overrides(

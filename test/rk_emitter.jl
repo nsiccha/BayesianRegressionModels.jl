@@ -1596,6 +1596,15 @@ end
         end)
 end
 
+@stestset "r2d2 refuses a term without a share of its allocation" begin
+    paths = (; x=[0.1, 0.4, -0.3, 0.8, 0.2], t=1:5, y=[0.1, 0.2, 0.5, 0.9, 0.3])
+    for (term, name) in (("ar(t)", "ar"), ("me(x, 0.1)", "me"), ("gp(x)", "gp"))
+        model = brm(paths, "mu ~ 1 + x + $term\neffect(mu, :) ~ r2d2()\ny .~ Normal.(mu, 1.0)";
+            mod=@__MODULE__)
+        @test_throws "combines `$name` with `r2d2`" BRM._brm_rk_plan(model)
+    end
+end
+
 @stestset "r2d2 plan shape" begin
     # `effect(mu, :) ~ r2d2(...)`: no PopulationPrior rows — the prior
     # mass lives in the R2D2Prior (SB-named R2/phi/tau_bsv, minted).
