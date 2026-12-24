@@ -83,3 +83,54 @@ end
         @test length(sentence(r, "that the data value `kernel` selects")) == 1
     end
 end
+
+@testset "hsgp options that change the function are named" begin
+    sites = (; x=[0.0, 1.0, 2.5, 4.0], site=[1, 2, 3, 4, 2, 1], dose=[1.0, 2.0, 1.5, 0.5, 1.0, 2.0],
+        y=[0.1, 0.4, 0.2, -0.3, 0.5, 0.0])
+    gathered = @brm sites begin
+        mu ~ 0 + hsgp(x; k=4, at=site, multiply=dose)
+        y .~ Normal.(mu, 1.0)
+    end
+    masked = @brm TERM_DATA begin
+        mu ~ 1 + hsgp(x; k=4, rows=used, anchor=3.5, extrapolate=:clamp)
+        y .~ Normal.(mu, 1.0)
+    end
+    plain = @brm TERM_DATA begin
+        mu ~ 1 + hsgp(x; k=4)
+        y .~ Normal.(mu, 1.0)
+    end
+    en = ("whose position", "multiplied by", "marks carry this term", "x₀ = \$3.5\$",
+        "nearest end of that range")
+    for report in (stan_report, rk_report)
+        r = report(gathered)
+        @test [length(sentence(r, t)) for t in en] == [1, 1, 0, 0, 0]
+        @test occursin("site", only(sentence(r, en[1]))) && occursin("dose", only(sentence(r, en[2])))
+        r = report(masked)
+        @test [length(sentence(r, t)) for t in en] == [0, 0, 1, 1, 1]
+        @test occursin("used", only(sentence(r, en[3])))
+        @test all(t -> isempty(sentence(report(plain), t)), en)
+    end
+end
+
+@testset "a space-by-period hsgp has its own definition" begin
+    data = (; east=[-0.8, 0.1, 0.9], north=[0.2, -0.6, 0.7], month=[1.0, 2.0, 4.0, 6.0, 8.0, 10.0],
+        cell=[1, 2, 3, 1, 2, 3], y=zeros(6))
+    model = @brm data begin
+        mu ~ 0 + hsgp(east, north, month; periodic=:month, period=12.0, k=(2, 3, 4),
+                      domain=((-2.0, 2.0), (-2.0, 2.0)), orthogonal_to=:intercept, at=cell)
+        y .~ Normal.(mu, 1.0)
+    end
+    for texts in (description_texts(:en), description_texts(:de))
+        r = stan_report(model; texts)
+        @test r.complete
+        @test any(e -> startswith(e, "r_h=") && occursin("I_h(a)", e), r.equations)
+        # The squared-exponential part runs over the spatial axes alone.
+        @test count(e -> startswith(e, "q_k="), r.equations) == 1
+        @test occursin("\\ell_1", only(filter(e -> startswith(e, "q_k="), collect(r.equations))))
+    end
+    r = stan_report(model)
+    @test length(sentence(r, "approximation domain has center")) == 2
+    @test occursin("M = 6 functions", only(sentence(r, "The basis has M")))
+    @test length(sentence(r, "H = 4 harmonics")) == 1
+    @test length(sentence(r, "whose position")) == 1
+end

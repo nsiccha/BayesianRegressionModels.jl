@@ -227,12 +227,13 @@ _brmd_value(xs::NamedTuple, env, id) = NamedTuple{keys(xs)}(
 _brmd_call_keywords(x::ExprColumn, env, id) = _brmd_value(getkwargs(x), env, id)
 function _brmd_call_keywords(x::ExprColumn{typeof(hsgp)}, env, id)
     raw = getkwargs(x)
-    keywords = _brmd_value(raw, env, id)
-    haskey(raw, :orthogonal_to) || return keywords
-    # These symbols are literal projection choices, whereas NamedColumns
-    # are grouping factors. Preserve that distinction even when a data
-    # column is itself named `intercept` or `linear`.
-    merge(keywords, (; orthogonal_to=_brmd_snapshot(raw.orthogonal_to)))
+    # A symbol is a literal choice (`cov=:matern32`, `extrapolate=:clamp`),
+    # also where a data column or a function has that name; `periodic=` alone
+    # names an axis. `orthogonal_to=` takes grouping factors as NamedColumns
+    # beside such symbols.
+    literal = (; (k => _brmd_snapshot(v) for (k, v) in pairs(raw)
+                  if k === :orthogonal_to || v isa Symbol && k !== :periodic)...)
+    merge(_brmd_value(raw, env, id), literal)
 end
 _brmd_value(x::JointResponseColumn,env,id) =
     (;columns=_brmd_value(joint_response_columns(x),env,(id...,:columns)),impute=x.impute)
