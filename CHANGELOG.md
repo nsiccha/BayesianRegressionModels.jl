@@ -39,6 +39,8 @@ instead of failing at run time.
 - `x & factor(g; cmc=false)` keeps contrasts, also without `x` in the formula.
 - `popcoefnames` and prior addresses read a product of three columns, such as
   `x & g & h`.
+- `RKBRMI` accepts `norminvcdf(p) ~ …`, the probit link under the name BRM
+  exports. Only `SBBRMI` did.
 
 ## 0.3.159
 

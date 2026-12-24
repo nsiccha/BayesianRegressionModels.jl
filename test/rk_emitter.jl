@@ -561,6 +561,13 @@ end
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:bernoulli_probit, :probit)
+    # BRM exports the probit under Stan's name for it.
+    named = BRM._brm_rk_plan(@brm df begin
+        norminvcdf(p) ~ 1 + x
+        b .~ Bernoulli.(p)
+    end)
+    likelihood = only(named.responses)
+    @test (likelihood.family, likelihood.link) === (:bernoulli_probit, :probit)
     brmi = @brm df begin
         cloglog(p) ~ 1 + x
         b .~ Bernoulli.(p)
