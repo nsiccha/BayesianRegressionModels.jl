@@ -1101,7 +1101,7 @@ model checks NLME unit attribution and unit/full-model density and gradient
 agreement. The survival
 event is an explicit likelihood factor; normalized moments alone do not add it.
 The exact Distributions fork and StanBlocks revisions are pinned in
-`setup_env.jl` and `Project.toml`; the bootstrap can materialize review
+`Project.toml`; the bootstrap can materialize review
 candidates from the fleet mirrors before their publication.
 
 `smc_laplace_matrixfree.jl` checks fixed-target checkpoint replay, owned
@@ -3194,8 +3194,8 @@ These focused scripts use RK's public `recipe_inventory` and
 in an environment carrying RK `db4f16aa0f3d768e376269429ec613691c743b13`
 or a descendant containing both APIs and the precompiled graph allocation
 repair and native prepared-callback Reverse repair. The matching nested
-packages share the same checkout. The standard
-`test/setup_env.jl` pin and `test/Project.toml` source revision carry that floor:
+packages share the same checkout. The
+`test/Project.toml` source revision carries that floor:
 
 ```sh
 julia --project=test test/setup_env.jl
