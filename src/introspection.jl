@@ -687,7 +687,7 @@ function brm_source end
 For a linear-predictor LHS (or an `entry` of `linear_predictors(brmi)`, read
 as its `name`), classify the RHS into:
 
-- `intercept::Bool`
+- `intercept::Bool` -- a number other than the `0` that drops the intercept.
 - `continuous::Vector{Symbol}` -- predictors over real, non-integer data columns.
 - `categorical::Vector{Symbol}` -- predictors over any other data column:
   integers, text, `CategoricalArrays` levels. Missing entries do not count.
@@ -759,7 +759,8 @@ function _walk_predictors(summands)
     (; intercept=intercept[], continuous, categorical, re_terms)
 end
 
-_walk_pred_summand!(intercept, _, _, _, ::Number) = (intercept[] = true; true)
+# `0` drops the intercept (`_sb_is_drop_intercept`); any other number is one.
+_walk_pred_summand!(intercept, _, _, _, s::Number) = (iszero(s) || (intercept[] = true); true)
 _walk_pred_summand!(_, continuous, categorical, _, s::NamedColumn) =
     _bucket_named_pred!(continuous, categorical, s, parent(s))
 _bucket_named_pred!(continuous, categorical, s, pcol::DataColumn) =

@@ -244,3 +244,14 @@ end
     @test only(of("1 + (1 + x + g | code)").re_terms).inner ==
         (; intercept=true, continuous=[:x], categorical=[:g], re_terms=NamedTuple[])
 end
+
+@testset "a 0 in the formula is no intercept" begin
+    of(formula) = predictors(brm("mu ~ $formula; y .~ Normal.(mu, 1)"; mod=@__MODULE__)(LPE_DATA), :mu)
+    @test !of("0 + x").intercept
+    @test of("1 + x").intercept
+    dropped = of("1 + (0 + x | g)")
+    @test dropped.intercept
+    @test !only(dropped.re_terms).inner.intercept
+    @test only(of("0 + x + (1 | g)").re_terms).inner.intercept
+    @test !of("0 + (x + (0 + w))").intercept
+end
