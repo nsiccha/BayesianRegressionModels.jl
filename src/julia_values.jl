@@ -564,7 +564,7 @@ function _brm_julia_law_shape(@nospecialize(law::ExprColumn), state::_BRMJuliaVa
                 unknown = true
                 push!(shapes, ())
                 push!(entries, _BRM_PROBE_PLACEHOLDER)
-                push!(reported, _BRM_PROBE_PLACEHOLDER)
+                push!(reported, _BRMUnreadOperand())
                 push!(unknown_args, true)
                 continue
             end
@@ -582,7 +582,7 @@ function _brm_julia_law_shape(@nospecialize(law::ExprColumn), state::_BRMJuliaVa
                 unknown = true
                 push!(shapes, ())
                 push!(entries, _BRM_PROBE_PLACEHOLDER)
-                push!(reported, _BRM_PROBE_PLACEHOLDER)
+                push!(reported, _BRMUnreadOperand())
                 push!(unknown_args, true)
                 continue
             end
@@ -605,7 +605,7 @@ function _brm_julia_law_shape(@nospecialize(law::ExprColumn), state::_BRMJuliaVa
             unknown = true
             push!(shapes, ())
             push!(entries, _BRM_PROBE_PLACEHOLDER)
-            push!(reported, _BRM_PROBE_PLACEHOLDER)
+            push!(reported, _BRMUnreadOperand())
             push!(unknown_args, true)
             continue
         end
@@ -634,7 +634,7 @@ function _brm_julia_law_shape(@nospecialize(law::ExprColumn), state::_BRMJuliaVa
         return _BRMLawProblem("each `Ordinal` needs a vector of thresholds, " *
             "but the fourth argument supplies one number to each call")
     end
-    problem = _brm_julia_law_entry(f, entries, dotted, reported, unknown)
+    problem = _brm_julia_law_entry(state, f, entries, dotted, reported, unknown)
     isnothing(problem) || return problem
     # One law's weights are one number per component; weights that differ by
     # entry are a list per entry, `vcat.(1 .- w, w)`.
@@ -812,17 +812,26 @@ end
 # Whether Julia builds one entry's law from these arguments. `entries` holds
 # the short stand-ins probed against Julia; `reported` keeps the original
 # operand shapes for the refusal message.
-function _brm_julia_law_entry(@nospecialize(f), entries::Vector{Any}, dotted::Bool,
-        reported::Vector{Any}=entries, unknown::Bool=false)
+function _brm_julia_law_entry(state::_BRMJuliaValues, @nospecialize(f), entries::Vector{Any},
+        dotted::Bool, reported::Vector{Any}, unknown::Bool)
     any(entry -> entry isa AbstractArray, entries) || return nothing
     told = dotted ? "each entry of `$(_brm_julia_law_name(f)).(...)` would get " :
         "Julia has no `$(_brm_julia_law_name(f))` of "
     if _brm_is_law_wrapper(f)
         return _BRMLawProblem(told * _brm_julia_operands_text(reported))
     end
-    unknown && return nothing
     # A caller's family (a function) says nothing of its arguments here.
     f isa Type && f <: Distributions.Distribution && !(f <: MixtureModel) || return nothing
+    if unknown
+        # An argument whose shape BRM cannot read leaves the law open, unless
+        # Julia has no such law of the arrays it can read, whatever the other
+        # arguments are. A finished model is held to this when a backend is
+        # built from it. The replay of a stored fit is not: an earlier version
+        # accepted that model, and nobody can respell it without a new fit.
+        state.final && _brm_frozen_replay() === nothing || return nothing
+        return _brm_julia_has_law(f, map(entry -> entry isa AbstractArray, entries), entries) ?
+            nothing : _BRMLawProblem(told * _brm_julia_operands_text(reported))
+    end
     try
         Base.invokelatest(f, entries...)
     catch err
@@ -831,6 +840,15 @@ function _brm_julia_law_entry(@nospecialize(f), entries::Vector{Any}, dotted::Bo
     end
     nothing
 end
+
+# An argument BRM cannot read, in a message.
+struct _BRMUnreadOperand end
+
+# Whether Julia has a method of the family `f` for the arguments `values`, of
+# which it knows those marked in `known`: `Normal` has none for a vector and
+# anything else, `DiscreteNonParametric` has one.
+_brm_julia_has_law(@nospecialize(f), known, values) = !isempty(methods(f,
+    Tuple{(use ? typeof(value) : Any for (use, value) in zip(known, values))...}))
 
 # The statement's target: its name as written, whether it is observed, and its
 # size where known. `nothing` for a target that is not one value of the model
@@ -879,7 +897,7 @@ function _brm_julia_law!(state::_BRMJuliaValues, @nospecialize(lhs),
     isnothing(restricted) || return _brm_julia_restricted_law!(state, law, target, restricted)
     # Dots cannot fix a mismatch between the law and the response axes.
     statement = _brm_julia_law_text(lhs, written, explicit, nothing)
-    hint = shape isa _BRMLawProblem ? _brm_julia_grouped_hint(state, lhs, law) : ""
+    hint = _brm_julia_grouped_hint(state, lhs, law)
     replacement = if (explicit && shape isa Tuple) || !isempty(hint)
         ""
     else
@@ -960,39 +978,88 @@ function _brm_julia_grouped_hint(state::_BRMJuliaValues, @nospecialize(lhs), law
     y = _brm_julia_data(lhs)
     # A prediction replay's omitted response has no entries to group by.
     y isa _BRMAbsentResponse && return ""
-    y isa AbstractVector && !isempty(y) && isempty(getkwargs(law)) || return ""
-    args = getargs(law)
-    all(arg -> arg isa Union{Number,NamedColumn}, args) || return ""
-    values = Any[_brm_julia_operand(arg, state) for arg in args]
-    arrays = findall(v -> !(v isa Number), values)
-    length(arrays) == 1 || return ""
-    j = only(arrays)
-    groups = values[j]
-    groups isa AbstractVector && !isempty(groups) &&
-        all(v -> v isa AbstractVector{<:Number}, groups) || return ""
-    values[j] = _BRM_PROBE_PLACEHOLDER
-    applicable(getf(law), values...) || return ""
+    y isa AbstractVector && !isempty(y) && lhs isa NamedColumn || return ""
+    groups = Pair{Symbol,Any}[]
+    names = Set{Symbol}((name(lhs),))
+    refused = Ref(false)
+    _brm_julia_law_groups!(groups, names, refused, law, state) || return ""
+    refused[] || return ""
+    sort!(groups; by=first)
     # Check the inner lengths too. The number of groups can coincide with
     # the number of observations even when some groups are empty.
-    column = name(args[j])
-    response = name(lhs)
-    if all(v -> v isa AbstractVector, y) && length.(y) == length.(groups)
-        names = Set(name(arg) for arg in args if arg isa NamedColumn)
-        push!(names, response)
+    lengths = length.(last(first(groups)))
+    lined_up = all(group -> length.(last(group)) == lengths, groups)
+    if lined_up && all(v -> v isa AbstractVector, y) && length.(y) == lengths
         index = :i
         while index in names
             index = Symbol(index, :_)
         end
-        parts = [sprint(_show_bare, arg) for arg in args]
-        parts[j] = "$column[$index]"
-        call = "$(_brm_julia_law_name(getf(law))).($(join(parts, ", ")))"
-        return ". Inside `@plate for $index in eachindex($response)`, " *
-            "use `$response[$index] .~ $call`"
-    elseif all(v -> v isa Number, y) && length(y) == sum(length, groups)
-        return ". For the flat response `$response`, concatenate the groups " *
-            "with `reduce(vcat, $column)`"
+        cell = _brm_julia_law_text(Symbol(name(lhs), "[", index, "]"),
+            _brm_julia_group_value(law, Set(first.(groups)), index), true, nothing)
+        return ". Inside `@plate for $index in eachindex($(name(lhs)))`, use `$cell`"
+    elseif lined_up && all(v -> v isa Number, y) && length(y) == sum(lengths)
+        return ". For the flat response `$(name(lhs))`, concatenate the groups " *
+            "with " * join(("`reduce(vcat, $column)`" for column in first.(groups)), " and ")
     end
-    ". Check the lengths of the groups in `$column` against `$response`"
+    ". Check the lengths of the groups in " *
+        join(("`$column`" for column in first.(groups)), " and ") * " against `$(name(lhs))`"
+end
+
+# Collect the lists of groups that `x`, a law or an argument of one, reads into
+# `groups` and every name into `names`. False where some part of `x` is not a
+# number, a list of groups or a call that works on one group as it does on all
+# of them, so that the same text need not hold inside a cell. `refused`: Julia
+# has no law of a group in one of the places that read one.
+_brm_julia_law_groups!(_groups, _names, _refused, @nospecialize(x), _state) =
+    x isa Number || isnothing(x)
+function _brm_julia_law_groups!(groups, names, refused, x::NamedColumn, state)
+    push!(names, name(x))
+    _brm_julia_is_nothing(x) && return true
+    value = _brm_julia_operand(x, state)
+    value isa Number && return true
+    value isa AbstractVector && !isempty(value) &&
+        all(v -> v isa AbstractVector{<:Number}, value) || return false
+    any(group -> first(group) === name(x), groups) || push!(groups, name(x) => value)
+    true
+end
+function _brm_julia_law_groups!(groups, names, refused, x::ExprColumn, state)
+    f = getf(x)
+    law = _brm_julia_is_law(x)
+    law || _rk_rowwise_callable(f) || f === _brm_dotted_product || f === _brm_julia_product ||
+        return false
+    isempty(getkwargs(x)) || return false
+    grouped = Bool[]
+    for (i, arg) in enumerate(getargs(x))
+        inner = Pair{Symbol,Any}[]
+        _brm_julia_law_groups!(inner, names, refused, arg, state) || return false
+        # `Ref(loc)` hands the whole list to every entry.
+        isempty(inner) || !_brm_is_shared(x, i) || return false
+        foreach(group -> any(known -> first(known) === first(group), groups) ||
+            push!(groups, group), inner)
+        push!(grouped, !isempty(inner) && !_brm_julia_is_law(arg))
+    end
+    law || return true
+    if _brm_is_law_wrapper(f)
+        any(grouped) && (refused[] = true)
+        return true
+    end
+    f isa Type && f <: Distributions.Distribution || return false
+    any(grouped) && !_brm_julia_has_law(f, grouped, fill([_BRM_PROBE_PLACEHOLDER], length(grouped))) &&
+        (refused[] = true)
+    _brm_julia_has_law(f, map(!_brm_julia_is_law, getargs(x)),
+        fill(_BRM_PROBE_PLACEHOLDER, length(grouped)))
+end
+
+# `x` inside the cell of one group: each list of `columns` read at `index`, and
+# each law that reads one dotted, since it is one law per entry of the group.
+_brm_julia_group_value(@nospecialize(x), _columns, _index) = x
+_brm_julia_group_value(x::NamedColumn, columns, index) = name(x) in columns ?
+    NamedColumn(Symbol(name(x), "[", index, "]"), MissingColumn()) : x
+function _brm_julia_group_value(x::ExprColumn, columns, index)
+    args = map(arg -> _brm_julia_group_value(arg, columns, index), getargs(x))
+    all(i -> args[i] === getargs(x)[i], eachindex(args)) && return x
+    _brm_spelled_column(getf(x), Tuple(args), getkwargs(x),
+        _brm_julia_is_law(x) ? _brm_spelling(x) | _BRM_DOTTED : _brm_spelling(x))
 end
 
 function _brm_julia_declared_law!(state::_BRMJuliaValues, @nospecialize(lhs), marker::ExprColumn)
@@ -1128,6 +1195,7 @@ _brm_julia_value_text(x::AbstractArray) = _brm_julia_size_text(size(x))
 _brm_julia_value_text(x::Union{Transpose{<:Any,<:AbstractVector},Adjoint{<:Any,<:AbstractVector}}) =
     "a row of $(length(x)) $(length(x) == 1 ? "entry" : "entries")"
 _brm_julia_value_text(x::_BRMShapeOnly) = isempty(x.size) ? "a number" : _brm_julia_size_text(x.size)
+_brm_julia_value_text(::_BRMUnreadOperand) = "a value whose shape BRM cannot read"
 _brm_julia_value_text(x) = "a $(nameof(typeof(x)))"
 _brm_julia_size_text(size::Tuple{Int}) =
     "a vector of $(only(size)) $(only(size) == 1 ? "entry" : "entries")"

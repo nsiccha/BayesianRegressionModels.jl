@@ -20,6 +20,23 @@ instead of failing at run time.
   new censored rows by their position. The fitted rows, or the first of them, still
   replay, and values above the limit may differ. Draws of the fit cannot predict new
   censored rows. Use `freeze_constants=false` for a new fit.
+- **Breaking:** a scalar law over a list of vectors is refused also when BRM cannot
+  read the shape of another argument. With one vector per subject in `loc`,
+  `y .~ Normal.(loc, addprop(loc, a, b))` asks Julia for a `Normal` of a vector,
+  which it does not have, and was accepted. `y .~ Normal.(loc, 0.5)` was refused
+  already. Write the law in the cell that computes `loc[i]`, or in a second one:
+
+  ```julia
+  @plate for i in eachindex(y)
+      y[i] .~ Normal.(loc[i], addprop(loc[i], a, b))
+  end
+  ```
+
+  The refusal comes from `RKBRMI(model)` and `SBBRMI(model)`. A stored fit of such a
+  model still opens with `RKBRMI(builder(design), state)`.
+- The advice of this refusal names every list that the law reads, inside `censored`
+  and in a computed argument too. For a flat response it is `reduce(vcat, loc)`. It
+  no longer suggests `y .~ Normal.(loc, addprop(loc, a, b))` for the undotted law.
 
 ## 0.3.163
 

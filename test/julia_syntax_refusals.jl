@@ -1005,6 +1005,57 @@ end
             @test !occursin("Write `y .~ Normal.(loc, 0.5)`", message)
         end
     end
+    # A known list of groups rules `Normal` out whatever the other argument
+    # is: BRM has no shape for `addprop` of a list. The advice reads every list
+    # at the cell's index, and a flat response every list concatenated.
+    lists = (; x, y=grouped, lloq=[fill(-1.0, length(cell)) for cell in x])
+    cell_law(statement) = brm(quote
+        a ~ Exponential(1)
+        b ~ Exponential(1)
+        @plate for i in eachindex(x)
+            loc[i] = a .* x[i]
+        end
+        $statement
+    end; mod=@__MODULE__)
+    for (statement, advice) in (
+            :(y .~ Normal.(loc, 0.5)) => "y[i] .~ Normal.(loc[i], 0.5)",
+            :(y .~ censored.(Normal.(loc, addprop(loc, a, b)), lloq, nothing)) =>
+                "y[i] .~ censored.(Normal.(loc[i], addprop(loc[i], a, b)), lloq[i], nothing)",
+            :(y .~ Normal.(loc, addprop(loc, a, b))) =>
+                "y[i] .~ Normal.(loc[i], addprop(loc[i], a, b))",
+            :(y .~ censored.(Normal.(loc, addprop(loc, a, b)), -1.0, nothing)) =>
+                "y[i] .~ censored.(Normal.(loc[i], addprop(loc[i], a, b)), -1.0, nothing)",
+            :(y .~ Normal.(2 .* loc, addprop(loc, a, b))) =>
+                "y[i] .~ Normal.(2 .* loc[i], addprop(loc[i], a, b))",
+            :(y ~ Normal(loc, addprop(loc, a, b))) =>
+                "y[i] .~ Normal.(loc[i], addprop(loc[i], a, b))")
+        builder = cell_law(statement)
+        for backend in (RKBRMI, model -> SBBRMI(model; mod=@__MODULE__))
+            message = refusal(() -> backend(builder(lists)))
+            @test occursin("Inside `@plate for i in eachindex(y)`, use `$advice`", message)
+            @test !occursin("Write `", message)
+        end
+        # The advice is a model: its cell is Julia that BRM accepts.
+        accepted = cell_law(Meta.parse("@plate for i in eachindex(y); $advice; end"))
+        @test BayesianRegressionModels._brm_julia_values(accepted(lists); final=true) isa BRMI
+    end
+    unread = cell_law(:(y .~ Normal.(loc, addprop(loc, a, b))))
+    message = refusal(() -> RKBRMI(unread(lists)))
+    @test occursin("a vector of 2 entries and a value whose shape BRM cannot read", message)
+    message = refusal(() -> RKBRMI(unread(merge(lists, (; y=flat)))))
+    @test occursin("reduce(vcat, loc)", message)
+    # The data of a stored fit bind to such a model, and its replay is not held
+    # to the rule: the model was accepted when it was fitted.
+    bound = unread(lists)
+    @test bound isa BRMI
+    frozen = BayesianRegressionModels._BRMFrozenReplay(Dict{Symbol,Any}(), Set{Symbol}())
+    @test BayesianRegressionModels._brm_with_frozen_replay(
+        () -> BayesianRegressionModels._brm_julia_values(bound; final=true), frozen) isa BRMI
+    # Nothing BRM can read rules these out: the shape of a list of groups is no
+    # objection to a family that takes vectors.
+    @test BayesianRegressionModels._brm_julia_has_law(DiscreteNonParametric, (true, false), Any[[0.5], 0.5])
+    @test !BayesianRegressionModels._brm_julia_has_law(Normal, (true, false), Any[[0.5], 0.5])
+    @test !BayesianRegressionModels._brm_julia_has_law(Normal, (false, true), Any[0.5, [0.5]])
     # Different inner lengths admit neither correction, even though the
     # group count and total are unchanged.
     mismatched = (; x, y=[[0.1], [-0.2], [0.4]])

@@ -5,40 +5,47 @@ using StanBlocks
 using BridgeStan, LogDensityProblems
 using Distributions: Exponential, Normal
 
-# A row-wise scale helper over a ragged location, observed outside the cell
-# that computes the location. `addprop` must run on each subject's rows once,
-# like the location itself, not on the whole flattened location once per
-# subject.
-const model_scope = @brm begin
+# A row-wise scale helper over a ragged location, observed in a second cell
+# beside the one that computes the location. `addprop` must run on each
+# subject's rows once, like the location itself, not on the whole flattened
+# location once per subject. The same law written over the lists,
+# `y .~ Normal.(loc, addprop(loc, a, b))`, is a `Normal` of a vector and refused
+# (`julia_syntax_refusals.jl`).
+const second_cell = @brm begin
     sigma_add ~ Exponential(1)
     sigma_prop ~ Exponential(1)
     log_k ~ 1 + (1 | p | subject)
     @plate for i in eachindex(log_k)
         loc[i] = exp.(-exp(log_k[i]) .* t[i])
     end
-    y .~ censored.(Normal.(loc, addprop(loc, sigma_add, sigma_prop)), lloq, nothing)
+    @plate for i in eachindex(log_k)
+        y[i] .~ censored.(Normal.(loc[i], addprop(loc[i], sigma_add, sigma_prop)),
+            lloq[i], nothing)
+    end
 end
 
-# The same law observed inside the cell: the reference density.
+# The same law observed inside the cell of the location: the reference density.
 const in_cell = @brm begin
     sigma_add ~ Exponential(1)
     sigma_prop ~ Exponential(1)
     log_k ~ 1 + (1 | p | subject)
     @plate for i in eachindex(log_k)
         loc[i] = exp.(-exp(log_k[i]) .* t[i])
-        y[i] ~ censored(Normal(loc[i], addprop(loc[i], sigma_add, sigma_prop));
-            lower=lloq[i])
+        y[i] .~ censored.(Normal.(loc[i], addprop(loc[i], sigma_add, sigma_prop)),
+            lloq[i], nothing)
     end
 end
 
-const uncensored_model_scope = @brm begin
+const uncensored_second_cell = @brm begin
     sigma_add ~ Exponential(1)
     sigma_prop ~ Exponential(1)
     log_k ~ 1 + (1 | p | subject)
     @plate for i in eachindex(log_k)
         loc[i] = exp.(-exp(log_k[i]) .* t[i])
     end
-    y .~ Normal.(loc, addprop(loc, sigma_add, sigma_prop))
+    @plate for i in eachindex(log_k)
+        y[i] .~ Normal.(loc[i], addprop(loc[i], sigma_add, sigma_prop))
+    end
 end
 
 # The censored model observed beside a per-subject response `qt`, and the
@@ -50,7 +57,10 @@ const with_qt = @brm begin
     @plate for i in eachindex(log_k)
         loc[i] = exp.(-exp(log_k[i]) .* t[i])
     end
-    y .~ censored.(Normal.(loc, addprop(loc, sigma_add, sigma_prop)), lloq, nothing)
+    @plate for i in eachindex(log_k)
+        y[i] .~ censored.(Normal.(loc[i], addprop(loc[i], sigma_add, sigma_prop)),
+            lloq[i], nothing)
+    end
     qt .~ Normal.(log_k, 1.0)
 end
 const qt_only = @brm begin
@@ -67,8 +77,8 @@ const joined = @brm begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(log_k)
         loc[i] = exp.(-exp(log_k[i]) .* t[obs[i]])
-        y[obs[i]] ~ censored(Normal(loc[i], addprop(loc[i], sigma_add, sigma_prop));
-            lower=lloq[obs[i]])
+        y[obs[i]] .~ censored.(Normal.(loc[i], addprop(loc[i], sigma_add, sigma_prop)),
+            lloq[obs[i]], nothing)
     end
 end
 
@@ -97,12 +107,6 @@ const joined_data = (;
 )
 drop_response(data) = Base.structdiff(data, (; y=0))
 
-observation(sb) = only(s for s in sb.model.model.args if
-    Meta.isexpr(s, :call) && length(s.args) == 3 && s.args[1] === :~ &&
-    s.args[2] === :y)
-argument_plates(sb) = [s for s in sb.model.model.args if
-    Meta.isexpr(s, :call) && length(s.args) == 3 && s.args[1] === :~ &&
-    s.args[2] isa Symbol && startswith(String(s.args[2]), "y_argument_")]
 # The reported shape: `addprop` applied to a plate result's whole flat memory,
 # then sliced to one subject inside the per-subject observation loop. The flat
 # memory is the bare carrier `loc`, sliced by its own `loc__pl_end` (StanBlocks
@@ -117,11 +121,9 @@ whole_memory_addprop(code) = occursin(
     "addprop(loc[ragged_start(loc__pl_end, g):ragged_end(loc__pl_end, g)], sigma_add, sigma_prop)")
 
 @testset "row-wise scale over a plate result runs per subject" begin
-    sb = SBBRMI(model_scope(grouped_data); mod=@__MODULE__)
-    plate = only(argument_plates(sb))
-    @test occursin("addprop", sprint(show, plate))
-    @test plate.args[2] in observation(sb).args[3].args
+    sb = SBBRMI(second_cell(grouped_data); mod=@__MODULE__)
     code = StanBlocks.stan_code(sb)
+    @test occursin("addprop(", code)
     @test !whole_memory_addprop(code)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
 
@@ -169,28 +171,16 @@ end
     end
 end
 
-# The plate's iterables, in order: what each argument plate's cells walk over.
-plate_iterables(plate) = plate.args[3].args[1].args[2:end]
-
-@testset "an omitted model-scope response reads the same grouped argument" begin
+@testset "an omitted response of a second cell reads the same grouped argument" begin
     replay_data = (; subject=["a", "b", "c"], t=[[0.5], [0.5, 1.0], [1.0, 2.0]],
         lloq=[[0.05], fill(0.05, 2), fill(0.05, 2)])
-    for builder in (model_scope, uncensored_model_scope)
-        bound = SBBRMI(builder(grouped_data); mod=@__MODULE__)
+    for builder in (second_cell, uncensored_second_cell)
         omitted = @test_logs (:warn, r"`y` bind\(s\) no data column") SBBRMI(
             builder(drop_response(grouped_data)); mod=@__MODULE__)
-        @test observation(omitted) == observation(bound)
         @test !haskey(omitted.data, :y)
-        @test omitted.model.observations == (:y,)
         y = only(d for d in generative_plan(omitted).declarations if d.target === :y)
         @test y.role === :observation
         @test isnothing(y.data_source)
-        # Bound, the argument plate walks the response's groups beside the
-        # plate result; omitted, it walks the plate result's own cells.
-        @test plate_iterables(only(argument_plates(bound))) == [:y, :loc]
-        plate = only(argument_plates(omitted))
-        @test plate_iterables(plate) == [:loc]
-        @test occursin("addprop", sprint(show, plate))
         replayed = reprocess(omitted, replay_data)
         for (model, segments) in ((omitted, [3, 4, 8]), (replayed, [1, 3, 5]))
             code = StanBlocks.stan_code(model)
@@ -210,7 +200,7 @@ plate_iterables(plate) = plate.args[3].args[1].args[2:end]
             include_tp=true, include_gq=true,
             rng=BridgeStan.StanRNG(problem.model, 1))[coordinates]
         @test all(isfinite, draw)
-        builder === model_scope && @test all(draw .>= 0.05)
+        builder === second_cell && @test all(draw .>= 0.05)
     end
 
     # Beside a bound response, the omitted `y` adds no density: the fit is the
@@ -218,7 +208,6 @@ plate_iterables(plate) = plate.args[3].args[1].args[2:end]
     qt = [0.1, -0.2, 0.3]
     mixed = @test_logs (:warn, r"`y` bind\(s\) no data column") SBBRMI(
         with_qt(merge(drop_response(grouped_data), (; qt))); mod=@__MODULE__)
-    @test mixed.model.observations == (:qt, :y)
     @test !whole_memory_addprop(StanBlocks.stan_code(mixed))
     reference = SBBRMI(qt_only((; subject=grouped_data.subject, qt));
         mod=@__MODULE__)
