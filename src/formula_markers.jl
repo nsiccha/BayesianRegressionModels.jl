@@ -71,9 +71,11 @@ function t2 end
 """
     ar(time; p=1)
 
-Autoregressive-noise predictor marker. Adds an AR(p) noise process
-ordered by `time`. Only `p=1` is supported in the current sbimpl
-emitter. Dispatch tag — see `_sb_ar1`.
+Autoregressive-noise predictor marker. Adds one AR(1) noise series along the
+rows: each row is one step after the row before it, whatever the gap between
+their times. The time values must be finite and strictly increasing, so the rows
+are in the order of time and none share a time. Use `cdar(time; by=group)` for a
+series per group. Only `p=1` is supported. Dispatch tag — see `_sb_ar1`.
 """
 function ar end
 

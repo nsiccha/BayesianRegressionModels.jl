@@ -3683,8 +3683,9 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
     elseif e.kind === :path_times
         freeze && _sb_check_path_times(e, _brm_df_column(df, e.raw_ref))
         new_preproc[key] = freeze ? e : PreprocEntry(:path_times,
-            merge(e.const_, (; times=_brm_replay_ar_time(_brm_df_column(df, e.raw_ref),
-                e.const_.term === :dar))), e.raw_ref, true)
+            merge(e.const_, (; times=_brm_ar_time(e.const_.term === :dar ? dar : ar,
+                e.raw_ref, _brm_df_column(df, e.raw_ref); prefix="sbimpl: reprocess"))),
+            e.raw_ref, true)
     elseif e.kind === :rw
         # `rw(time)`: a forecast appends steps past the fitted grid; each row
         # reads its own point.
