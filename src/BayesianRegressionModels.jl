@@ -418,7 +418,7 @@ export brm_description_record
 export brm_description_prior_anchor, brm_description_prior_references
 export BRMDescriptionTexts, description_texts, brm_description_texts
 export brm_descriptor, brm_output, brm_outputs, brm_output_coordinates,
-       brm_population_effect_coordinates, brm_term_coordinates,
+       brm_population_effect_coordinates, brm_population_effect_draws, brm_term_coordinates,
        brm_length_scale_floor,
        brm_ranef_sd_coordinates, brm_ranef_draws,
        brm_multigroup_coherence, brm_multigroup_field,

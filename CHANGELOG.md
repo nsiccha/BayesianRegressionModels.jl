@@ -88,6 +88,10 @@ instead of failing at run time.
   predicts rows that name fitted and new levels of `g` together. A fitted level
   keeps its effects, a new one is drawn from the fitted population, and column `i`
   is row `i`. `reprocess` keeps the effects of all levels or redraws all of them.
+- `brm_population_effect_draws(rk, draws, names, :mu)`, or with the result of
+  `rk_restore_draws`, returns the population coefficients of an `RKBRMI` fit by
+  name: `coefficients` as `popcoefnames` lists them and factor contrasts, `draws`,
+  `link` and `inverse_link`. `coefficient=:x` reads one.
 
 ## 0.3.159
 

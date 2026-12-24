@@ -287,6 +287,7 @@ brm_output
 brm_output_coordinates
 brm_outputs
 brm_population_effect_coordinates
+brm_population_effect_draws
 brm_ranef_sd_coordinates
 brm_source
 brm_stan_submodel
