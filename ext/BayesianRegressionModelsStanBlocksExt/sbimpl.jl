@@ -4827,6 +4827,12 @@ function _sb_cdar_redraw!(new_data, handled, e::PreprocEntry, df, step_raw, step
     step_idx, lev_idx .+ length(fitted)
 end
 
+# A program reads a column of reals as a `vector`, so whole numbers in its new
+# rows are reals too.
+_sb_as_fitted(column, _fitted) = column
+_sb_as_fitted(column::AbstractVector{<:Integer}, ::AbstractVector{<:AbstractFloat}) =
+    Float64.(column)
+
 """
     reprocess(sb::SBBRMI, new_df; freeze_constants=true,
               resample_groups=(), condition_groups=(;), resample_covariates=(),
@@ -5133,9 +5139,9 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
         elseif v isa AbstractVector
             if has_column
                 # pass-through (plain / me obs / ar time)
+                column = _sb_as_fitted(_brm_df_column(new_df, k), v)
                 new_data[k] = haskey(masked, k) ? _brm_axis_values(
-                    _brm_df_column(new_df, k), masked[k], "sbimpl: reprocess: data column `$k`") :
-                    _brm_df_column(new_df, k)
+                    column, masked[k], "sbimpl: reprocess: data column `$k`") : column
             else
                 _brm_raise_replay_failure(new_df, k)
                 error(

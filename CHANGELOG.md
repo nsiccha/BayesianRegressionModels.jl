@@ -92,6 +92,10 @@ instead of failing at run time.
   `rk_restore_draws`, returns the population coefficients of an `RKBRMI` fit by
   name: `coefficients` as `popcoefnames` lists them and factor contrasts, `draws`,
   `link` and `inverse_link`. `coefficient=:x` reads one.
+- `SBBRMI` accepts a column of whole numbers as the response of `primary_censored`,
+  `double_interval_censored`, `InverseGaussian`, `truncated` and `censored`
+  continuous laws, such as delays in days, and as new rows of a column that held
+  reals in the fit. The Stan program did not build. `RKBRMI` accepted them.
 
 ## 0.3.159
 

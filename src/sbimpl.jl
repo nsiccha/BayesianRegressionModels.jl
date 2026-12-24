@@ -13754,6 +13754,14 @@ _sb_lik_stan!(stmts, target, name::Symbol, args, data) =
     _sb_lik_stan_exprs!(
         stmts, target, name, map(a -> _sb_scalar_expr(a, data), args))
 
+# The response of a continuous law is a vector of reals in Stan, also when the
+# data hold whole numbers, such as delays in days.
+function _sb_real_response!(data, target)
+    response = get(data, target, nothing)
+    response isa AbstractVector{<:Integer} && (data[target] = Float64.(response))
+    nothing
+end
+
 # `y ~ OrderedLogistic(eta)`: cumulative-link ordinal likelihood. Allocates
 # `ordered[K-1]` cutpoints (K = max(y)) with a std_normal prior via typed-LHS,
 # then emits `y ~ ordered_logistic(eta, cutpoints)` — dispatches against
@@ -14199,6 +14207,7 @@ function _sb_lik_family!(stmts, target, ::Type{<:InverseGaussian}, args, data)
         "`InverseGaussian(mu, lambda)`, got $(length(args)) positional arguments")
     arg_exprs = map(a -> _sb_scalar_expr(a, data), args)
     mu, lambda = _sb_stan_dist_args(InverseGaussian, arg_exprs)
+    _sb_real_response!(data, target)
     _sb_validate_inverse_gaussian!(data, target, mu, lambda)
     _sb_lik_stan_exprs!(stmts, target, :brm_inverse_gaussian, (mu, lambda))
 end
@@ -14645,6 +14654,7 @@ end
 function _sb_lik_composed!(stmts, target, wrapper, producer,
                            args, kwargs::NamedTuple, data)
     base = _sb_composed_family(wrapper, args)
+    base.kind === :continuous && _sb_real_response!(data, target)
     lower, upper = _sb_wrapper_bounds(wrapper, args, kwargs)
 
     isnothing(lower) && isnothing(upper) && error(
