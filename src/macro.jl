@@ -721,6 +721,10 @@ Treat `x` as a categorical predictor with optional reference level
 `ref`. Dispatch tag — backend buckets it into the categorical-predictor
 path in `introspection.jl` and `_sb_cat` (sbimpl).
 
+`ref` names a level by its value: `factor(sex; ref=1)` on codes 0 and 1 compares
+with 1, and `factor(site; ref=3)` is refused when no row has site 3. Without it
+the smallest level is the reference.
+
 Under an intercept the term is K−1 treatment contrasts against `ref`. As the
 first categorical term of a predictor WITHOUT an intercept it is cell-mean coded
 (K coefficients, no reference) — brms / R `model.matrix` semantics. `cmc=false`

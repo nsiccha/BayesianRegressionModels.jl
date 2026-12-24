@@ -710,7 +710,10 @@ struct _SBFactorSource
     block::Symbol
     source::Symbol
     ref::Union{Int,String}
+    # The code an integer reference is swapped with (`_brm_integer_factor_base`).
+    base::Int
 end
+_SBFactorSource(block, source, ref) = _SBFactorSource(block, source, ref, 1)
 
 # Values with an explicit level order, which the categorical pipeline reads
 # through `_brm_fit_levels` like a `CategoricalVector`'s declared levels.
@@ -738,15 +741,14 @@ struct _SBFittedLevels{T,V<:AbstractVector{T},L<:AbstractVector} <: _SBLeveledVe
     levels::L
 end
 
-# `factor(x; ref=k)` on integer levels swaps level `k` with level 1, so the
-# treatment coding's level-1 reference is `k`. An integer-leveled
-# `CategoricalVector` codes its unwrapped values.
+# `factor(x; ref=k)` on integer levels swaps level `k` with the lowest code
+# (`_brm_integer_factor_base`), so the treatment coding's first level, the
+# reference, is `k`. An integer-leveled `CategoricalVector` codes its unwrapped
+# values.
 _sb_integer_factor_values(raw::CA.CategoricalVector) = Int.(CA.unwrap.(raw))
 _sb_integer_factor_values(raw) = raw
-_sb_relevel_code(r::Integer, ref::Integer) =
-    r == ref ? one(r) : isone(r) ? oftype(r, ref) : r
-_sb_relevel_codes(raw::AbstractVector{<:Integer}, ref::Integer) =
-    ref == 1 ? raw : Int[_sb_relevel_code(r, ref) for r in raw]
+_sb_relevel_codes(raw::AbstractVector{<:Integer}, ref::Integer, base::Integer) =
+    ref == base ? raw : Int[_brm_relevel_code(r, ref, base) for r in raw]
 
 # The sorted string levels with `ref` swapped into first place, the order a
 # string `factor(...)` codes; `source` names the column in the errors.
@@ -779,7 +781,7 @@ function _sb_factor_replay_values(raw_ref::_SBFactorSource, ref::Int, raw)
     values isa AbstractVector{<:Integer} || error(
         "sbimpl: reprocess: `factor($(raw_ref.source); ref=$ref)` requires " *
         "integer-coded categorical data, got $(typeof(raw))")
-    _sb_relevel_codes(values, ref)
+    _sb_relevel_codes(values, ref, raw_ref.base)
 end
 _sb_factor_replay_values(_raw_ref::_SBFactorSource, ::String, raw) =
     _brm_factor_values(raw)
@@ -790,8 +792,13 @@ _sb_factor_replay_values(_raw_ref::_SBFactorSource, ::String, raw) =
 _sb_factor_refit_levels(_raw_ref::Symbol, values) = _brm_fit_levels(values)
 _sb_factor_refit_levels(raw_ref::_SBFactorSource, values) =
     _sb_factor_refit_levels(raw_ref, raw_ref.ref, values)
-_sb_factor_refit_levels(_raw_ref::_SBFactorSource, ::Int, values) =
-    _brm_fit_levels(values)
+function _sb_factor_refit_levels(raw_ref::_SBFactorSource, ref::Int, values)
+    levels = _brm_fit_levels(values)
+    first(levels) == raw_ref.base || error(
+        "sbimpl: reprocess: `factor($(raw_ref.source); ref=$ref)` ref is not the first " *
+        "level of a fresh fit on the new data; build the model from the new data")
+    levels
+end
 _sb_factor_refit_levels(raw_ref::_SBFactorSource, ref::String, values) =
     _sb_string_factor_levels(_brm_fit_levels(values), ref, raw_ref.source)
 
@@ -819,14 +826,13 @@ _sb_level_value(x::CA.CategoricalValue) = CA.unwrap(x)
 _sb_level_value(x) = x
 _sb_factor_source_level(_raw_ref::Symbol, level) = _sb_level_value(level)
 _sb_factor_source_level(raw_ref::_SBFactorSource, level) =
-    _sb_factor_source_level(raw_ref.ref, _sb_level_value(level))
-_sb_factor_source_level(ref::Int, level) = _sb_relevel_code(level, ref)
-_sb_factor_source_level(_ref::String, level) = level
+    raw_ref.ref isa String ? _sb_level_value(level) :
+    _brm_relevel_code(_sb_level_value(level), raw_ref.ref, raw_ref.base)
 _sb_fitted_source_levels(_raw_ref::Symbol, levels) = sort(map(_sb_level_value, levels))
 _sb_fitted_source_levels(raw_ref::_SBFactorSource, levels) =
     _sb_fitted_source_levels(raw_ref, raw_ref.ref, levels)
-_sb_fitted_source_levels(_raw_ref::_SBFactorSource, ref::Int, levels) =
-    sort(_sb_relevel_codes(collect(levels), ref))
+_sb_fitted_source_levels(raw_ref::_SBFactorSource, ref::Int, levels) =
+    sort(_sb_relevel_codes(collect(levels), ref, raw_ref.base))
 _sb_fitted_source_levels(_raw_ref::_SBFactorSource, ::String, levels) =
     sort(collect(levels))
 
@@ -834,9 +840,11 @@ function _sb_fit_factor_levels(brmi::BRMI, frozen)
     levels = Dict{Symbol,AbstractVector}()
     conflicts = Dict{Symbol,String}()
     for (key, e) in frozen
-        e.kind in (:factor, :ranef_factor_dummy) || continue
+        # A categorical operand of an interaction records each indicator.
+        e.kind in (:factor, :ranef_factor_dummy, :population_factor_dummy) || continue
         source = _sb_factor_source_column(e.raw_ref)
-        fitted = _sb_fitted_source_levels(e.raw_ref, _sb_factor_record_levels(e))
+        fitted = e.kind === :population_factor_dummy ? _brm_dummy_source_levels(e.const_) :
+            _sb_fitted_source_levels(e.raw_ref, _sb_factor_record_levels(e))
         known = get!(levels, source, fitted)
         isequal(known, fitted) || (conflicts[source] =
             "sbimpl: frozen replay: categorical records of column `$source` " *
@@ -11311,7 +11319,7 @@ _sb_collect_terms_expr!(acc, ::typeof(|), x) = push!(acc, x)
 # stays formula-only and `coef * col` has exactly one spelling (`lp = coef * col`).
 _sb_collect_terms_expr!(acc, ::typeof(*), x) = push!(acc, x)
 # `factor(c, ref=k)`: configurable reference level for a categorical
-# column. Re-encode at term-collection time (swap level k <-> level 1)
+# column. Re-encode at term-collection time (swap level k <-> the lowest code)
 # and inject a synthetic NamedColumn with the recoded data, so the
 # downstream categorical pipeline (treatment-coded dummies relative to
 # level 1) reuses unchanged. An integer-leveled `CategoricalVector` codes its
@@ -11338,16 +11346,17 @@ _sb_collect_terms_expr!(acc, ::typeof(factor), x::ExprColumn) = begin
     raw = _as_int_vec(data)
     isnothing(raw) && error("sbimpl: `factor($(name(inner)))` expects integer, string or " *
         "`CategoricalVector` data, got $(typeof(data))")
-    ref_raw = get(kw, :ref, 1)
-    ref = _as_integer(ref_raw)
-    isnothing(ref) && error("sbimpl: `factor(...; ref=k)` expects an integer level, got $(typeof(ref_raw))")
-    max_level = maximum(_brm_fit_levels(raw))
-    1 <= ref <= max_level || error("sbimpl: `factor($(name(inner)); ref=$ref)` ref out of range (max level $max_level)")
-    ref == 1 && return push!(acc, NamedColumn(name(inner), backing))
-    block = Symbol(name(inner), :__ref_, ref)
-    codes = _sb_relevel_codes(raw, ref)
+    haskey(kw, :ref) || return push!(acc, NamedColumn(name(inner), backing))
+    ref = _as_integer(kw.ref)
+    isnothing(ref) && error("sbimpl: `factor(...; ref=k)` expects an integer level, got $(typeof(kw.ref))")
+    levels = _brm_integer_factor_levels(name(inner), parent(_as_data_column(parent(inner))))
+    _brm_check_integer_reference(levels, ref, name(inner); prefix="sbimpl")
+    base = _brm_integer_factor_base(levels)
+    ref == base && return push!(acc, NamedColumn(name(inner), backing))
+    block = _brm_integer_factor_block(name(inner), ref, levels)
     push!(acc, NamedColumn(block, DataColumn(_SBReleveledFactor(
-        codes, _brm_fit_levels(codes), _SBFactorSource(block, name(inner), Int(ref))))))
+        _sb_relevel_codes(raw, ref, base), sort(_sb_relevel_codes(collect(Int, levels), ref, base)),
+        _SBFactorSource(block, name(inner), Int(ref), base)))))
 end
 # A string `factor(...)` term as the categorical column `_sb_emit_cat!` codes:
 # the backend-neutral string design's `sort(unique)` level order with the
