@@ -233,6 +233,7 @@ include("nlme_svi_cell_units.jl")
 include("nlme_svi_regroup.jl")
 include("nlme_svi.jl")
 include("nlme_svi_device.jl")
+include("nlme_svi_device_state.jl")
 include("nlme_svi_fields.jl")
 include("nlme_svi_field_centering.jl")
 include("nlme_svi_streaming.jl")
@@ -287,6 +288,9 @@ include("conditional_effects.jl")
 include("draw_trees.jl")
 include("draw_tree_axes.jl")
 include("model_view.jl")
+# The names a typed model may call. A new export for formulas is entered there,
+# in the list or, with its reason, among the exclusions.
+include("formula_screen.jl")
 
 # Public surface. The macros and value types everything downstream
 # (web-macro, downstream extensions, tests) reaches for.
@@ -402,6 +406,7 @@ export BRMI, BRMBuilder, brm, SBBRMI, RKBRMI, GenerativeDeclaration, GenerativeP
 export BRMDescriptor, BRMRKDescriptor, BRMInput, BRMOutput, BRMOperation, BRMHighlight,
        BRMHighlightSpec, BRMSubmodel, brm_highlight
 export brm_model_view
+export brm_formula_calls, brm_formula_violation, BRMFormulaViolation
 export BRMDescription, BRMDescriptionComponent, BRMDescriptionContext,
        BRMDescriptionFragment, BRMDescriptionReference, BRMPriorDescription,
        BRMDescriptionCoverage, brm_description, brm_describe_component,
@@ -419,6 +424,7 @@ export brm_descriptor, brm_output, brm_outputs, brm_output_coordinates,
        BRMCoordinatePair, BRMCoordinateTransport, BRMCoordinateTransportError,
        brm_coordinate_transport,
        brm_rk_to_stan, brm_stan_to_rk, brm_check_coordinate_transport,
+       brm_backend_agreement,
        brm_rk_point_to_stan, brm_stan_point_to_rk, brm_stan_gradient_to_rk,
        brm_stan_logdensity_to_rk,
        brm_start,

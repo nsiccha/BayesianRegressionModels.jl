@@ -93,6 +93,7 @@ function brm_affine_lcdf end
 function brm_affine_lpdf end
 function brm_affine_lpdfs end
 function brm_affine_rng end
+function brm_backend_agreement end
 function brm_cat_variances end
 function brm_cell_dirichlet end
 function brm_cell_dirichlet_lpdf end

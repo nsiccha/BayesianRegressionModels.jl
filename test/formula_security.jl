@@ -1,12 +1,115 @@
-# The web formula screen is independent of the app and package environments.
+# The screen for typed models is independent of the package and app environments.
 # Run: julia --startup-file=no test/formula_security.jl
 using Test
 
 module FormulaSecurity
+include(joinpath(@__DIR__, "..", "src", "formula_screen.jl"))
 include(joinpath(@__DIR__, "..", "web-macro", "src", "security.jl"))
 end
 
-screen(source) = FormulaSecurity.walk(Meta.parse("begin\n$source\nend"))
+parsed(source) = Meta.parse("begin\n$source\nend")
+screen(source) = FormulaSecurity.brm_formula_violation(parsed(source))
+web_screen(source) = FormulaSecurity.walk(parsed(source))
+
+# Every name in the package's `export` statements, read from its source.
+function exported_names(path)
+    found = Symbol[]
+    visit(x) = x isa Expr && (x.head === :export ? append!(found, x.args) : foreach(visit, x.args))
+    visit(Meta.parseall(read(path, String); filename=path))
+    found
+end
+
+@testset "every export for formulas is allowed or excluded with a reason" begin
+    exports = exported_names(joinpath(@__DIR__, "..", "src", "BayesianRegressionModels.jl"))
+    @test length(exports) > 400
+    allowed = FormulaSecurity.brm_formula_calls()
+    excluded = FormulaSecurity._BRM_FORMULA_EXCLUSIONS
+    @test isempty(intersect(allowed, keys(excluded)))
+    # Not formula vocabulary: the names with a package prefix, which work on a
+    # built model, a fit or its draws or are bodies of the backends, and these.
+    prefixed(name) = occursin(r"^(brm_|BRM|rk_|_|@)", string(name))
+    other = Set(Symbol.(split("""
+        AbstractAdaptiveCenteringBlock AbstractColumn AdaptiveCenteringBlock Data
+        DataColumn ExprColumn GaussianBlockLaplace GenerativeDeclaration GenerativePlan
+        LearnedCentering LikelihoodColumn LinearCoupling LowRankGlobal MaybeData
+        MeanFieldGlobal MissingColumn NamedColumn R2D2AdaptiveCenteringBlock RKBRMI
+        RKDesignBinder RanefBlock S2ZEffectBlock SBBRMI TotalEffectBlock
+        adaptive_centering_blocks adaptive_centering_cells adaptive_centering_controls
+        adaptive_centering_frame adaptive_centering_problem brm column_data compiles
+        data_args data_columns dependencies description_texts effect_priors generative_plan
+        getargs getf getkwargs getop grouping_factors hierarchical_outcomes
+        hsgp_boundary_check hsgp_coordinate_draws hsgp_population_curve hsgp_transform_draws
+        hurdle_poisson hurdle_poisson_lpmf hurdle_poisson_lpmfs hurdle_poisson_rng
+        linear_predictor_args linear_predictor_op linear_predictors maybedata mi_merge
+        modeled_covariates multi_membership_correlated multi_membership_intercept
+        multi_std_normal multi_std_normal_lpdf name outcomes parameter_draws parse!
+        popcoefnames population_draws population_model predictors primary_lp priors_of
+        prune_responses r2d2_priors ranef_b_matrix ranef_blocks ranef_coordinates
+        ranef_effect_priors ranefcoefnames recover_population_draws recover_s2z_draws
+        reprocess required_brm_inputs restan_data rkppl_model rkppl_overlay rkppl_source
+        s2z_effect_blocks select_hsgp_centeredness select_ranef_centeredness
+        select_s2z_centeredness select_s2z_rho select_total_centeredness stan_data
+        structure_of term_draws term_priors total_effect_blocks transpiles transport_draws
+        zero_inflated_poisson zero_inflated_poisson_lpmf zero_inflated_poisson_lpmfs
+        zero_inflated_poisson_rng""")))
+    unclassified = [name for name in exports if !prefixed(name) && !(name in allowed) &&
+                    !haskey(excluded, name) && !(name in other)]
+    # A new name here: does calling it only calculate from its arguments? Then it
+    # belongs in `_BRM_FORMULA_CALLS`, else in `_BRM_FORMULA_EXCLUSIONS`.
+    @test isempty(unclassified)
+    # The lists hold no names that are gone.
+    @test isempty(setdiff(keys(excluded), exports))
+    @test isempty(setdiff(other, exports))
+    @test isempty(intersect(other, union(allowed, keys(excluded))))
+end
+
+@testset "BRM's formula vocabulary, and what stays out of it" begin
+    for source in (
+        "mu ~ 1 + rw(week) + car(region; adjacency=W) + multigroup((x, y); k=5)",
+        "effect(mu, :) ~ r2d2(mean_R2=0.5, prec_R2=2)",
+        "L ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))",
+        "mi([x, z]) ~ MvNormalCholesky([mu_x, mu_z], L)",
+        "sigma ~ restricted(Normal(0, 1), 0, 2)",
+        "y .~ weighted.(Normal.(mu, sigma), aweights(k))",
+        "delay .~ double_interval_censored.(LogNormal.(mu, sigma), Uniform(0, 1))",
+        "y .~ Logistic.(mu, log1pexp(s))",
+    )
+        @testset "$source" begin
+            @test isnothing(screen(source))
+        end
+    end
+    # `constant` would read the module the model is built in, the solvers and
+    # `kernel` run code they are given, and a plate's body is any Julia statement.
+    for (source, kind) in (
+        "key = constant(ENV[\"HOME\"])" => :call,
+        "path = constant(DEPOT_PATH)" => :call,
+        "x = ode_rk45(f, y0, 0, t)" => :call,
+        "x = kernel(a, b)" => :call,
+        "@plate for i in 1:3\n x[i] ~ Normal(0, 1)\nend" => :macro,
+        "@scan begin\n x[1] = 1\nend" => :macro,
+        "y .~ Normal.(Base.exit(), 1)" => :callee,
+        "y .~ Normal.(effect(mu, x), 1)" => :address,
+        "ENV[1] = 2" => :statement,
+        "f = x -> x" => :expression,
+        "y .~ Normal.(\"\$(exit())\", 1)" => :expression,
+    )
+        @testset "$source" begin
+            violation = screen(source)
+            @test violation isa FormulaSecurity.BRMFormulaViolation
+            @test violation.kind === kind
+        end
+    end
+    @test screen("mu = unlisted(x)").found === :unlisted
+end
+
+@testset "an application's own functions" begin
+    @test !isnothing(screen("mu = clearance(x)"))
+    calls = push!(FormulaSecurity.brm_formula_calls(), :clearance)
+    @test isnothing(FormulaSecurity.brm_formula_violation(parsed("mu = clearance(x)"); calls))
+    @test isnothing(FormulaSecurity.brm_formula_violation(parsed("mu = clearance.(x)"); calls))
+    # One application's names do not reach the next one.
+    @test !isnothing(screen("mu = clearance(x)"))
+end
 
 @testset "formula calls resolve only allowlisted bare names" begin
     # These are parsed and screened, never evaluated. A block callee's indexed
@@ -23,7 +126,7 @@ screen(source) = FormulaSecurity.walk(Meta.parse("begin\n$source\nend"))
     )
         @testset "$source" begin
             violation = screen(source)
-            @test violation isa FormulaSecurity.FormulaSecurityError
+            @test violation isa FormulaSecurity.BRMFormulaViolation
             @test occursin("bare allowlisted function name", sprint(showerror, violation))
         end
     end
@@ -38,8 +141,8 @@ screen(source) = FormulaSecurity.walk(Meta.parse("begin\n$source\nend"))
                    sprint(showerror, screen("y ~ not_a_formula_function(mu)")))
     @test occursin("qualified/dotted calls are not allowed",
                    sprint(showerror, screen("y ~ Base.identity(mu)")))
-    @test screen("y ~ Normal(@other(1 + x), 1)") isa FormulaSecurity.FormulaSecurityError
-    @test screen("y ~ Normal(@brm(@brm(1 + x)), 1)") isa FormulaSecurity.FormulaSecurityError
+    @test screen("y ~ Normal(@other(1 + x), 1)") isa FormulaSecurity.BRMFormulaViolation
+    @test screen("y ~ Normal(@brm(@brm(1 + x)), 1)") isa FormulaSecurity.BRMFormulaViolation
 end
 
 @testset "broadcast calls and per-entry statements" begin
@@ -62,7 +165,7 @@ end
         "y .~ Normal.(@brm(1 + (z ~ x)), 1)",
         "y .~ Normal.((z .~ x), 1)",
     )
-        @test screen(source) isa FormulaSecurity.FormulaSecurityError
+        @test screen(source) isa FormulaSecurity.BRMFormulaViolation
     end
 end
 
@@ -148,7 +251,7 @@ end
         "y .~ Normal.((Normal(a, b) = a), 1)",
     )
         @testset "$source" begin
-            @test screen(source) isa FormulaSecurity.FormulaSecurityError
+            @test screen(source) isa FormulaSecurity.BRMFormulaViolation
         end
     end
 end
@@ -159,7 +262,7 @@ end
     @test !isempty(files)
     for file in files
         @testset "$(basename(file))" begin
-            @test isnothing(screen(read(file, String)))
+            @test isnothing(web_screen(read(file, String)))
         end
     end
 end

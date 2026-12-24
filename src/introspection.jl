@@ -14,7 +14,7 @@
 
 # Tagged NamedTuples returned by `_classify_arg`: one of
 #   (; role=:data, name)
-#   (; role=:linear_predictor, link_fn, link_lp)
+#   (; role=:linear_predictor, link_fn, link_lp, expr)
 #   (; role=:constant, value)
 #   (; role=:expression, expr)
 # `outcomes` uses these to expose every family arg, so distributional
@@ -31,19 +31,20 @@ _classify_named(a, ::DataColumn)  = (; role=:data, name=name(a))
 # feeds this outcome arg?".
 _classify_named(a, op::ExprColumn) =
     (getf(op) === (~) || getf(op) === assign) ?
-        (; role=:linear_predictor, link_fn=identity, link_lp=name(a)) :
+        (; role=:linear_predictor, link_fn=identity, link_lp=name(a), expr=a) :
         (; role=:expression, expr=a)
 _classify_named(a, _) = (; role=:expression, expr=a)
 
 # A unary wrapper around exactly one LP -- bare like `exp(loc)` or with
 # inline offset terms like `exp(loc + log(exposure))` -- classifies as
-# `:linear_predictor` with the outer function as `link_fn`. Anything
+# `:linear_predictor` with the outer function as `link_fn`. `expr` keeps the
+# whole argument, since `link_fn(link_lp)` drops such a term. Anything
 # more entangled (multiple LPs, LP buried inside a non-`+` op) stays
 # opaque. Walks the subtree and counts LP NamedColumns; >1 or 0 -> not
 # a clean wrapped LP.
 _classify_arg(a::ExprColumn) = let lps = _collect_lps(a)
     length(getargs(a)) == 1 && length(lps) == 1 ?
-        (; role=:linear_predictor, link_fn=getf(a), link_lp=lps[1]) :
+        (; role=:linear_predictor, link_fn=getf(a), link_lp=lps[1], expr=a) :
         (; role=:expression, expr=a)
 end
 
@@ -62,7 +63,7 @@ _classify_arg(a) = (; role=:expression, expr=a)
 # A class block (`_brm_class_logits`) is read row by row as the class logits
 # themselves, so its predictor enters on the linear scale.
 _classify_arg(a::ExprColumn{typeof(_brm_class_logits)}) =
-    (; role=:linear_predictor, link_fn=identity, link_lp=name(only(getargs(a))))
+    (; role=:linear_predictor, link_fn=identity, link_lp=name(only(getargs(a))), expr=a)
 
 # Two-level dispatch helpers used by every introspection walker. Each returns
 # either the narrowed value (the NamedColumn / the inner ExprColumn) or
@@ -109,11 +110,13 @@ Return one entry per `<response> .~ Family.(args...)` likelihood (i.e. every
 
 `args` is the family-arg list, classified per arg into one of:
 - `(; role=:data, name)` -- e.g. `Binomial`'s trials column.
-- `(; role=:linear_predictor, link_fn, link_lp)` -- a latent LP referenced
+- `(; role=:linear_predictor, link_fn, link_lp, expr)` -- a latent LP referenced
   bare (link_fn=identity) or via a unary wrap like `exp.(eta)` /
-  `logistic.(odds)`. Distributional models with multiple LPs (e.g.
-  `Normal.(loc, err)` where both `loc ~ ...` and `log(err) ~ ...`)
-  produce one entry per LP.
+  `logistic.(odds)`. `expr` is the whole argument: in
+  `exp.(eta + log.(exposure))` the wrap holds more than the predictor, and
+  `link_fn.(eta)` is not the argument's value. Distributional models with
+  multiple LPs (e.g. `Normal.(loc, err)` where both `loc ~ ...` and
+  `log(err) ~ ...`) produce one entry per LP.
 - `(; role=:joint_means, names)` -- the ordered row-aligned predictors of an
   `MvNormalCholesky` joint response.
 - `(; role=:covariance_factor, name)` -- that joint response's declared
@@ -687,9 +690,10 @@ function brm_source end
 For a linear-predictor LHS (or an `entry` of `linear_predictors(brmi)`, read
 as its `name`), classify the RHS into:
 
-- `intercept::Bool`
-- `continuous::Vector{Symbol}` -- bare predictors over `Real` data columns.
-- `categorical::Vector{Symbol}` -- bare predictors over `Integer` data columns.
+- `intercept::Bool` -- a number other than the `0` that drops the intercept.
+- `continuous::Vector{Symbol}` -- predictors over real, non-integer data columns.
+- `categorical::Vector{Symbol}` -- predictors over any other data column:
+  integers, text, `CategoricalArrays` levels. Missing entries do not count.
 - `re_terms::Vector{(; group, inner)}` -- random-effects blocks, with
   `inner` recursively the same shape so callers can reach RE-internal
   predictors. A typed `mm(...)` term additionally carries `groups`, the tuple
@@ -721,7 +725,7 @@ Base.@nospecializeinfer predictors(@nospecialize(brmi::BRMI), lp::_LinearPredict
 #   - label the resulting predictor column by the inner data name
 #     instead of the outermost function name,
 #   - and pick the right (continuous vs categorical) bucket from the
-#     leaf's eltype (so e.g. `factor(c1, ref=2)` lands in categorical
+#     leaf's column (so e.g. `factor(c1, ref=2)` lands in categorical
 #     instead of continuous).
 _walk_pred_leaf(x::NamedColumn) = _data_backed_or_nothing(x)
 function _walk_pred_leaf(x::ExprColumn)
@@ -758,15 +762,17 @@ function _walk_predictors(summands)
     (; intercept=intercept[], continuous, categorical, re_terms)
 end
 
-_walk_pred_summand!(intercept, _, _, _, ::Number) = (intercept[] = true; true)
+# `0` drops the intercept (`_sb_is_drop_intercept`); any other number is one.
+_walk_pred_summand!(intercept, _, _, _, s::Number) = (iszero(s) || (intercept[] = true); true)
 _walk_pred_summand!(_, continuous, categorical, _, s::NamedColumn) =
     _bucket_named_pred!(continuous, categorical, s, parent(s))
-_bucket_named_pred!(continuous, categorical, s, pcol::DataColumn) = let elt = eltype(parent(pcol))
-    elt <: Integer ? (push!(categorical, name(s)); true) :
-    elt <: Real    ? (push!(continuous,  name(s)); true) :
-    false
-end
+_bucket_named_pred!(continuous, categorical, s, pcol::DataColumn) =
+    (push!(_is_continuous_column(parent(pcol)) ? continuous : categorical, name(s)); true)
 _bucket_named_pred!(args...) = false
+# A column holds a continuous predictor when its present values are real and not
+# integers. Text, `CategoricalValue`s and integers are levels.
+_is_continuous_column(column) = _is_continuous_type(nonmissingtype(eltype(column)))
+_is_continuous_type(::Type{T}) where {T} = T <: Real && !(T <: Integer)
 _walk_pred_summand!(intercept, continuous, categorical, re_terms, s::ExprColumn) =
     _walk_pred_expr!(intercept, continuous, categorical, re_terms, getf(s), s)
 _walk_pred_summand!(_, _, _, _, _) = false
@@ -793,14 +799,13 @@ _walk_pred_expr!(_, _, _, re_terms, ::typeof(|), s) =
 _walk_pred_expr!(_, _, _, _, ::typeof(&), _) = true
 # Generic wrapped/derived predictor: `mo(c)`, `s(a)`, `log(exposure)`,
 # `factor(c1, ref=2)`, `a^2`, ... -- any subtree that touches a data leaf
-# becomes a predictor. Bucket follows the leaf's eltype: integer ->
-# categorical, real -> continuous. Bail when no data leaf is reachable
+# becomes a predictor. The bucket is the one of the bare column
+# (`_is_continuous_column`). Bail when no data leaf is reachable
 # (opaque expression with only sampled-parameter references can't drive
 # a PPC axis).
 _walk_pred_expr!(_, continuous, categorical, _, _, s) = let leaf = _walk_pred_leaf(s)
     leaf === nothing && return false
-    elt = eltype(parent(parent(leaf)))
-    push!(elt <: Integer ? categorical : continuous, name(leaf))
+    push!(_is_continuous_column(parent(parent(leaf))) ? continuous : categorical, name(leaf))
     true
 end
 

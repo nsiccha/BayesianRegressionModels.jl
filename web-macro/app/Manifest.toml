@@ -75,12 +75,12 @@ weakdeps = ["SparseArrays", "StaticArrays"]
     AdaptStaticArraysExt = "StaticArrays"
 
 [[deps.AlgebraOfVega]]
-deps = ["Base64", "Colors", "Dates", "Dictionaries", "Downloads", "DynamicObjects", "GLM", "HTMX", "HTMXObjects", "JSON", "SHA", "Statistics", "Tables", "Treebars"]
-git-tree-sha1 = "e4776b420333c80f68b035f13dbd7b0610f01a8a"
-repo-rev = "61735aecd76dc4a88f36cbe243627d92fbcff7ea"
+deps = ["Base64", "Colors", "Dates", "Dictionaries", "Downloads", "DynamicObjects", "GLM", "HTMX", "HTMXObjects", "JSON", "Loess", "OrderedCollections", "SHA", "Statistics", "StatsBase", "Tables", "Treebars"]
+git-tree-sha1 = "567020e9a83152ef0bd143a46157953e77724f1c"
+repo-rev = "a61bae86c4c13b4afd97026898443af7bf261078"
 repo-url = "https://github.com/nsiccha/AlgebraOfVega.jl.git"
 uuid = "a2420894-485a-4f42-a4fc-c4323ec6fb2b"
-version = "0.2.108"
+version = "0.2.207"
 
     [deps.AlgebraOfVega.extensions]
     AlgebraOfVegaHTMXObjectsExt = "HTMXObjects"
@@ -189,7 +189,7 @@ uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 deps = ["Bessels", "CategoricalArrays", "DataStructures", "Distributions", "FixedEffects", "InverseFunctions", "Libdl", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "OrderedCollections", "PowerScaling", "Random", "ReparametrizableDistributions", "SHA", "Serialization", "SparseArrays", "SpecialFunctions", "StaticArrays", "Statistics", "StatsBase", "StatsFuns"]
 path = "../.."
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
-version = "0.3.152"
+version = "0.3.158"
 
     [deps.BayesianRegressionModels.extensions]
     BayesianRegressionModelsAlgebraOfVegaExt = "AlgebraOfVega"
@@ -893,6 +893,14 @@ version = "7.8.2"
 [[deps.LinearAlgebra]]
 deps = ["Libdl", "OpenBLAS_jll", "libblastrampoline_jll"]
 uuid = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+
+[[deps.Loess]]
+deps = ["Distances", "LinearAlgebra", "SparseArrays", "Statistics", "StatsAPI", "StatsFuns"]
+git-tree-sha1 = "cf634d6df079b910525abf7407380e87ba2ab767"
+repo-rev = "cff3dd8952dd76de22e44449bd075457d96606a5"
+repo-url = "https://github.com/nsiccha/Loess.jl.git"
+uuid = "4345ca2d-374a-55d4-8d30-97f9976e7612"
+version = "0.6.6"
 
 [[deps.LogDensityProblems]]
 deps = ["ArgCheck", "DocStringExtensions", "Random"]
@@ -1870,12 +1878,12 @@ uuid = "cf7118a7-6976-5b1a-9a39-7adc72f591a4"
 uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
 
 [[deps.WarmupHMC]]
-deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DocStringExtensions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
-git-tree-sha1 = "3d3afc763ae9f62d994fe0be7ce0376f1e967b43"
-repo-rev = "18c18c30035da7f3c4c91469a5be64cd904f72ae"
+deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
+git-tree-sha1 = "2e0322ef4a2abdb56327124d1884a24040b4da3a"
+repo-rev = "983cb757f8fae721b264535492bdbfab44a6d51b"
 repo-url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.54"
+version = "0.3.59"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"

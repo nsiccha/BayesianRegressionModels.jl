@@ -15,7 +15,7 @@ const RUN_BRIDGESTAN = get(ENV, "BRM_CATEGORICAL_RUNTIME", "1") != "0"
 const CACHE = joinpath(tempdir(), "brm-categorical-concise")
 
 module FormulaSecurityProbe
-    include(joinpath(@__DIR__, "..", "web-macro", "src", "security.jl"))
+    include(joinpath(@__DIR__, "..", "src", "formula_screen.jl"))
 end
 
 struct KeywordLikelihood end
@@ -167,21 +167,21 @@ end
 
 @testset "web formula allowlist admits only the exact marker" begin
     accepted = Meta.parse("begin\ny_cat ~ CategoricalLogit(@brm(1 + x))\nend")
-    @test isnothing(FormulaSecurityProbe.walk(accepted))
+    @test isnothing(FormulaSecurityProbe.brm_formula_violation(accepted))
 
     other_macro = Meta.parse("begin\ny ~ Normal(@time(1 + x), 1)\nend")
-    @test FormulaSecurityProbe.walk(other_macro) isa
-          FormulaSecurityProbe.FormulaSecurityError
+    @test FormulaSecurityProbe.brm_formula_violation(other_macro) isa
+          FormulaSecurityProbe.BRMFormulaViolation
 
     unsafe_payload = Meta.parse("begin\ny ~ Normal(@brm(run(x)), 1)\nend")
-    violation = FormulaSecurityProbe.walk(unsafe_payload)
-    @test violation isa FormulaSecurityProbe.FormulaSecurityError
+    violation = FormulaSecurityProbe.brm_formula_violation(unsafe_payload)
+    @test violation isa FormulaSecurityProbe.BRMFormulaViolation
     @test occursin("not in the formula allowlist", violation.msg)
 
     recursive_marker =
         Meta.parse("begin\ny ~ Normal(@brm(1 + @brm(x)), 1)\nend")
-    violation = FormulaSecurityProbe.walk(recursive_marker)
-    @test violation isa FormulaSecurityProbe.FormulaSecurityError
+    violation = FormulaSecurityProbe.brm_formula_violation(recursive_marker)
+    @test violation isa FormulaSecurityProbe.BRMFormulaViolation
     @test occursin("cannot contain another nested", violation.msg)
 end
 

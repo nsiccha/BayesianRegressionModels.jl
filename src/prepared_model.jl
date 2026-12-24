@@ -86,13 +86,13 @@ _BRMPreparedObservation(name, lhs, distribution, response, modifier, weight) =
     _BRMPreparedObservation(name, lhs, distribution, response, modifier, weight,
         _brm_missing_response_plan(lhs; prefix="BRM preparation"))
 
+# Like the source program, this is a planning snapshot rather than a numeric
+# executor. Keep model-sized heterogeneous tuples out of its type signature.
 """
 Backend-neutral semantic program. Backends may prepare only the operation
 classes they consume; `source_operations` always retains the complete ordered
 BRMI program so unsupported backend features are not discarded.
 """
-# Like the source program, this is a planning snapshot rather than a numeric
-# executor. Keep model-sized heterogeneous tuples out of its type signature.
 struct _BRMPreparedModel{G}
     program::G
     parameters::Tuple

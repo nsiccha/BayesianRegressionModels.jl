@@ -27,7 +27,8 @@ hold their draws (`min_completed = div(3n, 4)`, brm-use `references/fitting.md`)
 a chain still warming up then is left out and named in a `QUORUM:` line.
 
 `modelcomp_loo.jl` reads the saved fits from `model_comparison.jl` — run that
-first. `mister_p.jl` unpacks its gzipped input to `.out/tmp/` on first run
+first. Both, and `kulprit.jl`, score with `psis_loo.jl`; `psis_loo_check.jl`
+checks that function without a fit. `mister_p.jl` unpacks its gzipped input to `.out/tmp/` on first run
 (requires `gunzip`).
 
 ## Map

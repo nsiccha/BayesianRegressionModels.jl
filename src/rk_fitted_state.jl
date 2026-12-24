@@ -1964,6 +1964,9 @@ Base.@nospecializeinfer function _rk_declare_scalars(@nospecialize(brmi::BRMI), 
         operations), brmi.documentation)
 end
 
+# A data-free open, its replays and their helpers run once per design. None
+# specializes on the model, whose type spells its columns, so a process
+# compiles them once for every model (snag `brm-methods-spec-39436695`).
 """
     RKBRMI(brmi::BRMI, state::BRMFittedState; resample_groups=())
 
@@ -1986,9 +1989,6 @@ coordinates, and a draw of the fit does not apply to it.
 If an older state marked a response with `held_out`, omit that column on
 every replay. Re-exporting the state preserves the mark.
 """
-# A data-free open, its replays and their helpers run once per design. None
-# specializes on the model, whose type spells its columns, so a process
-# compiles them once for every model (snag `brm-methods-spec-39436695`).
 Base.@nospecializeinfer function RKBRMI(@nospecialize(brmi::BRMI), state::BRMFittedState;
         @nospecialize(resample_groups=()), kwargs...)
     _rk_check_keywords(kwargs)

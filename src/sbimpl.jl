@@ -2084,14 +2084,6 @@ _as_error_exception(_) = nothing
 # as a `cv_groups` model marked with `StanBlocks.stan.maybecv`) takes
 # StanBlocks' own method, which traces in the newest method world.
 
-"""
-    stan_code(sb::SBBRMI) -> String
-
-Return the transpiled Stan source generated from `sb.model`. Forwards
-to `StanBlocks.stan_code`. Useful for inspecting what the sbimpl walker
-emitted before compiling.
-"""
-
 # Display configured submodels from their actual emitted statements. Keep the
 # compiler's value-callee path intact: a merge expression inside a SLIC call
 # does not have the same tracing/binding contract. The display instead binds
@@ -14293,16 +14285,6 @@ _sb_stan_dist_name(_) = nothing
 _sb_stan_dist_args(::Type, args) = args
 _sb_stan_dist_args(_constructor, args) = args
 
-"""
-    _sb_stan_distribution_call(constructor, args, kwargs)
-
-Translate a Julia distribution call to one Stan family-call AST. `args` and
-`kwargs` already contain lowered model/data expressions. The default uses the
-existing family-name and positional-argument translations. Extend this hook
-when a factory's keywords or constructor semantics require an AST rewrite;
-the same method is used by scalar priors and observations. Declaration bounds
-are separate and are not passed as constructor keywords.
-"""
 # Outcome structure derived from observed data: these families read the
 # response VALUES at lowering time (outcome levels for `Ordinal` /
 # `OrderedLogistic` / `CategoricalLogit`, per-row counts for `Multinomial`),
@@ -14339,6 +14321,16 @@ function _sb_stan_distribution_call(::Type{<:Ordinal},
     Expr(:call, brm_ordinal_explicit, args[3], args[4], discrimination,
         _sb_ordinal_structure_code(tag(args[1])), _sb_ordinal_link_code(tag(args[2])))
 end
+"""
+    _sb_stan_distribution_call(constructor, args, kwargs)
+
+Translate a Julia distribution call to one Stan family-call AST. `args` and
+`kwargs` already contain lowered model/data expressions. The default uses the
+existing family-name and positional-argument translations. Extend this hook
+when a factory's keywords or constructor semantics require an AST rewrite;
+the same method is used by scalar priors and observations. Declaration bounds
+are separate and are not passed as constructor keywords.
+"""
 _sb_stan_distribution_call(constructor, args, kwargs) =
     _sb_stan_distribution_call_keywords(constructor, args, kwargs)
 # Whether `constructor` has a Stan family name or call rewrite of its own.
