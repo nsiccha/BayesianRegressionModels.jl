@@ -182,9 +182,13 @@ function _brmd_value(x::ExprColumn, env, id)
     env,included=last(id)===:expression ? _brmd_inclusions(env.descriptor,env,id) : (env,())
     coordinates=_brmd_vector_prior_coordinates(env,getf(x),args,id)
     callable,kwargs=_brmd_column_call(x,kwargs,env)
-    _brmd_component(env, id, :call, callable, args, kwargs;extra_children=(included...,coordinates...),
-        argument_children=isempty(coordinates))
+    _brmd_component(_brmd_term_environment(x,env), id, :call, callable, args, kwargs;
+        extra_children=(included...,coordinates...),argument_children=isempty(coordinates))
 end
+# The spelling that names an `hsgp` term's fitted basis (`_brmd_record_term_key`).
+_brmd_term_environment(_x,env) = env
+_brmd_term_environment(x::ExprColumn{typeof(hsgp)},env) =
+    merge(env,(;provenance=merge(env.provenance,(;term_key=_brm_term_full_key(x)))))
 
 _brmd_value(x::Number, _env, _id) = x
 _brmd_value(x::AbstractString, _env, _id) = String(x)
@@ -489,10 +493,22 @@ end
 # not a fitted constant.
 function _brmd_constants(plan)
     Tuple((; input=key, kind=entry.kind, source=_brmd_snapshot(entry.raw_ref),
-             value=_brmd_snapshot(entry.const_), dimension_coupled=entry.dim_coupled)
+             value=_brmd_snapshot(entry.const_), dimension_coupled=entry.dim_coupled,
+             term_key=_brmd_record_term_key(plan,key,entry))
           for (key,entry) in sort!(collect(plan.preproc); by=p -> string(first(p)))
           if !(entry.kind in (:submodel_hook, :collection_cells, :component_cell,
                               :declared_extent)))
+end
+
+# The spelling (`_brm_term_full_key`) of the `hsgp` term a fitted basis belongs
+# to. Its description finds the basis by it, so two terms over the same axes
+# keep their own. The emitter records it beside the term's carrier.
+_brmd_record_term_key(_plan,_key,entry) = get(entry,:term_key,nothing)
+function _brmd_record_term_key(plan,key,entry::PreprocEntry)
+    prefix=entry.kind===:hsgp ? "PHI_" : entry.kind===:space_periodic_hsgp ? "PHI_space_" : nothing
+    isnothing(prefix) && return nothing
+    carrier=get(plan.bindings,Symbol(chopprefix(string(key),prefix)),nothing)
+    isnothing(carrier) ? nothing : get(carrier,:term_key,nothing)
 end
 
 _brmd_module(d) = d.plan.model.mod

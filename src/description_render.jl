@@ -705,6 +705,8 @@ function _brmd_gp_fragment(c,approximate)
         push!(equations,"f(x)=\\sum_{k=1}^{M}q_k\\left[z_{k,c}\\cos(2\\pi kx/"*period*")+z_{k,s}\\sin(2\\pi kx/"*period*")\\right]")
         push!(equations,"q_k=\\tau\\sqrt{2e^{-a}I_k(a)},\\quad a=\\ell^{-2},\\quad z_{k,c},z_{k,s}\\sim\\mathcal N(0,1)")
         push!(prose,_brmd_text(c,:periodic_harmonics))
+        fitted=_brmd_hsgp_fitted(c)
+        isnothing(fitted) || push!(prose,_brmd_text(c,:periodic_basis_size;size=only(fitted.K)))
     elseif covname===:exp_quad || _brm_hsgp_matern(_brm_hsgp_cov_name(covname))
         grouped=haskey(c.keywords,:by)
         z=grouped ? "z_{g(j),k}" : "z_k"
@@ -717,13 +719,7 @@ function _brmd_gp_fragment(c,approximate)
             push!(equations,"q_k=\\tau\\left(\\frac{2^d\\pi^{d/2}\\Gamma(\\nu+d/2)(2\\nu)^{\\nu}}{\\Gamma(\\nu)}\\prod_r\\ell_r\\right)^{1/2}\\left(2\\nu+\\sum_r\\ell_r^2\\omega_{kr}^2\\right)^{-(\\nu+d/2)/2},\\quad\\nu="*nu)
         end
         push!(equations,"\\phi_k(x)=\\prod_r L_r^{-1/2}\\sin[\\omega_{kr}(x_r-c_r+L_r)],\\quad\\omega_{kr}=\\frac{k_r\\pi}{2L_r}")
-        sources=Tuple(a.name for a in c.arguments if a isa BRMDescriptionReference)
-        fitted=filter(e->e.kind===:hsgp && e.source isa Tuple &&
-            Tuple(a.name for a in e.source if a isa BRMDescriptionReference)==sources,c.fitted_constants)
-        for e in fitted
-            fits=get(e.value,:fits,nothing)
-            isnothing(fits) || push!(prose,_brmd_text(c,:approximation_domain;fits,sizes=get(e.value,:K,())))
-        end
+        append!(prose,_brmd_hsgp_domain_prose(c,c.arguments))
         get(c.keywords,:iso,true)===true && push!(prose,_brmd_text(c,:isotropic_length_scale))
         grouped && push!(prose,_brmd_text(c,:grouped_basis_weights))
         if grouped && haskey(c.keywords,:cor)
@@ -747,6 +743,36 @@ function _brmd_gp_fragment(c,approximate)
     end
     BRMDescriptionFragment(; prose=Tuple(prose),equations=Tuple(equations),covers=Tuple(covers))
 end
+
+# The fitted basis of this very term, or `nothing` where none is recorded: a
+# model-derived axis has no values to fit one to.
+function _brmd_hsgp_fitted(c)
+    key=get(c.provenance,:term_key,nothing)
+    isnothing(key) && return nothing
+    index=findfirst(e->isequal(e.term_key,key),c.fitted_constants)
+    isnothing(index) ? nothing : c.fitted_constants[index].value
+end
+# A center and half-width to five digits of the half-width, so that a center of
+# 2005.5 keeps its digits and rounding noise around 0 is 0.
+function _brmd_fitted_domain(center,half_width)
+    digits=4-floor(Int,log10(abs(half_width)))
+    map((center,half_width)) do x
+        value=round(x;digits)
+        isinteger(value) && abs(value)<1e6 ? string(Int(value)) : string(value)
+    end
+end
+# One sentence per axis: the center, half-width and number of its sine functions.
+function _brmd_hsgp_domain_prose(c,axes)
+    fitted=_brmd_hsgp_fitted(c)
+    fits=isnothing(fitted) ? nothing : get(fitted,:fits,nothing)
+    isnothing(fits) && return String[]
+    prose=map(zip(axes,fits,fitted.K)) do (axis,fit,size)
+        center,half_width=_brmd_fitted_domain(fit...)
+        _brmd_text(c,:approximation_domain;axis="\$"*brm_description_math(c,axis)*"\$",center,half_width,size)
+    end
+    length(fits)>1 && push!(prose,_brmd_text(c,:approximation_basis_size;size=prod(fitted.K[1:length(fits)])))
+    prose
+end
 # `hsgp(...; cov = cov_by(code, K1, K2, …))` (decision 0a7g2lw): the kernel the
 # code selects, which the fitted term records, described as that literal
 # kernel, and the list it is chosen from. Without a record of the selection the
@@ -759,13 +785,8 @@ function _brmd_hsgp_chosen_fragment(c,choice,approximate)
     code_text=code isa BRMDescriptionReference ? "`"*string(code.name)*"`" : string(code)
     chosen=_brmd_text(c,:chosen_covariance;code=code_text,kernels=listed)
     covers=Any[c.id,(node.id for node in brm_description_components(choice))...]
-    sources=Tuple(a.name for a in c.arguments if a isa BRMDescriptionReference)
-    selected=nothing
-    for e in c.fitted_constants
-        e.kind===:hsgp && e.source isa Tuple &&
-            Tuple(a.name for a in e.source if a isa BRMDescriptionReference)==sources &&
-            (selected=get(e.value,:cov,selected))
-    end
+    fitted=_brmd_hsgp_fitted(c)
+    selected=isnothing(fitted) ? nothing : get(fitted,:cov,nothing)
     if selected isa Symbol
         literal=BRMDescriptionComponent(c.id,c.kind,c.callable,c.arguments,
             merge(c.keywords,(;cov=selected)),c.axes,c.outputs,c.priors,c.fitted_constants,

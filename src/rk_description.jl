@@ -145,7 +145,10 @@ function _rk_description_terms!(taken, preproc, brmi, geometry, predictor)
     isempty(geometry.terms) && return ()
     scope = geometry.predictor.emitted_name
     hyper = any(plan -> plan.lp === predictor, _sb_collect_hyper_plans(brmi))
-    map(geometry.terms) do term
+    # The terms as written, in the order the geometry prepared them.
+    raw = Tuple(t for t in _brm_additive_terms(
+        last(getargs(linear_predictor_op(brmi, predictor), 2))) if _brm_prepares_term(t))
+    map(geometry.terms, raw) do term, written
         parameters = _rk_term_parameters(term)
         parameters isa String && _rk_refuse_described_term(parameters, predictor)
         # A hyper-predictor replaces the length scale or the SD it names.
@@ -156,7 +159,7 @@ function _rk_description_terms!(taken, preproc, brmi, geometry, predictor)
         if term.callable === hsgp && !term.state.latent
             preproc[Symbol(:PHI_, name)] = (; kind=:hsgp, raw_ref=term.source,
                 const_=(; fits=get(term.state, :fits, nothing), term.state.K, term.state.cov),
-                dim_coupled=false)
+                dim_coupled=false, term_key=_brm_term_full_key(written))
         end
         (; name, parameters)
     end
