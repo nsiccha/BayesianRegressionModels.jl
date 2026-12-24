@@ -3167,15 +3167,14 @@ function _rk_indexed_axis_inputs(derived::AbstractVector, columns::AbstractDict)
 end
 
 # Comparison atoms for one categorical operand: `(group .== value)` per
-# level with its 0/1 values and `<source>_lvl_<k>` label (`k` the level's
-# position). Full-rank over every level: reference dropping left with the
-# treatment vocabulary. An unobserved declared level compares against its
+# level from `first_level` on, with its 0/1 values and `<source>_lvl_<k>` label
+# (`k` the level's position). An unobserved declared level compares against its
 # own level value (an all-zero column, not a crash).
 function _rk_interaction_dummies(source::Symbol, values::AbstractVector,
-        levels::AbstractVector)
-    lookup = Dict(level => i for (i, level) in enumerate(levels))
-    codes = Int[lookup[value] for value in values]
-    map(enumerate(levels)) do (i, lvl)
+        levels::AbstractVector; first_level::Int)
+    codes = _brm_apply_fitted_levels(levels, values)
+    map(first_level:length(levels)) do i
+        lvl = levels[i]
         atom = Expr(:call, :.==, source, lvl)
         atom, Float64.(codes .== i), Symbol(source, :_lvl_, i), true
     end
@@ -3187,7 +3186,8 @@ end
 # as a side effect). No terms or priors: operands feed the cross product.
 function _rk_interaction_side_atoms(side, target::Symbol, origin::String,
         data::AbstractDict, columns::Dict{Symbol,AbstractVector},
-        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol}; context=nothing)
+        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol}; first_level::Int,
+        context=nothing)
     prefix = "RK backend"
     # A completed covariate, or a term computed from one. A sampled coefficient
     # is no operand of a formula interaction.
@@ -3213,10 +3213,14 @@ function _rk_interaction_side_atoms(side, target::Symbol, origin::String,
                 "$prefix: predictor `$target` $origin over string " *
                 "grouping column `$source` is out of slice 1 (mixed " *
                 "interactions need in-graph level codes)")
-            values = collect(raw)
-            levels = raw isa CA.CategoricalVector ?
-                collect(CA.levels(raw)) : sort!(unique(values))
-            atoms = _rk_interaction_dummies(source, values, levels)
+            # A factor term on the same column binds it as strings
+            # (`_rk_factor_crossed`), which equal no integer level.
+            raw isa CA.CategoricalVector && error(
+                "$prefix: predictor `$target` $origin does not take the " *
+                "`CategoricalVector` `$source`; pass its integer codes as a " *
+                "plain vector")
+            levels = collect(_brm_fitted_levels(source, raw))
+            atoms = _rk_interaction_dummies(source, raw, levels; first_level)
             return atoms, (Any[], length(levels))
         end
         raw isa AbstractVector{<:Real} && !(eltype(raw) <: Integer) ||
@@ -3231,11 +3235,10 @@ function _rk_interaction_side_atoms(side, target::Symbol, origin::String,
     f = getf(side)
     f === factor && error(
         "$prefix: predictor `$target` $origin `factor()` is not " *
-        "admitted inside `&` operands (interaction coding is always " *
-        "full-rank there); use the bare grouping column")
+        "admitted inside `&` operands; use the bare grouping column")
     if f === (&)
         nested, isp = _rk_interaction_columns(side, target, origin, data,
-            columns, derived, taken; context)
+            columns, derived, taken; first_level, context)
         atoms = Any[(name, values, label, false)
                     for (name, values, label) in nested]
         return atoms, isp
@@ -3252,21 +3255,22 @@ end
 
 # Shared `&` column builder used by top-level interaction terms and nested
 # `&` operands alike. Returns (name, values, label) per crossed pair.
-# Shared `_brm_population_columns` stays treatment-coded, so the full-rank
-# cross decouples from it: labels mirror the shared
-# `int_<left>_x_<right>` scheme (continuous operand first) and every pair
-# verifies against its own sides' values.
+# Labels are the shared design's, `int_<left>_x_<right>` (continuous operand
+# first), and every pair verifies against its own sides' values. `first_level`
+# is the coding the shared design gives the term: 1 for a coefficient per level,
+# 2 for contrasts.
 function _rk_interaction_columns(term, target::Symbol, origin::String,
         data::AbstractDict, columns::Dict{Symbol,AbstractVector},
-        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol}; context=nothing)
+        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol}; first_level::Int=1,
+        context=nothing)
     prefix = "RK backend"
     args = getargs(term)
     length(args) == 2 || error(
         "$prefix: predictor `$target` $origin `&` takes exactly two operands")
     left, lspine = _rk_interaction_side_atoms(args[1], target, origin,
-        data, columns, derived, taken; context)
+        data, columns, derived, taken; first_level, context)
     right, rspine = _rk_interaction_side_atoms(args[2], target, origin,
-        data, columns, derived, taken; context)
+        data, columns, derived, taken; first_level, context)
     # A completed operand has its values only in the graph.
     completed = _sb_term_refs_mi(term)
     spine = (vcat(lspine[1], rspine[1]), lspine[2] + rspine[2])
@@ -3557,7 +3561,8 @@ end
 function _rk_term_specs(term, target::Symbol, data::AbstractDict,
         columns::Dict{Symbol,AbstractVector},
         derived::Vector{_RKDerivedSpec}, taken::Set{Symbol},
-        has_intercept::Bool, spines::Dict{Symbol,Any}; context=nothing)
+        has_intercept::Bool, spines::Dict{Symbol,Any}; per_level::Bool=false,
+        context=nothing)
     prefix = "RK backend"
     term isa Integer && term == 1 && return _RKTermSpec[_RKTermSpec(
         :intercept, Symbol[], (;), :Intercept, :Intercept)]
@@ -3710,8 +3715,12 @@ function _rk_term_specs(term, target::Symbol, data::AbstractDict,
             :continuous, [source], (;), source, source)]
     end
     if term isa ExprColumn && getf(term) === (&)
+        full = per_level || _rk_cell_product(term)
         specs, spine = _rk_interaction_columns(term, target,
-            "`&` interaction", data, columns, derived, taken; context)
+            "`&` interaction", data, columns, derived, taken;
+            first_level=full ? 1 : 2, context)
+        # Only a product with a column per level adds up to its spine.
+        full || (spine = (first(spine), 0))
         for (dname, _, _) in specs
             spines[dname] = spine
         end
@@ -4093,18 +4102,8 @@ Base.@nospecializeinfer function _rk_population_priors(@nospecialize(brmi::BRMI)
     for term in terms
         term.kind === :continuous || continue
         term.addressee in known && continue
-        any(d -> d.name === term.addressee, derived) || error(
-            "$prefix: internal: addressee `$(term.addressee)` in " *
+        error("$prefix: internal: addressee `$(term.addressee)` in " *
             "`$target` has no shared design column")
-        # Full-rank-only interaction dummies (e.g. the reference level's)
-        # have no shared column — shared stays treatment-coded — so they
-        # take the emitter default. Explicit claims on these labels fail
-        # in the shared seam (unaddressable there); a future slice could
-        # bridge them, since the thin layer takes per-addressee priors
-        # for every block.
-        push!(known, term.addressee)
-        push!(priors, _RKPopulationPrior(
-            target, term.addressee, :Normal, (0.0, 1.0)))
     end
     for term in terms
         term.kind === :monotonic || continue
@@ -7153,7 +7152,8 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
             continue
         end
         append!(terms, _rk_term_specs(term, target, context.data,
-            columns, derived, taken, has_intercept, spines; context))
+            columns, derived, taken, has_intercept, spines;
+            per_level=_brm_slope_per_level(term, ordinary), context))
     end
     gathered_buckets = Set{Tuple{Symbol,Symbol,Union{Nothing,Symbol}}}()
     for term in grouped

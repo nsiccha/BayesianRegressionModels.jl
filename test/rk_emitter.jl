@@ -307,13 +307,8 @@ end
     @test length(only(plan.predictors).terms) == 4
     @test sort!([p.addressee for p in plan.population_priors]) ==
         [:Intercept, :int_x_x_g_lvl_1, :int_x_x_g_lvl_2, :int_x_x_g_lvl_3]
-    # The reference level's dummy has no shared column (shared stays
-    # treatment-coded), so it takes the emitter default.
-    defaulted = only(p for p in plan.population_priors
-        if p.addressee === :int_x_x_g_lvl_1)
-    @test (defaulted.family, defaulted.args) == (:Normal, (0.0, 1.0))
-    # `factor()` is not admitted inside `&` operands (coding there is
-    # always full-rank); the bare column spells it.
+    @test all(p -> (p.family, p.args) == (:Normal, (0.0, 1.0)), plan.population_priors)
+    # `factor()` is not admitted inside `&` operands; the bare column spells it.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x & factor(g; ref=3)
         s ~ Exponential(1)
@@ -1192,29 +1187,28 @@ end
 end
 
 @stestset "mains and crosses gate co-occurrence" begin
-    # A full mixed cross sums exactly to its continuous leaf, so a main
-    # effect on that leaf is structurally singular (intercept or not).
-    @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
+    slopes(plan) = [d.name for d in plan.derived if startswith(string(d.name), "int_")]
+    # Beside its main effect a cross has contrasts, so both are identified.
+    beside = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + x & g
         s ~ Exponential(1)
         y .~ Normal.(mu, s)
     end)
-    @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
+    @test slopes(beside) == [:int_x_x_g_lvl_2, :int_x_x_g_lvl_3]
+    without = BRM._brm_rk_plan(@brm df begin
         mu ~ 0 + x + x & g
         s ~ Exponential(1)
         y .~ Normal.(mu, s)
     end)
-    # Two crosses over the same leaf both sum to it.
-    @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
+    @test slopes(without) == [:int_x_x_g_lvl_2, :int_x_x_g_lvl_3]
+    # Of two crosses over the same column the first has a slope per level.
+    two = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x & g + x & h
         s ~ Exponential(1)
         y .~ Normal.(mu, s)
     end)
-    @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
-        mu ~ 0 + x & g + x & h
-        s ~ Exponential(1)
-        y .~ Normal.(mu, s)
-    end)
+    @test slopes(two) == [:int_x_x_g_lvl_1, :int_x_x_g_lvl_2, :int_x_x_g_lvl_3,
+        :int_x_x_h_lvl_2]
     # An affine cousin (z-scored main) collides only with an intercept.
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + zscale(x) + x & g
@@ -1227,13 +1221,14 @@ end
         y .~ Normal.(mu, s)
     end)
     @test length(only(free.predictors).terms) == 4
-    # Identical data-expression mains collide by expression equality,
-    # while non-affine cousins (log) stay independent.
-    @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
+    # A data-expression main effect counts by its expression; another
+    # expression of the same column (log) does not.
+    logged = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + log(z) + log(z) & g
         s ~ Exponential(1)
         y .~ Normal.(mu, s)
     end)
+    @test length(only(logged.predictors).terms) == 4
     nonaffine = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + z + log(z) & g
         s ~ Exponential(1)

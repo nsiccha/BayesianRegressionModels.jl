@@ -27,7 +27,11 @@ nothing
 
 Bare integer and categorical columns are factors. Under an intercept they
 have K−1 contrasts. Without an intercept, the first categorical term uses K
-cell means unless `cmc=false`. Fitted level order and transformation constants
+cell means unless `cmc=false`. An interaction `x & g` of a numeric and a
+categorical column follows R: with `x` in the formula it has K−1 differences from
+the first level's slope, and without it (`1 + x & g`) one slope per level. Of two
+such interactions without `x` (`x & g + x & h`), the second has contrasts, because
+the slopes of the first already add up to `x`. Fitted level order and transformation constants
 are preserved by replay. Transformations take no tuning keywords; a term
 computed on a group-level table uses that table's weighting, not observation
 counts. Nested `@brm(...)` marks one likelihood argument as a formula; it

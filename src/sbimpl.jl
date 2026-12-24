@@ -11474,24 +11474,26 @@ _sb_pop_cols!(cols, t::ExprColumn, data, stmts, pop_terms=(); obs_n=nothing, ran
     _sb_pop_cols_expr!(cols, getf(t), t, data, stmts, pop_terms; obs_n, ran_terms, direct_terms, target, group_block_lookup, term_overrides)
 _sb_pop_cols_expr!(cols, ::Any, t, data, stmts, pop_terms=(); obs_n=nothing, ran_terms=(), direct_terms=(), target=nothing, group_block_lookup=Dict(), term_overrides=Dict{Symbol,Any}()) =
     _sb_maybe_push_col!(cols, _sb_predictor_col(t, data, stmts, pop_terms; obs_n, ran_terms, direct_terms, target, group_block_lookup, term_overrides))
-_sb_pop_cols_expr!(cols, ::typeof(&), t, data, stmts, _pop_terms=(); kwargs...) =
-    _sb_interaction_cols!(cols, t, data, stmts)
+_sb_pop_cols_expr!(cols, ::typeof(&), t, data, stmts, pop_terms=(); kwargs...) =
+    _sb_interaction_cols!(cols, t, data, stmts;
+        first_level=_brm_slope_per_level(t, pop_terms) ? 1 : 2)
 
 # `a & b` interaction expansion. Three supported operand-type combinations:
 #   cont x cont -> 1 column (elementwise product)
-#   cont x cat  -> K-1 columns (a .* (c == k ? 1 : 0) for k=2..K)
+#   cont x cat  -> K-1 columns (a .* (c == k ? 1 : 0) for k=2..K), or K from
+#                  `first_level=1` on (`_brm_slope_per_level`)
 #   cat  x cat  -> (K1-1)*(K2-1) columns (product of level-k1, level-k2 dummies)
 # Reference level is always 1 (treatment coding; matches brms).
 # Observed operands are materialised at walker time. Completed covariates
 # remain Stan expressions, multiplied by observed vectors or factor contrasts
 # before their column references enter the downstream design matrix.
-function _sb_interaction_cols!(cols, t::ExprColumn, data, stmts)
+function _sb_interaction_cols!(cols, t::ExprColumn, data, stmts; first_level::Int=2)
     args = getargs(t)
     length(args) == 2 ||
         error("sbimpl: interaction `&` expects exactly 2 operands, got $(length(args))")
     l = _sb_interaction_operand(args[1], data, stmts)
     r = _sb_interaction_operand(args[2], data, stmts)
-    _sb_interaction_expand!(cols, data, stmts, l, r)
+    _sb_interaction_expand!(cols, data, stmts, l, r; first_level)
 end
 
 struct _SBInteractionValue{T}
@@ -11555,13 +11557,14 @@ _sb_interaction_operand(t, _data, _stmts) = error(
 )
 
 # cont x cont
-_sb_interaction_expand!(cols, data, stmts, l::NamedTuple{<:Any,<:Tuple}, r::NamedTuple{<:Any,<:Tuple}) = begin
+_sb_interaction_expand!(cols, data, stmts, l::NamedTuple{<:Any,<:Tuple}, r::NamedTuple{<:Any,<:Tuple};
+                        first_level::Int=2) = begin
     if l.kind === :cont && r.kind === :cont
         col_name = Symbol(:int_, l.name, :_x_, r.name)
         _sb_interaction_product!(cols, data, stmts, col_name,
             l.name, l.vec, r.name, r.vec; continuous=true)
     elseif l.kind === :cont && r.kind === :cat
-        for lvl in 2:r.n_levels
+        for lvl in first_level:r.n_levels
             col_name = Symbol(:int_, l.name, :_x_, r.name, :_lvl_, lvl)
             dummy = Float64.(r.idx .== lvl)
             _sb_interaction_product!(cols, data, stmts, col_name,
@@ -11570,7 +11573,7 @@ _sb_interaction_expand!(cols, data, stmts, l::NamedTuple{<:Any,<:Tuple}, r::Name
     elseif l.kind === :cat && r.kind === :cont
         # Symmetric: reuse the :cont × :cat branch with swapped operands so
         # column names consistently put the cont term first.
-        _sb_interaction_expand!(cols, data, stmts, r, l)
+        _sb_interaction_expand!(cols, data, stmts, r, l; first_level)
     elseif l.kind === :cat && r.kind === :cat
         n = length(l.idx)
         length(r.idx) == n || error(
