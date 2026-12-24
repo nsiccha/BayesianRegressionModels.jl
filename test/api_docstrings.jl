@@ -69,3 +69,9 @@ end
     @test double_interval_censored(LogNormal(1.6, 0.5), Uniform(0, 1), nothing, 12.0, 1.0) == d_kw
     @test double_interval_censored(LogNormal(1.6, 0.5), nothing, nothing, 12.0; interval=1.0) == d_kw
 end
+
+@testset "every exported name is defined" begin
+    undefined = filter(name -> !isdefined(BayesianRegressionModels, name),
+        names(BayesianRegressionModels))
+    @test undefined == Symbol[]
+end

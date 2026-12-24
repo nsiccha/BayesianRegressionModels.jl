@@ -12,6 +12,12 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.160
+
+- Removed: the exports `_sb_mi_normal`, `_sb_s`, `_sb_t2`, `brm_ranef_sd` and
+  `brm_ranef_sd_lpdf`. None of them had a definition, so any use was already an
+  error.
+
 ## 0.3.159
 
 - New: `brm_backend_agreement(transport, rk_problem, stan_model, points)` reports
