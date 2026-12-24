@@ -77,7 +77,7 @@ _brm_cell_parts(x::Expr) = Any[arg for arg in x.args if !(arg isa LineNumberNode
 # A statement's text as written: a latent through a bijection keeps its typed
 # left-hand side (`_brm_cell_resugar`).
 _brm_cell_text(x) = sprint(Base.show_unquoted,
-    x isa Expr ? Base.remove_linenums!(deepcopy(_brm_cell_resugar(x))) : x)
+    x isa Expr ? _brm_display_source(_brm_cell_resugar(x), true) : x)
 
 # Read `lowered` beside the authored node it was rewritten from: a slice `x[i]`
 # is a cell value `x`, and `x[i] .~ F.(args...)` is `x ~ F(args...)`, whose

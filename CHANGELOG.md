@@ -68,6 +68,8 @@ instead of failing at run time.
 - `brm_multigroup_field` subtracts the value at the anchor for a term with
   `anchor=`, and refuses a term with `orthogonal_to=`. It ignored both, so its
   curve differed from the fitted one without a message.
+- Messages that quote a statement with a macro call, such as `@scan for …`, show
+  it as it was written, without `#= file:line =#`.
 
 ## 0.3.159
 

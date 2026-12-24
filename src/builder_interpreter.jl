@@ -202,7 +202,7 @@ _brm_interpret(::LineNumberNode, scope::_BRMScope) = nothing
 _brm_interpret(x::Expr, scope::_BRMScope) = _brm_interpret(Val(x.head), x, scope)
 
 _brm_interpret(::Val, x::Expr, scope::_BRMScope) = error(
-    "brm: `$(sprint(Base.show_unquoted, Base.remove_linenums!(deepcopy(x))))` is " *
+    "brm: `$(sprint(Base.show_unquoted, _brm_display_source(x, true)))` is " *
     "not admitted in a model built without evaluating code: it defines or " *
     "mutates something, or is a form the builder does not walk. Define it as a " *
     "function in $(scope.mod) and call that.")

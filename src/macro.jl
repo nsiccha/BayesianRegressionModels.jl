@@ -1278,7 +1278,7 @@ function _brm_closure_cell(x::Expr, checks)
     lambda = x.args[at]
     body = _brm_closure_draws(lambda.args[2], checks)
     body == lambda.args[2] && return x
-    source = sprint(print, Base.remove_linenums!(deepcopy(lambda)))
+    source = sprint(print, _brm_display_source(lambda, true))
     cell = copy(x)
     cell.args[at] = Expr(:->, lambda.args[1], body, (; source, outputs=(), plate=nothing))
     cell
@@ -1470,7 +1470,7 @@ _is_brm_scan(x) = Meta.isexpr(x, :macrocall) && !isempty(x.args) &&
 # pointwise bookkeeping BRM keeps for a parameter or a response. A cell's
 # `@scan` has it, so that is where `~` is written.
 function _brm_model_scan_carried(x::Expr)
-    shown = sprint(Base.show_unquoted, Base.remove_linenums!(deepcopy(x)))
+    shown = sprint(Base.show_unquoted, _brm_display_source(x, true))
     block = x.args[end]
     count(arg -> !(arg isa LineNumberNode), x.args[2:end]) == 1 &&
         Meta.isexpr(block, :block) || error(
@@ -3511,7 +3511,7 @@ _brm_inline_outputs(x) = ()
 _brm_inline_outputs(x::_BRMInlineBody) = x.outputs
 Base.show(io::IO, x::_BRMInlineBody) =
     print(io, isnothing(x.plate) && !isnothing(x.source) ? x.source :
-        Base.remove_linenums!(deepcopy(x.expression)))
+        _brm_display_source(x.expression, true))
 Base.deepcopy_internal(x::_BRMInlineBody, stack::IdDict) =
     _BRMInlineBody(Base.deepcopy_internal(x.expression, stack), x.scope, x.source,
                    x.outputs, Base.deepcopy_internal(x.plate, stack), x.follows_julia,

@@ -333,6 +333,16 @@ interpret(x) = BRM._brm_interpret(BRM._brm_expand(x, @__MODULE__), BRM._BRMScope
     @test_throws UndefVarError interpret(:(let SCALE; SCALE end))
 end
 
+@testset "a message quotes code as it is written" begin
+    # A macro call holds the place of its source, which no message shows.
+    refused = outcome(x -> BRM._brm_interpret(x, BRM._BRMScope(@__MODULE__)),
+        :(function f(x)
+            @views x[1:2]
+        end))
+    @test occursin("@views", refused) && !occursin("#=", refused)
+    @test BRM._brm_cell_text(:(q = @views x[1:2])) == "q = @views(x[1:2])"
+end
+
 # A generative plan, a descriptor and a per-chain copy `deepcopy` the model. A
 # `brm` model holds a constant's evaluator as an interpreted closure over the
 # builder's scope, which holds `mod`, and `deepcopy` refuses a module (snag
