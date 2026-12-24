@@ -2559,12 +2559,17 @@ take their own evaluators from the model's pool. On flat, plate and nested
 models, the protocol's one-unit values, η gradients and population gradients,
 called from every thread in shuffled order, equal serial calls to the last bit,
 and the pool prepares more than one evaluator, and at most one per Julia thread
-even when tasks holding one yield. `check_protocol(...; threads =
-true)` passes on a nested model. A seeded `WarmupHMCNUTS(threads = true)` SAEM fit
-of a 24-subject plate PK model gives the same bits in child processes with 1, 4
-and N threads (`BRM_NLME_THREADS_N`, default 8). Over six seeds its estimates
-agree with lockstep fits (`threads = false`) within twice the lockstep fits'
-spread, and both recover the simulated population values. Run it in the
+even when tasks holding one yield. On a Normal and a Poisson nested model, with
+each set of families integrated, overlapping calls of the three Laplace hooks
+equal serial calls to the last bit: serial calls share one Laplace problem, and
+two calls that meet inside their evaluations hold one each.
+`check_protocol(...; threads = true)` passes on a nested model. Seeded
+`WarmupHMCNUTS(threads = true)` SAEM fits of a 24-subject plate PK model, and of a
+Poisson nested model with its units integrated, give the same bits in child
+processes with 1, 4 and N threads (`BRM_NLME_THREADS_N`, default 8). Over six
+seeds the plate model's estimates agree with lockstep fits (`threads = false`)
+within twice the lockstep fits' spread, and both recover the simulated
+population values. Run it in the
 NLMEEstimation scratch environment below (NLMEEstimation 0.2.5 or later) with
 `--threads=4`; it refuses to run without threads.
 `research/nlme_threads/benchmark.jl` measures a round of one-unit calls and paired

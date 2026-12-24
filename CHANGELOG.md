@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.156
+
+- A `BRMNLMEModel` can be fitted with `WarmupHMCNUTS(threads = true)` while it
+  integrates covariance families itself (`saem(...; integrated)`). Concurrent
+  `laplace_conditionals_and_gradients`, `laplace_conditional_moments` and
+  `laplace_conditionals_and_population_gradient` calls wrote to one shared
+  Laplace problem, so a subject could silently get another subject's mode, value
+  or gradient. Each overlapping call now takes its own problem, at most one per
+  Julia thread, and a seeded fit is the same bit for bit at any thread count.
+  Calls that never overlap still use one problem. A fit made that way with an
+  earlier version on more than one thread should be repeated.
+
 ## 0.3.155
 
 - `brm_description(rk::RKBRMI)` describes the structured terms `car`, `s`,
