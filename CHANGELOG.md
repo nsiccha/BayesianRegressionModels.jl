@@ -24,7 +24,8 @@ instead of failing at run time.
   read the shape of another argument. With one vector per subject in `loc`,
   `y .~ Normal.(loc, addprop(loc, a, b))` asks Julia for a `Normal` of a vector,
   which it does not have, and was accepted. `y .~ Normal.(loc, 0.5)` was refused
-  already. Write the law in the cell that computes `loc[i]`, or in a second one:
+  already. `LocationScale` was never checked and is refused over such a list too.
+  Write the law in the cell that computes `loc[i]`, or in a second one:
 
   ```julia
   @plate for i in eachindex(y)

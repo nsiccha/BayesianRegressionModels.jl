@@ -821,13 +821,14 @@ function _brm_julia_law_entry(state::_BRMJuliaValues, @nospecialize(f), entries:
         return _BRMLawProblem(told * _brm_julia_operands_text(reported))
     end
     # A caller's family (a function) says nothing of its arguments here.
-    f isa Type && f <: Distributions.Distribution && !(f <: MixtureModel) || return nothing
-    if unknown
+    _brm_julia_is_family(f) && !(f <: MixtureModel) || return nothing
+    if unknown || !(f <: Distributions.Distribution)
         # An argument whose shape BRM cannot read leaves the law open, unless
         # Julia has no such law of the arrays it can read, whatever the other
-        # arguments are. A finished model is held to this when a backend is
-        # built from it. The replay of a stored fit is not: an earlier version
-        # accepted that model, and nobody can respell it without a new fit.
+        # arguments are. Earlier versions accepted every such law, and every
+        # `LocationScale`. So a finished model is held to this only when a
+        # backend is built from it, and the replay of a stored fit is not:
+        # nobody can respell its model without a new fit.
         state.final && _brm_frozen_replay() === nothing || return nothing
         return _brm_julia_has_law(f, map(entry -> entry isa AbstractArray, entries), entries) ?
             nothing : _BRMLawProblem(told * _brm_julia_operands_text(reported))
@@ -840,6 +841,14 @@ function _brm_julia_law_entry(state::_BRMJuliaValues, @nospecialize(f), entries:
     end
     nothing
 end
+
+# Whether calling `f` builds a distribution. `LocationScale` is an alias of a
+# family that drops the bounds of its type parameters, which makes it no subtype
+# of `Distribution` itself.
+_brm_julia_is_family(@nospecialize(_f)) = false
+_brm_julia_is_family(@nospecialize(f::Type)) = f <: Distributions.Distribution ||
+    Base.unwrap_unionall(f) isa DataType &&
+    Base.typename(f).wrapper <: Distributions.Distribution
 
 # An argument BRM cannot read, in a message.
 struct _BRMUnreadOperand end
@@ -1043,7 +1052,7 @@ function _brm_julia_law_groups!(groups, names, refused, x::ExprColumn, state)
         any(grouped) && (refused[] = true)
         return true
     end
-    f isa Type && f <: Distributions.Distribution || return false
+    _brm_julia_is_family(f) || return false
     any(grouped) && !_brm_julia_has_law(f, grouped, fill([_BRM_PROBE_PLACEHOLDER], length(grouped))) &&
         (refused[] = true)
     _brm_julia_has_law(f, map(!_brm_julia_is_law, getargs(x)),

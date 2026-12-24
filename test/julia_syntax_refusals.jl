@@ -1027,6 +1027,10 @@ end
                 "y[i] .~ censored.(Normal.(loc[i], addprop(loc[i], a, b)), -1.0, nothing)",
             :(y .~ Normal.(2 .* loc, addprop(loc, a, b))) =>
                 "y[i] .~ Normal.(2 .* loc[i], addprop(loc[i], a, b))",
+            :(y .~ LocationScale.(loc, 0.5, TDist(5.0))) =>
+                "y[i] .~ LocationScale.(loc[i], 0.5, TDist(5.0))",
+            :(y .~ LocationScale.(loc, addprop(loc, a, b), TDist(5.0))) =>
+                "y[i] .~ LocationScale.(loc[i], addprop(loc[i], a, b), TDist(5.0))",
             :(y ~ Normal(loc, addprop(loc, a, b))) =>
                 "y[i] .~ Normal.(loc[i], addprop(loc[i], a, b))")
         builder = cell_law(statement)
@@ -1056,6 +1060,8 @@ end
     @test BayesianRegressionModels._brm_julia_has_law(DiscreteNonParametric, (true, false), Any[[0.5], 0.5])
     @test !BayesianRegressionModels._brm_julia_has_law(Normal, (true, false), Any[[0.5], 0.5])
     @test !BayesianRegressionModels._brm_julia_has_law(Normal, (false, true), Any[0.5, [0.5]])
+    @test all(BayesianRegressionModels._brm_julia_is_family, (Normal, LocationScale))
+    @test !any(BayesianRegressionModels._brm_julia_is_family, (addprop, Float64, Union{Int,Float64}))
     # Different inner lengths admit neither correction, even though the
     # group count and total are unchanged.
     mismatched = (; x, y=[[0.1], [-0.2], [0.4]])
