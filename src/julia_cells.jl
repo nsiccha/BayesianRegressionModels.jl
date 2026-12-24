@@ -445,7 +445,7 @@ function _brm_cell_draw!(reader::_BRMCellReader, scope::_BRMScope, stmt::Expr)
     spec = _brm_cell_bijection(law)
     law = isnothing(spec) ? law : spec.law
     created(array) = array isa Symbol && _brm_isdefined(scope, array) &&
-        _brm_lookup(scope, array) isa Vector{Any}
+        !_brm_is_absent(scope, array) && _brm_lookup(scope, array) isa Vector{Any}
     latent = lhs isa Symbol && !_brm_isdefined(scope, lhs)
     stored = Meta.isexpr(lhs, :ref) && created(lhs.args[1])
     # A component binds its return value in the cell. Calling the component
@@ -518,6 +518,12 @@ function _brm_cell_draw!(reader::_BRMCellReader, scope::_BRMScope, stmt::Expr)
         _brm_assign!(scope, lhs, _brm_cell_draw_value(value))
     elseif stored
         _brm_probe_store!(scope, lhs, _brm_cell_draw_value(value))
+    elseif lhs isa Symbol && _brm_is_absent(scope, lhs)
+        # The statements below read what is drawn for an absent response. A
+        # single law written with dots does not say how many entries it has.
+        (undotted && value isa Distributions.UnivariateDistribution ||
+            _brm_cell_laws(value) && length(value) > 1) &&
+            _brm_assign!(scope, lhs, _brm_cell_draw_value(value))
     end
     nothing
 end

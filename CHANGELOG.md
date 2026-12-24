@@ -96,6 +96,10 @@ instead of failing at run time.
   `double_interval_censored`, `InverseGaussian`, `truncated` and `censored`
   continuous laws, such as delays in days, and as new rows of a column that held
   reals in the fit. The Stan program did not build. `RKBRMI` accepted them.
+- **Breaking:** the statements of a `@plate` cell are read as Julia reads them also
+  when the data lack a response of the cell. `y[i] ~ Normal(a[i], 0.5)` with
+  several entries per cell was refused, but accepted when another response of the
+  same cell was missing. Write `y[i] .~ Normal.(a[i], 0.5)`.
 
 ## 0.3.159
 

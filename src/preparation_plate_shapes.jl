@@ -100,6 +100,8 @@ end
 
 # Each output's value in every cell, evaluating the cell body once per cell
 # (in the first `limit` cells only, for a reader of the cell's statements).
+# A response the data do not hold leaves the cell's other statements as they
+# are: only what is computed from it is `missing`.
 function _brm_plate_cell_values(backing, probe::_BRMShapeProbe; limit::Int=typemax(Int))
     target, law = getargs(backing, 2)
     body, inputs = first(getargs(law)), Base.tail(getargs(law))
@@ -110,8 +112,8 @@ function _brm_plate_cell_values(backing, probe::_BRMShapeProbe; limit::Int=typem
     outputs = _brm_inline_outputs(body)
     isempty(outputs) && (outputs = (name(target),))
     slices = _brm_probe_plate_inputs(inputs, probe, _brm_kernel_first_axis(body, inputs))
-    any(ismissing, slices) && return missing
-    counts = unique(_brm_data_rows.(slices))
+    counts = unique(_brm_data_rows(slice) for slice in slices if !ismissing(slice))
+    isempty(counts) && return missing
     length(counts) == 1 || throw(ArgumentError(
         "the plate's inputs have different numbers of cells ($(join(counts, ", ")))"))
     # The model values the cell reads by name, as placeholders of their shape.
@@ -125,12 +127,11 @@ function _brm_plate_cell_values(backing, probe::_BRMShapeProbe; limit::Int=typem
     reads = _brm_cell_value_refs!(Set{Symbol}(), block)
     for key in setdiff(reads, params)
         key in locals && continue
-        value = _brm_probe_model_name(key, probe)
+        value = _brm_probe_held(_brm_probe_model_name(key, probe))
         value === _BRM_NOT_A_MODEL_NAME && continue
-        ismissing(value) && return missing
         isnothing(value) && throw(ArgumentError(
             "the cell reads `$key`, whose value the probe cannot shape"))
-        shared.vars[key] = value
+        shared.vars[key] = ismissing(value) ? _BRMAbsentValue() : value
     end
     index = _brm_plate_has_index(block) ? gensym(:brm_plate_index) : nothing
     cell_block = index === nothing ? block : _brm_plate_bind_index(block, index)
@@ -144,17 +145,19 @@ function _brm_plate_cell_values(backing, probe::_BRMShapeProbe; limit::Int=typem
         for (param, slice) in zip(params, slices)
             # A range used only for its extent needs no element. A direct
             # M[i] is linear, while M[i, :] reads the shared matrix above.
-            param in reads && (scope.vars[param] = slice[c])
+            param in reads || continue
+            scope.vars[param] = ismissing(slice) ? _BRMAbsentValue() : slice[c]
         end
-        result = _brm_probe_cell!(scope, cell_block)
+        result = _brm_probe_cell_body!(scope, cell_block)
         for output in outputs
             push!(cells[output], output === last(outputs) ? result :
-                _brm_lookup(scope, output))
+                _brm_is_absent(scope, output) ? _BRMAbsentValue() : _brm_lookup(scope, output))
         end
     end
     Dict{Symbol,Any}(output => _brm_probe_narrow(values) for (output, values) in cells)
 end
-_brm_probe_narrow(values::Vector{Any}) = isempty(values) ? values : [v for v in values]
+_brm_probe_narrow(values::Vector{Any}) = isempty(values) ? values :
+    any(value -> value isa _BRMAbsentValue, values) ? missing : [v for v in values]
 
 struct _BRMNotAModelName end
 const _BRM_NOT_A_MODEL_NAME = _BRMNotAModelName()
@@ -200,11 +203,16 @@ function _brm_probe_plate_inputs(inputs, probe::_BRMShapeProbe, first_axis)
     raggeds = [input for input in inputs if input isa ExprColumn && getf(input) === ragged]
     cells = isempty(raggeds) ? nothing :
         _brm_kernel_plate_cells(raggeds; prefix="@brm shape probe")
-    Any[first_axis && i == 1 ? _brm_probe_value(input, probe) :
+    Any[first_axis && i == 1 ? _brm_probe_plate_source(input, probe) :
         _brm_probe_plate_input(input, cells, probe) for (i, input) in enumerate(inputs)]
 end
+_brm_probe_plate_source(input, probe) = _brm_probe_held(_brm_probe_value(input, probe))
+# A response the data do not hold is a column without values in a backend or a
+# replay, and may have the name of a function (`count`) while the model is built.
+_brm_probe_held(value) = value
+_brm_probe_held(::Union{Base.Callable,_BRMAbsentResponse}) = missing
 function _brm_probe_plate_input(input, _cells, probe)
-    value = _brm_probe_value(input, probe)
+    value = _brm_probe_plate_source(input, probe)
     ismissing(value) && return missing
     value isa AbstractVector || throw(ArgumentError(
         "the plate input `$input` is not a vector of cells (got $(typeof(value)))"))
@@ -216,7 +224,7 @@ function _brm_probe_plate_input(input::ExprColumn{typeof(ragged)}, cells, probe)
     options = _brm_kernel_ragged_options(input; prefix)
     rows = _brm_kernel_ragged_rows(x, group, cells.values; prefix, order=options.order,
         output_reads=keys(probe.writers)).rows
-    value = isnothing(options.into) ? _brm_probe_value(x, probe) :
+    value = isnothing(options.into) ? _brm_probe_plate_source(x, probe) :
         _brm_kernel_ragged_index_values(x, group, options.into; prefix)
     ismissing(value) && return missing
     options.matrix_rows ? [value[r, :] for r in rows] : [value[r] for r in rows]
@@ -229,6 +237,26 @@ end
 # a latent is a placeholder of its law's shape, and a `@scan` recurrence or a
 # `for` loop fills the arrays its indexed assignments write.
 
+# The statements of a cell. What one computes from a value that is not known
+# (`_BRMAbsentValue`) is not known either, and the others are read as ever.
+function _brm_probe_cell_body!(scope::_BRMScope, block)
+    reader = _brm_cell_reader()
+    value = nothing
+    for stmt in (Meta.isexpr(block, :block) ? block.args : Any[block])
+        stmt isa LineNumberNode && continue
+        isnothing(reader) || _brm_cell_enter!(reader, stmt)
+        value = try
+            _brm_probe_cell!(scope, stmt)
+        catch err
+            err isa _BRMDeferredCall || rethrow()
+            for name in _brm_probe_cell_locals(stmt)
+                scope.vars[name] = _BRMAbsentValue()
+            end
+            _BRMAbsentValue()
+        end
+    end
+    value
+end
 _brm_probe_cell!(scope::_BRMScope, stmt) = _brm_interpret(stmt, scope)
 _brm_probe_cell!(::_BRMScope, ::LineNumberNode) = nothing
 function _brm_probe_cell!(scope::_BRMScope, stmt::Expr)
@@ -301,7 +329,7 @@ function _brm_probe_draw!(scope::_BRMScope, stmt::Expr)
     isnothing(reader) || return _brm_cell_draw!(reader, scope, stmt)
     lhs, law = stmt.args[2], stmt.args[3]
     created(array) = array isa Symbol && _brm_isdefined(scope, array) &&
-        _brm_lookup(scope, array) isa Vector{Any}
+        !_brm_is_absent(scope, array) && _brm_lookup(scope, array) isa Vector{Any}
     if lhs isa Symbol && !_brm_isdefined(scope, lhs)
         _brm_assign!(scope, lhs, _brm_probe_draw(_brm_interpret(law, scope)))
     elseif Meta.isexpr(lhs, :ref) && created(lhs.args[1])
