@@ -1418,6 +1418,13 @@ another completion. Snag `coordinate-trans-23993804`; the free entries of
 `mi(x)::shares(total, rows)` are covered in `mi_group_totals.jl`, and NLME
 unit draws reaching Stan in `nlme_joint_start.jl`.
 
+`backend_agreement.jl` checks `brm_backend_agreement` on two compiled models, one
+with a centered block on Stan and one with a standardized completion on RK. Both
+agree as built. Wrappers around RK's problem then make each check of the report
+fail: another log density or gradient, a point where one backend alone is
+finite or raises, no comparable point, and an answer that changes after a far
+point.
+
 `nlme_shares_units.jl` (test environment) reads such a completion with region
 units: the centred reading refused, the non-centered grouped coordinates as
 unit draws of the region owning each group (free entries beside them), the
