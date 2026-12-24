@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## Unreleased
+## 0.3.161
 
 - A printed model names the members of a record collection. For
   `endpoints[entry.id] ~ block(entry)` it prints `endpoints_result_pd2_base`
@@ -38,6 +38,122 @@ instead of failing at run time.
   model's code. `description.notation` still holds every quantity.
 - `brm_description_markdown` and `brm_documentation_markdown` take
   `heading_level`, the level of their first heading.
+
+## 0.3.160
+
+- **Results change:** draws of the group means that a Stan program recovers for
+  a sum-to-zero block (`brm_s2z_recover_rng`) came from the wrong law when the
+  block's columns stand in another order than the population's. Example: with
+  `1 + x + (0 + x | a | g) + (1 | b | g)` at one fixed point, the two means were
+  drawn around -0.02 and 0.22 instead of -0.75 and 0.01. With a standardized
+  population predictor beside a raw random slope the program stopped instead
+  ("Covariance matrix is not symmetric"). The Julia recovery was right, and so
+  were the sampled parameters. Recover the means of such a Stan fit again.
+- **Breaking:** `adaptive_centering_cells` has new names in its rows: a spatial
+  × periodic HSGP cell has `spectrum = :space_periodic` instead of `:periodic`,
+  with the spatial `omega2` and both length scales, and a level hyperparameter
+  whose predictor has covariates has `kind = :log_linear_predictor` instead of
+  `:log_predictor`, with the new field `slopes`. The rows left these parts out,
+  so a map rebuilt from them was wrong. A reader of the rows must learn the two
+  names or call `adaptive_centering_log_scale` (below). BRM's own wrapper was
+  right.
+- New: `adaptive_centering_scale_table(scales)` and
+  `adaptive_centering_log_scale(x, table, p)` give an HSGP cell's floored log
+  scale from its row, the number the wrapper maps the cell with. `jax_source`
+  and `cpp_source` translate them, so a consumer needs no copy of the spectra.
+- **Breaking:** the default `fixed=` of `brm_fixed_hyper_problem` holds more
+  coordinates. `brm_hyperparameters` also returns the scales, length scales and
+  persistences of `s`, `t2`, `gp`, `dar`, `ar`, multi-membership and `R2D2`
+  blocks, `Horseshoe` and `LKJCovarianceFactor`. They were left out and sampled,
+  without a message: for `mu ~ 1 + s(x) + gp(w) + ar(t)` it returned `sigma`
+  alone, and now returns the smoothing scale, both `gp` parameters and the
+  persistence too. Name the coordinates in `fixed=` to keep the old set. A
+  coordinate BRM cannot describe is now an `ArgumentError`.
+- `adaptive_centering_problem(...; s2z_rule = :fisher)` works with a computed
+  Gaussian scale (`Normal.(mu, exp.(lsig))`). The lookup failed at every draw
+  and the weights stayed at their start. A name without a value in the compiled
+  model is refused before sampling.
+- A stratified block inside a coarser grouping, `(1 | gr(unit, by=b)) + (1 | band)`,
+  is centred on 0 on `RKBRMI` too, as on `SBBRMI`. `RKBRMI` took the population
+  coefficient. The posterior is the same; the sampling coordinates change.
+- Adaptive centering no longer refuses these models:
+  - a block with one bounded and one unbounded scale (`SBBRMI`);
+  - an `rw` walk with a fixed or computed scale (`SBBRMI`), which keeps its
+    emitted frame, as on `RKBRMI`;
+  - a `cdar` walk with a fixed persistence, whose cells read the value;
+  - a `cdar` walk with a computed scale or persistence, which keeps its emitted
+    frame;
+  - a `car` field with a fixed or computed scale or mixing share, which keeps
+    its emitted frame;
+  - `centeredness = :midpoint` in a sum-to-zero model without any other cell.
+
+## 0.3.159
+
+- **Breaking:** `factor(x; ref=k)` on integer codes takes the level whose value
+  is `k` as the reference, whatever codes the column holds. It swapped `k` with
+  code 1, which is the reference only when the codes start at 1. On codes 0
+  and 1, `factor(sex; ref=1)` compared with 0; it now compares with 1, so the
+  coefficient changes its sign and the intercept is the mean of the other
+  group. A `k` that no fitted row has is refused; on codes 1, 2 and 4,
+  `ref=3` silently compared with 2. Models whose codes start at 1 and contain
+  `k`, and `factor(x)` without `ref`, are unchanged. If a fit relied on the old
+  reference, name that level: `ref=0` in the first example. On `RKBRMI`, `k`
+  is looked up among the fitted levels, so new rows without that level replay.
+- **Breaking:** `generative_plan(plan, new_df)` keeps the fitted preprocessing:
+  factor levels, scaling, and the domains and projections of a basis. Only the
+  grouping levels come from `new_df`. It refitted all of them on the new rows,
+  so draws moved with `transport_draws` met another design. With `zscale(x)`
+  fitted on 0, 10 and 20, the new rows 20 and 30 read `x = 20` as -0.71
+  instead of 1. A factor level the fit has never seen is refused. For a new fit
+  on other data use `generative_plan(builder, new_df; mod=@__MODULE__)`.
+- **Breaking:** `x & g` with a categorical `g` gives one slope per level when
+  the formula does not contain `x`, on both backends and as in R. `SBBRMI` gave
+  K-1 slopes, which left the first level without one: with levels a, b and c,
+  `mu ~ 1 + x & g` had slopes for b and c, and the rows of a got none. It now
+  has three. `RKBRMI` had three already. A prior stated for `x & g` applies to
+  all of them. In `x & g + x & h` only the first product has a slope per level.
+  Formulas that contain `x` are unchanged on `SBBRMI`, and `RKBRMI` now accepts
+  `x + x & g` as well.
+- **Breaking:** `ar(t)` refuses unsorted or repeated times, as `dar(t)` does.
+  The path has one step per row, so on times 1, 3, 2 the value at time 2
+  followed that of time 3. Sort the rows by `t`. For several series use
+  `cdar(t; by=series)`, and for rows that share a time `rw(t)`. To keep the old
+  meaning, one step per row in the order of the rows, use a row number.
+- **Breaking:** On `RKBRMI`, `reprocess` refuses new data in which an `mi(x)`
+  covariate is missing in other rows than in the fit, as `SBBRMI` does. The
+  fit's draws hold one value per missing row, and with as many missing entries
+  in other rows each value went to another row. Predict on such data with
+  `reprocess(rk, new_data; resample_covariates=[:x], keep_observed=true)`. The
+  same holds for `RKBRMI(brmi, state)` and `rk_design_binder`. A fitted state
+  stored by an earlier version does not record the rows and warns.
+- With `resample_groups`, `RKBRMI(brmi, state)` still accepts an `mi(x)`
+  covariate that is missing in other rows than in the fit. It is a model of its
+  own rows, and draws of the fit do not apply to it. `brm_svi_fit` goes on to a
+  window of new units this way. `brm_smc_update` also takes data in which the
+  missing entries have moved to other rows, because it weighs the draws by the
+  density of the new data. The update of a Laplace fit starts from `reprocess`
+  and refuses them.
+- `RKBRMI` refuses a `CategoricalVector` inside `&` and asks for its integer
+  codes. It stopped with an internal error that did not name the cause.
+- `transport_draws` gives each predictor its own random effects when two of
+  them have a plain `(1 | g)` on the same grouping. Both got those of one
+  predictor.
+- On `SBBRMI`, `reprocess` refuses other times for `ar(t)` and `dar(t)` than
+  the fitted ones or a leading part of them. It gave the new rows the fitted
+  path by their position, whatever their times were. `RKBRMI` refused already.
+- A space by period `hsgp(x, y, time; period=P, domain=…)` refuses locations
+  outside its domain, when the model is built and on replay, on both backends.
+  It evaluated the basis there without a message.
+- On `RKBRMI`, a replayed space by period `hsgp` with
+  `orthogonal_to=:intercept` keeps the centring of the fitted locations. It
+  centred again over the new ones, so a prediction depended on which locations
+  were asked for together.
+- On `RKBRMI`, `hsgp(x; domain=…, extrapolate=:clamp)` holds the curve at the
+  edge of the fitted data range, as it does without `domain=` and as `SBBRMI`
+  does. The option had no effect.
+- A fitted state (`brm_fitted_state`) stored by an earlier version for a model
+  with one of these last two terms lacks the values they now keep, and is
+  refused with a message. Export it again from the fit.
 
 ## 0.3.158
 

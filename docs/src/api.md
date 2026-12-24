@@ -83,6 +83,8 @@ SBBRMI
 adaptive_centering_blocks
 adaptive_centering_cells
 adaptive_centering_frame
+adaptive_centering_log_scale
+adaptive_centering_scale_table
 adaptive_centering_controls
 adaptive_centering_problem
 brm_backend_agreement

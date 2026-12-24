@@ -6,6 +6,7 @@
 using Test
 using BayesianRegressionModels
 using StanBlocks
+using ReactiveKernels, ReactiveKernelsPPL
 using Distributions: Normal
 import StanBlocks.stan: transpiles
 
@@ -34,4 +35,37 @@ end
         y .~ Normal.(a + b, 1.0)
     end
     @test ar_stanc_ok(brmi)
+end
+
+# Each row is one step after the row before it, so the rows must be sorted by
+# time and no time may repeat, as for `dar(t)`.
+module ArTimeModels
+using BayesianRegressionModels, Distributions
+series(d) = @brm d begin
+    mu ~ 1 + ar(t; p = 1)
+    y .~ Normal.(mu, 1.0)
+end
+end
+
+@testset "ar(time) refuses unsorted, repeated and unusable times" begin
+    build = ArTimeModels.series
+    y = [0.3, -0.1, 0.4, 0.2]
+    refused = ([1.0, 3.0, 2.0, 4.0] => "row 3 has time 2.0 after 3.0",
+        [1, 2, 2, 3] => "row 3 has time 2.0 after 2.0",
+        [4.0, 3.0, 2.0, 1.0] => "must be strictly increasing",
+        [1.0, 2.0, NaN, 4.0] => "finite",
+        [false, true, true, true] => "plain numeric vector")
+    for (t, message) in refused, backend in (SBBRMI, RKBRMI)
+        @test_throws message backend(build((; t, y)))
+    end
+    for backend in (SBBRMI, RKBRMI)
+        @test_throws "`cdar(t; by=series)`" backend(build((; t = [1, 2, 1, 2], y)))
+        # The distance between two times plays no part, only their order.
+        @test backend(build((; t = [1.0, 2.5, 7.0, 7.5], y))) isa backend
+    end
+    # Replaying a fit on other times is refused before the order is looked at.
+    sb = SBBRMI(build((; t = [1.0, 2.0, 3.0, 4.0], y)))
+    @test_throws "the new data has other times" reprocess(sb, (; t = [1.0, 3.0, 2.0, 4.0], y))
+    @test_throws "strictly increasing" reprocess(sb, (; t = [1.0, 3.0, 2.0, 4.0], y);
+        freeze_constants = false)
 end

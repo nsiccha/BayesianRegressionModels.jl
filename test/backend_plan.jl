@@ -332,6 +332,7 @@ end
         :mu, rhs, context.data, context.target_obs[:mu]; required=true)
     expected_labels = (
         :Intercept,
+        :int_x_x_g_lvl_1,
         :int_x_x_g_lvl_2,
         :int_x_x_g_lvl_3,
         :int_g_lvl_2_x_h_lvl_2,
@@ -339,6 +340,7 @@ end
     )
     expected = hcat(
         ones(6),
+        df.x .* (df.g .== 1),
         df.x .* (df.g .== 2),
         df.x .* (df.g .== 3),
         (df.g .== 2) .* (df.h .== 2),
@@ -348,8 +350,8 @@ end
     @test design.matrix == expected
 
     sb = SBBRMI(brmi)
-    @test sb.data[:int_x_x_g_lvl_2] == expected[:, 2]
-    @test sb.data[:int_g_lvl_3_x_h_lvl_2] == expected[:, 5]
+    @test sb.data[:int_x_x_g_lvl_2] == expected[:, 3]
+    @test sb.data[:int_g_lvl_3_x_h_lvl_2] == expected[:, 6]
     @test sb.preproc[:g_lvl_2].kind === :population_factor_dummy
     @test sb.preproc[:int_x_x_g_lvl_2].kind === :interaction
 

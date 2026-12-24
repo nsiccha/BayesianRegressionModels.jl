@@ -4042,6 +4042,14 @@ Run `julia --project=test test/adaptive_centering_cells.jl`, optionally with
 testset substring filters such as `"grouped HSGP level rows"`, `"exact totals"`
 or `"S2Z"`.
 
+`adaptive_centering_scales.jl` checks `adaptive_centering_scale_table` and
+`adaptive_centering_log_scale`, an HSGP cell's floored log scale from its row:
+against the row's formula written out and against the wrapper's own scale, for
+every spectrum and kind of hyperparameter; the refusals of unknown rows; and the
+C++ and JAX that ReactiveKernels emits for them against the native values, with
+the JAX gradients. The C++ check needs a C++17 compiler and the JAX check a JAX
+Python (`RK_JAX_PYTHON`).
+
 `adaptive_population_centering.jl` covers population cells (snag
 `adaptive-centrin-fe1c24fa`): one cell per population coefficient whose prior
 scale is a parameter (R2D2, `Normal(m, s)` with a sampled `s`, Horseshoe), on

@@ -256,6 +256,56 @@ end
     end
 end
 
+# The generated group means follow the conditional law of `recover_s2z_draws`,
+# also where the map `B` from group means to population coefficients is not the
+# identity: a z-scored population predictor beside a raw random slope, and
+# random-effect columns in another order than the population's.
+@testset "S2Z generated recovery follows the Julia conditional" begin
+    shifted = merge(data, (; x=data.x .+ 5))
+    zscaled = @brm begin
+        mu ~ 1 + zscale(x) + (1 + x || g)
+        effect(mu, Intercept) ~ Normal(0, 5)
+        effect(mu, zscale_x) ~ Normal(0, 2)
+        y .~ Normal.(mu, 1)
+    end
+    reordered = @brm begin
+        mu ~ 1 + x + (0 + x | a | g) + (1 | b | g)
+        effect(mu, Intercept) ~ Normal(0, 5)
+        effect(mu, x) ~ Normal(0, 2)
+        y .~ Normal.(mu, 1)
+    end
+    for (builder, tag) in ((zscaled, :zscaled), (reordered, :reordered))
+        sb = SBBRMI(builder(shifted); mod=@__MODULE__, s2z_groups=[:g], s2z_rho=0.4,
+            total_groups=())
+        block = only(s2z_effect_blocks(sb))
+        @test !(block.B ≈ I)
+        problem = StanBlocks.stan_instantiate(sb.model;
+            path=joinpath(mktempdir(), "s2z_recovery_$tag.stan"))
+        coords = BRM._s2z_coordinates(sb, block, BridgeStan.param_unc_names(problem.model))
+        q = zeros(BridgeStan.param_unc_num(problem.model))
+        q[coords.theta] .= [4.0, -3.0]
+        q[coords.scales] .= log.([2.0, 0.3])
+        conditional = BRM._s2z_conditional(block, coords, q)
+        cov = Diagonal(conditional.prior_var) -
+            conditional.gain * conditional.B1 * Diagonal(conditional.prior_var)
+        names = BridgeStan.param_names(problem.model; include_tp=true, include_gq=true)
+        at(stem) = [only(findall(==("$stem.$k"), names)) for k in 1:2]
+        rng = BridgeStan.StanRNG(problem.model, 917)
+        n = 20_000
+        draws = stack(1:n) do _
+            BridgeStan.param_constrain(problem.model, q; include_tp=true, include_gq=true, rng)
+        end
+        means = draws[at("s2z_mean_mu"), :]
+        sds = sqrt.(diag(cov))
+        # Five standard errors of each mean, SD and correlation.
+        @test all(abs.(vec(mean(means; dims=2)) - conditional.mean) .< 5 .* sds ./ sqrt(n))
+        @test vec(std(means; dims=2)) ≈ sds rtol = 5 / sqrt(2n)
+        @test cor(means[1, :], means[2, :]) ≈ cov[1, 2] / prod(sds) atol = 5 / sqrt(n)
+        @test draws[at("s2z_population_mu"), :] ≈
+            conditional.theta .- block.B * means atol = 1e-10
+    end
+end
+
 @testset "S2Z Julia recovery statistics" begin
     brmi = normal_builder(data)
     sb = SBBRMI(brmi; mod=@__MODULE__, s2z_groups=[:g], s2z_rho=0.4, total_groups=())

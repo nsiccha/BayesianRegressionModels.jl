@@ -53,6 +53,21 @@ smooth_clamped(d) = @brm d begin
     mu ~ 1 + hsgp(x; k=5, extrapolate=:clamp)
     y .~ Normal.(mu, sigma)
 end
+smooth_clamped_domain(d) = @brm d begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + hsgp(x; k=5, domain=(0.0, 20.0), extrapolate=:clamp)
+    y .~ Normal.(mu, sigma)
+end
+smooth_clamped_linear(d) = @brm d begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + hsgp(x; k=5, domain=(0.0, 20.0), orthogonal_to=:linear, extrapolate=:clamp)
+    y .~ Normal.(mu, sigma)
+end
+smooth_clamped_automatic_linear(d) = @brm d begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + hsgp(x; k=5, orthogonal_to=:linear, extrapolate=:clamp)
+    y .~ Normal.(mu, sigma)
+end
 thin_plate(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + s(x)

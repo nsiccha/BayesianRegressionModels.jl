@@ -1128,7 +1128,10 @@ function _rk_design_hsgp_check(term)
     selection = get(options, :selection, nothing)
     periodic = get(options, :cov, :exp_quad) === :periodic ||
         (selection !== nothing && selection.selected === :periodic)
-    interval = !periodic && get(options, :extrapolate, :error) === :error
+    # The last axis of a space × period term is periodic: only its spatial axes
+    # have a box, which they may not leave.
+    boxed = get(options, :cov, :exp_quad) === :space_periodic
+    interval = !periodic && !boxed && get(options, :extrapolate, :error) === :error
     fixed_domain = get(options, :fixed_fits, nothing) !== nothing
     function check(design)
         raw = Tuple(_brm_df_column(design, axis) for axis in axes)
@@ -1139,6 +1142,7 @@ function _rk_design_hsgp_check(term)
         foreach(axis -> _brm_check_finite_axis(axis, :hsgp), values)
         interval && _brm_hsgp_replay_axes(values, options.fits, nothing, :error, mask;
             prefix="RK reprocess", names=axes, fixed_domain)
+        boxed && _brm_check_hsgp_domain(options.fits, values[1:end-1]; prefix="RK reprocess")
         nothing
     end
 end

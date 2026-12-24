@@ -6,8 +6,8 @@
 #
 #   Part A -- the MEASUREMENT + FACTOR layer on the pure `@brm` formula surface.
 #             Two formula-surface boundaries show why the dynamics need a cell:
-#             `dar(time)` is a single strictly increasing series (not a panel), and
-#             mutually coupled latents are a cyclic declaration.
+#             `ar(time)` and `dar(time)` are a single strictly increasing series
+#             (not a panel), and mutually coupled latents are a cyclic declaration.
 #   Part B -- the DYNAMICS via the `kernel(...)` do-block + one `@deffun` scan.
 #
 # The complete model these increments lead to is ema_sampled.jl.
@@ -25,7 +25,8 @@ using Distributions: Normal, Exponential
 # Fixtures (synthetic; no real data)
 # ============================================================================ #
 
-"""Long-format EMA data: one row per ping. Subject covariates repeat within
+"""Long-format EMA data: one row per ping, subject after subject. `time` starts
+again with each subject; `row` numbers all pings. Subject covariates repeat within
 subject. Used by the formula-surface increments (Part A)."""
 function ema_long(; n_subjects = 6, nt = 12, seed = 1)
     rng = seed
@@ -46,7 +47,8 @@ function ema_long(; n_subjects = 6, nt = 12, seed = 1)
             push!(smoked, s > 0.3 ? 1 : 0)
         end
     end
-    (; subject, time, workload, age, treatment, stressReport, moodReport, smoked)
+    (; subject, time, row=collect(1.0:length(time)), workload, age, treatment,
+       stressReport, moodReport, smoked)
 end
 
 """Ragged per-subject EMA data (one 'row' per subject; ragged vectors). `dt_grid`
@@ -97,15 +99,17 @@ inc1(d) = @brm d begin
 end
 
 # 2. One latent AR(1) trend, observed with Normal error.  OK, dim 83.
-#    (A single GLOBAL AR process over the time column + per-subject intercepts.)
+#    (A single GLOBAL AR process along the stacked rows + per-subject intercepts:
+#    a subject's first ping follows the last ping of the subject before. `ar(time)`
+#    is refused here, because `time` starts again with each subject.)
 inc2_ar(d) = @brm d begin
     sigma ~ Exponential(1)
-    mu ~ 1 + ar(time; p = 1) + (1 | subject)
+    mu ~ 1 + ar(row; p = 1) + (1 | subject)
     stressReport .~ Normal.(mu, sigma)
 end
 
-# 2'. dAR trend — WALL on a multi-subject panel: "dar time axis must be strictly
-#     increasing" (the time column resets per subject).
+# 2'. dAR trend — WALL on a multi-subject panel: "the time axis of `dar(time)`
+#     must be strictly increasing" (the time column resets per subject).
 inc2_dar(d) = @brm d begin
     sigma ~ Exponential(1)
     mu ~ 1 + dar(time; p = 1) + (1 | subject)
@@ -115,8 +119,8 @@ end
 # 3. Two INDEPENDENT latent trends -> two Normal indicators.  OK, dim 166.
 inc3(d) = @brm d begin
     sigma_s ~ Exponential(1); sigma_m ~ Exponential(1)
-    mu_s ~ 1 + ar(time; p = 1) + (1 | subject)
-    mu_m ~ 1 + ar(time; p = 1) + (1 | subject)
+    mu_s ~ 1 + ar(row; p = 1) + (1 | subject)
+    mu_m ~ 1 + ar(row; p = 1) + (1 | subject)
     stressReport .~ Normal.(mu_s, sigma_s)
     moodReport   .~ Normal.(mu_m, sigma_m)
 end
@@ -124,7 +128,7 @@ end
 # 4a. ONE latent shared across two MIXED-family responses.  OK, dim 83.
 inc4a(d) = @brm d begin
     sigma ~ Exponential(1)
-    stress ~ 1 + ar(time; p = 1) + (1 | subject)
+    stress ~ 1 + ar(row; p = 1) + (1 | subject)
     stressReport .~ Normal.(stress, sigma)
     smoked .~ BernoulliLogit.(stress)
 end
@@ -133,7 +137,7 @@ end
 inc4b(d) = @brm d begin
     sigma ~ Exponential(1)
     l31 ~ Normal(0, 1); smoke_threshold ~ Normal(0, 1)
-    stress ~ 1 + ar(time; p = 1) + (1 | subject)
+    stress ~ 1 + ar(row; p = 1) + (1 | subject)
     stressReport .~ Normal.(stress, sigma)
     smoked .~ BernoulliLogit.(l31 * stress .+ smoke_threshold)
 end
@@ -144,8 +148,8 @@ end
 #    for. Crossed in Part B via the kernel + a @deffun scan.
 inc5_coupled(d) = @brm d begin
     sigma_s ~ Exponential(1); sigma_m ~ Exponential(1)
-    stress ~ 1 + mood + ar(time; p = 1) + (1 | subject)
-    mood   ~ 1 + stress + ar(time; p = 1) + (1 | subject)
+    stress ~ 1 + mood + ar(row; p = 1) + (1 | subject)
+    mood   ~ 1 + stress + ar(row; p = 1) + (1 | subject)
     stressReport .~ Normal.(stress, sigma_s)
     moodReport   .~ Normal.(mood, sigma_m)
 end

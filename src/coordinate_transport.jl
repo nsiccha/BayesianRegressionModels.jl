@@ -41,6 +41,13 @@ _brm_transport_error(reason, message) = throw(BRMCoordinateTransportError(reason
 _rk_coordinate_record!(::Nothing, record) = nothing
 _rk_coordinate_record!(records::AbstractVector, record) = (push!(records, record); nothing)
 
+# A declaration whose coordinates are hyperparameters, except those of its
+# locals `draws`, for a term or factor without a record of its own kind. Only
+# `brm_hyperparameters` reads it; the ordinary inventory leaves it out.
+_rk_hyper_block_record!(records, declaration, draws) =
+    _rk_coordinate_record!(records, (; kind=:hyper_block, declaration, draws))
+const _RK_AUXILIARY_RECORD_KINDS = (:term_start, :hyper_block)
+
 # The program names a record's declarations live under: scalar `c`, block
 # `b_g` of `b_g.z`, component `pop_x` of `pop_x.beta_pop`, submodel target `t`
 # of `t.<path>`.
@@ -108,7 +115,7 @@ _rk_coordinate_records(plan; term_starts=false, adaptive=false) =
     "no cross-backend coordinate inventory")
 
 function _rk_select_records!(records; term_starts, adaptive)
-    term_starts || filter!(r -> r.kind !== :term_start, records)
+    term_starts || filter!(r -> !(r.kind in _RK_AUXILIARY_RECORD_KINDS), records)
     adaptive || _rk_strip_adaptive_records!(records)
     records
 end

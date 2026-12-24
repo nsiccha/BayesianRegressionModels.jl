@@ -89,7 +89,7 @@ is_gap(name) = startswith(string(name), "rain.")
     @test std(gap_values) ≈ scale rtol = 0.05
 
     # Refusals, each naming what to do.
-    @test_throws "changes the fitted coordinates" reprocess(rk, DESIGN)
+    @test_throws "needs its missing entries in the fit's rows" reprocess(rk, DESIGN)
     @test_throws "SBBRMI's population prediction" reprocess(rk, DESIGN;
         resample_covariates = [:rain])
     @test_throws "needs `resample_covariates`" reprocess(rk, DESIGN; keep_observed = true)

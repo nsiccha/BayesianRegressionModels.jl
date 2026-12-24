@@ -6,8 +6,8 @@
 # Run: julia --startup-file=no --project=test test/fixed_hyperparameters.jl [filter...]
 #
 # The classification is checked by name on models whose coordinates are known:
-# scales, correlation factors, term parameters, LKJ factors and constrained
-# scalars are hyperparameters; standardized draws, basis weights, walk
+# scales, correlation factors, term parameters, Horseshoe scales, LKJ factors
+# and constrained scalars are hyperparameters; standardized draws, basis weights, walk
 # innovations, coefficients, declared matrices and real-line scalars are not.
 # The conditional problem's density and gradient are the full target's at the
 # completed point, restricted to the free coordinates.
@@ -102,6 +102,73 @@ end
     @test :sigma in hyper
     @test length(hyper) == 2
     @test all(n -> !(n in hyper), filter(n -> count(==('.'), String(n)) > 1, names))
+end
+
+# Terms and priors whose scales sit in a block of their own.
+const TERM_DATA = (; y=round.(randn(30); digits=3), x=collect(range(-1.0, 1.0; length=30)),
+    y2=round.(randn(30); digits=3), w=round.(randn(30); digits=3), t=collect(1:30), g=repeat(1:5, 6), h=repeat(1:6, inner=5))
+const TERM_MODELS = (;
+    terms=@brm(begin
+        sigma ~ Exponential(1.0)
+        mu ~ 1 + s(x) + gp(w) + ar(t)
+        y .~ Normal.(mu, sigma)
+    end),
+    tensor=@brm(begin
+        sigma ~ Exponential(1.0)
+        mu ~ 1 + t2(x, w) + dar(t)
+        y .~ Normal.(mu, sigma)
+    end),
+    horseshoe=@brm(begin
+        sigma ~ Exponential(1.0)
+        a ~ Horseshoe()
+        mu ~ 1 + x + w
+        effect(mu, x) ~ Horseshoe()
+        y .~ Normal.(mu .+ a, sigma)
+    end),
+    covariance=@brm(begin
+        mu1 ~ 1
+        mu2 ~ 1 + x
+        L ~ LKJCovarianceFactor(2; scale_prior=Exponential(1))
+        [y, y2] ~ MvNormalCholesky([mu1, mu2], L)
+    end),
+    members=@brm(begin
+        sigma ~ Exponential(1.0)
+        mu ~ 1 + (1 | mm(g, h))
+        y .~ Normal.(mu, sigma)
+    end))
+
+# A coordinate's own name in its block, without the entry it is.
+local_name(name) = last(filter(part -> tryparse(Int, part) === nothing, split(String(name), '.')))
+local_names(names) = sort!(unique!(String.(local_name.(names))))
+
+@stestset "hyperparameters of terms and priors with their own block" begin
+    # The scales and persistences, how many coordinates they are, and the
+    # latents beside them, by local name.
+    expected = (;
+        terms=(["phi_raw", "rho", "sd1", "sigma"], 5,
+            ["_ppl_scan_z_state", "fixed", "mu_Intercept", "mu_ar_mu_t", "raw1", "z"]),
+        tensor=(["beta", "sd1", "sd2", "sd3", "sigma"], 6,
+            ["_ppl_scan_z_level", "fixed", "mu_Intercept", "raw1", "raw2", "raw3"]),
+        horseshoe=(["lambda", "mu_tau", "sigma", "tau"], 5, ["beta_pop", "raw"]),
+        covariance=(["L_L_corr", "L_scales"], 3, ["beta_pop", "mu1_Intercept"]),
+        members=(["sigma", "tau"], 2, ["mu_Intercept", "z"]))
+    for (key, model) in pairs(TERM_MODELS)
+        @testset "$key" begin
+            rk = RKBRMI(model(TERM_DATA))
+            names, hyper = names_of(rk), brm_hyperparameters(rk)
+            scales, count, latents = expected[key]
+            @test local_names(hyper) == scales
+            @test length(hyper) == count
+            @test local_names(setdiff(names, hyper)) == latents
+        end
+    end
+    # A coordinate no record describes is an error, not a latent.
+    rk = RKBRMI(TERM_MODELS.members(TERM_DATA))
+    @test length(brm_hyperparameters(rk)) == 2
+    inventory = rk.prepared.coordinates
+    @test any(r -> r.kind === :mm_ranef, inventory.value)
+    inventory.value = filter(r -> r.kind !== :mm_ranef, inventory.value)
+    @test_throws "BRM has no description of the coordinates" brm_hyperparameters(rk)
 end
 
 @stestset "the conditional problem is the full target restricted" begin

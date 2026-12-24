@@ -504,20 +504,33 @@ function _rk_adaptive_scope_margins(scopes)
     out
 end
 
-# Each block's row codes, `1:n_groups` into its levels, when it groups by one
-# column whose every row names one of its levels; the rows `_adaptive_containers`
-# and the nesting rule compare. A joint `|ID|` block has none.
-function _rk_adaptive_group_rows(rk, blocks)
-    rows = Dict{Symbol,AbstractVector}()
+# Each block's grouping column, its level on every row, by binding: what the
+# nesting rule compares (`_adaptive_nested_bindings`). The strata of a stratified
+# block share one column, as they share one group index on SBBRMI. A joint `|ID|`
+# block has none.
+function _rk_adaptive_group_index(rk, blocks)
     joint = Set{Symbol}(_rk_adaptive_label(rk, _rk_adaptive_binding(r)) for r in _rk_adaptive_records(rk)
                         if haskey(r, :joint_columns))
+    index = Dict{Symbol,AbstractVector}()
     for block in blocks
-        group = block.ranef.group
+        (; group, binding) = block.ranef
         group isa Symbol && haskey(rk.plan.columns, group) || continue
-        block.ranef.binding in joint && continue
+        binding in joint || haskey(index, binding) ||
+            (index[binding] = map(_brm_transport_level, rk.plan.columns[group]))
+    end
+    index
+end
+
+# Each block's row codes, `1:n_groups` into its levels, when every row names one
+# of its levels: the rows `_adaptive_containers` reads. One stratum of a
+# stratified block has none.
+function _rk_adaptive_group_rows(index, blocks)
+    rows = Dict{Symbol,AbstractVector}()
+    for block in blocks
+        column = get(index, block.ranef.binding, nothing)
+        isnothing(column) && continue
         lookup = Dict{Any,Int}(l => i for (i, l) in enumerate(block.ranef.levels))
-        codes = Int[get(lookup, _brm_transport_level(v), 0)
-                    for v in rk.plan.columns[group]]
+        codes = Int[get(lookup, v, 0) for v in column]
         !isempty(codes) && extrema(codes) == (1, block.ranef.n_groups) &&
             (rows[block.ranef.binding] = codes)
     end
@@ -590,8 +603,9 @@ function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks)
     records = _rk_adaptive_inventory(rk)
     population = _rk_adaptive_population(rk, pos, transforms; records)
     margins = _rk_adaptive_scope_margins((rk,))
-    rows = _rk_adaptive_group_rows(rk, blocks)
-    nested = _rk_adaptive_nested_bindings(rows, margins)
+    index = _rk_adaptive_group_index(rk, blocks)
+    rows = _rk_adaptive_group_rows(index, blocks)
+    nested = _adaptive_nested_bindings(index, margins)
     coefficient(predictor, label) = get(population, (predictor, label), 0)
     projector = _AdaptiveProjector(rk.parent, walks, coefficient,
         predictor -> _rk_adaptive_categorical_columns(rk, predictor, pos, transforms; records))
@@ -679,24 +693,6 @@ function _rk_adaptive_walk_terms(rk::RKBRMI, unc_names=_rk_layout_coordinate_nam
     out
 end
 
-# `(binding, predictor)` pairs whose grouping nests in a coarser grouping of
-# another block on the same predictor (`_adaptive_nested_bindings`, over RK row
-# codes).
-function _rk_adaptive_nested_bindings(rows, margins)
-    by_predictor = Dict{Symbol,Vector{Symbol}}()
-    for (binding, labels) in margins, label in labels
-        haskey(rows, binding) || continue
-        list = get!(by_predictor, label.predictor, Symbol[])
-        binding in list || push!(list, binding)
-    end
-    nested = Set{Tuple{Symbol,Symbol}}()
-    for (predictor, bindings) in by_predictor, a in bindings, b in bindings
-        a === b && continue
-        _adaptive_nested_in(rows[a], rows[b]) && push!(nested, (a, predictor))
-    end
-    nested
-end
-
 # ---- Areal `car` fields and `cdar` walks -----------------------------------
 #
 # RK emits both as SBBRMI does, so their cells are SBBRMI's block types over RK
@@ -746,6 +742,8 @@ function _rk_adaptive_car_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_nam
             "built on RKBRMI yet. Sample it without adaptive centering, or ",
             "without `car_units`.")
         o = _rk_adaptive_term(rk, :car, r.declaration).options
+        # an SD or share the model sets with `=` has no coordinate
+        any(_brm_is_assigned_term_value, (o.sigma_param, o.rho_param)) && continue
         bym2 = r.type === :bym2
         scaled = _brm_car_scaled_icar(r)
         S = o.n_struct
@@ -796,13 +794,16 @@ function _rk_adaptive_cdar_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_na
         any(iszero, effects) && error(
             "BRM adaptive centering on RKBRMI: cdar walk `$(r.declaration)` lacks ",
             "innovation coordinates in the RK layout.")
-        prior = _rk_adaptive_term(rk, :cdar, r.declaration).options.sigma_param
-        sigma = _adaptive_cdar_sd(prior) do
+        options = _rk_adaptive_term(rk, :cdar, r.declaration).options
+        any(_brm_is_derived_term_value, (options.sigma_param, options.rho_param)) && continue
+        sigma = _adaptive_cdar_hyper(options.sigma_param) do
             _rk_adaptive_hyper(pos, bounds, names, r.declaration, r.locals.sigma,
                                "marginal SD")
         end
-        rho = _rk_adaptive_hyper(pos, bounds, names, r.declaration, r.locals.rho,
-                                 "persistence"; unit=true)
+        rho = _adaptive_cdar_hyper(options.rho_param) do
+            _rk_adaptive_hyper(pos, bounds, names, r.declaration, r.locals.rho,
+                               "persistence"; unit=true)
+        end
         L = r.cor_factor
         cdiag = L === nothing ? ones(P) : [sum(abs2, view(L, p, :)) for p in 1:P]
         push!(out, _CDARAdaptiveCenteringBlock(r.predictor, r.declaration, P, W, effects,

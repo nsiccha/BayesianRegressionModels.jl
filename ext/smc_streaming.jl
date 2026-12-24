@@ -88,7 +88,12 @@ function BRM._brm_validate_smc_fit(fit::BRM.BRMSMCWindowFit)
     nothing
 end
 
-fitted_preprocessing(fit::BRM.BRMSMCFit) = BRM.brm_fitted_state(fit.template)
+function fitted_preprocessing(fit::BRM.BRMSMCFit)
+    state = BRM.brm_fitted_state(fit.template)
+    # The posterior's missing entries are those of the latest update's rows.
+    merge!(state.fits, BRM._rk_recorded_missing_rows(fit.backend))
+    state
+end
 fitted_preprocessing(fit::BRM.BRMSMCWindowFit) = fit.previous.preprocessing
 
 function check_selective_window(fit::BRM.BRMSMCWindowFit)
