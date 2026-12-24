@@ -1264,6 +1264,21 @@ end
     end)
 end
 
+@stestset "a number inside a nonlinear term tells columns apart" begin
+    plan(f) = BRM._brm_rk_plan(brm(df, "mu ~ $f\ny .~ Normal.(mu, 1.0)"; mod=@__MODULE__))
+    for f in ("1 + x^2 + x^3 & g", "1 + sin(6.28 * x / 52) + sin(6.28 * x / 26) & g",
+              "1 + log(z + 1) + log(z + 2) & g", "1 + exp(x) + exp(2 * x) & g",
+              "1 + (x > 1) + (x > 2) & g", "1 + 1 / (z + 1) + (1 / (z + 2)) & g",
+              "0 + (x + 2) & g + (x + 3) & h")
+        @test plan(f) !== nothing
+    end
+    # Equal up to a factor or, beside the intercept, a shift of the whole value.
+    for f in ("1 + x^2 + (3 * x^2) & g", "1 + (2 * x)^2 + (x^2) & g", "1 + x + (x + 2) & g",
+              "1 + 2 * x + (x / 3) & g", "1 + log(z + 1) + (2 * log(z + 1) + 3) & g")
+        @test_throws r"structurally singular|affine cousin" plan(f)
+    end
+end
+
 @stestset "shared categorical geometry admission" begin
     treatment = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + g

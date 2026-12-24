@@ -4218,6 +4218,8 @@ end
 # divisions stripped — equal forms denote the same vector up to a
 # nonzero scalar factor) and affine-normalized (scalar additions
 # stripped too — equal forms are affine cousins over the same base).
+# Only a factor or a summand of the whole value is free; a number further
+# inside keeps its place (`_rk_gate_form`).
 # Staged names resolve through the derived registry; predictor terms
 # never reference assignments (NamedColumn needs DataColumn backing),
 # so anything neither data nor staged is an internal error.
@@ -4238,51 +4240,64 @@ function _rk_gate_derived_expr(name::Symbol,
         "is not staged")
 end
 
-function _rk_gate_norm(node, data::AbstractDict,
-        derived::AbstractVector, affine::Bool)
-    _rk_gate_norm_inner(
-        node, data, derived, affine, Set{Symbol}())
+# Whether a lowered expression has one value for every row: a number, a
+# reduction, a fitted anchor (`_rk_transform_defexpr`), or a call on such values.
+# `path` holds the staged names being read.
+_rk_gate_constant(_node, _data, _derived, _path=()) = false
+_rk_gate_constant(::Number, _data, _derived, _path=()) = true
+function _rk_gate_constant(node::Symbol, data, derived, path=())
+    haskey(data, node) && return false
+    node in path && error("RK backend: internal: staged cycle at `$node`")
+    i = findfirst(spec -> spec.name === node, derived)
+    # A model value the graph computes, such as a completed covariate, varies.
+    i !== nothing && _rk_gate_constant(derived[i].expression, data, derived, (path..., node))
 end
+function _rk_gate_constant(node::Expr, data, derived, path=())
+    constant(a) = _rk_gate_constant(a, data, derived, path)
+    _rk_gate_anchor(node) && return true
+    node.head === :. && length(node.args) == 2 && Meta.isexpr(node.args[2], :tuple) &&
+        return all(constant, node.args[2].args)
+    node.head === :call && first(node.args) isa Symbol || return false
+    fn, args = node.args[1], node.args[2:end]
+    haskey(_RK_DERIVED_RED_FN, fn) || fn === :.^ && last(args) == 0 || all(constant, args)
+end
+_rk_gate_anchor(node) = Meta.isexpr(node, :_rk_data_preparation) &&
+    first(node.args) in (:brm_covariate_mean, :brm_covariate_sd)
 
-function _rk_gate_norm_inner(node, data::AbstractDict,
-        derived::AbstractVector, affine::Bool, visited::Set{Symbol})
+# `free` says which changes of the value the form ignores:
+#   :affine  a scalar factor and a scalar added
+#   :scale   a scalar factor
+#   :shift   a scalar added (inside a sum, whose terms keep their factors)
+#   :none    nothing: inside a power, a function or a comparison a number tells
+#            columns apart, as `x^2` from `x^3` and `log(x + 1)` from `log(x + 2)`
+_rk_gate_norm(node, data::AbstractDict, derived::AbstractVector, affine::Bool) =
+    _rk_gate_form(node, data, derived, affine ? :affine : :scale, ())
+
+function _rk_gate_form(node, data, derived, free::Symbol, path)
     prefix = "RK backend"
-    node isa Number && return _RK_GATE_CONST
+    form(a, free) = _rk_gate_form(a, data, derived, free, path)
+    constant(a) = _rk_gate_constant(a, data, derived, path)
+    free === :none || !constant(node) || return _RK_GATE_CONST
+    node isa Number && return (:number, node)
     if node isa Symbol
         haskey(data, node) && return node
-        node in visited && error(
-            "$prefix: internal: staged cycle at `$node`")
-        for spec in derived
-            if spec.name === node
-                push!(visited, node)
-                return _rk_gate_norm_inner(spec.expression, data,
-                    derived, affine, visited)
-            end
-        end
+        i = findfirst(spec -> spec.name === node, derived)
         # A model value the graph computes, such as a completed covariate.
-        return node
+        i === nothing && return node
+        node in path && error("$prefix: internal: staged cycle at `$node`")
+        return _rk_gate_form(derived[i].expression, data, derived, free, (path..., node))
     end
-    node isa Expr || error(
-        "$prefix: internal: cannot normalize `$(repr(node))`")
-    # A fitted anchor (`_rk_transform_defexpr`) is one scalar per fit.
-    node.head === :_rk_data_preparation &&
-        first(node.args) in (:brm_covariate_mean, :brm_covariate_sd) &&
-        return _RK_GATE_CONST
+    node isa Expr || error("$prefix: internal: cannot normalize `$(repr(node))`")
+    _rk_gate_anchor(node) && return node
     if node.head === :.
-        # Dotted math `log.(x)`: all-scalar stays scalar, else keep.
-        length(node.args) == 2 && node.args[1] isa Symbol ||
+        # Dotted math `log.(x)`.
+        length(node.args) == 2 && node.args[1] isa Symbol &&
+            Meta.isexpr(node.args[2], :tuple) ||
             error("$prefix: internal: cannot normalize `$(repr(node))`")
-        tup = node.args[2]
-        tup isa Expr && tup.head === :tuple ||
-            error("$prefix: internal: cannot normalize `$(repr(node))`")
-        parts = Any[_rk_gate_norm_inner(a, data, derived, affine, visited)
-                    for a in tup.args]
-        all(p -> p === _RK_GATE_CONST, parts) && return _RK_GATE_CONST
-        return (:math, node.args[1], parts...)
+        return (:math, node.args[1], (form(a, :none) for a in node.args[2].args)...)
     end
     # An indexed read (`_rk_lower_indexed`) has no affine simplification.
-    node.head === :ref && return (:ref, Any[_rk_gate_norm_inner(
-        a, data, derived, affine, visited) for a in node.args]...)
+    node.head === :ref && return (:ref, (form(a, :none) for a in node.args)...)
     node.head === :call || error(
         "$prefix: internal: cannot normalize `$(repr(node))`")
     fn, args = node.args[1], node.args[2:end]
@@ -4291,58 +4306,34 @@ function _rk_gate_norm_inner(node, data::AbstractDict,
     fn isa _RKDataCall && return (:data_call, fn.callable, fn.keywords, args...)
     fn isa Symbol || error(
         "$prefix: internal: cannot normalize `$(repr(node))`")
-    haskey(_RK_DERIVED_RED_FN, fn) && return _RK_GATE_CONST
+    scaled = free in (:affine, :scale)
+    fn in (:./, :.+, :.-, :.^) && length(args) != 2 && error(
+        "$prefix: internal: cannot normalize `$(repr(node))`")
     if fn === :.*
-        parts = Any[_rk_gate_norm_inner(a, data, derived, affine, visited)
-                    for a in args]
-        rest = filter(p -> p !== _RK_GATE_CONST, parts)
-        isempty(rest) && return _RK_GATE_CONST
-        length(rest) == 1 && return only(rest)
-        return (:prod, sort!(rest; by=repr)...)
+        rest = scaled ? filter(!constant, args) : args
+        length(rest) == 1 && return form(only(rest), free)
+        return (:prod, sort!(Any[form(a, scaled ? :scale : :none) for a in rest]; by=repr)...)
+    elseif fn === :./
+        num, den = args
+        scaled || return (:div, form(num, :none), form(den, :none))
+        constant(den) && return form(num, free)
+        constant(num) && return (:inv, form(den, :scale))
+        return (:div, form(num, :scale), form(den, :scale))
+    elseif fn === :.+ || fn === :.-
+        left, right = args
+        shifted = free in (:affine, :shift)
+        shifted && constant(right) && return form(left, free)
+        shifted && fn === :.+ && constant(left) && return form(right, free)
+        free === :affine && constant(left) && return form(right, free)
+        inner = shifted ? :shift : :none
+        return (fn, form(left, inner), form(right, inner))
+    elseif fn === :.^
+        base, exponent = args
+        exponent == 1 && return form(base, free)
+        return (:pow, form(base, scaled && constant(exponent) ? :scale : :none),
+            form(exponent, :none))
     end
-    if fn === :./
-        length(args) == 2 || error(
-            "$prefix: internal: cannot normalize `$(repr(node))`")
-        num = _rk_gate_norm_inner(
-            args[1], data, derived, affine, visited)
-        den = _rk_gate_norm_inner(
-            args[2], data, derived, affine, visited)
-        den === _RK_GATE_CONST && return num
-        num === _RK_GATE_CONST && return (:inv, den)
-        return (:div, num, den)
-    end
-    if fn === :.+ || fn === :.-
-        length(args) == 2 || error(
-            "$prefix: internal: cannot normalize `$(repr(node))`")
-        left = _rk_gate_norm_inner(
-            args[1], data, derived, affine, visited)
-        right = _rk_gate_norm_inner(
-            args[2], data, derived, affine, visited)
-        if affine
-            right === _RK_GATE_CONST && return left
-            left === _RK_GATE_CONST && return right
-        end
-        left === _RK_GATE_CONST && right === _RK_GATE_CONST &&
-            return _RK_GATE_CONST
-        return (fn, left, right)
-    end
-    if fn === :.^
-        length(args) == 2 || error(
-            "$prefix: internal: cannot normalize `$(repr(node))`")
-        base = _rk_gate_norm_inner(
-            args[1], data, derived, affine, visited)
-        expo = _rk_gate_norm_inner(
-            args[2], data, derived, affine, visited)
-        base === _RK_GATE_CONST && expo === _RK_GATE_CONST &&
-            return _RK_GATE_CONST
-        args[2] isa Number && args[2] == 0 && return _RK_GATE_CONST
-        args[2] isa Number && args[2] == 1 && return base
-        return (:pow, base, expo)
-    end
-    parts = Any[_rk_gate_norm_inner(a, data, derived, affine, visited)
-                for a in args]
-    all(p -> p === _RK_GATE_CONST, parts) && return _RK_GATE_CONST
-    (fn, parts...)
+    (fn, (form(a, :none) for a in args)...)
 end
 
 # A continuous-cat cross over levels that partition the rows sums
