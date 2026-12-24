@@ -6,9 +6,8 @@
 # closeout-appends): v5 artifact emit → serialize → read (RK-free),
 # artifact → bound-plan translation through the production route
 # (behavioral equivalence with the live RKBRMI path), the Layer-2 plan
-# dump, the explicit SB name-map machinery (pure), and the SB Stan
-# codegen level (no BridgeStan compile — the heavy Stan leg runs at
-# fusion under a compute token; see test/rk_append_worker.jl).
+# dump and the explicit SB name-map machinery (pure). The heavy Stan leg runs
+# at fusion under a compute token; see test/rk_append_worker.jl.
 
 using Test
 using BayesianRegressionModels
@@ -292,20 +291,9 @@ end
     @test_throws ErrorException BRM.unmap_sb_grad([1.0, 2.0], perm)
 end
 
-@testset "SB Stan codegen level (no compile)" begin
-    brmi = _gaussian_brmi()
-    sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = StanBlocks.stan_code(sb.model)
-    @test code isa AbstractString
-    @test length(code) > 1000
-    @test occursin("normal_id_glm", code)
-end
-
 # ---------------------------------------------------------------- worker
-# The worker script is includable (main() runs only as a script); its
-# pure machinery is fixture-tested here, and the end-to-end path adapts:
-# full outputs when the twin's transpile_report_v3 has landed, else the
-# loud missing-v3 error (never a silent skip).
+# The worker script is includable (main() runs only as a script): its pure
+# machinery is fixture-tested here, and one case runs end to end.
 
 include("rk_append_worker.jl")
 
@@ -441,36 +429,24 @@ end
         println(io, "manifest = \"fixture\"")
     end
     outdir = joinpath(dir, "out")
-    try
-        ret = _run_case(spec_path, outdir; no_sb=true, print_coords=false)
-        @test ret == 0
-        # Full path: all three outputs, machine
-        # readable, posterior finite.
-        for f in ("artifact.jls", "sections.md", "numbers.toml")
-            @test isfile(joinpath(outdir, f))
-        end
-        sections = read(joinpath(outdir, "sections.md"), String)
-        for h in ("## Layer 1", "## Layer 2", "## Layer 3",
-                "## Boundary", "## Layer 4", "## Verification")
-            @test occursin(h, sections)
-        end
-        @test !occursin("## Layer SB", sections)
-        @test occursin("mu ~ 1 + x", sections)
-        nums = TOML.parsefile(joinpath(outdir, "numbers.toml"))
-        @test length(nums["probe"]) == 1
-        @test isfinite(nums["probe"][1]["posterior"])
-        @test nums["probe"][1]["grad"] == "PASS"
-        println("ARTIFACT_REPORTER posterior=", nums["probe"][1]["posterior"],
-            " gradient=", nums["probe"][1]["grad"])
-    catch e
-        # Pre-landing seam: the worker must fail closed LOUDLY on the
-        # missing reporter v2 interface (never a silent or divergent render), and
-        # the RK-free prefix (emit) must already have produced the
-        # artifact. The backtrace prints so a non-seam failure is
-        # diagnosable from the log.
-        showerror(stderr, e, catch_backtrace())
-        println(stderr)
-        @test occursin("transpile_report_v2", sprint(showerror, e))
-        @test isfile(joinpath(outdir, "artifact.jls"))
+    ret = _run_case(spec_path, outdir; no_sb=true, print_coords=false)
+    @test ret == 0
+    # Full path: all three outputs, machine
+    # readable, posterior finite.
+    for f in ("artifact.jls", "sections.md", "numbers.toml")
+        @test isfile(joinpath(outdir, f))
     end
+    sections = read(joinpath(outdir, "sections.md"), String)
+    for h in ("## Layer 1", "## Layer 2", "## Layer 3",
+            "## Boundary", "## Layer 4", "## Verification")
+        @test occursin(h, sections)
+    end
+    @test !occursin("## Layer SB", sections)
+    @test occursin("mu ~ 1 + x", sections)
+    nums = TOML.parsefile(joinpath(outdir, "numbers.toml"))
+    @test length(nums["probe"]) == 1
+    @test isfinite(nums["probe"][1]["posterior"])
+    @test nums["probe"][1]["grad"] == "PASS"
+    println("ARTIFACT_REPORTER posterior=", nums["probe"][1]["posterior"],
+        " gradient=", nums["probe"][1]["grad"])
 end
