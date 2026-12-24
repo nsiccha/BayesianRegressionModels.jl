@@ -74,6 +74,8 @@ instead of failing at run time.
   `i` of `data`, also for a plate over `groups(g; order=t)`, whose draws are group
   by group. `brm_response_rows(d, :y, data)` gives the row of each predicted value.
   Without `data` the order is the program's, as before.
+- On Julia 1.12 and later, a precompile workload that builds several models in one
+  call keeps all of them with `--depwarn=error`, and gives no warning without it.
 
 ## 0.3.159
 

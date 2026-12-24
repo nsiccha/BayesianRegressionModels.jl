@@ -43,9 +43,13 @@ const _BRM_LOADED_PROGRAMS = _BRMImagePrograms[]
 const _RK_RECENT_DEFINITIONS = _RKImageDefinition[]
 const _RK_RECENT_LIMIT = 16
 
+# One workload call records several models: the first makes the table, and Julia
+# 1.12 or later need not show it to code that is already running, so both reads
+# are made in the latest world.
+_brm_image_defined(owner) = Base.invokelatest(isdefined, owner, _BRM_IMAGE_PROGRAMS_NAME)
 function _brm_image_table(owner)
-    isdefined(owner, _BRM_IMAGE_PROGRAMS_NAME) || return nothing
-    table = getglobal(owner, _BRM_IMAGE_PROGRAMS_NAME)
+    _brm_image_defined(owner) || return nothing
+    table = Base.invokelatest(getglobal, owner, _BRM_IMAGE_PROGRAMS_NAME)
     table isa _BRMImagePrograms ? table : nothing
 end
 
@@ -94,7 +98,7 @@ function _brm_image_record(field, entry)
     lock(_BRM_IMAGE_PROGRAMS_LOCK) do
         table = _brm_image_table(owner)
         if isnothing(table)
-            isdefined(owner, _BRM_IMAGE_PROGRAMS_NAME) && return
+            _brm_image_defined(owner) && return
             table = _BRMImagePrograms()
             Core.eval(owner, Expr(:const, Expr(:(=), _BRM_IMAGE_PROGRAMS_NAME, QuoteNode(table))))
         end
