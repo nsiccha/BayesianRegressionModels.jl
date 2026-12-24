@@ -134,3 +134,22 @@ end
     @test length(sentence(r, "H = 4 harmonics")) == 1
     @test length(sentence(r, "whose position")) == 1
 end
+
+@testset "a gmrf field enters the predictor without a coefficient" begin
+    data = (; east=[0.1, 0.4, 0.8, 0.3, 0.9, 0.6], north=[0.2, 0.7, 0.1, 0.9, 0.5, 0.4],
+        x=[0.0, 1.0, 2.0, 0.5, 1.5, 2.5], y=zeros(6))
+    alone = @brm data begin
+        mu ~ 0 + gmrf((east, north); neighbors=2)
+        y .~ Normal.(mu, 1.0)
+    end
+    added = @brm data begin
+        mu ~ 1 + x + gmrf((east, north); neighbors=2)
+        y .~ Normal.(mu, 1.0)
+    end
+    for model in (alone, added)
+        equation = predictor_equation(stan_report(model))
+        @test occursin("gmrf", equation)
+        @test !occursin(r"\\beta_\{[^}]*gmrf", equation)
+    end
+    @test occursin("Intercept", predictor_equation(stan_report(added)))
+end

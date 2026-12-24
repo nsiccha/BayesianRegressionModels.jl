@@ -440,7 +440,9 @@ _brmd_term_math(c,x::BRMDescriptionReference) = something(_brmd_factor_math(c,x.
     _brmd_beta(c,x.name)*"\\,"*brm_description_math(c,x))
 _brmd_term_math(c,x) = brm_description_math(c,x)
 _brmd_term_math(c,x::BRMDescriptionComponent) = _brmd_term_call_math(x.callable,c,x)
-_brmd_term_call_math(_f,c,x) = _brmd_beta(c,_brmd_callable_name(x.callable))*"\\,"*_brmd_covariate_math(c,x)
+# A direct term (`_sb_is_direct_term`) enters the predictor without a coefficient.
+_brmd_term_call_math(f,c,x) = _sb_is_direct_term(f) ? brm_description_math(c,x) :
+    _brmd_beta(c,_brmd_callable_name(x.callable))*"\\,"*_brmd_covariate_math(c,x)
 _brmd_term_call_math(::typeof(+),c,x) = join((_brmd_term_math(c,a) for a in x.arguments)," + ")
 _brmd_term_call_math(::typeof(-),c,x) = join((_brmd_term_math(c,a) for a in x.arguments)," - ")
 _brmd_term_call_math(::typeof(offset),c,x) = _brmd_covariate_math(c,only(x.arguments))
@@ -451,7 +453,7 @@ function _brmd_term_call_math(::typeof(factor),c,x)
     a isa BRMDescriptionReference || return brm_description_math(c,x)
     something(_brmd_factor_math(c,a.name),"0")
 end
-for f in (s,t2,gp,hsgp,me,mi,mo,mo1,ar,dar,rw,cdar,car,interval_censored)
+for f in (me,mi,mo,ar,interval_censored)
     @eval _brmd_term_call_math(::$(typeof(f)),c,x) = brm_description_math(c,x)
 end
 _brmd_term_call_math(::typeof(kernel),c,x) = _brmd_kernel_math(c,x)
@@ -1150,7 +1152,7 @@ function _brmd_extra_terms(c,x::BRMDescriptionReference)
 end
 function _brmd_extra_terms(c,x::BRMDescriptionComponent)
     x.callable===(+) && return Tuple(t for a in x.arguments for t in _brmd_extra_terms(c,a))
-    x.callable in (|,doublepipe,factor,offset,s,t2,gp,hsgp,mo1,dar,rw,cdar,car,kernel) ?
+    _sb_is_direct_term(x.callable) || x.callable in (|,doublepipe,factor,kernel) ?
         (_brmd_term_math(c,x),) : ()
 end
 function _brmd_builtin_kind(::Val{:observation},c)
