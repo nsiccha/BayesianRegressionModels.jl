@@ -131,13 +131,21 @@ _adaptive_cell_totals(model, names) = _total_centering_columns(model, names)
 _adaptive_cell_s2z(::RKBRMI, names) = nothing
 _adaptive_cell_s2z(model, names) = _s2z_centering_cells(model, names)
 
-# A hyperparameter coordinate and its declared bounds (`_adaptive_constrain`).
+# An HSGP basis block's spectrum by name. A spatial × periodic term
+# (`periodic=:month`) multiplies a squared-exponential spectrum over its spatial
+# axes by the period's, and owns one length scale for each: a name of its own,
+# so that a reader of `:periodic` rows refuses it.
+_adaptive_cell_spectrum(b) =
+    isempty(b.harmonics) ? (isfinite(b.nu) ? :matern : :exp_quad) :
+    isempty(b.omega2) ? :periodic : :space_periodic
+
 # A Matérn HSGP cell's kernel (decision 0l5dowx): its smoothness `nu` and the
 # log constant `matern_log_constant` of its spectral density. Other cells
 # carry neither.
 _adaptive_cell_kernel(b) = isfinite(b.nu) ?
     (; nu=b.nu, matern_log_constant=b.matern_log_constant) : (;)
 
+# A hyperparameter coordinate and its declared bounds (`_adaptive_constrain`).
 _adaptive_cell_hyper(coordinate, lower, upper) = (; coordinate, lower, upper)
 
 function _adaptive_cell_level_hypers(s::_HSGPLevelScale, g)
@@ -301,7 +309,7 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
         bi = length(blocks) + 1
         key = (b.logical, b.term)
         level_index = term_levels[key] = get(term_levels, key, 0) + 1
-        spectrum = !isempty(b.harmonics) ? :periodic : isfinite(b.nu) ? :matern : :exp_quad
+        spectrum = _adaptive_cell_spectrum(b)
         sigma = _adaptive_cell_hyper(b.sd, b.sd_lower, b.sd_upper)
         length_scales = [_adaptive_cell_hyper(i, lo, hi) for (i, lo, hi) in
                          zip(b.length_scales, b.length_scale_lower, b.length_scale_upper)]
@@ -313,8 +321,8 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
                 level=nothing, level_index, term=k, effect=b.effects[k],
                 name=names[b.effects[k]], target=b.target_c[k],
                 scale=(; spectrum, sigma, length_scales,
-                         omega2=spectrum === :periodic ? Float64[] : b.omega2[k, :],
-                         harmonic=spectrum === :periodic ? b.harmonics[k] : 0.0,
+                         omega2=isempty(b.omega2) ? Float64[] : b.omega2[k, :],
+                         harmonic=isempty(b.harmonics) ? 0.0 : b.harmonics[k],
                          _adaptive_cell_kernel(b)...),
                 location=(;)))
         end
@@ -547,11 +555,14 @@ position in the grouping's level order, 1 for an ungrouped term), `term` (the
 basis function), `effect`, `name`, `target` (the weight's compiled frame: 0 on
 an RKBRMI; an SBBRMI term may compile each basis at its own `centeredness`),
 `scale = (; spectrum, sigma, length_scales, omega2, harmonic)` and
-`location = (;)`. `spectrum` is `:exp_quad`, `:matern` or `:periodic`; `sigma`
-and each of `length_scales` are `(; coordinate, lower, upper)`, `coordinate == 0`
-marking a known value (`lower == upper`); `omega2` holds the basis function's
-squared frequency per axis (`:exp_quad`, `:matern`), and `harmonic` its harmonic
-(`:periodic`). A `:matern` scale also holds the kernel's smoothness `nu` and its
+`location = (;)`. `spectrum` is `:exp_quad`, `:matern`, `:periodic` or
+`:space_periodic` (a term over spatial axes and a period, `periodic = :month`);
+`sigma` and each of `length_scales` are `(; coordinate, lower, upper)`,
+`coordinate == 0` marking a known value (`lower == upper`); `omega2` holds the
+basis function's squared frequency per axis (`:exp_quad`, `:matern`, and the
+spatial axes of `:space_periodic`), and `harmonic` its harmonic (`:periodic`,
+`:space_periodic`). A `:space_periodic` cell has two `length_scales`: the
+spatial axes' first, then the period's. A `:matern` scale also holds the kernel's smoothness `nu` and its
 spectral density's log constant `matern_log_constant` (`c` below).
 
 A `car` cell (`family = :car`, one per area; an `:icar` field's cells in its
@@ -670,9 +681,11 @@ compiled value `y = x[effect] * s^(t - c)`, and the log-Jacobian adds
 `a` of `omega2` for `:exp_quad` (`ρ_a = ρ_1` for every axis when
 `length_scales` holds one),
 `ℓ = log σ + (c + Σ_a log ρ_a - (ν + d/2) * log(2ν + Σ_a ρ_a^2 * omega2[a])) / 2`
-over the `d` axes for `:matern` (`ν = nu`, `c = matern_log_constant`), or
+over the `d` axes for `:matern` (`ν = nu`, `c = matern_log_constant`),
 `ℓ = log σ + (log 2 + log(besselix(harmonic, 1 / ρ_1^2))) / 2` for `:periodic`
-(`besselix(ν, z) = I_ν(z) * exp(-z)`, the scaled modified Bessel function).
+(`besselix(ν, z) = I_ν(z) * exp(-z)`, the scaled modified Bessel function), or
+`ℓ = log σ + Σ_a (log(ρ_1 * sqrt(2π)) / 2 - ρ_1^2 * omega2[a] / 4)
++ (log 2 + log(besselix(harmonic, 1 / ρ_2^2))) / 2` for `:space_periodic`.
 Then `log s = ℓ` while `ℓ > -110`, and `-150 + log(1 + exp(ℓ + 150))` below,
 a smooth floor that keeps `s^(t - c)` a normal Float64 at every control.
 

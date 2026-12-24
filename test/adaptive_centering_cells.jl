@@ -138,11 +138,23 @@ function hsgp_log_scale(c, x)
     sc = c.scale
     sigma = hyper(sc.sigma, x)
     rho(a) = hyper(sc.length_scales[length(sc.length_scales) == 1 ? 1 : a], x)
+    waves(r) = (log(2) + log(SpecialFunctions.besselix(sc.harmonic, 1 / r^2))) / 2
     l = if sc.spectrum === :periodic
-        log(sigma) + (log(2) + log(SpecialFunctions.besselix(sc.harmonic, 1 / rho(1)^2))) / 2
-    else
+        log(sigma) + waves(rho(1))
+    elseif sc.spectrum === :space_periodic
+        # One length scale for every spatial axis, then the period's.
+        log(sigma) + waves(rho(2)) + sum(log(rho(1) * sqrt(2pi)) / 2 - rho(1)^2 * w / 4
+                                         for w in sc.omega2)
+    elseif sc.spectrum === :matern
+        nu, d = sc.nu, length(sc.omega2)
+        spread = 2nu + sum(rho(a)^2 * sc.omega2[a] for a in 1:d)
+        log(sigma) + (sc.matern_log_constant + sum(log(rho(a)) for a in 1:d) -
+                      (nu + d / 2) * log(spread)) / 2
+    elseif sc.spectrum === :exp_quad
         log(sigma) + sum(log(rho(a) * sqrt(2pi)) / 2 - rho(a)^2 * sc.omega2[a] / 4
                          for a in eachindex(sc.omega2))
+    else
+        error("no formula for spectrum $(sc.spectrum)")
     end
     l > -110 ? l : -150 + softplus(l + 150)
 end
@@ -954,6 +966,9 @@ end
 
 @stestset "RKBRMI: HSGP basis-weight cells, every spectrum and grouping" begin
     data = hsgp_data()
+    # A spatial × periodic term reads one row per location, and each row's location.
+    places = merge(data, (; east=[-0.8, 0.1, 0.9], north=[0.2, -0.6, 0.7],
+        place=mod1.(eachindex(data.y), 3)))
     for (brmi, n_cells, spectrum) in (
             (@brm(data, begin
                 mu ~ 1 + hsgp(x, x2; k=(3, 2), c=(1.5, 2.0), iso=false)
@@ -969,12 +984,31 @@ end
                 mu ~ 1 + hsgp(x; k=4)
                 length_scale(mu, hsgp(x)) = 0.8
                 y .~ Normal.(mu, 0.2)
-            end), 4, :exp_quad))
+            end), 4, :exp_quad),
+            (@brm(data, begin
+                mu ~ 1 + hsgp(x, x2; k=(2, 2), cov=:matern32)
+                y .~ Normal.(mu, 0.2)
+            end), 4, :matern),
+            (@brm(places, begin
+                mu ~ 1 + hsgp(east, north, t; periodic=:t, period=24.0, k=(2, 2, 1),
+                              domain=((-2.0, 2.0), (-2.0, 2.0)), at=place)
+                y .~ Normal.(mu, 0.2)
+            end), 8, :space_periodic))
         _, plan, _ = rk_parity(brmi)
         @test length(plan.cells) == n_cells
         @test all(c -> c.family === :hsgp && c.scale.spectrum === spectrum, plan.cells)
         @test all(c -> c.target == 0.0, plan.cells)
     end
+    # A spatial × periodic cell names its frequency per spatial axis, its
+    # harmonic and both length scales.
+    _, plan, _ = rk_parity(@brm places begin
+        mu ~ 1 + hsgp(east, north, t; periodic=:t, period=24.0, k=(2, 2, 2),
+                      domain=((-2.0, 2.0), (-2.0, 2.0)), at=place)
+        y .~ Normal.(mu, 0.2)
+    end)
+    @test all(c -> length(c.scale.omega2) == 2 && length(c.scale.length_scales) == 2,
+              plan.cells)
+    @test sort(unique(c.scale.harmonic for c in plan.cells)) == [1.0, 2.0]
     # A grouped term is one block per level, in the grouping's level order.
     _, plan, _ = rk_parity(@brm data begin
         mu ~ 1 + hsgp(x; k=3, by=g)
