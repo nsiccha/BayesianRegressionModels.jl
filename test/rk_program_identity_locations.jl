@@ -125,10 +125,9 @@ end
     @test statements(replay) == statements(a)
 end
 
-# A function cell prints its statements as written, so a `@plate` inside one
-# prints the file and line it was loaded from, and a fitted state stores that
-# declaration (snag `fitted-state-dec-45b5893b`). The same models are loaded
-# here from two files.
+# Julia's print of a function cell names the file and line a `@plate` inside it
+# was loaded from, and a fitted state stores that text as its declaration (snag
+# `fitted-state-dec-45b5893b`). The same models are loaded here from two files.
 const CELL_MODELS = """
 @brm function located_sensor(entry)
     base ~ 1 + (1 | parentblock(:p) | entry.subject)
@@ -161,13 +160,16 @@ function cell_model_at(file)
 end
 # Loaded before the testset, so its body runs in a world that has them.
 const CELL_A, CELL_B = cell_model_at(CELL_HERE), cell_model_at(CELL_ELSEWHERE)
-declaration_listing(x) = sprint(show, x; context=:brm_documentation => false)
+declaration_listing(x) = sprint(show, x;
+    context=IOContext(stdout, :brm_documentation => false, :brm_declaration => true))
 
 @stestset "a function cell's place is not part of the declaration identity" begin
     a, b = CELL_A, CELL_B
-    # Positive control: the model's listing names the place each was loaded at.
+    # Positive control: the text a declaration is made of names the place each
+    # was loaded at. What a reader prints does not.
     @test occursin(CELL_HERE, declaration_listing(a))
     @test occursin(CELL_ELSEWHERE, declaration_listing(b))
+    @test !occursin("cell_models.jl", string(a)) && string(a) == string(b)
     # Its declaration names neither, and reads the same.
     @test BRM._brm_declaration_text(a) == BRM._brm_declaration_text(b)
     @test !occursin("cell_models.jl", BRM._brm_declaration_text(a))

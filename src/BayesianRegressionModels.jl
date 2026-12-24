@@ -68,6 +68,7 @@ include("preparation_replay.jl")
 include("preparation_numeric.jl")
 include("generated_names.jl")
 include("backend_plan.jl")
+include("formula_products.jl")
 include("observation_selection.jl")
 include("preparation_program.jl")
 include("preparation_priors.jl")
@@ -296,7 +297,7 @@ include("formula_screen.jl")
 # Public surface. The macros and value types everything downstream
 # (web-macro, downstream extensions, tests) reaches for.
 export @brm, @n, @x, @getproperty
-export BRMComponent, brm_components
+export BRMComponent, brm_components, brm_collections
 export brm_subject_value
 export assign, effect, r2d2, doublepipe, gr, mm, gp, offset, zscale, center, standardize, constant, protect, factor
 export restricted
@@ -418,7 +419,7 @@ export brm_description_record
 export brm_description_prior_anchor, brm_description_prior_references
 export BRMDescriptionTexts, description_texts, brm_description_texts
 export brm_descriptor, brm_output, brm_outputs, brm_output_coordinates,
-       brm_population_effect_coordinates, brm_term_coordinates,
+       brm_population_effect_coordinates, brm_population_effect_draws, brm_term_coordinates,
        brm_length_scale_floor,
        brm_ranef_sd_coordinates, brm_ranef_draws,
        brm_multigroup_coherence, brm_multigroup_field,
@@ -474,7 +475,7 @@ export AbstractAdaptiveCenteringBlock, AdaptiveCenteringBlock,
        adaptive_centering_scale_table,
        select_hsgp_centeredness,
        select_ranef_centeredness
-export brm_output_draws, brm_predictive_draws, hsgp_coordinate_draws, hsgp_transform_draws, hsgp_boundary_check
+export brm_output_draws, brm_predictive_draws, brm_response_rows, hsgp_coordinate_draws, hsgp_transform_draws, hsgp_boundary_check
 export brm_output_tree, brm_ranef_tree, brm_predictive_tree, brm_conditional_tree, rk_draw_tree
 export BRMPowerscaleSensitivity, brm_powerscale_sensitivity, brm_powerscale_inputs
 export brm_prediction_grid, brm_conditional_draws, brm_contrast_draws,

@@ -108,6 +108,58 @@ reversed_names = names_rk[perm]
         @test_throws ArgumentError brm_ranef_draws(model, permutedims(u), labels; id=:missing)
     end
 
+    @testset "population coefficients by name" begin
+        a = brm_population_effect_draws(rk, ordered, reversed_names, :mu)
+        @test a.coefficients == [:Intercept, :x]
+        @test a.draws ≈ [p.mu[c] for p in points, c in a.coefficients]
+        @test brm_population_effect_draws(rk, rk_restore_draws(rk, U), :mu;
+            coefficient=:x).draws ≈ a.draws[:, 2:2]
+        # A link, an intercept alone, a factor and a predictor without
+        # coefficients.
+        rows = merge(data, (; g=["a", "c", "b", "a"], z=[1.0, 2.0, 0.0, 1.0],
+            c=[1, 3, 2, 1], t=[1.0, 2.0, 3.0, 4.0]))
+        model = RKBRMI((@brm begin
+            log(sigma) ~ 1
+            mu ~ 1 + x + g
+            log(tau) ~ 0 + (1 | g)
+            y .~ Normal.(mu, sigma .+ tau)
+        end)(rows))
+        start = brm_start(model, (; sigma=(; Intercept=-0.7), mu=(; Intercept=0.25, x=1.5)))
+        restored = rk_restore_draws(model, reshape(start, :, 1))
+        s = brm_population_effect_draws(model, restored, :sigma)
+        @test s.coefficients == [:Intercept] && s.draws ≈ [-0.7;;]
+        @test s.link === log && s.inverse_link === exp
+        m = brm_population_effect_draws(model, restored, :mu)
+        @test m.coefficients[1:2] == [:Intercept, :x] && m.draws[1, 1:2] ≈ [0.25, 1.5]
+        @test length(m.coefficients) == 4
+        @test brm_population_effect_draws(model, restored, :mu; coefficient=:g).coefficients ==
+            m.coefficients[3:4]
+        @test isempty(brm_population_effect_draws(model, restored, :tau).coefficients)
+        @test_throws "`z` is no population coefficient of `mu`" brm_population_effect_draws(
+            model, restored, :mu; coefficient=:z)
+        @test_throws "no linear predictor `nu`" brm_population_effect_draws(model, restored, :nu)
+        # Coefficients the program computes: a horseshoe's are products of its
+        # scales, with a ratio of the two global ones. They give `mu` back.
+        shrunk = RKBRMI((@brm begin
+            mu ~ 1 + x + z
+            effect(mu, x) ~ Horseshoe(; global_scale=0.5)
+            effect(mu, z) ~ Horseshoe(; global_scale=2.0)
+            y .~ Normal.(mu, 1)
+        end)(rows))
+        u = reshape(collect(0.1:0.1:0.1 * shrunk.model.layout.total), :, 1)
+        b = brm_population_effect_draws(shrunk, rk_restore_draws(shrunk, u), :mu)
+        @test b.coefficients == [:Intercept, :x, :z]
+        @test vec(b.draws * [ones(4) rows.x rows.z]') ≈ only(rk_draw_values(shrunk, u, (:mu,)).mu)
+        # Terms with a coefficient of their own have the names of `popcoefnames`.
+        for builder in ((@brm begin mu ~ 1 + x + mo(c); y .~ Normal.(mu, 1) end),
+                        (@brm begin mu ~ 1 + ar(t); y .~ Normal.(mu, 1) end))
+            fit = RKBRMI(builder(rows))
+            u = reshape(collect(0.1:0.1:0.1 * fit.model.layout.total), :, 1)
+            @test brm_population_effect_draws(fit, rk_restore_draws(fit, u), :mu).coefficients ==
+                popcoefnames(brm_source(fit), :mu)
+        end
+    end
+
     @testset "whole categorical block and HSGP basis weights" begin
         factor_model = @brm begin
             mu ~ 1 + g

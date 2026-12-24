@@ -326,11 +326,11 @@ function _rk_description_priors(d, program, groups, anchors, notation, texts)
 end
 
 """
-    brm_description(rk::RKBRMI; hooks=(), labels=Dict(), prior_anchors=Dict(), texts=description_texts())
+    brm_description(rk::RKBRMI; hooks=(), labels=Dict(), prior_anchors=Dict(), texts=description_texts(), digits=4)
 
 Describe an RK regression using its declaration, prepared design, effective
 coefficient priors and fitted group levels. Uses the same logical prior IDs,
-hooks, notation and translations as the descriptor method.
+hooks, notation, translations and number of digits as the descriptor method.
 
 Supports population terms, offsets, factors, scalar parameters, plain grouped
 effects and these structured terms with the priors of all their parameters:
@@ -342,12 +342,13 @@ Shrinkage priors raise an error too. Check `complete` and
 `diagnostics` for unrendered calls within a supported plan.
 """
 function brm_description(rk::RKBRMI; hooks=(), labels=Dict(), prior_anchors=Dict(),
-        texts::BRMDescriptionTexts=_BRMD_EN_TEXTS)
+        texts::BRMDescriptionTexts=_BRMD_EN_TEXTS, digits=_BRMD_DIGITS)
     plan = rk.plan
     plan isa _RKStructuralPlan && isempty(plan.r2d2_priors) &&
         isempty(plan.horseshoe_priors) || throw(ArgumentError(
         "brm_description: expected an RK regression without shrinkage allocations"))
     brmi = brm_source(rk)
+    texts = _brmd_written_with(texts, digits, _brm_shown_names(brmi))
     program = _brm_prepare_program(brmi)
     d = _rk_description_context(rk, brm_descriptor(rk), program)
     groups = _rk_description_groups(rk)

@@ -12,6 +12,131 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.163
+
+- **Breaking:** `x * z` of two columns in a formula means `x + z + x & z`, as in R
+  and as the documentation said. It was one product column with one coefficient.
+  Write `x & z` or `protect(x * z)` for that model. The rule holds for factors
+  (an integer column is one), for transformed and completed columns, and in a
+  group block, `(1 + x * z | s)`. A term the formula has already is not added
+  again, and `a * b * c` has all seven terms. A sum in the product is its terms:
+  `(x + w) * z` is `x + w + z + x & z + w & z`. A column times numbers
+  (`x * 2`, `slope * x`) and everything inside a call (`offset(slope * x)`,
+  `log(x * z)`) stay as they were. Refused are `x * x` (write `x^2`) and a number
+  beside several columns (`2 * x * z`; write `protect(2 * x * z)`).
+- **Breaking:** `g & h` of two factors has as many coefficients as the formula's
+  other terms leave open, as in R. `0 + g & h` has one per combination. SBBRMI
+  gave it (K₁−1)·(K₂−1) and dropped the first level of each factor.
+  `1 + g + h + g & h` has (K₁−1)·(K₂−1) on both back ends; RKBRMI refused it.
+  `1 + g + g & h` has contrasts of `h` within each level of `g`. `1 + g & h` has
+  one coefficient too many and is refused when the model is built, on SBBRMI too:
+  write `0 + g & h`, or `1 + g + h + g & h` for the old SBBRMI coding with its
+  main effects.
+- **Breaking:** the effects of a group block follow the same rule.
+  `(1 + x & g | s)` has one slope per level of `g`; SBBRMI gave contrasts with the
+  first level, and RKBRMI refused factors in a block's interactions. Write
+  `(1 + x + x & g | s)` for contrasts. `(1 + g & h | s)` is refused.
+- `x & factor(g; cmc=false)` keeps contrasts, also without `x` in the formula.
+- `popcoefnames` and prior addresses read a product of three columns, such as
+  `x & g & h`.
+- `RKBRMI` accepts `norminvcdf(p) ~ …`, the probit link under the name BRM
+  exports. Only `SBBRMI` did.
+- `effect(mu, :) ~ r2d2()` beside `ar(time)` or `me(x, sd)` on `RKBRMI` says that
+  the term has no share in the allocation. It ended in a `KeyError`.
+- `RKBRMI` accepts `1 + x^2 + x^3 & g`, `1 + log(x + 1) + log(x + 2) & g` and
+  other products whose factors differ from a main effect by a number inside a
+  power or a function. It refused them as the same column twice.
+- `reprocess` replays a model with `mo1(c)` on `SBBRMI`, as it does `mo(c)`.
+- `reprocess` on `SBBRMI` replays models whose priors ship constants in the data:
+  `s ~ Dirichlet([1.0, 2.0])`, `MvNormal(m, S)`, `s[1:2] .~ Normal.(2 .* w, 1)` and
+  `family_by` with a code or bound computed from the data. It stopped with
+  `derived vector with no preprocessing record`.
+- **Breaking:** `reprocess` on `SBBRMI` refuses new rows for an exact `gp(x)` and
+  for `me(x, sd)`, as `RKBRMI` does. Both hold one latent value per fitted row,
+  and the replay gave these values to the new rows by their position. The fitted
+  rows, or the first of them, still replay. Use `hsgp(x)` to predict at new `x`,
+  or `freeze_constants=false` for a new fit.
+- The C++ data entry of a first fit (`replay=false`) refuses a model that
+  `reprocess` made. It computed centring, scales and levels from the new rows
+  without a message. Pass `replay=true`, or export from the fitted `RKBRMI`.
+- `brm_conditional_draws` works for `Normal` and `NegativeBinomial2` responses
+  with a predictor for the scale. It called the choice of predictor ambiguous, and
+  `logical=:sigma` returned draws of `mu` labelled `sigma`; that is refused now.
+- `reprocess(rk, design)` on `RKBRMI` accepts a design without the response for
+  `Binomial` and `BetaBinomial2` models. A `Multinomial` response must still be
+  there, since its matrix gives the number of categories.
+- `brm_multigroup_field` subtracts the value at the anchor for a term with
+  `anchor=`, and refuses a term with `orthogonal_to=`. It ignored both, so its
+  curve differed from the fitted one without a message.
+- Messages that quote a statement with a macro call, such as `@scan for …`, show
+  it as it was written, without `#= file:line =#`.
+- `brm_predictive_draws(d, draws; problem, seed, data)` returns column `i` for row
+  `i` of `data`, also for a plate over `groups(g; order=t)`, whose draws are group
+  by group. `brm_response_rows(d, :y, data)` gives the row of each predicted value.
+  Without `data` the order is the program's, as before.
+- On Julia 1.12 and later, a precompile workload that builds several models in one
+  call keeps all of them with `--depwarn=error`, and gives no warning without it.
+- `reprocess` on `SBBRMI` replays a plate that reads whole rows of a data matrix,
+  `X[p, :]` with `p in groups(g)`. It asked for a vector, on the fitted data too.
+- `1 + hsgp(x, z; at=pos)` works on `SBBRMI` when the numbers of rows and of
+  locations differ. The intercept had one entry per location, and every evaluation
+  failed.
+- `population_draws(...; groups=:g)` also sets the ordinary effects of `g` to zero
+  when another predictor has an exact total block of `g`. It left them at their
+  fitted values without a message.
+- `brm_predictive_draws(fit::SBBRMI, draws, names, rows; seed, new_levels=[:g])`
+  predicts rows that name fitted and new levels of `g` together. A fitted level
+  keeps its effects, a new one is drawn from the fitted population, and column `i`
+  is row `i`. `reprocess` keeps the effects of all levels or redraws all of them.
+- `brm_population_effect_draws(rk, draws, names, :mu)`, or with the result of
+  `rk_restore_draws`, returns the population coefficients of an `RKBRMI` fit by
+  name: `coefficients` as `popcoefnames` lists them and factor contrasts, `draws`,
+  `link` and `inverse_link`. `coefficient=:x` reads one.
+- `SBBRMI` accepts a column of whole numbers as the response of `primary_censored`,
+  `double_interval_censored`, `InverseGaussian`, `truncated` and `censored`
+  continuous laws, such as delays in days, and as new rows of a column that held
+  reals in the fit. The Stan program did not build. `RKBRMI` accepted them.
+- **Breaking:** the statements of a `@plate` cell are read as Julia reads them also
+  when the data lack a response of the cell. `y[i] ~ Normal(a[i], 0.5)` with
+  several entries per cell was refused, but accepted when another response of the
+  same cell was missing. Write `y[i] .~ Normal.(a[i], 0.5)`.
+
+## 0.3.162
+
+- `brm_description` states the bounds that a `@plate` cell gives by position,
+  as in `y[i] .~ censored.(Normal.(mu[i], s), lo[i], nothing)`, for `censored`
+  and `truncated`. It printed the density without bounds and called the
+  description complete. A bound given as `nothing`, in a cell or a formula, is
+  no longer printed as a limit. A call whose bounds it cannot read is now a
+  coverage gap.
+
+## 0.3.161
+
+- A printed model names the members of a record collection. For
+  `endpoints[entry.id] ~ block(entry)` it prints `endpoints_result_pd2_base`
+  where it printed a code, `endpoints_result_1_base`. Members that share their
+  statements print together, `endpoints_result_alt_ast_base`, and a long list as
+  `endpoints_result_alt_and_3_more_base`. `structure_of`, `priors_of` and
+  descriptions use the same names. The generated program, its data and its
+  draws keep theirs.
+- New `brm_collections(model)` lists each group of members of a record
+  collection, and for each name BRM generated for it the name that print shows.
+- A printed component no longer contains the path and line of the file it was
+  loaded from, and a `@plate` inside it is indented like any other loop. The
+  declaration that a fitted state stores keeps its text, so states exported
+  before still replay.
+- `brm_description` rounds the numbers in its sentences and equations to four
+  significant digits and keeps all digits before the decimal point; its
+  Markdown says so. **Breaking** for a reader of the full numbers in that
+  text: pass `digits=nothing`. The priors, components and notation records
+  hold the numbers unrounded, as before.
+- `brm_description_markdown` leaves out notation entries without a symbol,
+  meaning, unit or axis, and the line `` Axis: `declared` ``. A part of a long
+  equation is listed as a part of its quantity, no longer by its place in the
+  model's code. `description.notation` still holds every quantity.
+- `brm_description_markdown` and `brm_documentation_markdown` take
+  `heading_level`, the level of their first heading.
+
 ## 0.3.160
 
 - **Results change:** draws of the group means that a Stan program recovers for

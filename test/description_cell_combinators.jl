@@ -46,25 +46,21 @@ end
         @test covered(r, only(c.children))
         cases = only(filter(e -> startswith(e, "p(y)=\\begin{cases}"), r.equations))
         @test occursin("F(", cases) && occursin("&y=", cases)
-        # Keyword-only bounds: no upper row is read from the family's arguments.
+        # No upper row is read from the family's arguments.
         @test !occursin("1-F(", cases)
     end
 end
 
 @testset "in-cell censoring shares the formula wrapper's law" begin
-    # The formula wrapper over the collected plate result and per-subject data.
+    # The formula wrapper has one number per row: a law over a vector per
+    # subject would be a `Normal` of a vector.
     formula = @brm begin
         sigma_add ~ Exponential(1)
         sigma_prop ~ Exponential(1)
-        eta ~ 1 + (1 | p | subject)
-        obs = groups(obs_subject => subject)
-        @plate for i in eachindex(subject)
-            loc[i] = exp(eta[i]) .+ time[obs[i]]
-        end
-        y .~ censored.(Normal.(loc, addprop(loc, sigma_add, sigma_prop)), lloq, nothing)
+        mu ~ 1 + time
+        y .~ censored.(Normal.(mu, addprop(mu, sigma_add, sigma_prop)), lloq, nothing)
     end
-    data = merge(combinator_data, (; lloq=[[0.1, 0.1], [0.1]]))
-    top = describe(formula, data)
+    top = describe(formula, (; time=[0.2, 0.3, 0.8], y=[0.4, 1.2, 0.6], lloq=[0.1, 0.1, 0.1]))
     cell = describe(call_censored)
     @test top.complete && cell.complete
     prose(r) = filter(p -> startswith(p, "Censoring contributes"), r.prose)
@@ -129,7 +125,7 @@ end
     r = describe(truncated_call)
     @test r.complete
     @test covered(r, only(components(r, SB.truncated)))
-    @test any(e -> occursin("\\le y\\le \\infty", e), r.equations)
+    @test any(e -> occursin("\\mathbf1\\{0.0\\le y\\le \\infty\\}", e), r.equations)
 
     r = describe(weighted_token)
     @test r.complete
@@ -177,4 +173,116 @@ end
     family = only(filter(x -> last(x.id) === :family, c.children))
     @test family.callable === SB.normal && length(family.arguments) == 2
     @test covered(token, c) && covered(token, family)
+end
+
+# A cell law that broadcasts takes its bounds by position (snag
+# censored-bounds-a6c0c5df). `law` is the observation of the toy cell.
+macro toy_cell(law)
+    esc(quote
+        @brm begin
+            eta ~ 1 + (1 | p | subject)
+            obs = groups(obs_subject => subject)
+            @plate for i in eachindex(subject)
+                loc[i] = exp(eta[i]) .+ time[obs[i]]
+                $law
+            end
+        end
+    end)
+end
+density(r) = only(filter(e -> startswith(e, "p(y)="), r.equations))
+function described_density(builder)
+    r = describe(builder)
+    @test r.complete && isempty(r.diagnostics)
+    density(r)
+end
+
+@testset "positional bounds in a cell are described as the keyword ones" begin
+    lower = described_density(@toy_cell(y[i] ~ censored(Normal(loc[i], 0.3); lower=lo[obs[i]])))
+    upper = described_density(@toy_cell(y[i] ~ censored(Normal(loc[i], 0.3); upper=hi[obs[i]])))
+    both = described_density(@toy_cell(
+        y[i] ~ censored(Normal(loc[i], 0.3); lower=lo[obs[i]], upper=hi[obs[i]])))
+    # Three different laws, none of them unbounded.
+    @test allunique((lower, upper, both))
+    @test occursin("F(", lower) && !occursin("1-F(", lower)
+    @test occursin("1-F(", upper) && count("&y=", upper) == 1
+    @test occursin("1-F(", both) && count("&y=", both) == 2
+    @test !any(occursin("\\mathbb R"), (lower, upper, both))
+
+    @test described_density(@toy_cell(
+        y[i] .~ censored.(Normal.(loc[i], 0.3), lo[obs[i]], nothing))) == lower
+    @test described_density(@toy_cell(
+        y[i] .~ censored.(Normal.(loc[i], 0.3), nothing, hi[obs[i]]))) == upper
+    @test described_density(@toy_cell(
+        y[i] .~ censored.(Normal.(loc[i], 0.3), lo[obs[i]], hi[obs[i]]))) == both
+    # The keyword `upper=nothing` is no limit either.
+    @test described_density(@toy_cell(y[i] ~ censored(Normal(loc[i], 0.3);
+        lower=lo[obs[i]], upper=nothing))) == lower
+    # Inside `weighted` the bounds are those of the censored law.
+    @test described_density(@toy_cell(y[i] .~ weighted.(
+        censored.(Normal.(loc[i], 0.3), lo[obs[i]], nothing), weight[obs[i]]))) == lower
+
+    truncated_both = described_density(@toy_cell(
+        y[i] .~ truncated.(Normal.(loc[i], 0.3), 0.0, 5.0)))
+    @test occursin("\\mathbf1\\{0.0\\le y\\le 5.0\\}", truncated_both)
+    @test truncated_both == described_density(@toy_cell(
+        y[i] ~ truncated(Normal(loc[i], 0.3); lower=0.0, upper=5.0)))
+end
+
+@testset "a formula's positional `nothing` leaves its side open" begin
+    formula = @brm begin
+        mu ~ 1 + x
+        y .~ censored.(Normal.(mu, 1.0), lloq, nothing)
+    end
+    data = (; x=[0.1, 0.2, 0.3], y=[0.4, 1.2, 0.6], lloq=[0.1, 0.1, 0.1])
+    r = describe(formula, data)
+    @test r.complete
+    @test occursin("F(", density(r)) && !occursin("1-F(", density(r))
+    @test !occursin("nothing", density(r))
+end
+
+@testset "a latent through a bijection keeps its positional bound" begin
+    shares = @brm begin
+        sigma ~ Exponential(1)
+        @plate for i in eachindex(total)
+            T::shares(total[i]) .~ truncated.(Normal.(loc[i], sigma), lower[i], nothing)
+            y[i] .~ Normal.(T, 0.7)
+        end
+    end
+    r = describe(shares, (; loc=[[1.0, 1.5], [1.0]], lower=[[1.0, 2.0], [2.0]],
+        total=[8.0, 2.0], y=[[2.5, 5.5], [2.1]]))
+    c = only(components(r, SB.truncated))
+    @test covered(r, c)
+    @test occursin("lower", density(r)) && !occursin("-\\infty", density(r))
+end
+
+@testset "bounds that are not read leave a coverage gap" begin
+    c = only(components(describe(call_censored), SB.censored))
+    call(arguments, keywords) = BRMDescriptionContext(c.id, c.kind, c.callable, arguments,
+        keywords, c.axes, c.outputs, c.priors, c.fitted_constants, c.children, c.provenance,
+        c.notation, c.bindings)
+    law = first(c.arguments)
+    # The built-in description, which `nothing` leaves a gap.
+    fragment(arguments, keywords=(;)) =
+        BayesianRegressionModels._brmd_builtin_call(SB.censored, call(arguments, keywords))
+    @test fragment((law, 0.1, nothing)) isa BRMDescriptionFragment
+    @test fragment((law,), (; lower=0.1)) isa BRMDescriptionFragment
+    @test fragment((SB.normal, 0.5, 0.3), (; lower=0.1)) isa BRMDescriptionFragment
+    @test fragment((law,)) === nothing
+    @test fragment((law, 0.1, 0.9, 2.0)) === nothing
+    @test fragment((law, 0.1, nothing), (; upper=0.9)) === nothing
+    # A family token's arguments are never bounds.
+    @test fragment((SB.normal, 0.5, 0.3)) === nothing
+
+    # An infinite bound leaves its side open, as `nothing` does. A law carries
+    # `Inf` as a name and `-Inf` as a call; StanBlocks refuses both in a cell.
+    infinite = BRMDescriptionReference(:Inf, :local)
+    negative = BRMDescriptionContext((c.id..., :negative), :call, -, (infinite,), (;), (), (),
+        (), (), (), c.provenance, (), ())
+    equation(arguments) = only(fragment(arguments).equations)
+    for open_side in (Inf, infinite)
+        @test equation((law, 0.1, open_side)) == equation((law, 0.1, nothing))
+    end
+    for open_side in (-Inf, negative)
+        @test equation((law, open_side, 0.9)) == equation((law, nothing, 0.9))
+    end
 end

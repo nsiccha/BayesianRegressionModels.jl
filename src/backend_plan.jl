@@ -2849,10 +2849,9 @@ end
 # each addressable for its own prior -- instead of K-1 treatment contrasts
 # against a reference level pinned at zero. Later categorical terms stay
 # treatment-coded (their full indicator sets would be collinear with the
-# first's); an interaction follows its own rule (`_brm_slope_per_level`). `0` is
-# only a marker in BRM
-# (`_brm_additive_terms` drops it) and there is no implicit intercept, so "no
-# intercept" means "no `1` among the additive terms".
+# first's); an interaction follows its own rule (`_brm_code_products`). `0` is
+# only a marker in BRM (`_brm_additive_terms` drops it) and there is no implicit
+# intercept, so "no intercept" means "no `1` among the additive terms".
 #
 # Every backend asks this ONE predicate, so SBBRMI's direct `cat_*` block and the
 # shared population design cannot disagree about which term is cell-mean coded.
@@ -3280,18 +3279,9 @@ function _brm_random_categorical_column(column)
         column.preprocess)
 end
 
-function _brm_random_effect_columns(term::ExprColumn{typeof(&)};
-                                    cellmeans::Bool=false)
-    args = getargs(term)
-    length(args) == 2 || return nothing
-    left = _brm_random_effect_columns(args[1])
-    right = _brm_random_effect_columns(args[2])
-    (isnothing(left) || isnothing(right) ||
-     any(c -> isnothing(c.source), left) ||
-     any(c -> isnothing(c.source), right)) && return nothing
-    Tuple(_brm_interaction_population_column(l, r)
-          for l in left for r in right)
-end
+# A product has the population design's columns and labels in a group block too.
+_brm_random_effect_columns(term::ExprColumn{typeof(&)}; cellmeans::Bool=false) =
+    _brm_population_columns(term)
 function _brm_random_effect_columns(term; cellmeans::Bool=false)
     columns = _brm_population_columns(term; cellmeans)
     isnothing(columns) && return nothing
@@ -3354,53 +3344,28 @@ end
 _brm_interaction_key_operand(column, is_categorical::Bool) =
     is_categorical ? column.effect_block : column.label
 
-# ---- the slopes of `x & g`, a product of continuous and categorical columns ----
-#
-# R's rule: `g` is coded by contrasts in `x & g` only when the formula has `x`
-# itself. Without it (`mu ~ 1 + x & g`) every level has its own slope; contrasts
-# would fix the first level's slope at zero. A further product of the same
-# columns (`x & g + x & h`) keeps contrasts, as a second categorical main effect
-# does: the first one's slopes add up to `x` already. The rule asks what the
-# formula says, so it does not depend on the data or on a replay's levels.
-# A product of several categorical columns has contrasts here.
-_brm_product_operands(term) = term isa ExprColumn && getf(term) === (&) ?
-    reduce(vcat, map(_brm_product_operands, collect(Any, getargs(term)))) : Any[term]
-_brm_operand_name(operand::NamedColumn) = string(name(operand))
-_brm_operand_name(operand::ExprColumn) = string(getf(operand), "(",
-    join(map(_brm_operand_name, getargs(operand)), ","), ";",
-    join(("$key=$(repr(value))" for (key, value) in pairs(getkwargs(operand))), ","), ")")
-_brm_operand_name(operand) = repr(operand)
-# The names of a term's continuous and of its categorical operands, each sorted:
-# operand order carries no meaning.
-function _brm_product_names(term)
-    operands = _brm_product_operands(term)
-    categorical = map(o -> !isnothing(_brm_categorical_term_block(o)), operands)
-    (; continuous=sort!(String[_brm_operand_name(o) for o in operands[.!categorical]]),
-       categorical=sort!(String[_brm_operand_name(o) for o in operands[categorical]]))
-end
-function _brm_slope_per_level(term, terms)
-    term isa ExprColumn && getf(term) === (&) || return false
-    product = _brm_product_names(term)
-    length(product.categorical) == 1 && !isempty(product.continuous) || return false
-    same = filter(other -> other.continuous == product.continuous,
-        [_brm_product_names(other) for other in terms if !_brm_is_grouped_term(other)])
-    any(other -> isempty(other.categorical), same) && return false
-    first_product = findfirst(other -> length(other.categorical) == 1, same)
-    isnothing(first_product) || same[first_product].categorical == product.categorical
-end
-
-function _brm_population_columns(term::ExprColumn{typeof(&)};
-                                 cellmeans::Bool=false, fitted=_brm_unfitted)
+# The columns of `x & g`, with the coding the formula gives its factors
+# (`_BRMProductCoding`, src/formula_products.jl). A product inside a product
+# (`x & g & h` is `(x & g) & h`) has the coding of the whole term.
+# `operand_columns(operand; cellmeans)` gives the columns of one operand.
+function _brm_product_columns(term::ExprColumn{typeof(&)}, operand_columns;
+                              coding=_brm_product_coding(term))
     args = getargs(term)
     length(args) == 2 || return nothing
-    left = _brm_population_columns(args[1]; cellmeans, fitted)
-    right = _brm_population_columns(args[2]; cellmeans, fitted)
+    left, right = map(args) do operand
+        _brm_is_product(operand) ? _brm_product_columns(operand, operand_columns; coding) :
+            operand_columns(operand; cellmeans=_brm_codes_every_level(coding, operand))
+    end
     (isnothing(left) || isnothing(right) ||
      any(c -> isnothing(c.source), left) ||
      any(c -> isnothing(c.source), right)) && return nothing
     Tuple(_brm_interaction_population_column(l, r)
           for l in left for r in right)
 end
+_brm_population_columns(term::ExprColumn{typeof(&)}; cellmeans::Bool=false,
+                        fitted=_brm_unfitted) =
+    _brm_product_columns(term, (operand; cellmeans) ->
+        _brm_population_columns(operand; cellmeans, fitted))
 
 """
     _brm_simple_population_design(target, rhs, data, obs_name; required=false)
@@ -3409,7 +3374,7 @@ Materialise the backend-neutral population design for the first common surface:
 an additive intercept, continuous raw-data columns, pure numeric data
 expressions, fitted `zscale`/`standardize`/`center` columns, pairwise
 continuous/categorical interactions (one slope per level without the continuous
-main effect -- `_brm_slope_per_level`), treatment contrasts for integer,
+main effect -- `_brm_code_products`), treatment contrasts for integer,
 string, or `CategoricalVector` columns (cell means for the first such term of
 a predictor without an intercept -- `_brm_cellmeans_block`), and pure
 data-derived fixed `offset(...)` terms.
@@ -3434,15 +3399,14 @@ end
 # treating a mixed formula as an unsupported population design.
 # Which of `terms` the shared design codes by cell means. At most one term is,
 # and only the FIRST coefficient-bearing term carrying `_brm_cellmeans_block`'s
-# block name: a repeated categorical stays treatment-coded. A product takes the
-# flag when it has one slope per level. Grouped and fixed terms code no
-# coefficients and never take it.
+# block name: a repeated categorical stays treatment-coded. A product holds its own
+# coding (`_BRMProductCoding`). Grouped and fixed terms code no coefficients and
+# never take it.
 function _brm_cellmeans_term_flags(terms; implicit_intercept::Bool=false)
     block = _brm_cellmeans_block(terms; implicit_intercept)
     map(terms) do term
         (_brm_is_grouped_term(term) || !isnothing(_brm_population_fixed_term(term))) &&
             return false
-        _brm_slope_per_level(term, terms) && return true
         flag = !isnothing(block) && _brm_categorical_term_block(term) === block &&
             !_brm_requests_treatment_coding(term)
         flag && (block = nothing)

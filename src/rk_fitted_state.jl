@@ -39,8 +39,9 @@ what [`brm_fitted_state`](@ref) returns. It holds
   by a prior in the main program. Omitted fields take their fitted values. A
   supplied prior argument must equal its fitted value, whether literal or read
   by name in the program.
-- `declaration`: the authored model (`show(brm_source(rk))`), which a replay's
-  model must repeat. A 0.2 declaration can gain the explicit Julia spellings
+- `declaration`: the authored model as text, with the names BRM generated,
+  which a replay's model must repeat. `show(brm_source(rk))` prints it for a
+  reader. A 0.2 declaration can gain the explicit Julia spellings
   (broadcast dots, `Ref(...)`, positional per-entry bounds, `vcat.(...)`,
   left-nested `+`/`*` chains, postfix `'`, and resugared cell bijections),
   including in declarations with inline component calls, when the entire

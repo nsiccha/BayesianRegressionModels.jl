@@ -461,14 +461,15 @@ end
 """
     _brm_resolve_prior_addresses(brmi::BRMI) -> BRMI
 
-Resolve the prior statements the formula grammar defines relative to the
-model's structure, once, before a backend reads it: drop `optional(...)`
+Resolve what the formula grammar defines relative to the model's structure, once,
+before a backend reads it: settle the products of a model whose columns were
+bound after it was built (`_brm_resolve_products`), drop `optional(...)`
 statements whose address the model lacks, then lower grouping-column
 random-effect addresses onto generated `|ID|` blocks. Backends keep the result
 as their `parent`.
 """
 _brm_resolve_prior_addresses(brmi::BRMI) =
-    _brm_resolve_grouping_addresses(_brm_resolve_optional_priors(brmi))
+    _brm_resolve_grouping_addresses(_brm_resolve_optional_priors(_brm_resolve_products(brmi)))
 
 # Whether an address `[class, g, ...]` reaches an ID-less block grouped by `g`,
 # or `nothing` when no such block exists. Never errors: `optional(...)` keeps a

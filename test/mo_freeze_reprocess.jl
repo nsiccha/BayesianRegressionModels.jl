@@ -85,3 +85,18 @@ if PRED_RUNTIME
               1:size(moved, 1))
 end
 end
+
+@testset "mo1 replays on its fitted levels" begin
+    fitted = SBBRMI((@brm train begin
+        mu ~ 1 + mo1(op_diet) + (1 | subject)
+        y .~ Normal.(mu, 1.0)
+    end); mod = @__MODULE__, total_groups = ())
+    subset = (; subject = [1, 2], op_diet = [3, 1], y = zeros(2))
+    @test reprocess(fitted, subset).data[:op_diet_idx] == [3, 1]
+    @test_throws "4" reprocess(fitted, (; subset..., op_diet = [3, 4]))
+    # The new subjects' program keeps the fitted simplex too.
+    resampled = reprocess(fitted, future; resample_groups = [:subject])
+    @test resampled.data[:op_diet_idx] == future.op_diet
+    simplex(sb) = only(filter(contains("simplex["), split(StanBlocks.stan_code(sb), '\n')))
+    @test simplex(resampled) == simplex(fitted)
+end

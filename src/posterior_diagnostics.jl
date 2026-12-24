@@ -66,7 +66,40 @@ function _brm_predictive_responses(d::BRMDescriptor)
 end
 
 """
-    brm_predictive_draws(descriptor, unconstrained_draws; problem, seed)
+    brm_response_rows(descriptor, response, data) -> Vector{Int}
+
+The row of `data` that each element of the response's predictive draws belongs
+to. A plate over `groups(g; order=t)` observes its rows group by group, so its
+draws are in that order and not in the order of the rows; a response observed
+row by row has `1:n`. `data` is the data the descriptor's model was built on or
+replayed on (`reprocess(sb, data)`); it needs the grouping and order columns,
+not the response.
+
+[`brm_predictive_draws`](@ref) with `data=` returns its columns in row order.
+"""
+function brm_response_rows(d::BRMDescriptor, response::Symbol, data)
+    outputs, logical = _brm_predictive_responses(d)
+    i = findfirst(==(response), logical)
+    isnothing(i) && error("BRM prediction: `$response` is no predicted response of this " *
+        "model; it predicts $(Tuple(logical))")
+    _brm_response_rows(d, outputs[i], response, data)
+end
+
+function _brm_response_rows(d, output, response, data)
+    entry = isnothing(output.source) ? nothing : get(d.plan.preproc, output.source, nothing)
+    entry isa PreprocEntry && entry.kind === :kernel_ragged && !entry.const_.is_lp &&
+        return reduce(vcat, _sb_reprocess_kernel_rows(data, entry, true).rows; init=Int[])
+    by_row = isnothing(output.segments) && !isnothing(output.dims) &&
+        length(output.dims) == 1 && (isnothing(entry) ||
+            entry isa PreprocEntry && entry.kind in (:ordinal_outcome, :categorical_outcome))
+    by_row || error("BRM prediction: the elements of `$response` have no recorded rows of " *
+        "the data. They are recorded for a response with one value per row, observed row " *
+        "by row or through `groups(...)`, in a model built with that response")
+    collect(1:only(output.dims))
+end
+
+"""
+    brm_predictive_draws(descriptor, unconstrained_draws; problem, seed, data=nothing)
 
 Run the descriptor's native predictive operation once per posterior draw and
 return one draws × response-elements matrix per logical response. Input rows
@@ -74,14 +107,21 @@ are draws. This simulates new response values conditional on fitted parameter
 draws; it does not fit a model. `seed` is passed to the first draw, with successive
 integer seeds for subsequent draws. Multiple responses share each execution.
 
+The columns are in the program's order, which for a plate over
+`groups(g; order=t)` is group by group. With `data`, the data the descriptor's
+model was built or replayed on, column `i` is row `i` of `data`
+([`brm_response_rows`](@ref)); the draws themselves are the same.
+
 On a prior program (the response column omitted, zero sampler dimensions) each
 draw is a row of a zero-column matrix: `brm_predictive_draws(d, zeros(n, 0);
 problem, seed)` returns `n` prior-predictive draws of every omitted response.
 """
 function brm_predictive_draws(d::BRMDescriptor, draws::AbstractMatrix;
-                              problem, seed::Integer)
+                              problem, seed::Integer, data=nothing)
     size(draws, 1) > 0 || error("BRM prediction requires at least one draw")
     outputs, logical = _brm_predictive_responses(d)
+    data_rows = isnothing(data) ? nothing :
+        [_brm_response_rows(d, o, y, data) for (o, y) in zip(outputs, logical)]
     values = [brm_execute(d, :predict; problem, draws=collect(q),
                          seed=Base.checked_add(seed, i - 1))
               for (i, q) in enumerate(eachrow(draws))]
@@ -92,7 +132,17 @@ function brm_predictive_draws(d::BRMDescriptor, draws::AbstractMatrix;
             "Predictive output $(output.name) changed shape between draws")
         permutedims(reduce(hcat, rows))
     end
+    isnothing(data_rows) || (matrices = map(_brm_in_row_order, matrices, data_rows, logical))
     NamedTuple{Tuple(logical)}(Tuple(matrices))
+end
+
+# Column `j` of the program's order belongs to row `rows[j]` of the data.
+function _brm_in_row_order(matrix, rows, response)
+    length(rows) == size(matrix, 2) && isperm(rows) || error(
+        "BRM prediction: `$response` has $(size(matrix, 2)) predicted values and `data` " *
+        "gives it $(length(rows)) rows; pass the data that the descriptor's model was " *
+        "built or replayed on")
+    matrix[:, invperm(rows)]
 end
 
 _brm_diagnostic_vector(x::Number) = (x,)

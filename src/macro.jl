@@ -1268,8 +1268,9 @@ end
 # finds its laws as `~` statements of undotted calls, which is how
 # `_brm_plate_kernel` lowers a plate's, so the outer dots come off here, before
 # any of them reads the cell (snag kernel-do-cell-d-bb365c90). The lambda keeps
-# the closure as written for `show`. Its undotted laws keep the meaning they
-# have in this deprecated spelling.
+# the closure as a declaration stores it (`_brm_declaration_text`), which `show`
+# prints without places. Its undotted laws keep the meaning they have in this
+# deprecated spelling.
 _brm_closure_cell(x, _checks) = x
 function _brm_closure_cell(x::Expr, checks)
     at = _is_brm_legacy_kernel_doblock(x) ? 2 :
@@ -1470,7 +1471,7 @@ _is_brm_scan(x) = Meta.isexpr(x, :macrocall) && !isempty(x.args) &&
 # pointwise bookkeeping BRM keeps for a parameter or a response. A cell's
 # `@scan` has it, so that is where `~` is written.
 function _brm_model_scan_carried(x::Expr)
-    shown = sprint(Base.show_unquoted, Base.remove_linenums!(deepcopy(x)))
+    shown = sprint(Base.show_unquoted, _brm_display_source(x, true))
     block = x.args[end]
     count(arg -> !(arg isa LineNumberNode), x.args[2:end]) == 1 &&
         Meta.isexpr(block, :block) || error(
@@ -1525,7 +1526,8 @@ function _brm_parse_model_scan!(x::Expr, info)
     # A zero-argument lambda around the block: its free reads are the block's
     # captures, the names it writes and its loop variable are bound inside.
     # Its third argument carries the block as written, for `show`.
-    source = chomp(sprint(io -> _brm_print_cell_statements(io, Any[x], "")))
+    source = chomp(sprint(io -> _brm_print_cell_statements(io, Any[x], "");
+        context=:brm_declaration => true))
     lambda = Expr(:->, Expr(:tuple), Expr(:block, x), (; source, outputs=(), plate=nothing))
     parselocals!(lambda; info, val=:nonlocal)
     foreach(name -> parselocals!(name; info, val=:local), carried)
@@ -2359,7 +2361,7 @@ function _brm_plate_kernel(x::Expr; groupings=Dict{Symbol,_BRMPlateGrouping}(),
     plate = (; index=i, anchor, first_axis,
         header, bindings=Tuple((; name, groupings[name]...) for name in cell_groupings),
         authored_reads=_brm_plate_authored_reads(cell, i, groupings),
-        statements=Tuple(stmts))
+        statements=Tuple(stmts), range, authored=Tuple(authored_stmts))
     block = Expr(:block, rewritten...)
     params = _brm_plate_formals(positionals, aliases, body, block)
     lambda = Expr(:->, Expr(:tuple, params...), _brm_plate_bind_inputs(block, params),
@@ -2392,15 +2394,17 @@ function _brm_plate_authored_reads(body, i, groupings)
     reads
 end
 
-# The cell as written, for `show`: the model-scope bindings it reads, then the
-# loop with one statement per line.
+# The cell as text: the model-scope bindings it reads, then the loop with one
+# statement per line. A declaration keeps this text (`_brm_declaration_text`),
+# so it is written as a declaration is; a reader gets `_brm_print_cell`.
 function _brm_plate_source(i, range, stmts, cell_groupings, groupings)
-    io = IOBuffer()
+    buffer = IOBuffer()
+    io = IOContext(buffer, :brm_declaration => true)
     for name in cell_groupings
         println(io, _brm_plate_grouping_repr(name, groupings[name]))
     end
     _brm_print_plate(io, i, range, stmts)
-    String(take!(io))
+    String(take!(buffer))
 end
 function _brm_print_plate(io::IO, i, range, stmts)
     print(io, "@plate for ", i, " in ")
@@ -2434,10 +2438,21 @@ function _brm_print_cell_statements(io::IO, stmts, indent)
                 Meta.isexpr(body, :block) ? body.args : Any[body], indent * "    ")
             print(io, indent, "end")
         else
-            _brm_print_source(io, stmt)
+            _brm_print_source(IOContext(io, :brm_indent => length(indent)), stmt)
         end
         println(io)
     end
+end
+
+# A function definition, such as a component's. A reader sees it one statement
+# per line, each nested block one level deeper, without the places its line
+# nodes and macro calls name. The text a declaration keeps is Julia's own print
+# of it: a fitted state stores that text and compares it on replay.
+function _brm_print_definition(io::IO, x::Expr)
+    documentation = get(io, :brm_documentation, true)
+    get(io, :brm_declaration, false) &&
+        return Base.show_unquoted(io, _brm_display_source(x, documentation))
+    _rk_print_code(io, documentation ? x : _brm_strip_docs(x), get(io, :brm_indent, 0))
 end
 
 # Formula source as written. Julia's own `Expr` printer renders a left-nested
@@ -2513,8 +2528,7 @@ function _brm_print_source(io::IO, x::Expr, outer::Int=0; left::Bool=false)
         # as written, through the block branch below.
         if Meta.isexpr(first(x.args), :call) && Meta.isexpr(last(x.args), :block) &&
                 !_brm_is_short_form_value(last(x.args))
-            return Base.show_unquoted(io,
-                _brm_display_source(x, get(io, :brm_documentation, true)))
+            return _brm_print_definition(io, x)
         end
         # A named term inside a formula, `1 + (place = hsgp(x))` or
         # `(place = terms)[pos]`, keeps the parentheses Julia needs to read it
@@ -2531,6 +2545,8 @@ function _brm_print_source(io::IO, x::Expr, outer::Int=0; left::Bool=false)
     elseif _is_brm_plate(x)
         i, range, body = _brm_plate_loop(x)
         _brm_print_plate(io, i, range, Meta.isexpr(body, :block) ? body.args : Any[body])
+    elseif Meta.isexpr(x, :function)
+        _brm_print_definition(io, x)
     else
         Base.show_unquoted(io, _brm_display_source(x, get(io, :brm_documentation, true)))
     end
@@ -3509,9 +3525,17 @@ _brm_julia_body(x::_BRMInlineBody) = isnothing(x.julia) ? x :
     _BRMInlineBody(x.julia, x.scope, x.source, x.outputs, x.plate, x.follows_julia, nothing)
 _brm_inline_outputs(x) = ()
 _brm_inline_outputs(x::_BRMInlineBody) = x.outputs
-Base.show(io::IO, x::_BRMInlineBody) =
-    print(io, isnothing(x.plate) && !isnothing(x.source) ? x.source :
-        Base.remove_linenums!(deepcopy(x.expression)))
+# A fitted state stores and compares the text of a closure cell with the place of
+# every macro call in it. A reader sees the cell without places.
+function Base.show(io::IO, x::_BRMInlineBody)
+    declared = get(io, :brm_declaration, false)
+    if isnothing(x.plate) && !isnothing(x.source)
+        print(io, declared ? x.source : _brm_without_places(x.source))
+    else
+        print(io, declared ? Base.remove_linenums!(deepcopy(x.expression)) :
+            _brm_display_source(x.expression, true))
+    end
+end
 Base.deepcopy_internal(x::_BRMInlineBody, stack::IdDict) =
     _BRMInlineBody(Base.deepcopy_internal(x.expression, stack), x.scope, x.source,
                    x.outputs, Base.deepcopy_internal(x.plate, stack), x.follows_julia,
@@ -4494,13 +4518,17 @@ dataframe). Introspect via [`outcomes`](@ref) / [`linear_predictors`](@ref)
 struct BRMI{O<:NamedTuple}
     operations::O
     documentation::Tuple{Vararg{BRMDocumentation}}
+    # What print calls the groups of the record collections whose columns this
+    # fragment left out (`_select_ops`), or `nothing`.
+    names::Union{Nothing,Dict{Symbol,Symbol}}
 end
+BRMI(operations::NamedTuple, documentation) = BRMI(operations, documentation, nothing)
 BRMI(operations::NamedTuple) = BRMI(operations, ())
 BRMI(;kwargs...) = BRMI((;kwargs...))
 Base.@nospecializeinfer _brm_documentation(@nospecialize(brmi::BRMI)) =
     (getfield(brmi, :documentation)..., _brm_component_documentation(brmi)...)
 Base.@nospecializeinfer _brm_with_documentation(@nospecialize(brmi::BRMI), @nospecialize(docs)) =
-    BRMI(getfield(brmi, :operations), Tuple(docs))
+    BRMI(getfield(brmi, :operations), Tuple(docs), getfield(brmi, :names))
 
 # Planning reads a BRMI's operations as syntax. Their NamedTuple type spells
 # every formula name and expression tree, so `values`, `pairs`, `keys`,
@@ -4580,12 +4608,13 @@ declaration: `merge(lp_fragment, obs_fragment)` and
 likelihood. The fragment's reads then refer to the declaration, as they would
 in one block.
 """
-Base.merge(a::BRMI, b::BRMI) = _brm_julia_values(_brm_bind_plate_products(
-    _brm_refuse_observed_model_values(_brm_resolve_forward_reads(
-        BRMI(Base.merge(a.operations,
-            _brm_drop_shadowing_reads(b.operations, a.operations)),
-            _brm_merge_documentation(a, b)),
-        _brm_read_binding_names(a, b)), ())))
+Base.merge(a::BRMI, b::BRMI) = _brm_resolve_products(
+    _brm_julia_values(_brm_bind_plate_products(
+        _brm_refuse_observed_model_values(_brm_resolve_forward_reads(
+            BRMI(Base.merge(a.operations,
+                _brm_drop_shadowing_reads(b.operations, a.operations)),
+                _brm_merge_documentation(a, b)),
+            _brm_read_binding_names(a, b)), ()))))
 Base.merge(a::BRMI, b::BRMI, rest::BRMI...) =
     foldl(Base.merge, rest; init=Base.merge(a, b))
 
@@ -4767,7 +4796,7 @@ function _nested_rewrite_categorical!(target, lhs, rhs, pending, occupied)
               "marker: `CategoricalLogit(@brm(formula))`. Do not mix marked " *
               "and explicit class predictors.")
 
-    formula = parent(only(args))
+    formula = _brm_resolve_formula_products(parent(only(args)), target)
     if _nested_class_block_formula(formula)
         # One predictor for every class: the class count is the response's
         # level count at binding, not a property of this declaration.
@@ -4806,7 +4835,7 @@ _nested_class_block_formula(x::NamedColumn) = parent(x) isa DataColumn &&
     _nested_class_block_column(eltype(parent(parent(x))))
 _nested_class_block_column(::Type{T}) where {T} = T <: Real && !(T <: Integer)
 _nested_class_block_formula(x::ExprColumn) =
-    getf(x) in (+, &) && isempty(getkwargs(x)) &&
+    getf(x) in (+, &) && (isempty(getkwargs(x)) || _brm_is_product(x)) &&
     all(_nested_class_block_formula, getargs(x))
 
 # The class predictors a concise `y ~ CategoricalLogit(@brm(formula))` expanded
@@ -4912,7 +4941,8 @@ Base.@nospecializeinfer function _brm_finalize_operations(
     operations = _brm_restricted_operations(operations, restricted)
     brmi = _brm_resolve_forward_reads(_expand_nested_predictor_formulas(operations), forward)
     _brm_refuse_observed_model_values(brmi, locations)
-    _brm_julia_values(_brm_bind_plate_products(brmi); locations, restricted)
+    _brm_resolve_products(
+        _brm_julia_values(_brm_bind_plate_products(brmi); locations, restricted))
 end
 
 # `ly = log.(yp)` followed by `ly .~ Normal.(mu, s)` observes a value computed
@@ -5191,16 +5221,36 @@ Base.@nospecializeinfer function _expand_nested_predictor_formulas(
     BRMI(NamedTuple{names}(values_))
 end
 
+# A `@plate for` cell as a reader sees it, from its authored statements.
+function _brm_print_cell(io::IO, body::_BRMInlineBody)
+    docs = get(io, :brm_cell_documentation, ())
+    get(io, :brm_declaration, false) && return print(io, body.source)
+    (; index, range, bindings, authored) = body.plate
+    for (; name, group, cells, order) in bindings
+        println(io, _brm_plate_grouping_repr(name, _BRMPlateGrouping((group, cells, order))))
+    end
+    plate = Expr(:macrocall, Symbol("@plate"), nothing,
+        Expr(:for, Expr(:(=), index, range), Expr(:block, authored...)))
+    isempty(docs) || (plate = _brm_restore_documentation(plate, docs))
+    _brm_print_source(io, _brm_shown_source(plate, get(io, :brm_names, nothing)))
+end
+
 # A BRMI prints as the model source: its statements, one per line, in formula
 # order and in their authored spelling. Data columns and the placeholders a
 # fragment binds for names it only reads are not statements and do not print,
 # so `string(structure_of(m))` and `string(priors_of(m))` are the model's two
 # source cards.
+# The groups of a record collection are named by their members
+# (`endpoints_pd2_base`), except in the text a declaration keeps.
 # It reads the operations through `_brm_operation_entries`, so it compiles
 # once for every model (snag `brm-methods-spec-39436695`).
 Base.@nospecializeinfer function Base.show(io::IO, @nospecialize(brmi::BRMI))
     documentation = get(io, :brm_documentation, true) ?
         _brm_documentation_owners(brmi.documentation) : Dict{Symbol,Vector{BRMDocumentation}}()
+    if !get(io, :brm_declaration, false)
+        names = _brm_shown_names(brmi)
+        isempty(names) || (io = IOContext(io, :brm_names => names))
+    end
     started = false
     for (key, value) in _brm_operation_entries(brmi)
         value = value::NamedColumn
@@ -5283,7 +5333,7 @@ _show_top(io::IO, key, op::ExprColumn{<:Union{typeof(~),typeof(assign)}}) = begi
     if getf(op) === (~) && last(args) isa ExprColumn{typeof(kernel)}
         body = first(getargs(last(args)))
         if body isa _BRMInlineBody && !isnothing(body.source) && !isnothing(body.plate)
-            _brm_print_documented_cell(io, body.source)
+            _brm_print_cell(io, body)
             return
         end
     end
@@ -5300,7 +5350,7 @@ end
 # a conditioning bar (`_brm_bar_side`).
 _show_bare(io::IO, x) = show(io, x)
 # The name an `=` statement assigns, as written (`m = mu + b`, not `:m = …`).
-_show_bare(io::IO, x::Symbol) = print(io, x)
+_show_bare(io::IO, x::Symbol) = print(io, _brm_shown_name(io, x))
 # A literal vector of model values, `v = [b, c]`, as written.
 _show_bare(io::IO, x::AbstractVector) = _brm_show_operand(io, x, 0)
 function _show_bare(io::IO, x::ExprColumn)
@@ -5333,7 +5383,9 @@ function _brm_infix_symbol(x::ExprColumn)
     dotted = _brm_is_dotted(x)
     f isa _BRMBroadcastCall && ((f, dotted) = (f.f, true))
     f isa _BRMJuliaCall && (f = f.f)
-    f isa Function && length(getargs(x)) >= 2 && isempty(getkwargs(x)) || return nothing
+    # A product `x & g` prints as written, without the coding it holds.
+    f isa Function && length(getargs(x)) >= 2 &&
+        (isempty(getkwargs(x)) || _brm_is_product(x)) || return nothing
     # A range `1:n` lowers to a call of `Colon()`, whose name is `Colon`.
     op = f isa Colon ? :(:) : nameof(f)
     Base.isbinaryoperator(op) || return nothing
@@ -5612,7 +5664,7 @@ Base.show(io::IO, x::ExprColumn{typeof(effect)}) = begin
     optional && print(io, "optional(")
     head, slots = _prior_address_spelling(collect(Symbol, getargs(x)))
     print(io, head, "(")
-    join(io, map(_prior_slot_spelling, slots), ", ")
+    join(io, (_prior_slot_spelling(io, slot) for slot in slots), ", ")
     print(io, ")")
     optional && print(io, ")")
 end
@@ -5632,9 +5684,10 @@ function _prior_address_spelling(address::Vector{Symbol})
     end
     :effect, address
 end
-_prior_slot_spelling(slot::Symbol) =
-    _is_interaction_key(slot) ? join(_interaction_key_operands(slot), " & ") :
-    _is_term_key(slot) ? replace(string(slot), "," => ", ") : string(slot)
+_prior_slot_spelling(io::IO, slot::Symbol) =
+    _is_interaction_key(slot) ?
+        join((_brm_shown_name(io, operand) for operand in _interaction_key_operands(slot)), " & ") :
+    _is_term_key(slot) ? replace(string(slot), "," => ", ") : string(_brm_shown_name(io, slot))
 
 Base.show(io::IO, x::MultiMembershipTerm) = begin
     print(io, "mm(")
@@ -5644,7 +5697,7 @@ Base.show(io::IO, x::MultiMembershipTerm) = begin
     getfield(x, :normalize) || print(io, isnothing(weights) ? "; normalize=false" : ", normalize=false")
     print(io, ")")
 end
-Base.show(io::IO, x::NamedColumn) = print(io, name(x))
+Base.show(io::IO, x::NamedColumn) = print(io, _brm_shown_name(io, name(x)))
 Base.show(io::IO, x::JointResponseColumn) = begin
     getfield(x, :impute) && print(io, "mi(")
     print(io, "[")

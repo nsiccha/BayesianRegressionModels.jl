@@ -620,6 +620,20 @@ end
     rk_frozen = RKBRMI(simple((; x = [-0.5, 0.5], y = [1.0, 2.0])), state)
     @test_throws ArgumentError entry_data(rk_frozen; derived=false)
     @test_throws ArgumentError cpp_entry(rk_frozen; want=:data, name=:frozen_data)
+    # So does a replay with its data: the entry would compute the preprocessing
+    # from the new rows. A refit on them is a first fit.
+    scaled = @brm begin
+        mu ~ 1 + zscale(x)
+        y .~ Normal.(mu, 1.0)
+    end
+    rk_scaled = RKBRMI(scaled((; x = [1.0, 2.0, 4.0], y = [0.1, 0.2, 0.3])))
+    moved = (; x = [10.0, 11.0], y = [0.0, 0.0])
+    rk_live = reprocess(rk_scaled, moved)
+    @test_throws "replay=true" entry_data(rk_live; derived=false)
+    @test_throws "replay=true" entry_kernel(rk_live; want=:data)
+    @test entry_data(rk_live; derived=false, replay=true).x == moved.x
+    rk_refit = reprocess(rk_scaled, moved; freeze_constants=false)
+    @test entry_data(rk_refit; derived=false).x == moved.x
 
     # 3. Declaration column named `data` collides with default record=:data, works with record=:inputs
     named_data_model = @brm begin

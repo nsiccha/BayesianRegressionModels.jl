@@ -612,3 +612,26 @@ end
     @test size(fpred.draws) == (8, 6)
     @test all(isfinite, fpred.draws)
 end
+
+@testset "means: only the arguments of the mean choose the linear predictor" begin
+    data = (; x=[-1.0, 0.0, 0.5, 1.0], y=[0.1, 0.4, 0.2, 0.9], k=[1, 0, 3, 2])
+    grid = (; x=[0.0, 1.0])
+    unc = [0.1 0.2 0.3 0.4; -0.2 0.5 0.1 0.0]
+    normal = RKBRMI(@brm data begin
+        mu ~ 1 + x
+        log(sigma) ~ 1 + x
+        y .~ Normal.(mu, sigma)
+    end)
+    means = brm_conditional_draws(normal, unc, grid)
+    @test means.logical === :mu
+    @test means.draws == brm_conditional_draws(
+        normal, unc, grid; scale=:link, logical=:mu).draws
+    @test_throws "not a mean predictor" brm_conditional_draws(
+        normal, unc, grid; logical=:sigma)
+    counts = RKBRMI(@brm data begin
+        log(m) ~ 1 + x
+        log(phi) ~ 1 + x
+        k .~ NegativeBinomial2.(m, phi)
+    end)
+    @test brm_conditional_draws(counts, unc, grid).logical === :m
+end

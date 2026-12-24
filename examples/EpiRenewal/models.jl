@@ -8,7 +8,9 @@ function epirenewal_delay_model(data = page.reporting_delay_data())
     @brm data begin
         mu    ~ Normal(1.0, 0.5; lower=0.0, upper=3.0)
         sigma ~ Normal(0.5, 0.25; lower=0.1, upper=2.0)
-        delay ~ censored_delay(mu, sigma, window)
+        # both ends known to the day; each row right-truncated at its own window
+        delay .~ double_interval_censored.(LogNormal(mu, sigma), Uniform(0, 1), nothing, window;
+            interval=1)
     end
 end
 
@@ -45,7 +47,7 @@ function epirenewal_single_model_functions(data = page.renewal_single_data())
     end
 end
 
-# the reporting delay ESTIMATED inside the renewal model: the `do` body reads sampled parameters
+# the reporting delay ESTIMATED inside the renewal model: its daily masses follow the sampled parameters
 function epirenewal_estimated_delay_model(data = page.renewal_single_data())
     @brm data begin
         mu_delay    ~ Normal(1.5, 0.2)
@@ -57,8 +59,25 @@ function epirenewal_estimated_delay_model(data = page.renewal_single_data())
         sd(:, rw(time)) ~ Normal(0.0, 0.05)
         past    = seeded_history(log_I0, exp.(log_R), gen_pmf, 14)
         I       = renewal(gen_pmf, exp.(log_R), past)
+        masses  = censored_pmf(LogNormal(mu_delay, sigma_delay); D=15)   # lags 0 … 14
+        Y       = delay(masses, I, past)
+        cases   ~ nb_cases(Y, cluster, observed)
+    end
+end
+
+# an estimated delay as a function of the lag: the `do` body reads a sampled parameter
+function epirenewal_geometric_delay_model(data = page.renewal_single_data())
+    @brm data begin
+        p_delay ~ Beta(2.0, 4.0)
+        log_I0  ~ Normal(log(50.0), 0.5)
+        cluster ~ Normal(0.0, 0.1; lower=0.0)
+        log_R   ~ 1 + rw(time)
+        effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)
+        sd(:, rw(time)) ~ Normal(0.0, 0.05)
+        past    = seeded_history(log_I0, exp.(log_R), gen_pmf, 14)
+        I       = renewal(gen_pmf, exp.(log_R), past)
         Y       = delay(I, past, 15) do d                            # d = 0 … 14
-            censored_lognormal_mass(d, mu_delay, sigma_delay, 15)
+            p_delay * (1 - p_delay)^d / (1 - (1 - p_delay)^15)
         end
         cases   ~ nb_cases(Y, cluster, observed)
     end

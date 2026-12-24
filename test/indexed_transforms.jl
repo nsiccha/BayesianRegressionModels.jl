@@ -261,7 +261,7 @@ end
     input = only(i for i in brm_descriptor(sb; name=:indexed).inputs
                  if i.name === :standardize_age_subject)
     @test input.transform === :standardize
-    md = brm_description_markdown(brm_description(brm_descriptor(sb; name=:indexed)))
+    md = brm_description_markdown(brm_description(brm_descriptor(sb; name=:indexed); digits=nothing))
     @test occursin("\\frac{{\\mathrm{age}}_{\\mathrm{subject}}-c_{mu,3}}{s_{mu,3}}", md)
     @test occursin(string(first(sb.preproc[:standardize_age_subject].const_)), md)
 end

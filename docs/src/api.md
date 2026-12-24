@@ -26,6 +26,7 @@ MaybeData
 MissingColumn
 NamedColumn
 brm
+brm_collections
 brm_components
 brm_formula_calls
 brm_formula_violation
@@ -205,6 +206,7 @@ brm_powerscale_sensitivity
 brm_prediction_grid
 brm_predictionsplot
 brm_predictive_draws
+brm_response_rows
 brm_predictive_tree
 brm_ranef_draws
 brm_ranef_tree
@@ -288,6 +290,7 @@ brm_output
 brm_output_coordinates
 brm_outputs
 brm_population_effect_coordinates
+brm_population_effect_draws
 brm_ranef_sd_coordinates
 brm_source
 brm_stan_submodel

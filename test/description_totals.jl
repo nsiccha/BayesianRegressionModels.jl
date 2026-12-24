@@ -199,7 +199,7 @@ sd_pen_coordinates(p) = [x for x in brm_description_components(p.distribution)
     md = brm_description_markdown(r)
     @test occursin("coordinatewise `exponential`", md)
     @test occursin("This vector prior is a product of independent per-coordinate priors.", md)
-    @test occursin("\\left[\\operatorname{Exponential}_{\\mathrm{rate}}(0.3333333333333333);\\ " *
+    @test occursin("\\left[\\operatorname{Exponential}_{\\mathrm{rate}}(0.3333);\\ " *
                    "\\operatorname{Exponential}_{\\mathrm{rate}}(1.0);\\ " *
                    "\\operatorname{Exponential}_{\\mathrm{rate}}(2.0)\\right]", md)
 

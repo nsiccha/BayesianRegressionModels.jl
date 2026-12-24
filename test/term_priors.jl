@@ -252,6 +252,24 @@ end
     @test transpiles_and_stanc(bounded)
 end
 
+@testset "me(x) replays on the fitted rows only" begin
+    data = (; x=[-1.0, -0.2, 0.4, 1.1], y=zeros(4))
+    sb = SBBRMI((@brm data begin
+        mu ~ 1 + me(x, 0.2)
+        y .~ Normal.(mu, 1.0)
+    end); mod=@__MODULE__)
+    @test reprocess(sb, map(c -> c[1:2], data)).data[:x] == data.x[1:2]
+    for other in (merge(data, (; x=data.x .+ 1)), map(reverse, data),
+                  (; x=[data.x; 2.0], y=zeros(5)))
+        @test_throws ["`me(x)` holds one latent value per fitted row",
+                      "freeze_constants=false"] reprocess(sb, other)
+    end
+    moved = merge(data, (; x=data.x .+ 1))
+    refit = reprocess(sb, moved; freeze_constants=false)
+    @test reprocess(refit, moved).data[:x] == moved.x
+    @test_throws "fitted row" reprocess(refit, data)
+end
+
 @testset "one me latent column is reused by population and random slopes" begin
     m = @brm term_df() begin
         y .~ Normal.(mu, 1.)

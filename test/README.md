@@ -882,6 +882,12 @@ with shared matrix inputs, including nested calls and a component result as
 the plate's only extent. It compares physical values, normalized densities,
 native Reverse gradients, compiled Stan and strict selected-row dependencies.
 
+`readable_model_text.jl` checks what a reader sees of a printed model and its
+description: record members under their keys, no source places, rounded
+numbers, notation entries that say something and headings at the caller's
+level. It also checks that a declaration keeps the text that a fitted state
+exported by an earlier version stores.
+
 `authored_documentation.jl`, `authored_documentation_binding.jl`,
 `authored_documentation_printing.jl`, `authored_documentation_rk_source.jl`
 and `authored_documentation_rkppl.jl` check ordinary Julia documentation through
@@ -1125,7 +1131,7 @@ model checks NLME unit attribution and unit/full-model density and gradient
 agreement. The survival
 event is an explicit likelihood factor; normalized moments alone do not add it.
 The exact Distributions fork and StanBlocks revisions are pinned in
-`setup_env.jl` and `Project.toml`; the bootstrap can materialize review
+`Project.toml`; the bootstrap can materialize review
 candidates from the fleet mirrors before their publication.
 
 `smc_laplace_matrixfree.jl` checks fixed-target checkpoint replay, owned
@@ -1962,6 +1968,15 @@ the fitted interval on that axis, and an explicit `domain=` fits it fresh.
 StanBlocks revision pinned by `setup_env.jl` and checks the public flat
 predictive segments, bound pointwise likelihood, and refusal of a missing
 non-response ragged input.
+
+`predict_new_levels.jl` predicts rows of an `SBBRMI` fit that name fitted and
+new group levels together. Fitted levels keep their effects, new ones are drawn
+for every posterior draw, rows that are new in the same groupings equal the
+replay and transport written out, and a new level of a grouping that
+`new_levels` does not name, or a divided `@plate` cell, is refused.
+
+`prior_constants_replay.jl` replays priors whose constants are data on `SBBRMI`,
+with the fit's constants and refitted.
 
 `s2z_omitted_response.jl` checks `s2z_groups` when a response is omitted. A
 predictor that no observed likelihood reaches keeps its block conventional, in
@@ -3044,9 +3059,11 @@ julia --project=test test/total_effects_group_predictors.jl
 observations use StanBlocks' `censored`, `truncated`, `weighted` and
 `interval_censored` combinators. A call-form family is an argument child; a
 token-form family is a `:family` child over the token's arguments, which a
-family hook sees by its actual callable. Bounds are keyword-only, so a token's
-arguments never render as bounds. The in-cell censoring prose matches the
-formula wrapper's. A combinator token in `weighted`'s family position takes
+family hook sees by its actual callable. Bounds are read from the keywords or,
+after a call-form family, from the positional arguments, as in
+`censored.(Normal.(m, s), lo, nothing)`. A token's arguments never render as
+bounds, and a call whose bounds are not read stays a coverage gap. The in-cell
+censoring prose matches the formula wrapper's. A combinator token in `weighted`'s family position takes
 `weighted`'s bounds, so `weighted(censored, w, normal, m, s; lower=lo)`
 describes the same censoring as the call form
 `weighted(censored(Normal(m, s); lower=lo), w)`. It runs under the test project:
@@ -3222,8 +3239,8 @@ These focused scripts use RK's public `recipe_inventory` and
 in an environment carrying RK `db4f16aa0f3d768e376269429ec613691c743b13`
 or a descendant containing both APIs and the precompiled graph allocation
 repair and native prepared-callback Reverse repair. The matching nested
-packages share the same checkout. The standard
-`test/setup_env.jl` pin and `test/Project.toml` source revision carry that floor:
+packages share the same checkout. The
+`test/Project.toml` source revision carries that floor:
 
 ```sh
 julia --project=test test/setup_env.jl

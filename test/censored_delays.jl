@@ -1111,6 +1111,45 @@ oracle_mass(dist, l, u, w) =
         end
     end
 
+    @testset "delays given as whole numbers" begin
+        builder = @brm begin
+            mu ~ 1
+            log(sigma) ~ 1
+            delay .~ double_interval_censored.(LogNormal(mu, sigma), nothing, nothing,
+                obs_time; interval=1)
+        end
+        real = (; delay=[3.0, 4.0, 1.0], obs_time=[9.0, 10.0, 8.0])
+        counted = (; delay=[3, 4, 1], obs_time=[9, 10, 8])
+        fits = [SBBRMI(builder(data); mod=@__MODULE__) for data in (real, counted)]
+        problems = stan_instantiate.(fits)
+        u = [1.4, -0.5]
+        @test LogDensityProblems.logdensity(problems[1], u) ==
+              LogDensityProblems.logdensity(problems[2], u)
+        # Predictions, on the fitted rows and on others.
+        draws = [brm_predictive_draws(brm_descriptor(fit), [u';]; problem, seed=3).delay
+                 for (fit, problem) in zip(fits, problems)]
+        @test draws[1] == draws[2] && size(draws[1]) == (1, 3)
+        new = reprocess(fits[2], (; delay=[2, 6], obs_time=[7, 12]))
+        @test LogDensityProblems.logdensity(stan_instantiate(new), u) ==
+              LogDensityProblems.logdensity(stan_instantiate(reprocess(fits[1],
+                  (; delay=[2.0, 6.0], obs_time=[7.0, 12.0]))), u)
+        # The other continuous laws whose Stan function takes reals alone.
+        inverse_gaussian = @brm begin
+            s ~ Exponential(1)
+            delay .~ InverseGaussian.(s, 1.0)
+        end
+        bounded = @brm begin
+            s ~ Exponential(1)
+            delay .~ truncated.(Normal.(3.0, s), 0.0, 30.0)
+        end
+        for law in (inverse_gaussian, bounded)
+            stan = [stan_instantiate(SBBRMI(law((; data.delay)); mod=@__MODULE__))
+                    for data in (real, counted)]
+            @test LogDensityProblems.logdensity(stan[1], [0.3]) ==
+                  LogDensityProblems.logdensity(stan[2], [0.3])
+        end
+    end
+
     @testset "exact secondary times and row checks" begin
         df = (; delay=[3.2, 4.7, 1.1], pwindow=[1.0, 2.0, 1.0])
         brmi = @brm df begin

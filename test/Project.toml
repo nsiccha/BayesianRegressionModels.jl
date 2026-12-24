@@ -107,6 +107,8 @@ SparseConnectivityTracer = "1.2.5"
 
 [sources.LinearSolve]
 url = "https://github.com/nsiccha/LinearSolve.jl.git"
+# SciMLSensitivity in the RK example inventory needs LinearSolve 5;
+# this published repair admits the same DocStringExtensions 0.10 closure.
 rev = "2b9a4378fecb5a7a938aba88b4e0f40a75b0781c"
 
 [sources.TreeArrays]
@@ -115,18 +117,22 @@ rev = "e474d649249ab851ffef3e3aeff70f8f7d24533a"
 
 [sources.PowerScaling]
 url = "https://github.com/nsiccha/PowerScaling.jl"
+# 0.1.3: stable CJS distances, centered log weights and a stricter reliability check for small samples
 rev = "f86504dee4c472511035c5ba25811bd02fc50a47"
 
 [sources.ReparametrizableDistributions]
 url = "https://github.com/nsiccha/ReparametrizableDistributions.jl"
+# 0.4.0: JAX and C++ source for the log-space Dirichlet simplex with one concentration per component (0.3.6; 0.3.5's C++ is broken)
 rev = "8d58a9337328cc8c9bf2508c039c132cfa3535ed"
 
 [sources.DynamicObjects]
 url = "https://github.com/nsiccha/DynamicObjects.jl"
+# 0.5.75, pre-inference
 rev = "b40fbb507691843445e5b8000b9e036f0739576b"
 
 [sources.HTMXObjects]
 url = "https://github.com/nsiccha/HTMXObjects.jl"
+# 0.1.311, devibe
 rev = "5dd6bf59efd241883d90f6d01bcc2c04842de01e"
 
 [sources.HTMX]
@@ -140,7 +146,7 @@ rev = "a61bae86c4c13b4afd97026898443af7bf261078"
 [sources.Distributions]
 url = "https://github.com/nsiccha/Distributions.jl.git"
 # One-sided LogNormal moments and tail-stable truncation mass, including the
-# DirichletMultinomial support correction; setup_env.jl also pins this on 1.10.
+# DirichletMultinomial support correction.
 rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.StanBlocks]
@@ -701,6 +707,7 @@ rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
+# Select both maintained dependencies explicitly on Julia 1.10.
 rev = "51941d72276a8838a56c43b2cbe07df9faa1c6d4"
 
 [sources.StatsFuns]
@@ -712,6 +719,185 @@ path = ".."
 
 [sources.Enzyme]
 url = "https://github.com/nsiccha/Enzyme.jl.git"
+# d37cb0b4 (Enzyme 0.13.216 dogfood, libEnzyme build 4be29b19): contains
+# 93c452bd, Base concatenation of views, reshapes and transposes of Arrays
+# beside dense or Const arrays in Reverse and Forward (snag
+# native-reverse-t-6d51cae6), which a totals cell's `hcat` design read at
+# its rows needs; EnzymeCore 0.8.27 comes from its `lib/EnzymeCore`.
+# 3e707d79 (libEnzyme build 1797ad22) contains d37cb0b4 and 7a886d9, the
+# static-activity Reverse repair (Enzyme snag static-reverse-s-f9483e9c):
+# a load through a select or phi that merges Const data with active data,
+# which RKPPL's compact-cell AD (`prepare_compact_cell_ad`) runs into under
+# plain Reverse when the sparse Laplace differentiates an `@plate` cell.
+# 3a89b497 includes the compact nested-AD overlay repairs; its declared
+# libEnzyme is 782c9d95, the sum-factor producer's tested native pair.
+# a6458e9c (libEnzyme 782c9d95) repairs ordinary Reverse over
+# constant plan fields and compact grouped overlays.
+# 0e251cfb (libEnzyme build 782c9d95) also fixes second derivatives
+# through dynamic calls on Julia 1.10 (Enzyme snag compute-an-ordin-902b6418),
+# including the lower-bounded completion's ParameterGeometry callbacks.
+# 5325554c keeps that libEnzyme build and repairs erfcx derivatives in
+# positive tails through third order (Enzyme snag erfcx-positive-t-db1c8c84).
+# Embedded Laplace needs those orders for scaled-tail likelihoods.
+# 5325554c also contains the wide-plan tuple-field typing repair used by
+# large compact partitions (32d31ca; same libEnzyme build 782c9d95).
+# 68ed90fe declares libEnzyme 2063db12, repairing the integer division
+# fold that stopped grouped-HSGP partition gradients on Julia 1.10.
+# ae936763 (libEnzyme build 0dd21172) includes 71c203f9: Julia 1.10
+# inference preserves nested reduction types during ordinary Reverse,
+# including sum(sum, columns) after matrix-valued plate helpers.
+# 93e89fc8 / libEnzyme 7f957e67 also supplies the concurrent-GC repair.
+# 474fd636 / libEnzyme df199913 preserves JIT symbols from augmented
+# reverse helpers under Forward, including the digamma partials needed
+# by ordinary negative-binomial compact-cell HVPs.
+# 330b3578 / libEnzyme 2b1f1cfe: the Forward derivative of a division no
+# longer squares its divisor (Enzyme todo 0g6ywzj), so a cell's third order
+# through log(erfc(t)) stays finite in the tail; it also carries the logger
+# repair (Enzyme snag nested-forward-o-206e01ab) that lets a nested
+# derivative first compile under a TestLogger, as @test_logs does here.
+# 07842f2e / libEnzyme fce75191 carries both, and adds the repair for
+# "Illegal cached pointer" from an array element read in a loop, which
+# 330b3578 raised in a nested @plate cell's sparse Laplace HVP and in
+# nlme_integrated.jl (Enzyme snag dogfood-tip-ille-519c9d56).
+# 6053067f / libEnzyme 3425ed9c types floating-point tuple stack slots
+# throughout Reverse, so derived-scale blocks wider than four margins
+# differentiate without changing BRM's block pass (reverse-untyped-a117a92b).
+# de016556 / libEnzyme c1743bf9 retains those fixes and frees constant
+# loop-count caches after Forward over Reverse. Repeated sparse Laplace
+# cell HVPs otherwise retain native memory (forward-over-rev-f93d10bc).
+# d3189970 / libEnzyme 33709d12 contains 6053067f and repairs ordinary
+# Reverse through returned memory (Enzyme snag ordinary-autoenz-6cf1298d):
+# the ordinary AR/DAR and smooth readers in rk_values.jl segfaulted
+# on Julia 1.10 under 6053067f, as did the strict `mo1()` summand
+# partition gradient (RK monotonic-summan-c191e14a). It also keeps
+# 842cbefe repairs Forward over Reverse cell HVPs that stopped on
+# "Mismatch codegen type" through a non-inlined
+# `Base.unalias` (julia-1-10-unali-c91b1f15).
+# d3189970 also contains 0fa85df3's 74abe90/7ac58eb: ordinary Reverse of a mixed
+# integer/Float64 select and of a guarded PHI joining scalar stack storage
+# with a boxed broadcast wrapper, which an SVI unit's dormant scalar/vector
+# branch reaches (ReactiveKernels snag brm-retained-poi-a68d4412).
+# 3de90eeb / libEnzyme 33709d12 reuses retained constant-parent shadows
+# in ordinary Reverse, removing the selected-partition allocation slope
+# without changing the model or enabling runtime activity.
+# b2bb4cb6 / libEnzyme f392eba5 contains d3189970 and caches a value that
+# cannot change inside a loop once per loop entry (Enzyme snag
+# reverse-generato-03b2003d), so a multiresolution gmrf reader's generator
+# sum no longer tapes its captured arrays once per basis term.
+# cecb571a / libEnzyme 7f23cb72 contains 74ce4afc / libEnzyme 08f0e8d9, which
+# proves that the reader cannot reach a fresh output array (Enzyme snag
+# residual-per-ter-5c58955b), and repairs a static Reverse failure on a unit
+# problem from RK 0.1.92 on (RK snag unit-problem-act-e546d3bd).
+# 0cdbe188 / libEnzyme 3a825a54 contains cecb571a and adds Forward and Reverse
+# rules for LAPACK `lascl`, so Forward over Reverse works through a Julia
+# matrix product that reaches BLAS `gemm!`, `syrk!` or `symm!` (Enzyme snag
+# forward-over-rev-dd37e57b). A compact cell's Laplace HVP reaches `gemm!`
+# from RK 0.1.96 on. libEnzyme 3a825a54 is built for Linux x86_64 only.
+# 9b573c63 / libEnzyme 48fe7ef5 contains 0cdbe188 and carries 979b679a, the
+# fix for an LLVM verifier abort on Julia 1.10 when `view` of a `SubArray` of
+# a custom array held on the stack reaches `jl_object_id_`, which RK's
+# `_partition_array_call` meets in `brm_svi_fit` from RK cd58495a on (Enzyme
+# snag native-reverse-p-1a4ac06d); 42a2ee9a, a wrong `ReverseWithPrimal` value
+# when the forward pass skips a call (snag enzyme-autodiff-e13097c4); and
+# 48fe7ef5, a Reverse gradient lost through a fresh array a call fills, as
+# RKPPL's MvNormal slice priors do (snag rkppl-mvnormal-s-1df3d9b3). Linux
+# x86_64 only, like 3a825a54.
+# b80617ba / libEnzyme 5639cd2f, the dogfood tip of 2026-11-18, contains
+# 9b573c63 and cb2b2b1e, the `blas_overwritten_output` repair (Enzyme snag
+# reverse-blas-rul-f21de298): the reverse rules of `gemv`, `gemm`, `symv`,
+# `symm` and `syrk` at `beta == 0`, and of `blascopy!`, clear the adjoint of
+# the output the call overwrote instead of scaling it by `beta`. Before it,
+# one non-finite gradient left a NaN in the shadow of a buffer that
+# DifferentiationInterface reuses, so every later gradient of the same
+# `rk_logdensity_problem` kept NaN entries (BRM snag
+# rk-logdensity-pr-a8c1995e; test/rk_nonfinite_gradient_recovery.jl).
+# 568d6242 / libEnzyme bfb732a1, the dogfood tip of 2026-11-22, contains
+# b80617ba and the repair `dense_solve_views` (Enzyme snag
+# use-ordinary-enz-fd0accd2): ordinary Reverse of a dense real solve
+# `A \ v` whose right-hand side is a strided view of a packed vector. An
+# RKBRMI model-scope `eta = A \ b` reads its declared `b` through such a
+# view; before the repair its gradient raised IllegalTypeAnalysisException
+# in `QRPivoted.getproperty` (ReactiveKernels snag
+# reverse-gradient-6b38cade; test/model_scope_dense_solve.jl).
+# 0997a2c7 / libEnzyme 24b44443 adds `later_store_targets`. A prepared
+# Vecchia row pullback can store its result without copying the constant
+# field geometry (test/nlme_svi_field_rows.jl).
+# b77d0b96 preserves the derivatives of exp(-exp(x)) in the saturated
+# tail, including the third derivative needed for the Laplace score.
+# 1da36241 / libEnzyme 1d733454, the dogfood tip of 2026-11-29, contains
+# b77d0b96 and the repair `taped_gather_index` (b35af335): a saved gather
+# index packed beside an active scalar in a static forward-over-reverse
+# Hessian product. An `AR1Normal` plate cell's Laplace HVPs raised
+# EnzymeRuntimeActivityError there and fell back to reverse over forward
+# (BRM snag ar1normal-plate-a2960527, point 3).
+# 467eb25e / libEnzyme 8778f07b contains fca125e2 and `union_payload_loads`
+# (3d12cdf5): a boxed union load keeps its payload layout, which buffered
+# gradients of a runtime-sized LKJ factor need (Enzyme snag
+# union-ref-fill-o-cf1748eb; the stratified K > 1 law, test/rk_law_overlay.jl).
+# 8d569e33 (0.13.223) contains 467eb25e and f79a726c, which declares
+# libEnzyme 9b12ed29 with `dynamic_entry_reserve_split`: only a split
+# derivative's forward pass reserves a bounded loop's caches, so a row
+# gather `M[idx, :]` no longer fails with "Illegal replace ficticious phi"
+# (Enzyme snag bruno-qtcf-rk-re-2f0e4cdf; grouped `hsgp(x; by=g)` in
+# test/rk_law_overlay.jl, time smooths in test/component_collections.jl).
+# f6e8c624 / libEnzyme 67292cb8 contains 8d569e33 and the repair
+# `constant_rule_arguments` (0d636245, Enzyme snag const-data-in-an-50d406de):
+# a custom rule receives an argument read from constant data as `Const`, so
+# the sparse `mul!` rule of a bound `SparseMatrixCSC` times a model vector no
+# longer builds and accumulates a zero-filled matrix shadow on every gradient
+# (BRM snag sparse-data-matr-1677cc48; test/rk_sparse_data_matrix_gradient.jl).
+# f6e8c624 also includes `undefined_shadow_sret`. Reverse no longer
+# copies a returned record's buffer through the forward pass's undefined
+# shadow, which segfaulted on Julia 1.10 in the cdar fixed map's common
+# mean (Enzyme snag cdar-fixed-frame-290795f7,
+# test/adaptive_cdar_fixed_frame.jl).
+# 0b1958ee / libEnzyme 53a4fcd8 contains f6e8c624 and cc635d02, which
+# registers `reverse_phi_anything_bytes` (Enzyme snag reverse-through-f22f5200).
+# Reverse can differentiate the flattened generator collected by a nested
+# `for` comprehension in test/model_comprehensions.jl.
+# a7ab0d08 (0.13.224) / libEnzyme 9d03586d contains 0b1958ee and registers
+# `boxed_union_layouts` (Enzyme snag reverse-illegal-aea2c249): Reverse on
+# Julia 1.10 keeps the layouts of a boxed union's arms apart, so a helper
+# that returns its view argument or a fresh vector differentiates. A
+# declared cell vector whose law reads a sampled model vector needs it
+# (test/rk_cell_latents.jl).
+# 5296a321 (0.13.224) / libEnzyme 9d03586d contains a7ab0d08 and registers
+# `boxed_constant_argument_slot`: Reverse keeps constant boxed structs
+# untouched, which WarmupHMC 0.3.46+ / 0.3.47 requires before accepting
+# `scale_centering = true` on `MarkovChain`s (snag markovchain-leve-166430a8).
+# 6dc0c7a9 (0.13.224), the dogfood tip of 2026-12-16, contains 5296a321 and
+# 5ee9f516 (`guarded_curvature`): Forward over Reverse keeps the curvature of
+# a guarded expression whose first-order adjoint is zero. At the zero mode of a
+# shared Poisson field the Laplace Newton step otherwise read curvature 0
+# instead of -1 (test/laplace_shared_prefix.jl). It also contains 63cfa9f0, the
+# guarded slot of a union that carries a boxed value (Enzyme snag
+# ordinary-reverse-0594d051; "dormant branch" in test/nlme_svi_owned.jl).
+# a4c896f4 (0.13.224) / libEnzyme f281abbb contains 6dc0c7a9 and registers
+# `union_return_null_box` (Enzyme snag dogfood-runtime-d7aa5f73): Reverse
+# differentiates a reduction over a generator, which returns a union stored
+# unboxed. The caller-defined `sum_of(exp(dg[k]) for k in 1:n3)` in
+# test/model_comprehensions.jl otherwise stops with an
+# EnzymeRuntimeActivityError.
+# 5270f5c2 (0.13.228) / libEnzyme 5179460b contains 6bd17414 and still
+# registers `forwarded_references`: Reverse keeps the layouts of a
+# Matrix{Bool} and a BitMatrix separate in the grouped HSGP space-time panel
+# (test/nlme_svi.jl). It also registers `bypassed_use_adjoints` (Enzyme snag
+# reverse-nan-for-eea5b19e): Reverse gives a zero, not NaN, for a product
+# such as `upper * (1 / mu)` at `upper = Inf` that the taken path never
+# reads. The truncated `family_by` response with one `hi = Inf` in
+# test/family_by.jl needs it.
+# 53b9a1d3 (0.13.228) / libEnzyme 234703ec contains 5270f5c2: Reverse
+# differentiates a loop over a tuple of two block types, which Julia boxes.
+# A cdar level frame with a Gaussian and a Student-t random intercept is such
+# a loop (test/adaptive_cdar_level_policy.jl). Before dogfood c49f1dc8 /
+# libEnzyme e6ad205c it stops with an EnzymeRuntimeActivityError (BRM snag
+# cdar-level-frame-bc14fc2c). Commits from c49f1dc8 up to 53b9a1d3 cannot
+# differentiate the nested `for` comprehension over a view in
+# test/model_comprehensions.jl; 53b9a1d3 registers its repair,
+# `recomputed_shadow_fields` (Enzyme snag reverse-of-a-col-56ab0a5e). It also
+# registers `grown_tape_slots`, without which a collection on another thread
+# can crash the learned-order map in test/adaptive_centering_threads.jl
+# (Enzyme snag brm-learned-orde-66bcd8a1).
 rev = "53b9a1d3db4d53e751aae02dd1ee7194e9f89d48"
 
 [sources.EnzymeCore]
@@ -821,27 +1007,38 @@ subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]
 url = "https://github.com/nsiccha/Pathfinder.jl.git"
+# Current Pathfinder dogfood retains bounded save_trace=false diagnostics.
 rev = "2bca4aa6468290fb0e542da41faccc9f3039c46f"
 
 [sources.SelectedInversion]
 url = "https://github.com/nsiccha/SelectedInversion.jl.git"
+# Public dogfood retains pivoted KLU inversion and its checked boundaries;
+# registered 0.2.2 does not carry these repairs.
 rev = "664f4324a406be5a6bc2c559547e8ac9219f69ff"
 
 [sources.KLU]
 url = "https://github.com/nsiccha/KLU.jl.git"
+# Current KLU solver and locking, with eager/lazy SuiteSparse initialization
+# repaired for Julia 1.10 as well as current stable Julia.
 rev = "e97a101932d2ab172289f9d6f25814cb5ef84a22"
 
 [sources.RecipesBase]
 url = "https://github.com/nsiccha/Plots.jl.git"
+# RecipesBase 1.4 lives in this monorepo. Its public dogfood revision
+# retains Julia 1.10 support; only the RecipesBase subdirectory is developed.
 rev = "27d626b6ee13fc89bac5a318dba45071931c311f"
 subdir = "RecipesBase"
 
 [sources.PrecompileTools]
 url = "https://github.com/nsiccha/PrecompileTools.jl.git"
+# Current PrecompileTools with the maintained Julia 1.10 compiler path.
 rev = "e1198b45970f68eb507df5088696ce49684c7eff"
 
 [sources.DocStringExtensions]
 url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
+# DocStringExtensions 0.10 closure used by WarmupHMC; the Optimization
+# repository contributes only its two subpackages, not the umbrella.
+# SciMLBase is registered: 3.60 and later admit DocStringExtensions 0.10.
 rev = "7c7eb4eb364c26c3dbca3df57a46272aa5742377"
 
 [sources.OptimizationBase]
