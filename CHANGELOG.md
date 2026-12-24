@@ -65,6 +65,9 @@ instead of failing at run time.
 - `reprocess(rk, design)` on `RKBRMI` accepts a design without the response for
   `Binomial` and `BetaBinomial2` models. A `Multinomial` response must still be
   there, since its matrix gives the number of categories.
+- `brm_multigroup_field` subtracts the value at the anchor for a term with
+  `anchor=`, and refuses a term with `orthogonal_to=`. It ignored both, so its
+  curve differed from the fitted one without a message.
 
 ## 0.3.159
 
