@@ -4,12 +4,14 @@
 # Run from the repository root:
 #   julia --project=web-macro web-macro/validate_ppc_panels.jl
 #
-# No listener is opened, no Stan program is compiled and nothing is sampled:
-# the panels read hand-made draw tables with the names Stan gives its outputs.
+# No listener is opened and no Stan program is compiled: the panels read hand-made
+# draw tables with the names Stan gives its outputs, and Pathfinder fits a normal.
 
 using Test
 using BRMMacroWeb
 using DataFrames
+using Random: Xoshiro
+import LogDensityProblems
 using AlgebraOfVega: to_vegalite
 
 const Web = BRMMacroWeb
@@ -35,6 +37,24 @@ outputs(columns...; draws=4, rows=nrow(FRAME)) = Web.dfs_from_constrained(
     @test nrow(dfs.summary) == length(names)
     @test filter(:param => ==("L"), dfs.summary).median == [42.0, 52.0, 62.0, 72.0]
     @test nrow(dfs.long) == length(draws)
+end
+
+struct StandardNormal
+    dim::Int
+end
+LogDensityProblems.dimension(p::StandardNormal) = p.dim
+LogDensityProblems.capabilities(::Type{StandardNormal}) = LogDensityProblems.LogDensityOrder{1}()
+LogDensityProblems.logdensity(::StandardNormal, x) = -sum(abs2, x) / 2
+LogDensityProblems.logdensity_and_gradient(::StandardNormal, x) = (-sum(abs2, x) / 2, -x)
+
+@testset "Pathfinder's points lie around the centre of its fit" begin
+    # The mean of 200 draws from a standard normal is within 0.35, five standard
+    # errors. Around one random draw it would be off by about 1.
+    for seed in 1:5
+        draws = Web.pathfinder_start(StandardNormal(5), fill(0.1, 5); rng=Xoshiro(seed)).draws
+        @test size(draws) == (5, 200)
+        @test maximum(abs, sum(draws; dims=2) / 200) < 0.35
+    end
 end
 
 @testset "a predictive panel shows simulated outcomes" begin

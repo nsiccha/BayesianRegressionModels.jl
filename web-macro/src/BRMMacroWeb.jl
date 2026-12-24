@@ -22,7 +22,7 @@ using StanBlocks
 using StanBlocks: stan_code
 using Distributions
 using OrderedCollections: OrderedDict
-using WarmupHMC: initialize_mcmc, adaptive_warmup_mcmc
+using WarmupHMC: WarmupHMC, adaptive_warmup_mcmc
 using JSON
 # `vdata` is AoV's alias of `data`: the pipeline struct has a `data` property.
 using AlgebraOfVega: vega_head, auto_remap_node, with_plot_caption,

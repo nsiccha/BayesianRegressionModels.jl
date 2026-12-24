@@ -244,7 +244,7 @@
             "Pathfinder(maxiters=$maxiters)"
             pathfinder(instance, init; rng=Xoshiro(42), maxiters=100) = begin
                 @info "[stan] entering pathfinder" maxiters
-                rv = initialize_mcmc(StanProblem(instance; nan_on_error=true), init; rng, progress=__status__, maxiters)
+                rv = pathfinder_start(StanProblem(instance; nan_on_error=true), init; rng, progress=__status__, maxiters)
                 @info "[stan] leaving pathfinder"
                 rv
             end
@@ -272,10 +272,7 @@
                 # Gaussian-approximation draws from Pathfinder. Reads the IP
                 # via `@memo!` so if `compute_steps` already computed it with
                 # progress nesting, we get the cached value for free.
-                pathfinder = begin
-                    pf = @memo! __parent__.pathfinder(__parent__.fit.instance, __parent__.init)
-                    pf.position .+ pf.scale * randn(Xoshiro(43), __parent__.dim, 200)
-                end
+                pathfinder = (@memo! __parent__.pathfinder(__parent__.fit.instance, __parent__.init)).draws
                 # Default value. Switch the alias to `warmup.draws` to promote
                 # the full fit, or expose a toggle via a @param later.
                 value = pathfinder

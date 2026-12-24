@@ -47,7 +47,9 @@ instead of failing at run time.
   name a category the panel compares shares of rows. A panel for a second
   parameter, such as `sigma`, evaluates the whole argument. Each element of a
   matrix parameter has its own row in the draw tables, and the example list
-  sorts by the tier number.
+  sorts by the tier number. The points of the Pathfinder fit lie around the
+  centre of the fit; they lay around one random draw from it. The web app needs
+  WarmupHMC 0.3.59 or newer.
 - `brm_formula_violation(source; calls)` checks a model that somebody typed
   before it is built, and `brm_formula_calls()` gives the names such a model may
   call. The web app had both to itself, and its list refused 50 functions BRM

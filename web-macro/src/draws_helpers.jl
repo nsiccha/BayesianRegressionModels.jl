@@ -9,6 +9,13 @@ end
 # and posterior fits (pathfinder / warmup). Keep these as plain module-level
 # helpers so callsites inside `@include stan = …` don't accidentally become IPs.
 
+# The normal distribution Pathfinder fits to `problem`, with `n_draws` draws around
+# its mean (`draws`, dim × n_draws). `position` is one random draw from it, the
+# start of a chain: points around `position` would all be shifted by its error.
+# `problem` goes in as a vector because the other form copies it, Stan model included.
+pathfinder_start(problem, init; rng, n_draws=200, kwargs...) =
+    only(WarmupHMC.pathfinder_starts([rng], [problem]; init, n_draws, parallel=false, kwargs...))
+
 # Param-constrain each column of `unc_draws` (dim × n) with `include_tp=true,
 # include_gq=true`, returning an (m × n) matrix where `m = length(param_names(instance; include_tp=true, include_gq=true))`.
 constrain_draws(unc_draws, instance; rng_seed) = begin
