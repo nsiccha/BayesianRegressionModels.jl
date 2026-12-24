@@ -3216,6 +3216,12 @@ failure still opens, and its identity is unchanged.
 `rk_multigroup_hsgp_graph.jl` checks the same point in the JAX module and
 `rk_cpp_cells.jl` the status of the compiled C++ sampler.
 
+**The JAX part of `rk_multigroup_hsgp_graph.jl` needs a Python with our JAX fork.**
+Its modules report the missing factor, which no JAX release supports. With a
+released JAX (`pip install "jax[cpu]"`) they refuse to import, so the test fails and
+is not skipped. `jax_requirements(source)` lists what to install, with the commit
+of the fork first.
+
 These focused scripts use RK's public `recipe_inventory` and
 `rk_cholesky_lower` APIs. Run them
 in an environment carrying RK `db4f16aa0f3d768e376269429ec613691c743b13`
@@ -3251,6 +3257,9 @@ a ragged row mask the padding. The standard pin carries both:
 python -m venv <jaxenv> && <jaxenv>/bin/pip install "jax[cpu]"
 RK_JAX_PYTHON=<jaxenv>/bin/python julia --project=test test/rk_jax.jl
 ```
+
+A module that can report a numerical failure at a trial point needs our JAX fork
+instead of a released JAX: see `rk_multigroup_hsgp_graph.jl` above.
 
 `rk_jax_models.jl` is the model-level parity suite. Through
 `jax_module_driver.jl` it runs each module once in Python over several

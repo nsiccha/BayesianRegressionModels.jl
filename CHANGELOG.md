@@ -22,9 +22,11 @@ instead of failing at run time.
   `multigroup((x, y), lambda; method=...)`. A covariance of known values only has
   no factor at any point, so it still raises. Fits and SVI checkpoints saved
   before still open.
-- **Breaking:** the JAX module of a model with `cor=multigroup(Omega, tau)` needs a
-  commit of a JAX fork, because it reports that failure. It refuses to import on a
-  released JAX. `jax_requirements(source)` lists what to install.
+- **Breaking:** the JAX module of a model with `cor=multigroup(Omega, tau)` answers
+  `-inf` at such a point. It raised an error, which ended the run. It therefore needs
+  a commit of a JAX fork, as a model with `MvNormal(mu, K)` and a `K` computed from
+  parameters did already, and refuses to import on a released JAX.
+  `jax_requirements(source)` lists what to install.
 - **Breaking:** `gp_chol_latent(K, z)` throws a
   `ReactiveKernels.FactorizationFailure` for a `K` without a factor. It was an
   `ArgumentError`, and its message no longer names the pivot.
