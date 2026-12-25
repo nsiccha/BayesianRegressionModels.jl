@@ -32,8 +32,14 @@ end
 const STANDARDIZED = @brm begin
     a ~ Normal(0, 1)
     b ~ Normal(0, 1)
-    z = standardize(x)
-    mu = a .+ b .* z
+    center = constant(mean(x))
+    spread = constant(std(x))
+    mu = a .+ b .* (x .- center) ./ spread
+    y .~ Normal.(mu, 1.0)
+end
+# The fitted transform of a formula term, which `SBBRMI` replays from its fit.
+const FORMULA = @brm begin
+    mu ~ 1 + standardize(x)
     y .~ Normal.(mu, 1.0)
 end
 line_loglik(x, y; a=0.7, b=-0.4) = sum(logpdf.(Normal.(a .+ b .* x, 1.0), y))
@@ -121,39 +127,42 @@ end
     end
     rk = RKBRMI(model(table()))
     U = [0.3 -0.2 1.1]
+    batch = rk_generated_draws(rk, U; seed=7)
     design = (; x=[3.0, 5.0])
-    batch = rk_generated_draws(reprocess(rk, (; x=copy(design.x))), U; seed=7)
-    expected = rk_draw_values(reprocess(rk, (; x=copy(design.x))), batch, (:mu,)).mu
     replay = reprocess(rk, design)
-    # The replay prepares the draws' program on first use, after the change.
+    # The replay binds the completed program on first use, after the change.
     design.x .= [100.0, -100.0]
-    late = rk_generated_draws(replay, U; seed=7)
-    @test rk_draw_values(replay, late, (:mu,)).mu == expected
+    @test rk_draw_values(replay, batch, (:mu,)).mu ≈ [a .+ [3.0, 5.0] for a in vec(U)]
+    completed = rk_generated_replay(replay, batch).backend
+    @test rk_bound_data(completed).x == [3.0, 5.0]
 end
 
 @stestset "SBBRMI: stan_data keeps the data a model and a replay were given" begin
+    build(data) = SBBRMI(FORMULA(data); mod=@__MODULE__)
     data = table()
-    sb = SBBRMI(STANDARDIZED(data); mod=@__MODULE__)
-    fitted = deepcopy(stan_data(sb))
+    sb = build(data)
+    # The oracle is a model of a table nothing changes.
+    untouched = build(table())
+    fitted = deepcopy(stan_data(untouched))
+    @test stan_data(sb) == fitted
     change!(data)
     @test stan_data(sb) == fitted
-    @test stan_data(SBBRMI(STANDARDIZED(table()); mod=@__MODULE__)) == fitted
+    @test stan_data(build(data)) != fitted
     design = (; x=[3.0, 5.0], y=[0.1, 0.9])
+    expected = deepcopy(stan_data(reprocess(untouched, deepcopy(design))))
     replay = reprocess(sb, design)
-    expected = deepcopy(stan_data(replay))
-    @test any(v -> v isa AbstractVector && v ≈ anchored(design.x, BEFORE.x), values(expected))
+    @test stan_data(replay) == expected
     design.x .= 0.0
     design.y .= 0.0
     @test stan_data(replay) == expected
 end
 
-@stestset "one model, one copy" begin
+@stestset "neither backend hands out the caller's arrays" begin
     data = table()
     model = LINE(data)
-    rk, sb = RKBRMI(model), SBBRMI(model; mod=@__MODULE__)
-    bound = rk_bound_data(rk)
-    @test bound.y !== data.y
-    @test bound.y === stan_data(sb)[:y]
+    @test rk_bound_data(RKBRMI(model)).y !== data.y
+    @test all(v -> v !== data.x && v !== data.y,
+        values(stan_data(SBBRMI(model; mod=@__MODULE__))))
 end
 
 @brm function shifted(settings)
