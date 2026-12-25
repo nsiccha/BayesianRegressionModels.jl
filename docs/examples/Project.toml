@@ -41,6 +41,10 @@ rev = "f86504dee4c472511035c5ba25811bd02fc50a47"
 rev = "8dec0bad6e7f9de44b038d98eb0c6407288fbe85"
 url = "https://github.com/nsiccha/StanBlocks.jl"
 
+[sources.MutatingFunctions]
+rev = "7f029c3e7e7bae54c2cda8ff41c3b0d20bc359da"
+url = "https://github.com/nsiccha/MutatingFunctions.jl.git"
+
 [sources.Treebars]
 rev = "debb49e7f10991c3329df9e256c671e8ce7229a1"
 url = "https://github.com/nsiccha/Treebars.jl"
@@ -60,6 +64,7 @@ rev = "53b9a1d3db4d53e751aae02dd1ee7194e9f89d48"
 [extras]
 Enzyme_jll = "7cc45869-7501-5eee-bdea-0790c847d4ef"
 Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
+MutatingFunctions = "8a4c2d94-4b3b-4f9e-be63-a3c0cd816e3a"
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
 OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
 OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"

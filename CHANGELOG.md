@@ -35,7 +35,9 @@ instead of failing at run time.
   add Treebars in the same call.
 - **Breaking:** higher version floors: ReactiveKernels 0.2.308, Treebars 0.1.18,
   WarmupHMC 0.3.59, AlgebraOfVega 0.2.210, StanBlocks 0.2.133 and HTMXObjects
-  0.1.337. The compiled C++ gradient of a truncated `family_by` response with a
+  0.1.337. StanBlocks now needs MutatingFunctions, which is not in Julia's registry
+  either: an environment with StanBlocks and without ReactiveKernelsPPL must add it
+  by URL. The compiled C++ gradient of a truncated `family_by` response with a
   bound close to the data was wrong with older versions of ReactiveKernels.
 - An SVI checkpoint is replaced in one step, so a process that stops while it
   writes leaves the last complete one.
