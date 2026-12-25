@@ -136,7 +136,7 @@ svi_collapsed_nlme() = brm_nlme_model(SVI_COLLAPSED_RK;
     m = svi_collapsed_nlme()
     ex = SVI_COLLAPSED_EXACT
     budget = (; SVI_COLLAPSED_OPT..., max_iterations=320, centering=nothing, ndraws=10)
-    fit = brm_svi_fit(m; budget..., rng=Xoshiro(101), sparse_globals=:collapsed)
+    fit = brm_svi_fit(m; budget..., ndraws=4000, rng=Xoshiro(101), sparse_globals=:collapsed)
     d = fit.diagnostics
     sg = d.sparse_globals
     @test sg.mode === :collapsed
@@ -172,6 +172,25 @@ svi_collapsed_nlme() = brm_nlme_model(SVI_COLLAPSED_RK;
     # for the field states.
     oldratio = exp.(reference.diagnostics.q.ρ[kg]) ./ ex.sd[d.globals[kg]]
     @info "default sites' sds over the exact marginal sds" extrema(oldratio)
+    # The reported marginal sds of the coupled units are those of the draws. A window
+    # reads its field state and its boundary, which the data pin in their sum alone:
+    # as if they were independent, the units' rows would come out far too wide.
+    reported, independent, drawn = Float64[], Float64[], Float64[]
+    for (i, unit) in enumerate(d.coupling.units)
+        append!(reported, unit.marginal_sd[unit.rows])
+        append!(independent, sqrt.(unit.conditional_sd[unit.rows] .^ 2 .+
+            vec(sum(abs2, unit.V; dims=2))))
+        append!(drawn, vec(std(fit.draws[d.units[i][unit.rows], :]; dims=2)))
+    end
+    @info "coupled units' marginal sds over the draws'" reported=extrema(reported ./ drawn) independent=extrema(independent ./ drawn)
+    @test all(r -> 0.93 < r < 1.07, reported ./ drawn)
+    @test maximum(independent ./ drawn) > 1.2
+    # The stationarity history follows the same widths.
+    values = zeros(2length(d.q.M[1]) + length(d.q.coupling.V[1]))
+    history = BRM._brm_svi_stationarity_state(d.q, d.optimizer.controls).units[1]
+    BRM._brm_svi_record_unit!(history, d.q, 1, sites)
+    n = length(d.q.M[1])
+    @test exp.(history.values[n+1:2n, 1]) ≈ d.coupling.units[1].marginal_sd
 end
 
 @stestset "collapsed sites under the default centering and coupling" begin

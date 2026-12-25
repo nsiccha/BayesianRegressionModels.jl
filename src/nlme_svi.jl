@@ -3045,7 +3045,7 @@ function _brm_svi_drive(init, save, x, previous; caller, description, ndraws=100
                     optimizer=state, centering_maps, field_projection,
                     centering=centering === nothing ? nothing :
                         _brm_svi_centering_report(centering, q, _brm_svi_unit_levels(t)),
-                    coupling=_brm_svi_coupling_report(q)))
+                    coupling=_brm_svi_coupling_report(q, run.sites)))
             finally
                 # A refused checkpoint leaves the target as it found it; an exception
                 # while optimizing may have left an AD workspace mid-evaluation.

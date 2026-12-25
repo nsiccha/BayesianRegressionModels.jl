@@ -396,15 +396,17 @@ end
 
 # What `diagnostics.coupling` reports: the step, each unit's columns (positions
 # in `diagnostics.globals`) and coupling matrix, and each unit's marginal sds
-# next to its conditional ones, the widening the coupling carries.
-function _brm_svi_coupling_report(q)
+# next to its conditional ones, the widening the coupling carries (under
+# `sparse_globals = :collapsed` with the sparse globals' correlations).
+function _brm_svi_coupling_report(q, sites=nothing)
     coupling = _brm_svi_coupling(q)
     coupling === nothing && return nothing
     units = map(eachindex(q.M)) do i
         V, rows = coupling.V[i], coupling.rows[i]
         conditional = sqrt.(_brm_svi_unit_variances(q.U[i]))
         widening = zeros(length(conditional))
-        widening[rows] .= vec(sum(abs2, V; dims=2))
+        widening[rows] .= something(_brm_svi_correlated_widening(sites, coupling, i),
+            vec(sum(abs2, V; dims=2)))
         (; rows=copy(rows), columns=copy(coupling.columns[i]), V=copy(V),
            conditional_sd=conditional, marginal_sd=sqrt.(conditional .^ 2 .+ widening))
     end

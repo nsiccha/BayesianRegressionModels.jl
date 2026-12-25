@@ -73,12 +73,18 @@
 const _BRM_SVI_COLLAPSED_PROBE = 1e-2     # finite-difference step, in current global sds
 const _BRM_SVI_COLLAPSED_HALVINGS = 20    # step halvings before a non-finite step is skipped
 
-# The current sparse factor of P, kept for the next iteration's draws. Workspace: a
-# copy or a serialized run starts empty and factors P again from its stored values.
+# The current sparse factor of P, kept for the next iteration's draws, with the
+# matrix it factors and the inverse of that on P's pattern, which holds every pair
+# of sparse globals one unit reads. Workspace: a copy or a serialized run starts
+# empty and factors P again from its stored values.
 mutable struct _BRMSVIFactorCache
     factor::Any
+    precision::Any
     logsd::Vector{Float64}
-    _BRMSVIFactorCache() = new(nothing, Float64[])
+    inverse::Vector{Float64}
+    destination::Any                       # the extraction's workspace and its plan
+    plan::Any
+    _BRMSVIFactorCache() = new(nothing, nothing, Float64[], Float64[], nothing, nothing)
 end
 Base.deepcopy_internal(::_BRMSVIFactorCache, ::IdDict) = _BRMSVIFactorCache()
 Serialization.serialize(s::Serialization.AbstractSerializer, ::_BRMSVIFactorCache) =
@@ -409,16 +415,38 @@ end
 # P on its pattern, and its Cholesky factor; where P is not positive definite (a
 # global term that is not log-concave there, or a sparse global with neither a
 # prior curvature nor a site yet), the factor of the sites' part plus the prior's
-# diagonal clipped at zero and a jitter of 1e-8 of the mean diagonal.
+# diagonal clipped at zero and a jitter of 1e-8 of the mean diagonal. Both matrices
+# keep P's pattern.
 function _brm_svi_collapsed_factor(sites::_BRMSVICollapsedSites)
     S = sites.sum
     P = SparseMatrixCSC(size(S)..., S.colptr, S.rowval, sites.prior .+ nonzeros(S))
     F = cholesky(Symmetric(P); check=false)
-    issuccess(F) && return F, false
-    d = [max(P[a, a] - S[a, a], 0.0) + S[a, a] for a in axes(P, 1)]
-    jitter = 1e-8 * max(sum(d) / max(length(d), 1), eps())
-    F = cholesky(Symmetric(S + spdiagm(0 => d .- diag(S) .+ jitter)); check=false)
-    issuccess(F) ? (F, true) : (nothing, true)
+    issuccess(F) && return (; F, P, fallback=false)
+    k = _brm_svi_pattern_diagonal(S)
+    d = max.(nonzeros(P)[k] .- nonzeros(S)[k], 0.0) .+ nonzeros(S)[k]
+    values = copy(nonzeros(S))
+    values[k] .= d .+ 1e-8 * max(sum(d) / max(length(d), 1), eps())
+    P = SparseMatrixCSC(size(S)..., S.colptr, S.rowval, values)
+    F = cholesky(Symmetric(P); check=false)
+    (; F=issuccess(F) ? F : nothing, P, fallback=true)
+end
+
+# Where the diagonal entries of `S`, which stores them all, sit in its values.
+function _brm_svi_pattern_diagonal(S)
+    rows = rowvals(S)
+    [(r = nzrange(S, a); r[searchsortedfirst(view(rows, r), a)]) for a in axes(S, 2)]
+end
+
+# Keep the factor `F` of `P` and what later steps read from its inverse.
+function _brm_svi_collapsed_keep!(sites::_BRMSVICollapsedSites, F, P)
+    cache, S = sites.cache, sites.sum
+    if cache.destination === nothing
+        cache.destination, cache.inverse = copy(S), zeros(SparseArrays.nnz(S))
+    end
+    cache.plan = _brm_selinv_pattern!(cache.inverse, F, S, cache.destination, cache.plan)
+    cache.logsd = log.(sqrt.(cache.inverse[_brm_svi_pattern_diagonal(S)]))
+    cache.factor, cache.precision = F, P
+    F
 end
 
 # One Newton step of the sparse globals' means on the global term plus the summed
@@ -435,7 +463,7 @@ function _brm_svi_collapsed_solve!(sites::_BRMSVICollapsedSites, t, q)
     μ = copy(q.μ)
     v0, g0 = _brm_svi_collapsed_global_term(t, q, μ)
     sites.global_term_calls += 1
-    F, fallback = _brm_svi_collapsed_factor(sites)
+    (; F, P, fallback) = _brm_svi_collapsed_factor(sites)
     fallback && (sites.fallbacks += 1)
     if !(isfinite(v0) && all(isfinite, view(g0, globals))) || F === nothing
         sites.skipped += 1
@@ -458,23 +486,17 @@ function _brm_svi_collapsed_solve!(sites::_BRMSVICollapsedSites, t, q)
         Δ ./= 2
     end
     applied || (sites.skipped += 1)
-    sites.cache.logsd = log.(sqrt.(_brm_selinv_diag(F)))
+    _brm_svi_collapsed_keep!(sites, F, P)
     q.ρ[globals] .= sites.cache.logsd
     sites.logdet = logdet(F)
-    sites.cache.factor = F
     q
 end
 
 # Rebuild both parts of the workspace after a copy or serialized checkpoint.
 function _brm_svi_collapsed_cached_factor!(sites::_BRMSVICollapsedSites)
-    F = sites.cache.factor
-    if F === nothing
-        F, _ = _brm_svi_collapsed_factor(sites)
-        F === nothing && return nothing
-        sites.cache.logsd = log.(sqrt.(_brm_selinv_diag(F)))
-        sites.cache.factor = F
-    end
-    F
+    sites.cache.factor === nothing || return sites.cache.factor
+    (; F, P) = _brm_svi_collapsed_factor(sites)
+    F === nothing ? nothing : _brm_svi_collapsed_keep!(sites, F, P)
 end
 
 # The draw of the sparse globals from their joint factor, in place in `g`, from the
@@ -528,6 +550,26 @@ function _brm_svi_collapsed_couple!(sites::_BRMSVICollapsedSites, coupling, q, t
         end
     end
     nothing
+end
+
+# The variance unit i's coupling adds to its coupled rows, where the noise it reads
+# is correlated: `_brm_svi_sparse_draw!` gives the sparse globals' columns their
+# joint factor's correlation R, so a row v of V widens by v R vᵀ, not by its sum of
+# squares. `nothing` where every column is independent.
+_brm_svi_correlated_widening(sites, coupling, i) = nothing
+function _brm_svi_correlated_widening(sites::_BRMSVICollapsedSites, coupling, i)
+    V, slots = coupling.V[i], sites.slots[i]
+    (isempty(V) || length(slots) < 2 || sites.solves == 0) && return nothing
+    _brm_svi_collapsed_cached_factor!(sites) === nothing && return nothing
+    sds = exp.(view(sites.cache.logsd, slots))
+    columns = [findfirst(==(p), coupling.columns[i]) for p in sites.base.globals[slots]]
+    widening = vec(sum(abs2, V; dims=2))
+    for b in eachindex(slots), a in 1:(b - 1)
+        (columns[a] === nothing || columns[b] === nothing) && continue
+        r = sites.cache.inverse[sites.places[i][a, b]] / (sds[a] * sds[b])
+        widening .+= 2r .* view(V, :, columns[a]) .* view(V, :, columns[b])
+    end
+    max.(widening, 0.0)
 end
 
 function _brm_svi_sites_diagnostics(sites::_BRMSVICollapsedSites, t)
