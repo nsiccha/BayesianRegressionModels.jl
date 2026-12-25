@@ -96,8 +96,16 @@ end
     coupled = BRM._RKPreparedKernelAssignment((name === :globals ? [:mu] :
         getfield(kernel, name) for name in fieldnames(typeof(kernel)))...)
     @test !BRM._brm_svi_gaussian_conditional(coupled, values)
-    @test_throws ArgumentError BRM._brm_svi_gaussian_assignment!(values, Set{Symbol}(),
-        Dict{Symbol,NamedTuple}(), coupled, Set([:mu]), Set{Symbol}(),
-        BRM._rk_kernel_output_names(f.backend.plan))
+    context = (; predictors=Set([:mu]), parameters=Set{Symbol}(),
+        outputs=BRM._rk_kernel_output_names(f.backend.plan), observed=Set([:y]))
+    refusal = try
+        BRM._brm_svi_gaussian_assignment!(values, Set{Symbol}(),
+            Dict{Symbol,NamedTuple}(), coupled, context)
+        nothing
+    catch err
+        err
+    end
+    @test refusal isa ArgumentError
+    @test occursin("GaussianBlockLaplace: UncertifiedPlateBody", sprint(showerror, refusal))
 end
 end
