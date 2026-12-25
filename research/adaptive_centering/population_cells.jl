@@ -143,7 +143,7 @@ function run(; seed=1, n_chains=4, n_draws=1000, output_dir=nothing)
     problem = Base.invokelatest(stan_instantiate, sb)
     names = StanBlocks.BridgeStan.param_unc_names(problem.model)
     focus = vcat(["s"], filter(n -> startswith(n, "pop_b_lp_beta_pop."), names))
-    rows = adaptive_centering_controls(adaptive_centering_problem(sb, problem, AD), sb)
+    rows = adaptive_centering_controls(adaptive_centering_problem(sb, problem, AD; block_means=false), sb)
     println("Julia ", VERSION, "; threads ", Threads.nthreads(), "; dim ", length(names),
             "; cells ", length(rows), " (", count(r -> r.family === :pop, rows), " :pop)")
     rngs() = [Xoshiro(1000seed + i) for i in 1:n_chains]
@@ -153,17 +153,17 @@ function run(; seed=1, n_chains=4, n_draws=1000, output_dir=nothing)
     arm_list = (("population cells", true), ("population = false", false))
     stan_us = gradient_cost(problem, length(names))
     cost = Dict(population => gradient_cost(
-        adaptive_centering_problem(sb, problem, AD; population), length(names))
+        adaptive_centering_problem(sb, problem, AD; block_means=false, population), length(names))
         for (_, population) in arm_list)
     println("µs per gradient: plain Stan ", round(stan_us; digits=1), "; ",
             join(("$label " * string(round(cost[population]; digits=1))
                   for (label, population) in arm_list), "; "))
     for (_, population) in arm_list
-        sample(adaptive_centering_problem(sb, problem, AD; population), [Xoshiro(0)], 10)
+        sample(adaptive_centering_problem(sb, problem, AD; block_means=false, population), [Xoshiro(0)], 10)
     end
     arms, chains = NamedTuple[], NamedTuple[]
     for (label, population) in arm_list
-        adaptive = adaptive_centering_problem(sb, problem, AD; population)
+        adaptive = adaptive_centering_problem(sb, problem, AD; block_means=false, population)
         out = sample(adaptive, rngs(), n_draws)
         arm, per_chain = summarize(label, out, names, focus, n_draws, cost[population])
         push!(arms, merge(arm, (; stan_us_per_gradient=round(stan_us; digits=1))))

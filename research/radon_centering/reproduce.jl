@@ -283,7 +283,7 @@ end
 
 function common_reference_online_losses(sb, density, fit, output_dir)
     unc_names = String.(BS.param_unc_names(density.model))
-    adaptive = adaptive_centering_problem(sb, density, ENZYME_BACKEND)
+    adaptive = adaptive_centering_problem(sb, density, ENZYME_BACKEND; block_means=false)
     gradients = permutedims(reduce(hcat, [
         last(LogDensityProblems.logdensity_and_gradient(density, collect(q)))
         for q in eachcol(fit.posterior_position)]))
@@ -307,7 +307,7 @@ function common_reference_online_losses(sb, density, fit, output_dir)
 end
 
 function fixed_partial_problem(sb, density, selected)
-    target = adaptive_centering_problem(sb, density, ENZYME_BACKEND)
+    target = adaptive_centering_problem(sb, density, ENZYME_BACKEND; block_means=false)
     sources = WarmupHMC.reparam_sources(target)
     length(sources) == length(selected) ||
         error("selected centering and adaptive coordinates differ")
@@ -344,7 +344,7 @@ function run_online(; output_dir=get(ENV, "BRM_RADON_OUTPUT", mktempdir()))
     mkpath(output_dir)
     before = run_provenance(output_dir)
     stan = stan_density("online", output_dir)
-    online = adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND)
+    online = adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND; block_means=false)
     fit = sample_fit(online, "online", output_dir)
     learned = WarmupHMC.reparam_sources(online)
     length(learned) == 2RADON_DATA.J ||

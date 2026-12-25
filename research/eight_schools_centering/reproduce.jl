@@ -346,7 +346,7 @@ function export_selection(selection, output_dir)
 end
 
 function fixed_partial_problem(stan, selected)
-    adaptive = adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND)
+    adaptive = adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND; block_means=false)
     names = BS.param_unc_names(stan.density.model)
     block = only(adaptive_centering_blocks(stan.sb, names))
     by_index = Dict(idx => selected[j] for j in eachindex(selected)
@@ -379,7 +379,7 @@ function run_reproduction(; output_dir=get(ENV, "BRM_EIGHT_SCHOOLS_OUTPUT", mkte
     sample_fit(stan.density, "noncentered", priming)
     sample_fit(fixed_partial_problem(stan, ones(8)), "centered", priming;
                       nonlinear_adapt=false)
-    sample_fit(adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND),
+    sample_fit(adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND; block_means=false),
                       "online", priming)
 
     pilot, pilot_record = sample_fit(stan.density, "noncentered", output_dir)
@@ -404,7 +404,7 @@ function run_reproduction(; output_dir=get(ENV, "BRM_EIGHT_SCHOOLS_OUTPUT", mkte
     serialize(joinpath(output_dir, "partial_target.jls"), partial_target_record)
     partial_coordinates = export_coordinates("partial", stan, partial, output_dir)
 
-    online_target = adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND)
+    online_target = adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND; block_means=false)
     online, online_record = sample_fit(online_target, "online", output_dir)
     learned = [last(pair).c for pair in WarmupHMC.reparam_sources(online_target)]
     length(learned) == data.J || error("expected one adapted coordinate per school")
@@ -469,7 +469,7 @@ function run_reproduction(; output_dir=get(ENV, "BRM_EIGHT_SCHOOLS_OUTPUT", mkte
             problem = label == "noncentered" ? stan.density :
                 label == "centered" ? fixed_partial_problem(stan, ones(8)) :
                 label == "selected_partial" ? fixed_partial_problem(stan, selection.selected) :
-                adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND)
+                adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND; block_means=false)
             _, record = sample_fit(problem, label, directory;
                 nonlinear_adapt=label in ("noncentered", "online"))
             push!(timing_rows, (; repetition, fit=label, seconds=record.fit_seconds,

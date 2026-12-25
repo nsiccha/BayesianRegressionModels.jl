@@ -294,7 +294,7 @@ function run_online_stanblocks(; output_dir=get(ENV, "BRM_ADAPTIVE_OUTPUT", mkte
     before = run_provenance(output_dir)
     data = prepared_data()
     stan = stan_density(build_brmi(data), "online", output_dir)
-    online = adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND)
+    online = adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND; block_means=false)
     fit = sample_source_fit(online, "online", output_dir)
     learned = [v.c for (_, v) in WarmupHMC.reparam_sources(online)]
     length(learned) == 2DEFAULT_K || error("expected 40 target-scoped HSGP coordinates")
