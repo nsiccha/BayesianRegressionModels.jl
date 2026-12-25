@@ -15,10 +15,6 @@ import ReactiveKernelsFlatPPL
 const BRM = BayesianRegressionModels
 const Prep = BRM.StatisticalPreparation
 
-# Translates the call of a prepared graph. `ReactiveKernelsFlatPPL` has no name for it
-# yet (snag `flatppl-public-n-4a131b23`).
-const translate_graph! = ReactiveKernels._FlatPPL.call!
-
 # A footprint field. The native density is one in-place pass over
 # the footprint (`_brm_vecchia_logdensity`), which has no translation. A program
 # reads the same footprint as plain padded tables, and its density is the graph
@@ -117,7 +113,7 @@ ReactiveKernelsFlatPPL.translate_input(f::BRM._BRMGMRFFootprint) = _gmrf_vecchia
 ReactiveKernelsFlatPPL.translate_call(ctx, ::typeof(_gmrf_vecchia_tables), args) = only(args)
 const _gmrf_vecchia_table_density = ReactiveKernels.prepare(_gmrf_vecchia_table_graph)
 ReactiveKernelsFlatPPL.translate_call(ctx, ::typeof(BRM._brm_vecchia_logdensity), args) =
-    translate_graph!(ctx, _gmrf_vecchia_table_density, args)
+    ReactiveKernelsFlatPPL.call(ctx, _gmrf_vecchia_table_density, args)
 
 # x K₁(x). FlatPPL differentiates the product, and the two parts of that derivative
 # cancel as x goes to zero: at 1e-12 its error exceeds the slope. Below 0.1 the
@@ -150,7 +146,7 @@ ReactiveKernels.@kernel function _gp_latent_graph(K, z)
 end
 const _gp_latent_flat = ReactiveKernels.prepare(_gp_latent_graph)
 ReactiveKernelsFlatPPL.translate_call(ctx, ::typeof(Prep.gp_chol_latent), args) =
-    translate_graph!(ctx, _gp_latent_flat, args)
+    ReactiveKernelsFlatPPL.call(ctx, _gp_latent_flat, args)
 
 # The daily masses of a lognormal delay (`censored_pmf`). `_cd_pmf_lognormal` fills
 # arrays in a loop, which FlatPPL has no form for. The loop is not a recurrence: a lag
@@ -228,6 +224,6 @@ ReactiveKernels.@kernel function _cd_pmf_lognormal_graph(D, w, drop_zero, normal
 end
 const _cd_pmf_lognormal_flat = ReactiveKernels.prepare(_cd_pmf_lognormal_graph)
 ReactiveKernelsFlatPPL.translate_call(ctx, ::typeof(BRM._cd_pmf_lognormal), args) =
-    translate_graph!(ctx, _cd_pmf_lognormal_flat, args)
+    ReactiveKernelsFlatPPL.call(ctx, _cd_pmf_lognormal_flat, args)
 
 end
