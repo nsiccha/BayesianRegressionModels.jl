@@ -30,6 +30,17 @@
 # likelihood, and a level few rows read moves `beta'` little. They are read from
 # the design, never from the fit. Any weights that sum to one keep the map exact,
 # so a design that cannot be read falls back to the plain mean over all levels.
+#
+# A grouping that contains another one (`a` in `(1 | a) + (1 | a:b)`) uses the
+# reflection's own weights `q` instead, which also sum to one. The finer
+# grouping's cells are centred on the level's total, `beta + b[g]`, and with
+# `beta' = beta + sum_g q[g] * b[g]` that total is `beta' + e[g]`, `e[g]` being
+# the effect of the reflected cell `g`: each cell still reads one containing
+# cell. Only the head level has no cell of its own; its total is
+# `beta' + sum(e[i] for i != h) / (sqrt(n) - 1)` (`_AdaptiveRanefLocations.sums`).
+# The contrasts keep the location their level had, because `beta' + e[g]` is
+# what the level's rows see. The head's total ties `beta'` to every contrast, so
+# the head is the level with the least weight, not the most.
 
 """
     _AdaptiveMeanShift(term, coefficient, weights)
@@ -153,8 +164,9 @@ end
 # - when a coarser grouping holds its levels: they are centred on that
 #   grouping's effects, one level each, not on one shared coefficient;
 # - when the fixed frame of a `cdar` level walk already reflects it.
+# `containing` says that another block's cells are centred on this block's.
 function _adaptive_block_means(block, locations, margins, nested, projector,
-                               coefficient_of, held)
+                               coefficient_of, held, containing=false)
     ranef = block.ranef
     K, G = ranef.n_terms, ranef.n_groups
     isnothing(ranef.by) && !_adaptive_level_scaled(block) || return nothing
@@ -175,16 +187,22 @@ function _adaptive_block_means(block, locations, margins, nested, projector,
     end
     isempty(shifts) && return nothing
     weight = sum(last, shifts)
-    head = argmax(weight)
-    levels = vcat(head, [g for g in 1:G if g != head && weight[g] > 0])
+    read = findall(>(0), weight)
+    head = containing ? read[argmin(weight[read])] : argmax(weight)
+    levels = vcat(head, filter(!=(head), read))
+    if containing                       # a scalar block: one term, one shift
+        k, j, _ = only(shifts)
+        q = length(levels) == 1 ? [1.0] : _adaptive_mean_direction(length(levels))
+        return _AdaptiveBlockMeans(block, levels, block.effects[:, levels],
+                                   [_AdaptiveMeanShift(k, j, q)])
+    end
     _AdaptiveBlockMeans(block, levels, block.effects[:, levels],
         [_AdaptiveMeanShift(k, j, w[levels]) for (k, j, w) in shifts])
 end
 
 # Split every block of one scope that can be, recording each in `means` and
-# replacing its entry of `out` by the locations of its reflected cells. A
-# grouping that holds the levels of another block keeps its coordinates: the
-# finer block's cells read this block's effects level by level.
+# replacing its entry of `out` by the locations of its reflected cells, and the
+# entries of the cells that read them.
 function _adaptive_split_means!(means, out, blocks, margins, nested, projector,
                                 coefficient_of, held)
     containing = Base.IdSet{Any}()
@@ -196,14 +214,55 @@ function _adaptive_split_means!(means, out, blocks, margins, nested, projector,
         end
     end
     for block in blocks
-        block in containing && continue
         split = _adaptive_block_means(block, out[block], margins, nested, projector,
-                                      coefficient_of, held)
+                                      coefficient_of, held, block in containing)
         isnothing(split) && continue
         push!(means, split)
-        out[block] = _adaptive_split_locations(out[block], split)
+        if block in containing
+            foreach(inner -> _adaptive_read_split!(out[inner], split), blocks)
+            out[block] = _adaptive_containing_locations(out[block], split)
+        else
+            out[block] = _adaptive_split_locations(out[block], split)
+        end
     end
     means
+end
+
+# The locations of a split containing block: its contrasts keep theirs. The mean
+# cell and the levels no row reads are centred on 0, so the coefficient becomes
+# an entry of each contrast instead of the term's.
+function _adaptive_containing_locations(locations, split)
+    G = split.block.ranef.n_groups
+    factors, weights = [Int[] for _ in 1:1, _ in 1:G], [Float64[] for _ in 1:1, _ in 1:G]
+    scales = [Int[] for _ in 1:1, _ in 1:G]
+    walks = [Tuple{Any,Int,Float64}[] for _ in 1:1, _ in 1:G]
+    j = locations.coefficient[1]
+    for g in split.levels[2:end]
+        j == 0 || (push!(factors[1, g], j); push!(weights[1, g], 1.0); push!(scales[1, g], 0))
+        isnothing(locations.factors) && continue
+        append!(factors[1, g], locations.factors[1, g])
+        append!(weights[1, g], locations.factor_weights[1, g])
+        append!(scales[1, g], locations.factor_scales[1, g])
+        append!(walks[1, g], locations.walks[1, g])
+    end
+    _AdaptiveRanefLocations([0], factors, [Tuple{Any,Int,Int}[] for _ in 1:1, _ in 1:G],
+                            weights, scales, walks)
+end
+
+# Cells inside the head level of a split containing block read the weighted sum
+# of its contrasts instead of the head's cell, which is now the mean.
+function _adaptive_read_split!(locations, split)
+    isnothing(locations.containers) && return
+    head, n = first(split.levels), length(split.levels)
+    for i in eachindex(locations.containers)
+        entries = locations.containers[i]
+        at = findfirst(e -> first(e) === split.block && last(e) == head, entries)
+        isnothing(at) && continue
+        deleteat!(entries, at)
+        for g in split.levels[2:end]
+            push!(locations.sums[i], (split.block, g, 1 / (sqrt(n) - 1)))
+        end
+    end
 end
 
 # The reflection's coefficients `q` over `n` levels, head first.

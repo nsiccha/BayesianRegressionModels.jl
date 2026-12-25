@@ -2923,7 +2923,15 @@ struct _AdaptiveRanefLocations <: AbstractVector{Int}
     # The zero-start walk cells each level reads, `(walk block, step, weight)`,
     # at their model values (the cells' effect `sigma * z`).
     walks::Union{Nothing,Matrix{Vector{Tuple{Any,Int,Float64}}}}
+    # Weighted effects of a containing grouping's cells, `(block, group, weight)`:
+    # what a level reads in place of its one containing cell when that grouping
+    # is split and the level sits in its head level
+    # (`src/adaptive_centering_means.jl`). Empty without a split.
+    sums::Union{Nothing,Matrix{Vector{Tuple{Any,Int,Float64}}}}
 end
+_AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks) =
+    _AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks,
+        isnothing(factors) ? nothing : map(_ -> Tuple{Any,Int,Float64}[], factors))
 _AdaptiveRanefLocations(coefficient, factors, containers) = _AdaptiveRanefLocations(
     coefficient, factors, containers,
     isnothing(factors) ? nothing : map(f -> ones(length(f)), factors),
