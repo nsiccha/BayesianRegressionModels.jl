@@ -252,11 +252,11 @@ end
     shares = @brm begin
         sigma ~ Exponential(1)
         @plate for i in eachindex(total)
-            T::shares(total[i]) .~ truncated.(Normal.(loc[i], sigma), lower[i], nothing)
+            T::shares(total[i]) .~ truncated.(Normal.(loc[i], sigma), y_lower[i], nothing)
             y[i] .~ Normal.(T, 0.7)
         end
     end
-    r = describe(shares, (; loc=[[1.0, 1.5], [1.0]], lower=[[1.0, 2.0], [2.0]],
+    r = describe(shares, (; loc=[[1.0, 1.5], [1.0]], y_lower=[[1.0, 2.0], [2.0]],
         total=[8.0, 2.0], y=[[2.5, 5.5], [2.1]]))
     c = only(components(r, SB.truncated))
     @test covered(r, c)
