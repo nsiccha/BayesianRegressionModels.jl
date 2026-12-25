@@ -27,7 +27,7 @@ function trajectory(path; xlabel, ylabel, observed=false, truth=false, select=(_
         obs = [(; r.time, r.observed) for r in rows if isfinite(r.observed)]
         spec += data(obs) * mapping(:time => xlabel, :observed => ylabel) * visual(Scatter; color=ORANGE, markersize=7)
     end
-    spec * config(width=640, height=300)
+    spec * config(height=300)
 end
 
 end
