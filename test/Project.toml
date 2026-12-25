@@ -132,8 +132,8 @@ rev = "a35af3efcb4cde05328d95e936097339993d4f3c"
 
 [sources.HTMXObjects]
 url = "https://github.com/nsiccha/HTMXObjects.jl"
-# 0.1.339, devibe. It needs DynamicObjects 0.5.85, HTMX 1.4.13 and Treebars 0.1.18.
-rev = "9fc67f67230ce46e9e77a5ef6e0fc3ddc60e1c41"
+# 0.1.347, devibe, with the centred comparison dialog. It needs DynamicObjects 0.5.85, HTMX 1.4.13 and Treebars 0.1.18.
+rev = "ea6b9f65b7ca8b558e4bd5dd79ce6a2477755bff"
 
 [sources.HTMX]
 url = "https://github.com/nsiccha/HTMX.jl"

@@ -50,7 +50,7 @@ rev = "764cc2b6f0de4674fa518ec750e400be3248d474"
 [sources.HTMXObjects]
 # Same commit as test/Project.toml.
 url = "https://github.com/nsiccha/HTMXObjects.jl"
-rev = "9fc67f67230ce46e9e77a5ef6e0fc3ddc60e1c41"
+rev = "ea6b9f65b7ca8b558e4bd5dd79ce6a2477755bff"
 
 [sources.Distributions]
 url = "https://github.com/nsiccha/Distributions.jl.git"
