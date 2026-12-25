@@ -81,7 +81,9 @@ function _rk_emit_density_source!(defs, bindings, taken, name, distribution)
     supplied_defs = Expr[]
     supplied_bindings = Pair{Symbol,Any}[]
     arity = length(distribution.args)
-    claimed = _rk_observation_source!(supplied_defs, supplied_bindings,
+    # A model adds a method for each family of its own. `invokelatest` keeps this
+    # function and its callers compiled then (see src/stan_vocabulary.jl).
+    claimed = Base.invokelatest(_rk_observation_source!, supplied_defs, supplied_bindings,
         entry, distribution.callable, Val(arity))
     if claimed === nothing
         isempty(supplied_defs) && isempty(supplied_bindings) || error(
@@ -92,8 +94,8 @@ function _rk_emit_density_source!(defs, bindings, taken, name, distribution)
         label = _brm_stan_value_family_label(callable)
         if label !== nothing ||
                 (callable isa Function && isempty(methods(callable)) &&
-                 _rk_callable_source!(Expr[], Pair{Symbol,Any}[], nameof(callable),
-                                      callable, Val(arity)) === nothing)
+                 Base.invokelatest(_rk_callable_source!, Expr[], Pair{Symbol,Any}[],
+                                   nameof(callable), callable, Val(arity)) === nothing)
             family = label !== nothing ? label : nameof(callable)
             error("RK source: `$name ~ $family(...)` needs a scalar " *
                 "`_rk_observation_source!` provider on the RK backend; " *
