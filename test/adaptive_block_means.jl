@@ -120,6 +120,14 @@ bounded(df) = @brm df begin
     y .~ Normal.(mu, sigma)
 end
 
+# A `cdar` level frame on `mu` beside groupings of a second predictor.
+walked(df) = @brm df begin
+    mu ~ 1 + x + (1 | a) + (0 + x | b) + cdar(t; by=s)
+    log(sigma) ~ 1 + (1 | a) + (1 | b)
+    effect(mu, Intercept) ~ Normal(0.5, 3)
+    y .~ Normal.(mu, sigma)
+end
+
 layout_names(rk) = String.(BRM._rk_layout_coordinate_names(rk))
 at(names, name) = only(findall(==(name), names))
 
@@ -189,6 +197,25 @@ end
                 old.group in groups || @test isequal(old, new)
             end
         end
+    end
+end
+
+@stestset "beside a cdar level frame, which separates its own predictor's means" begin
+    rk = RKBRMI(walked(toy()))
+    target = rk_logdensity_problem(rk; ad_backend=AD)
+    wrapped(; kw...) = adaptive_centering_problem(rk, target, AD; fields=true, kw...)
+    map = WarmupHMC.reparametrizer(wrapped())
+    @test typeof(map.fixed.inner) ==
+        typeof(WarmupHMC.reparametrizer(wrapped(; block_means=false)).fixed)
+    rows = adaptive_centering_controls(wrapped(), rk)
+    # The frame reads the intercept of `mu`, so `(1 | a)` there keeps its
+    # coordinates; the slope of `x` and the groupings of `sigma` are split.
+    @test Set((r.margin.predictor, r.group, r.margin.coefficient) for r in rows
+              if r.level === :mean) ==
+        Set([(:mu, :b, :x), (:sigma, :a, :Intercept), (:sigma, :b, :Intercept)])
+    rng = Xoshiro(10)
+    for controls in (nothing, rand(rng, length(rows)))
+        check_exact(target, wrapped(; centeredness=controls), rng)
     end
 end
 
