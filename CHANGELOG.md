@@ -22,10 +22,20 @@ instead of failing at run time.
   `multigroup((x, y), lambda; method=...)`. A covariance of known values only has
   no factor at any point, so it still raises. Fits and SVI checkpoints saved
   before still open.
-- **Breaking:** the JAX module of a model with `cor=multigroup(Omega, tau)` answers
-  `-inf` at such a point. It raised an error, which ended the run. It therefore needs
-  a commit of a JAX fork, as a model with `MvNormal(mu, K)` did already, and refuses
-  to import on a released JAX. `jax_requirements(source)` lists what to install.
+- With ReactiveKernelsPPL 0.2.135 or later, `RKBRMI` also rejects a trial point at
+  which a sampled or computed scale, rate or shape underflows to zero or is `NaN`,
+  for the responses `BetaBinomial`, `Gumbel`, `Chi`, `Chisq`, `Rayleigh`,
+  `InverseGamma`, `FDist` and `BetaPrime` and for the laws of a `family_by`. It ended
+  the fit with a `DomainError`. A negative value still raises, and so does an invalid
+  value from the data.
+- **Breaking:** the JAX module of a model answers `-inf` at these points too. It raised
+  an error, which ended the run. Such a module needs a commit of a JAX fork, as one
+  with `MvNormal(mu, K)` did already, and refuses to import on a released JAX. New
+  among them are models with `BetaBinomial` or another response of the entry above,
+  with a `family_by` that has a sampled or computed scale, rate or shape, and with
+  `cor=multigroup(Omega, tau)`. Regressions with a `Normal`, `Poisson`,
+  `NegativeBinomial2`, `Bernoulli`, `Gamma` or `LogNormal` response still run on a
+  released JAX. `jax_requirements(source)` lists what to install.
 - **Breaking:** `gp_chol_latent(K, z)` throws a
   `ReactiveKernels.FactorizationFailure` for a `K` without a factor. It was an
   `ArgumentError`, and its message no longer names the pivot.

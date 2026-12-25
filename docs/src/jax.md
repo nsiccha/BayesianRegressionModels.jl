@@ -105,9 +105,20 @@ be selected through `values`.
 
 `jax_requirements(source)` lists the packages the module needs, as `pip` takes
 them. A model that can report a numerical failure at a trial point needs a commit of
-a JAX fork, which is then the first entry. Examples are `MvNormal(mu, K)` with a
-covariance matrix `K`, and `hsgp(x; by=g, cor=multigroup(Omega, tau))`. Such a
-module refuses to import on a released JAX and names that requirement.
+a JAX fork, which is then the first entry. Such a module refuses to import on a
+released JAX and names that requirement. These models need it:
+
+- a `BetaBinomial`, `Gumbel`, `Chi`, `Chisq`, `Rayleigh`, `InverseGamma`, `FDist` or
+  `BetaPrime` response with a sampled or computed scale, rate or shape;
+- `family_by` with a sampled or computed scale, rate or shape in one of its laws;
+- `MvNormal(mu, K)` with a covariance matrix `K`;
+- `hsgp(x; by=g, cor=multigroup(Omega, tau))`;
+- an ODE solved in the model.
+
+At a point where the parameter underflows to zero or is `NaN`, a matrix has no
+Cholesky factor or the solver fails, `log_density`, `log_prior`, `log_likelihood` and
+`log_jacobian` return `-inf`, so a sampler rejects the point and goes on. Other
+functions of the module, such as `constrain`, raise if they reach the failure.
 
 ## Data preparation
 

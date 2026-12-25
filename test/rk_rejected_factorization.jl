@@ -6,6 +6,9 @@
 # `multigroup((x, y), lambda; method=:inducing)`. A covariance of known values
 # only has no factor at any point, so it still raises.
 #
+# A scale or shape that underflows to zero is rejected in the same way for the laws
+# whose parameters ReactiveKernelsPPL checks.
+#
 # Run: julia --startup-file=no --project=test test/rk_rejected_factorization.jl [filter]
 include("rk_consumer_support.jl")
 using LinearAlgebra
@@ -13,8 +16,9 @@ using LinearAlgebra
 # The one coordinate whose name holds `part`.
 coordinate_with(names, part) = only(findall(name -> occursin(part, string(name)), names))
 
-# `bad!(u, names)` moves an ordinary point to one without a factor.
-function check_rejected_point(brmi, bad!)
+# `bad!(u, names)` moves an ordinary point to one at which `quantity` has no value.
+function check_rejected_point(brmi, bad!; quantity=(:mu,),
+        failure=ReactiveKernels.FactorizationFailure)
     backend, problem = consumer_problem(brmi)
     names = coordinate_names(backend.model.layout)
     good = [0.3sin(i) for i in eachindex(names)]
@@ -24,9 +28,9 @@ function check_rejected_point(brmi, bad!)
     @test isfinite(first(expected))
     @test all(isfinite, last(expected))
 
-    # The predictor itself has no value there, for this reason and no other.
-    mu = prepare_query(backend.model, rk_bound_plan(backend), (:mu,))
-    @test_throws ReactiveKernels.FactorizationFailure Base.invokelatest(mu, bad)
+    # The quantity itself has no value there, for this reason and no other.
+    query = prepare_query(backend.model, rk_bound_plan(backend), quantity)
+    @test_throws failure Base.invokelatest(query, bad)
 
     before = copy(bad)
     @test LogDensityProblems.logdensity(problem, bad) == -Inf
@@ -119,6 +123,27 @@ end
             startswith(string(name), r"p[xy]") && (u[i] = 0.0)
         end
     end)
+end
+
+@stestset "a distribution parameter that underflows to zero" begin
+    data = (; k=[0, 1, 3, 2], N=fill(6, 4), y=[0.3, 1.2, 0.8, 0.5], code=[1, 2, 1, 2])
+    zero_scale(u, names) = (u[coordinate(names, :s)] = -800.0)
+    for brmi in (
+            (@brm data begin
+                s ~ Exponential(1)
+                k .~ BetaBinomial.(N, 2.0, s)
+            end),
+            (@brm data begin
+                s ~ Exponential(1)
+                y .~ Gumbel.(0.5, s)
+            end),
+            (@brm data begin
+                s ~ Exponential(1)
+                y .~ family_by.(code, Normal(0.5, 1.0), Gamma(2.0, s))
+            end))
+        check_rejected_point(brmi, zero_scale; quantity=:sampler,
+            failure=ReactiveKernels.DistributionParameterFailure)
+    end
 end
 
 # The program text names the failure only where the coherence is sampled. A state

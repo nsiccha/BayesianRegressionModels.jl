@@ -3214,10 +3214,13 @@ has no Cholesky factor: an exact `gp(x)` covariance, the coherence of
 that has no factor still raises. A fitted state saved before the program named the
 failure still opens, and its identity is unchanged.
 `rk_multigroup_hsgp_graph.jl` checks the same point in the JAX module and
-`rk_cpp_cells.jl` the status of the compiled C++ sampler.
+`rk_cpp_cells.jl` the status of the compiled C++ sampler. The file also checks a
+`BetaBinomial`, a `Gumbel` and a `family_by` response whose scale or shape underflows
+to zero, which ReactiveKernelsPPL rejects in the same way.
 
-**The JAX part of `rk_multigroup_hsgp_graph.jl` needs a Python with our JAX fork.**
-Its modules report the missing factor, which no JAX release supports. With a
+**The JAX parts of `rk_multigroup_hsgp_graph.jl`, `family_by_exports.jl` and
+`nlme_svi_authored_factors.jl` need a Python with our JAX fork.** Their modules
+report a missing factor or a scale of zero, which no JAX release supports. With a
 released JAX (`pip install "jax[cpu]"`) they refuse to import, so the test fails and
 is not skipped. `jax_requirements(source)` lists what to install, with the commit
 of the fork first.
@@ -3296,7 +3299,8 @@ a bound close to the values, where that gradient was once wrong. The test uses
 `RK_CPP_BOOST_INCLUDE` to use another Boost include directory.
 Each export is reused with changed codes, bounds and lengths, including empty
 vectors. It uses the same JAX environment
-variables and requires a `c++` compiler.
+variables, with a Python that has our JAX fork (see `rk_multigroup_hsgp_graph.jl`
+above), and requires a `c++` compiler.
 
 A prepared value is a JAX pytree, not always one array: ReactiveKernels passes
 an array of tuples or records as the tuple of its columns, which can differ in
