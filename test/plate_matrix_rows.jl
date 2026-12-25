@@ -340,7 +340,7 @@ end
 
 @stestset "only scalar row indices give vectors in a Stan cell" begin
     data = Dict(:idx => [2, 1], :rows => [[2], [1, 2]])
-    scope = BRM._SBCellScope(@__MODULE__, data, [:idx, :rows], [:j, :ks])
+    scope = BRM._SBCellScope(@__MODULE__, data, [:idx, :rows], [:j, :ks], :cells, :(M[idx, :]))
     spell(x) = BRM._sb_cell_value(x, scope)
     @test spell(:(M[2, :])) == :(transpose(M[2, :]))
     @test spell(:(M[j, :])) == :(transpose(M[j, :]))
