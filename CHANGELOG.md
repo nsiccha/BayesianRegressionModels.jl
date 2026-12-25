@@ -20,13 +20,28 @@ instead of failing at run time.
   `effect(lp, :) ~ r2d2(...)` and group effects is such a case: its draws are
   of another model.
 
-## 0.3.164
+## 0.3.163
 
 - `brm_description(rk::RKBRMI)` describes a model whose formula uses `nothing`,
   `Inf` or `length_scale_floor`, for example the open bound in
   `censored.(Normal.(mu, 1.0), lo, nothing)` or the prior
   `truncated(Normal(0, 1), 0, Inf)`. It raised `unsupported RK declaration
   nothing`, because it took the name for something the model declares.
+
+## 0.3.162
+
+- A `BRMNLMEModel` can be fitted with `WarmupHMCNUTS(threads = true)` while it
+  integrates covariance families itself (`saem(...; integrated)`). Concurrent
+  `laplace_conditionals_and_gradients`, `laplace_conditional_moments` and
+  `laplace_conditionals_and_population_gradient` calls wrote to one shared
+  Laplace problem. On several threads such a fit stopped with
+  `ContractValidationError: [query] cell pullbacks cannot be nested`, and a call
+  could also return a gradient taken at another subject's mode without an error.
+  Each overlapping call now takes its own problem, at most one per Julia thread,
+  and a seeded fit is the same bit for bit at any thread count. Calls that never
+  overlap still use one problem. Repeat such a fit if it did finish on several
+  threads with an earlier version. `threads = false` is still the faster choice
+  here: every call searches the modes of all subjects.
 
 ## 0.3.161
 
