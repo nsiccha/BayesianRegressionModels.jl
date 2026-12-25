@@ -262,7 +262,7 @@ end
     @test :conc ∉ brm_columns(descriptor)
     @test :y in brm_columns(descriptor)
     # Each constant is a covered component naming its expression and value.
-    description = brm_description(descriptor)
+    description = brm_description(descriptor; digits=nothing)
     calls = filter(c -> c.callable === constant, collect(brm_description_components(description)))
     @test Set(c.provenance.owner for c in calls) == Set(keys(FITTED))
     for c in calls
