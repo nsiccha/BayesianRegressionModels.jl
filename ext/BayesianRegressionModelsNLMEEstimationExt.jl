@@ -1101,6 +1101,15 @@ function BRM.brm_two_stage_fit(sampler, x; minibatch_size=nothing, options=nothi
         options = something(options, minibatch_size === nothing ? NE.SAEMOptions() :
             NE.SAEMOptions(minibatch_size=minibatch_size))
         stage1 = BRM.brm_nlme_fit(x, NE.saem; ebes=false, options, kwargs...)
+        # Keep the estimates of a run the user stopped, but do not go on with
+        # them. A caller who wants the units there passes this `stage1` back.
+        if stage1.result.interrupted
+            @warn "brm_two_stage_fit: stage 1 was interrupted, so no unit is sampled; " *
+                "`stage1` holds its last estimates (pass it as `stage1=` to sample the " *
+                "units there)"
+            return (; draws=nothing, coordinates=stage1.model.view.coordinates,
+                units=nothing, unit_draws=nothing, stage1)
+        end
     end
     m, result = stage1.model, stage1.result
     θ, σ, ω = result.theta, result.sigma, result.omega
