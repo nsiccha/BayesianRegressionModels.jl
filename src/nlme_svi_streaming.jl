@@ -162,16 +162,132 @@ function _brm_svi_owned_unit_keys(m, blocks, i; scientific=_brm_svi_scientific_k
     result
 end
 
+# What tells whether a unit's missing entries are those of a checkpoint: the digest
+# of the bound data, or `nothing` for a model whose units own no such entry.
+function _brm_svi_completion_data(m)
+    any(margins -> any(_brm_svi_completion_key, margins), m.view.subject_margins) || return nothing
+    _brm_value_digest(_brm_rk_binding_parts(m.backend).data)
+end
+
+# What the missing `mi(x)` entries that a window cannot start fresh belong to: those
+# that are no unit draws, and the unit draws among the shared coordinates `globals`.
+# Per column the kind of its entries, and the digest of the bound data, or of the
+# column alone where it is not on the units' rows.
+function _brm_svi_entry_data(m, globals)
+    result = Dict{Symbol,NamedTuple}()
+    data = nothing
+    whole() = data === nothing ?
+        (data = _brm_value_digest(_brm_rk_binding_parts(m.backend).data)) : data
+    for entries in _brm_svi_shared_entries(m)
+        result[entries.target] = entries.places === nothing ?
+            (; kind=:column, digest=_brm_svi_entry_column(m, entries.target)) :
+            (; kind=:centered, digest=whole())
+    end
+    shared = Set(globals)
+    for (block, margins) in zip(m.view.subject_coordinates, m.view.subject_margins),
+            (j, key) in zip(block, margins)
+        _brm_svi_completion_key(key) && j in shared || continue
+        result[key.predictor] = (; kind=:promoted, digest=whole())
+    end
+    result
+end
+_brm_svi_entry_layout(m, globals) = let entries = _brm_svi_entry_data(m, globals)
+    isempty(entries) ? (;) : (; entries)
+end
+
+# A retained unit's factor and the global factor replace the priors of all their
+# coordinates, a centered entry's law included, so such an entry cannot start fresh
+# as a unit draw does: its estimates carry over on the same data, or not at all.
+function _brm_svi_check_entries(m, globals, previous)
+    held = get(previous.layout, :entries, Dict{Symbol,NamedTuple}())
+    for (name, entry) in sort!(collect(_brm_svi_entry_data(m, globals)); by=first)
+        old = get(held, name, nothing)
+        isequal(old, entry) && continue
+        column = entry.kind === :column
+        found = old === nothing ? "the checkpoint does not record which data they belong " *
+            "to (an earlier BRM version wrote it)" : column ?
+            "this window has another column `$name`" : "this window has other data"
+        advice = if column
+            "Pass the same `$name` in every window, with the same rows in the same order, " *
+            "or fit this window without the checkpoint."
+        elseif entry.kind === :centered
+            "Continuing centered entries on other data is not supported. Fit the first " *
+            "window again with `RKBRMI(brmi; completions = (:$name,))`, and the later ones " *
+            "the same way: the entries are then unit draws, which start fresh in every " *
+            "window. This checkpoint does not fit that form."
+        else
+            "They are shared coordinates of this fit (`global_coordinates`, or the " *
+            "separator of connected units), which cannot start fresh. Fit this window " *
+            "without the checkpoint."
+        end
+        throw(ArgumentError("brm_svi_fit: the estimates of the missing entries of " *
+            "`mi($name)` belong to the checkpoint's " * (column ? "column" : "data") *
+            ", and $found. $advice"))
+    end
+    nothing
+end
+
+# Each of a unit's `keys`' position in its record `old`, 0 for one that starts
+# fresh, or `nothing` when their layouts differ. On other data than the record's,
+# every missing entry is another observation's, whatever row it is in.
+function _brm_svi_carried_positions(keys, old, data)
+    same = data !== nothing && isequal(get(old, :completion_data, nothing), data)
+    fresh(key) = !same && _brm_svi_completion_key(key)
+    index = Dict{Any,Int}(key => j for (j, key) in enumerate(old.keys) if !fresh(key))
+    perm = Int[fresh(key) ? 0 : get(index, key, -1) for key in keys]
+    any(==(-1), perm) || count(>(0), perm) != length(index) ? nothing : perm
+end
+
+# The record `old` over the positions `perm` of `_brm_svi_carried_positions`: the
+# marginal of the coordinates it keeps, beside the standard normal prior of the
+# entries that start fresh.
+function _brm_svi_carried_record(old, perm)
+    all(>(0), perm) && length(perm) == length(old.M) && return old, perm
+    d, kept = length(perm), findall(>(0), perm)
+    from = perm[kept]
+    M = zeros(d)
+    M[kept] .= old.M[from]
+    factor = if get(old, :family, :dense) === :diagonal_lowrank
+        ρ, Β = zeros(d), zeros(d, size(old.Β, 2))
+        ρ[kept] .= old.ρ[from]
+        Β[kept, :] .= old.Β[from, :]
+        (; family=:diagonal_lowrank, ρ, Β)
+    else
+        Λ = Matrix{Float64}(I, d, d)
+        covariance = inv(cholesky(Symmetric(Matrix{Float64}(old.Λ))))
+        Λ[kept, kept] .= inv(cholesky(Symmetric(covariance[from, from])))
+        (; Λ)
+    end
+    record = (; M, factor...)
+    if hasproperty(old, :centering)
+        centering = fill(NaN, d)
+        centering[kept] .= old.centering[from]
+        record = (; record..., centering)
+    end
+    c = get(old, :coupling, nothing)
+    if c !== nothing
+        position = zeros(Int, length(old.M))
+        position[from] .= kept
+        rows = findall(row -> position[row] > 0, c.rows)
+        record = (; record..., coupling=(; rows=position[c.rows[rows]], c.columns,
+            W=c.W[rows, :], c.center))
+    end
+    record, collect(1:d)
+end
+
 # `keys` is what the streaming carry matches; `semantic` names every
 # random-effect draw by its level label, as `brm_svi_combine` matches slices.
 function _brm_svi_save_units!(units, m, q, blocks=m.view.subject_coordinates;
         levels=m.view.levels, centering_maps=nothing)
     scientific = _brm_svi_scientific_keys(m)
     semantic = _brm_svi_coordinate_keys(m)
+    completion_data = _brm_svi_completion_data(m)
     for (i, label) in enumerate(levels)
         saved = merge(_brm_svi_saved_unit(
             _brm_svi_owned_unit_keys(m, blocks, i; scientific), q.M[i], q.Λ[i], q.U[i]),
             (; semantic=semantic[blocks[i]]))
+        any(_brm_svi_completion_key, saved.semantic) &&
+            (saved = merge(saved, (; completion_data)))
         # A centered fit's unit factor is over its learned coordinates: its
         # controls, one logit per coordinate, define that frame.
         units[label] = hasproperty(q, :centering) ? merge(saved,
@@ -227,7 +343,7 @@ function brm_svi_checkpoint(fit)
         options = merge(options, (; field_states=:units))
     end
     layout = (; options, global_keys=_brm_svi_global_keys(m, d.globals),
-        _brm_svi_centering_layout(d.q)...)
+        _brm_svi_centering_layout(d.q)..., _brm_svi_entry_layout(m, d.globals)...)
     if get(d, :field_projection, nothing) !== nothing
         layout = merge(layout, (; field_projection=d.field_projection))
     end
@@ -273,7 +389,8 @@ function _brm_svi_carried_state(previous::BRMSVIState, t, q,
     m = t.m
     options = _brm_svi_separator_options(t)
     t.field_states === :units && (options = merge(options, (; field_states=:units)))
-    layout = (; options, global_keys=_brm_svi_global_keys(m,t.globals), _brm_svi_centering_layout(q)...)
+    layout = (; options, global_keys=_brm_svi_global_keys(m,t.globals),
+        _brm_svi_centering_layout(q)..., _brm_svi_entry_layout(m, t.globals)...)
     projection === nothing || (layout = merge(layout, (; field_projection=projection)))
     BRMSVIState(3, deepcopy(previous.preprocessing), previous.source_id,
         copy(previous.globals), _brm_svi_global_record(m, q, t.globals, t.ownership.factors;
@@ -393,6 +510,7 @@ function _brm_svi_check_model(t, previous)
     _brm_svi_source_id(m.backend) == previous.source_id || throw(ArgumentError(
         "brm_svi_fit: model source changed (declaration, emitted program or callable bindings)"))
     globals = t.globals
+    _brm_svi_check_entries(m, globals, previous)
     m.view.coordinates[globals] == previous.globals || throw(ArgumentError(
         "brm_svi_fit: global coordinate layout changed"))
     if hasproperty(previous.layout, :global_keys)
@@ -447,20 +565,27 @@ function _brm_svi_initialize(t, previous::BRMSVIState, family;
     controls = Vector{Union{Nothing,Vector{Float64}}}(nothing, length(t.units))
     couplings = Vector{Union{Nothing,NamedTuple}}(nothing, length(t.units))
     scientific = _brm_svi_scientific_keys(t.m)
+    completion_data = _brm_svi_completion_data(t.m)
+    undated = Any[]
     for (i, label) in enumerate(_brm_svi_unit_levels(t))
         keys = _brm_svi_owned_unit_keys(t.m, t.units, i; scientific)
         haskey(previous.units, label) || continue
         carried[i] = true
         old = previous.units[label]
-        index = Dict(key => j for (j, key) in enumerate(old.keys))
-        length(keys) == length(old.keys) && all(haskey(index, k) for k in keys) ||
+        perm = _brm_svi_carried_positions(keys, old, completion_data)
+        perm === nothing &&
             throw(ArgumentError("brm_svi_fit: unit $(repr(label)) changed its latent " *
                 "coordinate layout; streaming carries persistent unit statics"))
-        perm = [index[k] for k in keys]
+        any(_brm_svi_completion_key, old.keys) && !hasproperty(old, :completion_data) &&
+            push!(undated, label)
+        old, perm = _brm_svi_carried_record(old, perm)
         _brm_svi_restore_unit!(q, i, old, perm)
         hasproperty(old, :centering) && (controls[i] = old.centering[perm])
         couplings[i] = _brm_svi_restored_coupling(old, perm)
     end
+    isempty(undated) || @warn("brm_svi_fit: the checkpoint is of an earlier BRM version, " *
+        "which did not record the data its missing `mi(x)` entries belong to; those of " *
+        "$(length(undated)) returning units start from their prior")
     prior = _BRMSVIStreamingPrior(_brm_svi_global_factor(q),
         _brm_svi_global_geometry(q), deepcopy((; q.M, q.Λ, q.U)), carried, t.prior, controls,
         couplings, _brm_svi_joint_prior(get(q0, :joint, nothing), q0))
@@ -546,7 +671,17 @@ Units are matched by label and semantic coordinate identity. New labels get
 their authored unit priors under the carried global factor;
 absent labels retain their factors in the checkpoint and recover them on
 return. An existing unit's latent coordinate set must stay fixed (persistent
-statics, not growing time-state blocks). Global coordinates and preprocessing
+statics, not growing time-state blocks), except for its missing `mi(x)` entries:
+they belong to observations, so a returning unit keeps its random effects and
+starts the new window's entries from their prior, whichever rows they are in.
+Only a window of the checkpoint's own data keeps the estimates of its entries.
+This holds for entries that are unit draws. One whose law reads no unit effect stays
+centered when `x_new` is a `BRMI`, and a window on other data is then refused: fit
+every window with `RKBRMI(brmi; completions = (:x,))`. The entries of a table that
+the model reads through an index (`x[device]`) carry over while the table is
+the same. List the same devices in the same order in every window: two with equal
+values can be swapped without BRM seeing it.
+Global coordinates and preprocessing
 must stay fixed. For nested units, pass the new window's `nested_groups` map.
 For a `field_states=:units` checkpoint, supply observations on the same fitted
 positions, times and channels. A retained field coordinate keeps its owner.
