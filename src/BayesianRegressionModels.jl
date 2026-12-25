@@ -288,6 +288,9 @@ include("conditional_effects.jl")
 include("draw_trees.jl")
 include("draw_tree_axes.jl")
 include("model_view.jl")
+# The names a typed model may call. A new export for formulas is entered there,
+# in the list or, with its reason, among the exclusions.
+include("formula_screen.jl")
 
 # Public surface. The macros and value types everything downstream
 # (web-macro, downstream extensions, tests) reaches for.
@@ -402,6 +405,7 @@ export BRMI, BRMBuilder, brm, SBBRMI, RKBRMI, GenerativeDeclaration, GenerativeP
 export BRMDescriptor, BRMRKDescriptor, BRMInput, BRMOutput, BRMOperation, BRMHighlight,
        BRMHighlightSpec, BRMSubmodel, brm_highlight
 export brm_model_view
+export brm_formula_calls, brm_formula_violation, BRMFormulaViolation
 export BRMDescription, BRMDescriptionComponent, BRMDescriptionContext,
        BRMDescriptionFragment, BRMDescriptionReference, BRMPriorDescription,
        BRMDescriptionCoverage, brm_description, brm_describe_component,

@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## Unreleased
+
+- When RKBRMI refuses a fitted state because this version emits the model
+  differently, the message now also says when to refit instead of exporting the
+  state again. An RKBRMI fit from before 0.3.106 with
+  `effect(lp, :) ~ r2d2(...)` and group effects is such a case: its draws are
+  of another model.
+
 ## 0.3.164
 
 - `brm_description(rk::RKBRMI)` describes a model whose formula uses `nothing`,
@@ -19,6 +27,61 @@ instead of failing at run time.
   `censored.(Normal.(mu, 1.0), lo, nothing)` or the prior
   `truncated(Normal(0, 1), 0, Inf)`. It raised `unsupported RK declaration
   nothing`, because it took the name for something the model declares.
+
+## 0.3.161
+
+- `brm_description` states an `hsgp` term as the model computes it, on both
+  backends. For each axis it gives the centre and the fitted half-width of the
+  domain and the number of basis functions, and with `cov_by` the covariance
+  of the kernel the data value selects. The options `periodic`, `multiply`, `anchor`,
+  `rows`, `at` and `extrapolate=:clamp` now appear in the definition. Before,
+  the text named the approximation without its range or size and printed a
+  field with such an option like one without it.
+- The predictor equation of a description contains a `gmrf(...)` term, without
+  a coefficient. The term was missing, or had a coefficient the model does not
+  have.
+- An interaction with `factor(g; ref="b")` names the level its coefficient
+  belongs to. It named the level at that position before the reference moved.
+- `predictors(brmi, lp)` classifies every data column. A column of text, a
+  categorical vector and an integer or Boolean column are categorical, a real
+  column is continuous, and a column with missing values counts as the type of
+  its other values. One such column made the call return nothing for the whole
+  formula.
+- `predictors` reports an intercept only where the formula has one: `0 + x` and
+  `(0 + x | g)` have none.
+- `outcomes(brmi)` adds `expr` to each `:linear_predictor` argument: the whole
+  argument as written. In `Poisson.(exp.(eta + log.(exposure)))` the existing
+  `link_fn` and `link_lp` do not contain the exposure.
+- `brm_predictionsplot`, `brm_slopesplot` and `brm_comparisonsplot` draw one
+  curve and ribbon for each combination of the other grid columns that vary,
+  with a legend. They drew a single ribbon through all rows at the same x.
+- Help texts that a comment or blank line separated from their function are
+  attached again, and the help of `s(x)` says that both backends implement it.
+- The web app's predictive panels show outcomes simulated by the model next to
+  the observed ones, so ordinal, Bernoulli, zero-inflated and offset models have
+  a real check. They showed draws of the linear predictor. For outcomes that
+  name a category the panel compares shares of rows. A panel for a second
+  parameter, such as `sigma`, evaluates the whole argument. Each element of a
+  matrix parameter has its own row in the draw tables, and the example list
+  sorts by the tier number. The points of the Pathfinder fit lie around the
+  centre of the fit; they lay around one random draw from it. The web app needs
+  WarmupHMC 0.3.59 or newer.
+- `brm_formula_violation(source; calls)` checks a model that somebody typed
+  before it is built, and `brm_formula_calls()` gives the names such a model may
+  call. The web app had both to itself, and its list refused 50 functions BRM
+  exports for formulas, such as `rw`, `car`, `gmrf`, `r2d2` and `restricted`. An
+  application adds its own functions with `calls`, and a `BRMFormulaViolation`
+  carries a `kind` for the application's own wording. `constant`, `ode_rk45`,
+  `ode_bdf` and `kernel` stay refused: they do more than calculate from their
+  arguments.
+- Posterior and effect plots name the interval they draw on the axis, for
+  example `Response (95/80/50% HDI)`, and in the tooltip.
+- `docs/examples/model_comparison.jl` smooths the importance weights of each
+  observation over the draws. It smoothed over the observations, so its scores
+  were wrong. The three leave-one-out examples share one function, and
+  `alternative_samplers.jl` and `kulprit.jl` run again.
+- The plotting extension needs AlgebraOfVega 0.2.207 or newer (before, 0.2.108).
+  An environment that plots BRM results raises its own `[compat]` entry.
 
 ## 0.3.160
 

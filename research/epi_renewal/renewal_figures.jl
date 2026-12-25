@@ -2,17 +2,16 @@
 # summaries that renewal.jl writes to results/renewal/*.json (quantile rows q025 q10 q25 q50 q75 q90 q975
 # next to the simulation truth).
 #
-# Every figure is an AlgebraOfVega spec (AoV's data * mapping * visual algebra, pre-aggregated bands), lowered to
-# Vega-Lite and rendered to results/figures/<name>.png with the `vl-convert` command-line tool.
+# Every figure is an AlgebraOfVega spec (AoV's data * mapping * visual algebra, pre-aggregated bands), written to
+# results/figures/<name>.png with AlgebraOfVega's `vsave`, which renders through the vl-convert command-line tool.
 #
 #   Run:  julia --project=<env with AlgebraOfVega> research/epi_renewal/renewal_figures.jl [name ...]
-#         (VL_CONVERT=/path/to/vl-convert overrides the renderer)
+#         (AOV_VL_CONVERT=/path/to/vl-convert names the tool when it is not on PATH)
 
 using AlgebraOfVega, JSON
 
 const RESULTS = joinpath(@__DIR__, "results", "renewal")
 const ASSETS = joinpath(@__DIR__, "results", "figures")
-const VL_CONVERT = get(ENV, "VL_CONVERT", "vl-convert")
 const QUANTILES = (:q025, :q10, :q25, :q50, :q75, :q90, :q975)
 const BANDS = [:q025 => :q975, :q10 => :q90, :q25 => :q75]        # 95 / 80 / 50 % central intervals
 const ORANGE, PURPLE, INK = "#d95f02", "#7570b3", "#222222"
@@ -23,15 +22,8 @@ columns(rows) = (; (k => [r[k] for r in rows] for k in keys(first(rows)))...)
 shifted(rows, fields, by) = [merge(r, (; (f => r[f] + by for f in fields)...)) for r in rows]
 
 function render(name, spec)
-    vl = to_vegalite(spec; interactive=false)
-    vl["background"] = "white"                                   # the page also has a dark theme
     mkpath(ASSETS)
-    mktempdir() do dir
-        path = joinpath(dir, name * ".vl.json")
-        open(io -> JSON.print(io, vl), path, "w")
-        run(`$VL_CONVERT vl2png --input $path --output $(joinpath(ASSETS, name * ".png")) --scale 2`)
-    end
-    println("wrote ", joinpath(ASSETS, name * ".png"))
+    println("wrote ", vsave(spec, joinpath(ASSETS, name * ".png"); scale=2))
 end
 
 # one reference series (a line or points) that is named in the colour legend

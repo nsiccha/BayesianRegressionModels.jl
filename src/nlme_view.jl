@@ -2616,6 +2616,27 @@ function _brm_nlme_structural_reads(cells, point, view; progress=nothing)
     end
 end
 
+# What SVI prepared on a model, kept for the model's next fit or continuation in
+# this process (`_brm_svi_checkout!`, src/nlme_svi.jl). It is workspace, not part
+# of the model's value, so a copy or a serialized model starts with an empty slot.
+mutable struct _BRMSVITargetSlot
+    prepared::Any
+    lock::ReentrantLock
+    _BRMSVITargetSlot() = new(nothing, ReentrantLock())
+end
+Base.deepcopy_internal(::_BRMSVITargetSlot, ::IdDict) = _BRMSVITargetSlot()
+Serialization.serialize(s::Serialization.AbstractSerializer, ::_BRMSVITargetSlot) =
+    Serialization.serialize_type(s, _BRMSVITargetSlot)
+Serialization.deserialize(::Serialization.AbstractSerializer, ::Type{_BRMSVITargetSlot}) =
+    _BRMSVITargetSlot()
+Serialization.serialize(s::Serialization.AbstractSerializer, ::_BRMPreparedSlot) =
+    Serialization.serialize_type(s, _BRMPreparedSlot)
+Serialization.deserialize(::Serialization.AbstractSerializer, ::Type{_BRMPreparedSlot}) =
+    _BRMPreparedSlot()
+
+# A heap object whose fields never change, not an immutable struct: it holds its
+# prepared fields inline, so each dynamic call that passed an immutable one copied
+# the whole model to the heap (8.5 KB on an 80-subject PK model).
 """
     BRMNLMEModel
 
@@ -2645,27 +2666,6 @@ supported by RK's `:observations` preset, `observed` holds subject observation
 vectors in the same order as the prepared query. `observations_pushforward`
 uses one colored direction per random-effect margin across all subjects.
 """
-# What SVI prepared on a model, kept for the model's next fit or continuation in
-# this process (`_brm_svi_checkout!`, src/nlme_svi.jl). It is workspace, not part
-# of the model's value, so a copy or a serialized model starts with an empty slot.
-mutable struct _BRMSVITargetSlot
-    prepared::Any
-    lock::ReentrantLock
-    _BRMSVITargetSlot() = new(nothing, ReentrantLock())
-end
-Base.deepcopy_internal(::_BRMSVITargetSlot, ::IdDict) = _BRMSVITargetSlot()
-Serialization.serialize(s::Serialization.AbstractSerializer, ::_BRMSVITargetSlot) =
-    Serialization.serialize_type(s, _BRMSVITargetSlot)
-Serialization.deserialize(::Serialization.AbstractSerializer, ::Type{_BRMSVITargetSlot}) =
-    _BRMSVITargetSlot()
-Serialization.serialize(s::Serialization.AbstractSerializer, ::_BRMPreparedSlot) =
-    Serialization.serialize_type(s, _BRMPreparedSlot)
-Serialization.deserialize(::Serialization.AbstractSerializer, ::Type{_BRMPreparedSlot}) =
-    _BRMPreparedSlot()
-
-# A heap object whose fields never change, not an immutable struct: it holds its
-# prepared fields inline, so each dynamic call that passed an immutable one copied
-# the whole model to the heap (8.5 KB on an 80-subject PK model).
 mutable struct BRMNLMEModel{B<:RKBRMI,S,Q,V,O,J,C,G,P}
     const view::BRMNLMEView
     const backend::B

@@ -2,11 +2,9 @@
 # Run: julia --project=. alternative_samplers.jl   (from docs/examples/, after Pkg.instantiate())
 # Inputs: none (simulated, notebook generative process). Outputs: .out/results/altsamp/ + .out/stan/ (gitignored).
 # Notebook fits y ~ x (n=100 simulated) under three NUTS backends (blackjax,
-# numpyro, nutpie). BRM counterpart: the same model under three WarmupHMC
-# drivers (adaptive single-chain, cooperative + clustered multi-chain) on ONE
-# shared Stan program, comparing posteriors and wall time. BRM has no
-# non-MCMC inference (no VI/Pathfinder standalone), so the backends compared
-# are all adaptive-warmup NUTS drivers.
+# numpyro, nutpie). BRM counterpart: the same model under two WarmupHMC
+# drivers (independent adaptive chains, and cooperative chains that adapt
+# together) on ONE shared Stan program, comparing posteriors and wall time.
 using Random, Statistics, Distributions, JSON
 using BayesianRegressionModels, StanBlocks, BridgeStan, LogDensityProblems
 using WarmupHMC, Enzyme
@@ -73,9 +71,10 @@ results["adaptive"] = merge(summarize(C1, n1, "adaptive"),
     Dict("wall_s" => t1, "divergences" => f1.n_divergent_samples))
 println("ADAPTIVE_DONE draws=", size(C1), " wall_s=", round(t1; digits=1))
 
-# driver 2: cooperative multi-chain (pooled-ESS stop gate)
+# driver 2: cooperative chains, which pool their warm-up and stop on their joint
+# ESS and R-hat or once every chain holds `n_draws` draws
 t = time()
-f2 = cooperative_warmup_mcmc([Xoshiro(42002 + i) for i in 1:4], rp;
+f2 = cooperative_warmup_mcmc(Xoshiro(42002), rp; n_chains=4,
     n_draws=400, target_ess=800, nonlinear_adapt=false)
 t2 = time() - t
 P2 = hcat([r.posterior_position for r in f2.results
@@ -86,21 +85,8 @@ results["cooperative"] = merge(summarize(C2, n2, "cooperative"),
         "divergences" => sum(r.n_divergent_samples for r in f2.results)))
 println("COOP_DONE draws=", size(C2), " wall_s=", round(t2; digits=1))
 
-# driver 3: clustered multi-chain
-t = time()
-f3 = clustered_warmup_mcmc([Xoshiro(42010 + i) for i in 1:4], rp;
-    n_draws=200)
-t3 = time() - t
-P3 = hcat([r.posterior_position for r in f3.results
-    if size(r.posterior_position, 2) > 0]...)
-C3, n3 = constrain_all(P3)
-results["clustered"] = merge(summarize(C3, n3, "clustered"),
-    Dict("wall_s" => t3,
-        "divergences" => sum(r.n_divergent_samples for r in f3.results)))
-println("CLUSTER_DONE draws=", size(C3), " wall_s=", round(t3; digits=1))
-
-# all three drivers must agree on the slope (the notebook's cross-backend point)
-m = [results[k]["slope"]["mean"] for k in ("adaptive", "cooperative", "clustered")]
+# both drivers must agree on the slope (the notebook's cross-backend point)
+m = [results[k]["slope"]["mean"] for k in ("adaptive", "cooperative")]
 @assert maximum(m) - minimum(m) < 0.15 "driver disagreement: $m"
 open(joinpath(OUT, "altsamp.json"), "w") do io
     JSON.print(io, merge(results, Dict("beta_true" => beta_true[1])))

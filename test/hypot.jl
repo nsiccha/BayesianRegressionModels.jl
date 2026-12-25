@@ -3,11 +3,11 @@
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
 module HypotFormulaSecurity
-    include(joinpath(@__DIR__, "..", "web-macro", "src", "security.jl"))
+    include(joinpath(@__DIR__, "..", "src", "formula_screen.jl"))
 end
 
 @stestset "hypot formula spelling" begin
-    @test isnothing(HypotFormulaSecurity.walk(:(scale = hypot(sigma, extra))))
+    @test isnothing(HypotFormulaSecurity.brm_formula_violation(:(scale = hypot(sigma, extra))))
     dotted = @brm begin
         sigma ~ Exponential(1)
         scale = hypot.(sigma, extra)

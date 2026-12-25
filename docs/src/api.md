@@ -16,6 +16,7 @@ Build a model from a declaration and bind its data. See [Model syntax](model-syn
 AbstractColumn
 BRMBuilder
 BRMComponent
+BRMFormulaViolation
 BRMI
 Data
 DataColumn
@@ -26,6 +27,8 @@ MissingColumn
 NamedColumn
 brm
 brm_components
+brm_formula_calls
+brm_formula_violation
 getargs
 getf
 getkwargs
@@ -54,6 +57,7 @@ BRMLaplacePlan
 BRMLaplaceProblem
 BRMNLMEConditionalProblem
 BRMNLMEJointMap
+BRMNLMEModel
 BRMNLMEUnitProblem
 BRMNLMEView
 BRMNLMEViewError
@@ -155,12 +159,6 @@ Additional exports in this task group:
 | Origin | Names |
 |:--|:--|
 | BayesianRegressionModels | `LowRankGlobal`, `MeanFieldGlobal`, `RKDesignBinder`, `brm_filter_resume`, `brm_nlme_conditional_problem`, `brm_nlme_joint_map`, `brm_smc_resume`, `brm_smc_runs` |
-
-### [`BRMNLMEModel`](@id BRMNLMEModel)
-
-Prepared population model returned by [`brm_nlme_model`](@ref). It retains the
-RK backend, unit partition and conditional likelihood workspaces used by NLME
-and variational fitting.
 
 ### [`brm_laplace_problem`](@id brm_laplace_problem)
 
@@ -343,6 +341,10 @@ Additional exports in this task group:
 | BayesianRegressionModels | `BRMDescriptionCoverage`, `brm_description_prior_anchor`, `rk_translate_artifact` |
 
 ### [`stan_code`](@id stan_code)
+
+```@docs
+Main.StanBlocks.stan_code(::SBBRMI)
+```
 
 StanBlocks' function, with a method for `SBBRMI` once StanBlocks is loaded
 (`using BayesianRegressionModels, StanBlocks`): `stan_code(sb::SBBRMI)` returns
