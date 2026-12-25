@@ -172,7 +172,7 @@ end
             BRM._brm_hsgp_periodic_log_scale(j, sigma_t, rho_t) atol=1e-12
     end
 
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     @test length(ir.pairs) == length(vec(blocks[1].effects)) +
         length(periodic.effects) + length(exp_quad.effects)
@@ -207,7 +207,7 @@ end
     @test BRM._adaptive_constrain(x[only(block.length_scales)], 0.4, 3.0) ≈
         stan_constrained(problem, x, rho_name) rtol=4eps()
 
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false)
     @test length(WarmupHMC.reparametrizer(wrapped).pairs) == 6
     check_wrapper_identities(problem, wrapped, x)
 end
@@ -256,7 +256,7 @@ end
     @test BRM._adaptive_constrain(x[only(block.length_scales)], 1.2, 3.5) ≈
         stan_constrained(problem, x, "hsgp_x_rho_iso") rtol=4eps()
 
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false)
     check_wrapper_identities(problem, wrapped, x)
 end
 
@@ -285,7 +285,7 @@ end
     @test rho ≈ stan_constrained(problem, x, unc_names[block.rho]) rtol=4eps()
     @test 0.2 < rho < 0.9
 
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme();
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false,
                                          cdar_coordinates=:innovations)
     @test length(WarmupHMC.reparametrizer(wrapped).pairs) == 4
     check_wrapper_identities(problem, wrapped, x)
@@ -357,7 +357,7 @@ end
         end
     end
 
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false)
     @test length(WarmupHMC.reparametrizer(wrapped).pairs) ==
         length(mu_block.effects) + length(sigma_block.effects)
     check_wrapper_identities(problem, wrapped, x)
@@ -385,7 +385,7 @@ end
         sb = SBBRMI(builder(bounded_floor_df()); mod=@__MODULE__)
         problem = bounded_instantiate(sb, name)
         (; problem, names=BridgeStan.param_unc_names(problem.model),
-           wrapped=adaptive_centering_problem(sb, problem, DI.AutoEnzyme()))
+           wrapped=adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false))
     end
     default = wrap(BOUNDED_DEFAULT_FLOOR_BUILDER, "bounded_default_floor")
     truncated_default = wrap(BOUNDED_TRUNCATED_DEFAULT_BUILDER, "bounded_truncated_default")
@@ -439,7 +439,7 @@ end
             stan_constrained(problem, x, unc_names[i]) rtol=4eps()
     end
     check_wrapper_identities(problem,
-        adaptive_centering_problem(sb, problem, DI.AutoEnzyme()), x)
+        adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false), x)
 end
 
 # `lower = 2 * length_scale_floor` declares `fmax(0.0, (2 * floor))`: arithmetic
@@ -476,7 +476,7 @@ end
         only(block.length_scale_upper)) ≈ rho rtol=4eps()
     @test rho > 2 * floor
     check_wrapper_identities(problem,
-        adaptive_centering_problem(sb, problem, DI.AutoEnzyme()), x)
+        adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false), x)
 end
 
 @testset "bounded declarations outside the supported shapes still raise" begin

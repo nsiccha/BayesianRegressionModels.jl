@@ -56,9 +56,9 @@ function same_as_twin(joint, twin, twin_problem; rename = identity, centeredness
     twin_unc = rename.(BS.param_unc_names(twin_problem.model))
     @test sort(unc) == sort(twin_unc)
     perm = [findfirst(==(name), twin_unc) for name in unc]
-    rp = adaptive_centering_problem(joint, problem, AutoEnzyme(); centeredness,
+    rp = adaptive_centering_problem(joint, problem, AutoEnzyme(); block_means=false, centeredness,
                                     cdar_coordinates)
-    rt = adaptive_centering_problem(twin, twin_problem, AutoEnzyme(); centeredness,
+    rt = adaptive_centering_problem(twin, twin_problem, AutoEnzyme(); block_means=false, centeredness,
                                     cdar_coordinates)
     ir, it = WarmupHMC.reparametrizer(rp), WarmupHMC.reparametrizer(rt)
     @test !isempty(ir.pairs)
@@ -212,7 +212,7 @@ end)(plate_data); mod = @__MODULE__, total_groups = ())
     @test first.(WarmupHMC.reparametrizer(rp).pairs) ==
           reduce(vcat, vec.(ranef_coordinates(sampled, unc)))
 
-    online = adaptive_centering_problem(plate_joint, instantiate(plate_joint), AutoEnzyme())
+    online = adaptive_centering_problem(plate_joint, instantiate(plate_joint), AutoEnzyme(); block_means=false)
     WarmupHMC.adaptive_warmup_mcmc(
         Xoshiro(0x20261020), online;
         n_draws=20, n_evaluations=120, stepsize_adaptation_limit=20,
@@ -229,7 +229,7 @@ end
     # `ranef_coordinates` error).
     nothing_sampled(builder; kw...) =
         (sb = SBBRMI(builder(observed); mod = @__MODULE__, kw...);
-         adaptive_centering_problem(sb, instantiate(sb), AutoEnzyme()))
+         adaptive_centering_problem(sb, instantiate(sb), AutoEnzyme(); block_means=false))
     ordinary = @brm begin
         sigma ~ Exponential(1)
         sigma2 ~ Exponential(1)

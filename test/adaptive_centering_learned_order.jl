@@ -442,7 +442,7 @@ end
     q[block.log_scales] .= log.([0.7, 1.25, 0.9])
     backend = AutoEnzyme()
 
-    default = adaptive_centering_problem(sb, problem, backend; ranef_order=:learned)
+    default = adaptive_centering_problem(sb, problem, backend; block_means=false, ranef_order=:learned)
     ir = WarmupHMC.reparametrizer(default)
     @test ir isa AC_EXT.BRMOrderedCenteringReparametrization
     @test WarmupHMC.reparam_controls(ir) == fill(block.target_c, K * G)
@@ -454,7 +454,7 @@ end
     # Every group in a different order, one group with a tie broken by the
     # block order (mean controls 0.43, 0.5, 0.5: margins 2, 3, 1).
     controls = [0.0, 1.0, 0.6,  0.3, 0.3, 0.9,  1.0, 0.2, 0.0]
-    wrapped = adaptive_centering_problem(sb, problem, backend; ranef_order=:learned,
+    wrapped = adaptive_centering_problem(sb, problem, backend; block_means=false, ranef_order=:learned,
                                          centeredness=controls)
     ir = WarmupHMC.reparametrizer(wrapped)
     @test only(ir.block_orders) == [2, 3, 1]
@@ -500,14 +500,14 @@ end
                                    constrained)).margins
     @test [r.margin for r in rows] == repeat(collect(margins), G)
     declared_rows = adaptive_centering_controls(
-        adaptive_centering_problem(sb, problem, backend; centeredness=controls), sb)
+        adaptive_centering_problem(sb, problem, backend; block_means=false, centeredness=controls), sb)
     @test [r.rank for r in declared_rows] == repeat(1:K, G)
     @test [r.c for r in declared_rows] == controls
 
     # A restored copy matches a fresh construction and leaves the original.
     copied = deepcopy(wrapped)
     WarmupHMC.restore_reparam_controls!(WarmupHMC.reparametrizer(copied), reverse(controls))
-    fresh = adaptive_centering_problem(sb, problem, backend; ranef_order=:learned,
+    fresh = adaptive_centering_problem(sb, problem, backend; block_means=false, ranef_order=:learned,
                                        centeredness=reverse(controls))
     @test WarmupHMC.reparametrizer(copied)(q) == WarmupHMC.reparametrizer(fresh)(q)
     @test LogDensityProblems.logdensity_and_gradient(copied, q) ==
@@ -574,9 +574,9 @@ end
         block = only(adaptive_centering_blocks(sb, names))
         K, G = size(block.effects)
         margins = [row.margin.predictor for row in adaptive_centering_controls(
-            adaptive_centering_problem(sb, problem, AutoEnzyme()), sb)[1:K]]
+            adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false), sb)[1:K]]
         controls = [control(margins[k], g) for g in 1:G for k in 1:K]
-        wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme();
+        wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false,
             ranef_order=:learned, centeredness=controls)
         (; problem, names, block, margins, wrapped)
     end
@@ -617,15 +617,15 @@ end
 @testset "a model without a correlated block gets the declared wrapper" begin
     sb = SBBRMI(LEARNED_SCALAR(LEARNED_DATA); total_groups=(), mod=@__MODULE__)
     problem = StanBlocks.stan_instantiate(sb)
-    learned = adaptive_centering_problem(sb, problem, AutoEnzyme(); ranef_order=:learned,
+    learned = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, ranef_order=:learned,
                                          centeredness=0.4)
-    declared = adaptive_centering_problem(sb, problem, AutoEnzyme(); centeredness=0.4)
+    declared = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, centeredness=0.4)
     @test WarmupHMC.reparametrizer(learned) isa WarmupHMC.IndexedReparametrization
     @test WarmupHMC.reparam_sources(learned) == WarmupHMC.reparam_sources(declared)
     q = collect(range(-0.3, 0.5; length=LogDensityProblems.dimension(problem)))
     @test LogDensityProblems.logdensity_and_gradient(learned, q) ==
         LogDensityProblems.logdensity_and_gradient(declared, q)
-    @test_throws ArgumentError adaptive_centering_problem(sb, problem, AutoEnzyme();
+    @test_throws ArgumentError adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false,
                                                           ranef_order=:sorted)
 end
 
@@ -636,7 +636,7 @@ end
     dir = mktempdir()
     settings = (; n_evaluations=120, stepsize_adaptation_limit=20, max_tree_depth=7,
                 progress=nothing, monitor_ess=false, checkpoint_dir=dir)
-    online = adaptive_centering_problem(sb, problem, AutoEnzyme(); ranef_order=:learned)
+    online = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, ranef_order=:learned)
     fit = adaptive_warmup_mcmc(Xoshiro(0x15564811), online; n_draws=20, settings...)
     controls = WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(online))
     @test length(controls) == 9
@@ -647,7 +647,7 @@ end
     # Returned draws are in the compiled frame: BridgeStan constrains them.
     @test all(x -> all(isfinite, BridgeStan.param_constrain(problem.model, collect(x))),
               eachcol(fit.posterior_position))
-    resumed = adaptive_centering_problem(sb, problem, AutoEnzyme(); ranef_order=:learned)
+    resumed = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, ranef_order=:learned)
     refit = adaptive_warmup_mcmc(Xoshiro(1), resumed; n_draws=40, resume=true, settings...)
     @test size(refit.posterior_position, 2) >= 40
     @test all(in(0.0:0.1:1.0), WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(resumed)))
