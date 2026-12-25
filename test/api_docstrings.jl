@@ -71,6 +71,12 @@ end
     @test double_interval_censored(LogNormal(1.6, 0.5), nothing, nothing, 12.0; interval=1.0) == d_kw
 end
 
+@testset "every exported name is defined" begin
+    undefined = filter(name -> !isdefined(BayesianRegressionModels, name),
+        names(BayesianRegressionModels))
+    @test undefined == Symbol[]
+end
+
 # A comment or a blank line between a docstring and its definition detaches the
 # two: Julia then reads the text as a statement of its own, and its help shows
 # nothing. The parser is the judge, so nothing here depends on the layout.

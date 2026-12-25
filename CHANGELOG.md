@@ -12,7 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.159
+## Unreleased
+
+- When RKBRMI refuses a fitted state because this version emits the model
+  differently, the message now also says when to refit instead of exporting the
+  state again. An RKBRMI fit from before 0.3.106 with
+  `effect(lp, :) ~ r2d2(...)` and group effects is such a case: its draws are
+  of another model.
+
+## 0.3.162
 
 - **Breaking:** `factor(x; ref=k)` on integer codes takes the level whose value
   is `k` as the reference, whatever codes the column holds. It swapped `k` with
@@ -80,7 +88,7 @@ instead of failing at run time.
   with one of these last two terms lacks the values they now keep, and is
   refused with a message. Export it again from the fit.
 
-## 0.3.158
+## 0.3.161
 
 - `brm_description` states an `hsgp` term as the model computes it, on both
   backends. For each axis it gives the centre and the fitted half-width of the
@@ -135,7 +143,13 @@ instead of failing at run time.
 - The plotting extension needs AlgebraOfVega 0.2.207 or newer (before, 0.2.108).
   An environment that plots BRM results raises its own `[compat]` entry.
 
-## 0.3.157
+## 0.3.160
+
+- Removed: the exports `_sb_mi_normal`, `_sb_s`, `_sb_t2`, `brm_ranef_sd` and
+  `brm_ranef_sd_lpdf`. None of them had a definition, so any use was already an
+  error.
+
+## 0.3.159
 
 - New: `brm_backend_agreement(transport, rk_problem, stan_model, points)` reports
   whether an `RKBRMI` and an `SBBRMI` of the same model give the same log density
@@ -153,7 +167,18 @@ instead of failing at run time.
   (relative) between 1 and 40 standard deviations. `SBBRMI` now emits
   StanBlocks' `normal_lcdf_stable` and `normal_lccdf_stable`.
 
-## 0.3.156
+## 0.3.158
+
+- `term_draws` on a Stan descriptor finds a predictor's coefficients when the
+  model computes its columns. With `diet = f(code)` in the model,
+  `mu ~ 0 + mo(diet) + x` left `mu` without any coefficient label, so every
+  coefficient was refused with "population coefficient labels are ()". The
+  labels now come from the emitted design.
+- `term_draws` also takes a string factor or a numeric matrix by its column
+  name and removes the whole term, as `brm_population_effect_coordinates`
+  addresses it. Before, it knew only the single columns, such as `site_lvl_2`.
+
+## 0.3.157
 
 - A runtime that implements `brm_svi_device_runner` reads and writes a run's
   state by public names instead of BRM's internal types and fields. The new
@@ -174,6 +199,23 @@ instead of failing at run time.
 - `BRMBoundRecord` is the type of the records among a model's bound data, such
   as a `gmrf` term's fitted support. The order of their fields is part of the
   interface from now on, because generated code reads them by position.
+
+## 0.3.156
+
+- RKBRMI scores a `Bernoulli` or `Binomial` whose probability has a cloglog
+  link (`cloglog(p) ~ ...`) from the linear predictor, as it already did for
+  logit. It used the rounded probability: with a predictor of 3.7 or more, an
+  observed 0 had log density `-Inf` instead of `-exp(3.7) = -40.4`, and digits
+  were lost from about 3.5. Densities elsewhere agree up to rounding. The
+  emitted programs are unchanged, so saved fits and checkpoints still load.
+  A probability read through an index first (`q = p[rows]`) is still scored
+  from its rounded value, and so is any probability under a probit link, for
+  which ReactiveKernels has no density in the predictor.
+  **Breaking:** C++ export of these cloglog models now raises
+  `CppEmissionError` (`global numerical value _LOG_HALF_EPS`), because the
+  exporter of ReactiveKernels does not accept a constant its own cloglog
+  density reads. It used to write a program with the wrong `-Inf`. JAX export
+  works.
 
 ## 0.3.155
 

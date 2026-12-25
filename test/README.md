@@ -4217,6 +4217,11 @@ sum cells, only the affected component backtracks. The test also checks the
 sequential fallback, conditional stationarity, marginal gradients and repeated
 evaluations.
 
+`rk_binary_link_tails.jl` checks RKBRMI's Bernoulli and Binomial densities and
+gradients under a cloglog link against log probabilities written out in log
+space, at predictors where the probability rounds to 1. Run it with
+`julia --project=test test/rk_binary_link_tails.jl`.
+
 `rk_fused_negation.jl` checks that RKBRMI writes a model value's unary negation
 as the fused broadcast `(-).(x)`: the printed program parses back to the one
 RKBRMI runs, and the joint gradient of a model-scope `exp.(-exp.(eta))` is the
