@@ -5,7 +5,7 @@
 # module, as Documenter runs them. The page must pass the docs validators, its
 # one backend comparison must carry a Stan pane that `stanc` accepts, every
 # summary table under research/space_time_fields/results/ must render, and each
-# figure must emit the `brm-figure` payload the page runtime draws.
+# figure must emit the `vega-lite` fence and the caption the page runtime draws.
 using Test, Markdown, BayesianRegressionModels, StanBlocks
 include("docs_page_support.jl")
 const SPATIAL_PAGE = joinpath(@__DIR__, "..", "docs", "src", "spatial-fields.md")
@@ -31,12 +31,7 @@ const SPATIAL_PAGE = joinpath(@__DIR__, "..", "docs", "src", "spatial-fields.md"
             @test only(rendered.content) isa Markdown.Code
         elseif occursin("Main.BRMDocsComparisons.figure(", block)
             figures += 1
-            # The page runtime reads a `brm-figure` fence holding the spec, caption and alt.
-            marker = only(rendered.content)
-            @test marker isa Markdown.Code && marker.language == "brm-figure"
-            payload = BRMDocsComparisons.JSON.parse(marker.code)
-            @test !isempty(payload["caption"]) && !isempty(payload["alt"]) &&
-                  haskey(BRMDocsComparisons.JSON.parse(payload["spec"]), "\$schema")
+            check_figure(rendered)
         end
     end
     @test comparisons == 1

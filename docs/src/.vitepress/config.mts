@@ -2,6 +2,7 @@ import { defineConfig, type HeadConfig } from 'vitepress'
 import { tabsMarkdownPlugin } from 'vitepress-plugin-tabs'
 import path from 'path'
 import { stanLanguage } from './stan-language.ts'
+import vegaHead from './vega-head.mts'
 
 const baseTemp = {
   base: 'REPLACE_ME_DOCUMENTER_VITEPRESS',// TODO: replace this in makedocs!
@@ -34,12 +35,8 @@ export default defineConfig({
     ['link', { rel: 'icon', href: 'REPLACE_ME_DOCUMENTER_VITEPRESS_FAVICON' }],
     ...versionsHead,
     ['script', {src: `${baseTemp.base}siteinfo.js`}],
-    // Copied from the pinned AlgebraOfVega package by make.jl.
-    ['script', {src: `${baseTemp.base}vendor/vega.min.js`}],
-    ['script', {src: `${baseTemp.base}vendor/vega-lite.min.js`}],
-    ['script', {src: `${baseTemp.base}vendor/vega-embed.min.js`}],
-    ['script', {src: `${baseTemp.base}vendor/aov-runtime.js`}],
-    ['link', {rel: 'stylesheet', href: `${baseTemp.base}vendor/aov.css`}],
+    // The plotting runtime, served by this site; make.jl writes the module.
+    ...vegaHead(baseTemp.base),
   ],
 
   markdown: {
