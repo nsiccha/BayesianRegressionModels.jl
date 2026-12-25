@@ -77,3 +77,21 @@ end
         end
     end
 end
+
+# With its checks only on request, the same model's module needs no fork of JAX.
+@testset "multigroup HSGP JAX module for a released JAX" begin
+    rk = RKBRMI(isotropic(multigroup_data(3, 3, 8)))
+    u = [0.37sin(i) for i in 1:rk.model.layout.total]
+    src = jax_source(rk.model, rk_bound_plan(rk); runtime_checks=:debug_check)
+    @test "jax" in jax_requirements(src)
+    @test !occursin("has_error", src.text)
+    @test !("jax" in jax_requirements(jax_source(rk.model, rk_bound_plan(rk))))
+    if brm_jax_require_python()
+        run = brm_jax_run(src, [brm_jax_inputs(rk, src)], [[u]];
+            forms=("log_density.eager", "log_density.jit"))
+        density = only(only(run.datasets)["points"])["log_density"]
+        expected = LogDensityProblems.logdensity(rk_logdensity_problem(rk; ad_backend=nothing), u)
+        @test density["eager"] ≈ expected atol=1e-11
+        @test density["jit"] ≈ expected atol=1e-11
+    end
+end

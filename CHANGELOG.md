@@ -33,7 +33,10 @@ instead of failing at run time.
   sampled or computed scale, rate or shape, or `cor=multigroup(Omega, tau)`. It raised
   an error, which ended the run. Such a module now needs a commit of a JAX fork, as
   one with `MvNormal(mu, K)` or an ODE did already, and refuses to import on a
-  released JAX. `jax_requirements(source)` lists what to install. Regressions with a
+  released JAX. `jax_requirements(source)` lists what to install. To stay on a
+  released JAX, export with `jax_source(...; runtime_checks = :debug_check)`, which
+  needs ReactiveKernelsPPL 0.2.152. Such a module does not reject the point: its
+  density there can be `NaN`, infinite or a finite wrong number. Regressions with a
   `Normal`, `Poisson`, `NegativeBinomial2`, `Bernoulli`, `Gamma` or `LogNormal`
   response still run on a released JAX. `jax_source` still refuses a model with an
   exact `gp(x)` or with `multigroup((x, y), lambda; method=:inducing)`.

@@ -3223,7 +3223,9 @@ to zero, which ReactiveKernelsPPL rejects in the same way.
 report a missing factor or a scale of zero, which no JAX release supports. With a
 released JAX (`pip install "jax[cpu]"`) they refuse to import, so the test fails and
 is not skipped. `jax_requirements(source)` lists what to install, with the commit
-of the fork first.
+of the fork first. A module exported with `runtime_checks = :debug_check` runs on a
+released JAX; `rk_multigroup_hsgp_graph.jl` checks that one asks for no fork and has
+the native density.
 
 These focused scripts use RK's public `recipe_inventory` and
 `rk_cholesky_lower` APIs. Run them

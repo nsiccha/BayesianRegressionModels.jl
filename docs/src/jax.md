@@ -120,6 +120,25 @@ Cholesky factor or the solver fails, `log_density`, `log_prior`, `log_likelihood
 `log_jacobian` return `-inf`, so a sampler rejects the point and goes on. Other
 functions of the module, such as `constrain`, raise if they reach the failure.
 
+To run such a model on a released JAX, export it with `runtime_checks = :debug_check`.
+This needs ReactiveKernelsPPL 0.2.152 or later:
+
+```julia
+source = jax_source(rk.model, rk_bound_plan(rk); runtime_checks=:debug_check)
+```
+
+**This module does not reject a bad point.** A failed check goes unnoticed, and the
+density is what the arithmetic gives: `NaN`, infinite or a finite wrong number. A
+sampler may then accept a point that the default module rejects. To look for a failure
+at a point `u`, run the function through JAX's `checkify`:
+
+```python
+from jax.experimental import checkify
+
+error, value = checkify.checkify(m.log_density)(u, **prepared)
+error.throw()   # raises the first failed check
+```
+
 A model with an exact `gp(x)` has no JAX module: `jax_source` refuses it with a
 `JAXEmissionError`. The approximation `hsgp(x)` can be exported.
 

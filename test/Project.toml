@@ -1008,9 +1008,10 @@ subdir = "packages/ReactiveKernelsJS"
 # (test/rk_reprocess_rows.jl).
 # 0.2.130 (c92b375f) compiles the SMC bridge and moves once for every density
 # type (test/smc.jl).
-# 0.2.147 (d74bcd00) is the version beside RK 0.2.314.
+# 0.2.152 (d6d4a2c4) exports a JAX module that needs no fork of JAX, with
+# `runtime_checks = :debug_check` (test/rk_multigroup_hsgp_graph.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "d74bcd003c52423eb57e859016ceaba352c1108a"
+rev = "d6d4a2c490252ea7f2b844e3d337ef3c307531c0"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
