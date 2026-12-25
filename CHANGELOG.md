@@ -12,7 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.162
+## Unreleased
+
+- When RKBRMI refuses a fitted state because this version emits the model
+  differently, the message now also says when to refit instead of exporting the
+  state again. An RKBRMI fit from before 0.3.106 with
+  `effect(lp, :) ~ r2d2(...)` and group effects is such a case: its draws are
+  of another model.
+
+## 0.3.163
 
 - New opt-in precompile workload for `RKBRMI`. An environment that sets
   `precompile_workload = true` for BayesianRegressionModels builds one small
@@ -38,11 +46,24 @@ instead of failing at run time.
   model above did not build faster for it, because that function is dropped
   again later, while the model is built.
 
-- When RKBRMI refuses a fitted state because this version emits the model
-  differently, the message now also says when to refit instead of exporting the
-  state again. An RKBRMI fit from before 0.3.106 with
-  `effect(lp, :) ~ r2d2(...)` and group effects is such a case: its draws are
-  of another model.
+- The package depends directly on PrecompileTools and Preferences. An
+  environment with a stored manifest that develops this package by path needs
+  one `Pkg.resolve()` before it loads this version.
+
+## 0.3.162
+
+- A `BRMNLMEModel` can be fitted with `WarmupHMCNUTS(threads = true)` while it
+  integrates covariance families itself (`saem(...; integrated)`). Concurrent
+  `laplace_conditionals_and_gradients`, `laplace_conditional_moments` and
+  `laplace_conditionals_and_population_gradient` calls wrote to one shared
+  Laplace problem. On several threads such a fit stopped with
+  `ContractValidationError: [query] cell pullbacks cannot be nested`, and a call
+  could also return a gradient taken at another subject's mode without an error.
+  Each overlapping call now takes its own problem, at most one per Julia thread,
+  and a seeded fit is the same bit for bit at any thread count. Calls that never
+  overlap still use one problem. Repeat such a fit if it did finish on several
+  threads with an earlier version. `threads = false` is still the faster choice
+  here: every call searches the modes of all subjects.
 
 ## 0.3.161
 

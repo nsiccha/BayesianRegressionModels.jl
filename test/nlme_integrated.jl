@@ -26,17 +26,6 @@ include(joinpath(@__DIR__, "nlme_fixtures.jl"))
 const Optim = Base.root_module(Base.PkgId(
     Base.UUID("429524aa-4258-5aef-a3af-852621145aeb"), "Optim"))
 
-# `nested_model` (nlme_fixtures.jl) with a Poisson count per row.
-nested_poisson(data) = @brm data begin
-    mu ~ 1 + (1 | p | subject)
-    unit_shift ~ 0 + (1 | u | unit)
-    obs = groups(obs_subject => subject)
-    @plate for i in eachindex(mu)
-        pred[i] = mu[i] .+ unit_shift[obs[i]]
-        y[obs[i]] .~ Poisson.(exp.(pred[i]))
-    end
-end
-
 # `nested_model`'s Normal model with each row's predictor reading both
 # families directly, without a `@plate` cell. The automatic plan certifies
 # such affine Normal rows and integrates both families; it samples
@@ -46,28 +35,6 @@ nested_rows(data) = @brm (; data.obs_subject, data.unit, data.y) begin
     mu ~ 1 + (1 | p | obs_subject) + (1 | u | unit)
     y .~ Normal.(mu, sigma)
 end
-
-# `ns` subjects with `units` nested units of `rows` rows each, interleaved.
-function nested_panel(ns; units=3, rows=3, counts=false, rng=Xoshiro(5))
-    subject = ["s$i" for i in 1:ns]
-    obs_subject = String[]; unit = String[]; y = counts ? Int[] : Float64[]
-    for i in 1:ns
-        a = 0.5randn(rng)
-        for k in 1:units
-            b = 0.3randn(rng)
-            for _ in 1:rows
-                push!(obs_subject, "s$i"); push!(unit, "u$(i)_$k")
-                η = 0.4 + a + b
-                push!(y, counts ? rand(rng, Poisson(exp(η))) : η + 0.4randn(rng))
-            end
-        end
-    end
-    order = randperm(rng, length(y))
-    (; subject, obs_subject=obs_subject[order], unit=unit[order], y=y[order])
-end
-
-nested_nlme(build, data) = brm_nlme_model(RKBRMI(build(data)); ad_backend=NLME_AD,
-    subject_group=:subject, nested_groups=(unit=:obs_subject,))
 
 @stestset "check_protocol with each set of families integrated" begin
     rng = Xoshiro(3)
