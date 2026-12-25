@@ -80,7 +80,7 @@ function _brm_svi_shared_entries(m)
     position = Dict(name => j for (j, name) in enumerate(view.coordinates))
     draws = Set(j for block in view.subject_coordinates for j in block)
     owners = _brm_nlme_row_subjects(m.backend, _brm_nlme_row_units(view),
-        (view.group, keys(view.nested_groups)...)).completions
+        (view.group, keys(view.nested_groups)...), view.shared_groups).completions
     result = NamedTuple[]
     for record in records
         positions = Int[]
