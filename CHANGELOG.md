@@ -51,7 +51,8 @@ instead of failing at run time.
 
   The dotted statement is the same model: density and coordinates do not change.
   A cell with one number per law, a family that takes a vector, a law of your own
-  and Stan's own `normal(loc[i], s)` stay as they are. A stored fit still opens.
+  and Stan's own `normal(loc[i], s)` stay as they are. A stored fit still opens, and
+  `reprocess` replays it, onto new groups too.
 - The advice for a bounded law in a cell gives the bounds by position. It suggested
   `censored.(Normal.(loc[i], s); lower = 0.05)`, which a cell refuses.
 - The advice of this refusal names every list that the law reads, inside `censored`

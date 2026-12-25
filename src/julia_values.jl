@@ -854,7 +854,22 @@ struct _BRMUnreadOperand end
 # Whether a backend is being built for a new fit. What earlier versions accepted
 # is refused only then, not when data are bound and not on the replay of a
 # stored fit, whose model must bind and replay as it was written.
-_brm_julia_new_fit(state::_BRMJuliaValues) = state.final && _brm_frozen_replay() === nothing
+_brm_julia_new_fit(state::_BRMJuliaValues) = state.final &&
+    _brm_frozen_replay() === nothing && !_brm_stan_replay()
+
+# A replay on RKBRMI plans under `_brm_with_frozen_replay`. One on SBBRMI emits the
+# fitted model again from its records, and what it builds on the way, components
+# included, is built under this marker.
+const _BRM_STAN_REPLAY = :BayesianRegressionModels_stan_replay
+_brm_stan_replay() = get(task_local_storage(), _BRM_STAN_REPLAY, false)::Bool
+Base.@nospecializeinfer function _brm_with_stan_replay(@nospecialize(f))
+    previous = _brm_enter_task_local!(_BRM_STAN_REPLAY, true)
+    try
+        return f()
+    finally
+        _brm_leave_task_local!(_BRM_STAN_REPLAY, previous)
+    end
+end
 
 # A law, in a message that lists the arguments of another one.
 struct _BRMLawOperand end

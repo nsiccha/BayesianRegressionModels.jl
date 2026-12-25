@@ -4692,6 +4692,13 @@ refused); drawing new levels of one (`resample_groups`) is not supported.
 function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
                    resample_groups=(), condition_groups=(;), resample_covariates=(),
                    held_out=sb.held_out)
+    replay() = _sb_reprocess(sb, new_df, freeze_constants, resample_groups,
+        condition_groups, resample_covariates, held_out)
+    # With `freeze_constants=false` the model is one for a new fit.
+    freeze_constants ? _brm_with_stan_replay(replay) : replay()
+end
+function _sb_reprocess(sb::SBBRMI, new_df, freeze_constants::Bool, resample_groups,
+        condition_groups, resample_covariates, held_out)
     groups = _sb_resample_group_set(resample_groups)
     condition_groups isa NamedTuple && all(r -> r isa Symbol, condition_groups) ||
         throw(ArgumentError("condition_groups expects a named tuple such as (slot=:reading,)"))

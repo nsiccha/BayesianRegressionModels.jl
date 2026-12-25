@@ -2810,8 +2810,10 @@ function generative_plan(plan::GenerativePlan, new_df;
     fitted = isempty(selected) ? filter(((_, entry),) ->
         !(entry.kind in (:group_index, :multi_membership)), plan.preproc) : plan.preproc
     brmi = Base.invokelatest(plan.builder,new_df)
-    sb = SBBRMI(brmi;mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=selected,
-                _frozen_preproc=isempty(fitted) ? nothing : fitted, _replay=true)
+    sb = _brm_with_stan_replay() do
+        SBBRMI(brmi;mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=selected,
+               _frozen_preproc=isempty(fitted) ? nothing : fitted, _replay=true)
+    end
     _generative_plan(_sb_keep_fitted_terms(sb,fitted,new_df),plan.builder,cv_groups)
 end
 
