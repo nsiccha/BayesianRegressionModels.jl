@@ -78,8 +78,6 @@ dose_axis_model(data) = @brm data begin
 end
 
 sb_of(brmi) = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-rk_density(backend, u) = LogDensityProblems.logdensity_and_gradient(
-    rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
 probe_points(n) = (zeros(n), fill(0.1, n), collect(range(-0.4, 0.4; length=n)))
 
 @testset "each operation's dose, rebased to its subject's doses" begin
@@ -167,8 +165,8 @@ const NEW_SUBJECTS = operation_stream(;
     filled_rk = RKBRMI(filled_model(TRAINING.filled))
     dose_rk = RKBRMI(dose_axis_model(TRAINING.dose_axis))
     for u in probe_points(dose_rk.model.layout.total)
-        a, a_grad = rk_density(reprocess(filled_rk, FROZEN.filled), u)
-        b, b_grad = rk_density(reprocess(dose_rk, FROZEN.dose_axis), u)
+        a, a_grad = rk_density_and_gradient(reprocess(filled_rk, FROZEN.filled), u)
+        b, b_grad = rk_density_and_gradient(reprocess(dose_rk, FROZEN.dose_axis), u)
         @test isfinite(a)
         @test b ≈ a atol=1e-12 rtol=1e-12
         @test b_grad ≈ a_grad atol=1e-12 rtol=1e-12

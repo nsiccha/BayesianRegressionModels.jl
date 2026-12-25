@@ -3573,7 +3573,7 @@ no term has such a coefficient, and
 - when a `cdar` level walk's frame already separates its means.
 
 `block_means = false` keeps every block's coordinates. Controls recorded that
-way, such as a warm-up checkpoint from BRM 0.3.163 or earlier, belong to that
+way, such as a warm-up checkpoint from an earlier BRM version, belong to that
 wrapper and are refused by the other.
 
 For exact totals, `c=1` is the sampled group total. Each total is centred on

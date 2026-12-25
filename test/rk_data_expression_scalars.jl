@@ -15,6 +15,10 @@
 # values, frozen and data-free replay, a design binder and prediction.
 #
 # Run: julia --startup-file=no --project=test test/rk_data_expression_scalars.jl [testset substring ...]
+#
+# Every offset and every composed model is a set of its own, named by its label. For a
+# first look, "offset: " "replay" "refused" compile no gradient and one Stan program;
+# "composed: " and "all offsets" are the comparisons with Stan.
 
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "rk_program_text.jl"))
@@ -37,60 +41,79 @@ function scalar_data()
         y2=0.2 .* randn(rng, n), k=rand(rng, 0:4, n), g=repeat([1, 2]; inner=4), gv=[0.5, 0.25],
         lab=repeat(["a", "b"]; outer=4), slope=-0.4, pos=0.7, count=2, flag=true)
 end
-changed_scalars(d) = merge(d, (; slope=1.7 * d.slope, pos=1.3 * d.pos, count=3))
+changed_scalars(d) = merge(d, (; slope=0.9, pos=1.3 * d.pos, count=3))
 
 # A one-coordinate model: `mu ~ 1 + <one offset>` over Normal(mu, 0.8) rows.
-offset_builder(lines...) = brm(Expr(:block, lines...,
-    :(effect(mu, Intercept) ~ Normal(0, 2)), :(y .~ Normal.(mu, 0.8))); mod=@__MODULE__)
-const OFFSETS = (
+offset_statements(lines) =
+    (lines..., :(effect(mu, Intercept) ~ Normal(0, 2)), :(y .~ Normal.(mu, 0.8)))
+offset_builder(lines...) = brm(Expr(:block, offset_statements(lines)...); mod=@__MODULE__)
+const OFFSETS = map((
     (label="scalar times column", offset=d -> d.slope .* d.x,
-        builder=offset_builder(:(mu ~ 1 + offset(slope * x)))),
+        lines=(:(mu ~ 1 + offset(slope * x)),)),
     (label="column times scalar", offset=d -> d.x .* d.slope,
-        builder=offset_builder(:(mu ~ 1 + offset(x * slope)))),
+        lines=(:(mu ~ 1 + offset(x * slope)),)),
     (label="sum with a literal", offset=d -> d.slope .* d.x .+ 1.0,
-        builder=offset_builder(:(mu ~ 1 + offset(slope * x + 1.0)))),
+        lines=(:(mu ~ 1 + offset(slope * x + 1.0)),)),
     (label="unary minus", offset=d -> -d.slope .* d.x,
-        builder=offset_builder(:(mu ~ 1 + offset(-slope * x)))),
+        lines=(:(mu ~ 1 + offset(-slope * x)),)),
     (label="math of a scalar", offset=d -> log(d.pos) .* d.x,
-        builder=offset_builder(:(mu ~ 1 + offset(log(pos) * x)))),
+        lines=(:(mu ~ 1 + offset(log(pos) * x)),)),
     (label="math of a column", offset=d -> d.slope .* log.(d.x2),
-        builder=offset_builder(:(mu ~ 1 + offset(slope * log(x2))))),
+        lines=(:(mu ~ 1 + offset(slope * log(x2))),)),
     (label="two scalars", offset=d -> d.slope .* d.pos .* d.x,
-        builder=offset_builder(:(mu ~ 1 + offset(slope * pos * x)))),
+        lines=(:(mu ~ 1 + offset(slope * pos * x)),)),
     (label="an integer scalar", offset=d -> d.count .* d.x,
-        builder=offset_builder(:(mu ~ 1 + offset(count * x)))),
+        lines=(:(mu ~ 1 + offset(count * x)),)),
     (label="a gather", offset=d -> d.gv[d.g] .* d.slope,
-        builder=offset_builder(:(mu ~ 1 + offset(gv[g] * slope)))),
+        lines=(:(mu ~ 1 + offset(gv[g] * slope)),)),
     (label="three columns", offset=d -> d.x .* d.x2 .* d.x, moves=false,
-        builder=offset_builder(:(mu ~ 1 + offset(x * x2 * x)))),
+        lines=(:(mu ~ 1 + offset(x * x2 * x)),)),
     (label="a sum of three", offset=d -> d.slope .+ d.x .+ d.x2,
-        builder=offset_builder(:(mu ~ 1 + offset(slope + x + x2)))),
+        lines=(:(mu ~ 1 + offset(slope + x + x2)),)),
     # A scalar alone has no rows: one value on every row of the predictor.
     (label="a scalar alone", offset=d -> fill(d.slope, length(d.y)),
-        builder=offset_builder(:(mu ~ 1 + offset(slope)))),
+        lines=(:(mu ~ 1 + offset(slope)),)),
     (label="a form of scalars alone", offset=d -> fill(2 * d.slope, length(d.y)),
-        builder=offset_builder(:(mu ~ 1 + offset(2 * slope)))),
+        lines=(:(mu ~ 1 + offset(2 * slope)),)),
     (label="math of a scalar alone", offset=d -> fill(log(d.pos), length(d.y)),
-        builder=offset_builder(:(mu ~ 1 + offset(log(pos))))),
+        lines=(:(mu ~ 1 + offset(log(pos))),)),
     # StanBlocks cannot trace an arbitrary callable inside an offset, whatever its
     # arguments: an independent limit, so the oracle alone checks this one.
     (label="a data call keyword", offset=d -> d.x .* d.slope, stan=false,
-        builder=offset_builder(:(mu ~ 1 + offset(scalar_scaled(x; s=slope))))),
+        lines=(:(mu ~ 1 + offset(scalar_scaled(x; s=slope))),)),
     (label="a data-only assignment", offset=d -> d.slope .* d.x,
-        builder=offset_builder(:(sx = slope * x), :(mu ~ 1 + offset(sx)))),
+        lines=(:(sx = slope * x), :(mu ~ 1 + offset(sx)),)),
     (label="an alias", offset=d -> d.slope .* d.x,
-        builder=offset_builder(:(s2 = slope), :(mu ~ 1 + offset(s2 * x)))),
-)
+        lines=(:(s2 = slope), :(mu ~ 1 + offset(s2 * x)),)),
+)) do case
+    (; case..., builder=offset_builder(case.lines...))
+end
 const OFFSET_ASSIGNMENT = only(c for c in OFFSETS if c.label == "a data-only assignment")
-const OFFSET_ALONE = only(c for c in OFFSETS if c.label == "a scalar alone")
+const OFFSET_ALONE = only(c for c in OFFSETS if c.label == "a form of scalars alone")
 
-# Models whose every coordinate the compiled Stan program is the oracle of.
+# All offsets Stan can trace in one model: the k-th predictor `mu_k` holds one and has
+# its own response `y_k`, so an intercept's derivative depends on its own offset only.
+renamed(ex, names) = ex isa Symbol ? get(names, ex, ex) :
+    ex isa Expr ? Expr(ex.head, (renamed(a, names) for a in ex.args)...) : ex
+const JOINT_OFFSETS = [c for c in OFFSETS if get(c, :stan, true)]
+joint_offsets() = brm(Expr(:block, (renamed(line, Dict(:mu => Symbol(:mu_, k), :y => Symbol(:y_, k)))
+    for (k, case) in enumerate(JOINT_OFFSETS) for line in offset_statements(case.lines))...);
+    mod=@__MODULE__)
+joint_data(d) = merge(d, NamedTuple(Symbol(:y_, k) => d.y .+ 0.1k for k in eachindex(JOINT_OFFSETS)))
+
+# Models whose every coordinate the compiled Stan program is the oracle of. A
+# `column` model reads `slope_x`, the product computed beforehand: a second and
+# stricter reference.
 const COMPOSED = (
-    (label="an interaction operand", builder=@brm begin
+    (label="an interaction operand", builder=@brm(begin
         mu ~ 1 + (slope * x) & x2
         effect(mu, :) ~ Normal(0, 2)
         y .~ Normal.(mu, 0.8)
-    end),
+    end), column=@brm(begin
+        mu ~ 1 + slope_x & x2
+        effect(mu, :) ~ Normal(0, 2)
+        y .~ Normal.(mu, 0.8)
+    end)),
     (label="a coefficient's column", builder=@brm begin
         mu ~ 1 + slope * x
         effect(mu, :) ~ Normal(0, 2)
@@ -146,13 +169,19 @@ const COMPOSED = (
     end),
     # The reported composition: a linked predictor of offsets alone, with a sampled
     # value beside the scalar, read through a gather by a Normal law.
-    (label="a linked sum of offsets read by a gather", builder=@brm begin
+    (label="a linked sum of offsets read by a gather", builder=@brm(begin
         sigma ~ Exponential(1)
         level ~ Normal(0, 1)
         log(q) ~ 0 + offset(level) + offset(log(x2)) + offset(slope * x)
         readout = q[row]
         y .~ Normal.(readout, sigma)
-    end),
+    end), column=@brm(begin
+        sigma ~ Exponential(1)
+        level ~ Normal(0, 1)
+        log(q) ~ 0 + offset(level) + offset(log(x2)) + offset(slope_x)
+        readout = q[row]
+        y .~ Normal.(readout, sigma)
+    end)),
     (label="a data law scale beside it", builder=@brm begin
         mu ~ 1 + offset(slope * x)
         effect(mu, :) ~ Normal(0, 2)
@@ -184,39 +213,43 @@ const COMPOSED = (
 )
 
 const REVERSE = AutoEnzyme(; mode=Enzyme.Reverse)
-const SCALAR_FOLDER = joinpath(tempdir(), "brm-rk-data-expression-scalars")
-function scalar_compiled(brmi, label)
-    sb = SBBRMI(brmi; mod=@__MODULE__)
-    mkpath(SCALAR_FOLDER)
-    code = StanBlocks.stan_code(sb)
-    stan = StanBlocks.stan_instantiate(sb; path=joinpath(SCALAR_FOLDER,
-        replace(label, r"[^a-z0-9]+" => "_") * "_" * string(hash(code); base=16) * ".stan"))
-    (; sb, stan, names=BridgeStan.param_unc_names(stan.model))
-end
 scalar_probes(n) = (zeros(n), n == 1 ? [-0.3] : collect(range(-0.3, 0.4; length=n)), fill(0.2, n))
 # The backend's own binding: a data-free replay's holds its frozen fitted values.
 scalar_likelihood(backend) = prepare_query(backend.model, rk_bound_plan(backend), :likelihood)
 offset_oracle(d, offset, u) = sum(logpdf.(Normal.(only(u) .+ offset, 0.8), d.y))
 
-# The RK density and native Reverse gradient against the compiled Stan program.
-function check_against_stan(backend, brmi, label)
+# The RK density and native Reverse gradient against the compiled Stan program, and
+# against the model that reads the product as a column. Returns the Stan source.
+function check_against_stan(backend, label)
     problem = rk_logdensity_problem(backend; ad_backend=REVERSE)
-    c = scalar_compiled(brmi, label)
-    t = brm_coordinate_transport(backend, c.sb, String.(c.names))
+    sb = SBBRMI(parent(backend); mod=@__MODULE__)
+    stan = build_stan(sb, "data-expression-" * replace(label, r"[^a-z0-9]+" => "-"))
+    t = brm_coordinate_transport(backend, sb, String.(BridgeStan.param_unc_names(stan.model)))
     for u in scalar_probes(LogDensityProblems.dimension(problem))
         before = copy(u)
         value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
-        stan_value, stan_gradient = BridgeStan.log_density_gradient(c.stan.model,
+        stan_value, stan_gradient = BridgeStan.log_density_gradient(stan.model,
             brm_rk_to_stan(t, u); propto=false, jacobian=true)
         @test value ≈ stan_value atol=1e-10 rtol=1e-11
         @test gradient ≈ brm_stan_to_rk(t, stan_gradient) atol=1e-9 rtol=1e-10
         @test u == before
     end
+    (; problem, code=StanBlocks.stan_code(sb))
+end
+function check_against_column(problem, brmi)
+    column = rk_logdensity_problem(RKBRMI(brmi); ad_backend=REVERSE)
+    @test LogDensityProblems.dimension(problem) == LogDensityProblems.dimension(column)
+    for u in scalar_probes(LogDensityProblems.dimension(problem))
+        value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
+        expected, expected_gradient = LogDensityProblems.logdensity_and_gradient(column, u)
+        @test value ≈ expected atol=1e-12 rtol=1e-12
+        @test gradient ≈ expected_gradient atol=1e-12 rtol=1e-12
+    end
 end
 
-# One program serves both values, and no emitted statement spells a value.
-function check_one_program(builder, data, other)
-    a, b = RKBRMI(builder(data)), RKBRMI(builder(other))
+# One program serves both values, and no emitted statement spells a value of `data`,
+# which `a` was fitted to.
+function check_one_program(a, b, data)
     ea, eb = BRM._rk_emit_ast(a.plan), BRM._rk_emit_ast(b.plan)
     @test ea.main == eb.main
     @test ea.defs == eb.defs
@@ -226,8 +259,11 @@ function check_one_program(builder, data, other)
     for value in (data.slope, data.pos)
         @test !occursin(string(value), source)
     end
-    a, b
 end
+
+# The fit of an offset's model to `scalar_data()`, built once for all sets.
+const OFFSET_FITS = Dict{String,Any}()
+offset_fit(case) = get!(() -> RKBRMI(case.builder(scalar_data())), OFFSET_FITS, case.label)
 
 same_input(x, y) = isequal(x, y) || (x isa AbstractArray && y isa AbstractArray &&
     size(x) == size(y) && all(same_input.(x, y)))
@@ -235,125 +271,57 @@ same_inputs(x, y) = Set(keys(x)) == Set(keys(y)) && all(n -> same_input(x[n], y[
 
 @testset "RKBRMI scalar data fields in data expressions" begin
 
-@stestset "an offset binds the scalar at run time and agrees with SBBRMI" begin
-    data = scalar_data()
-    for case in OFFSETS
-        @testset "$(case.label)" begin
-            original = deepcopy(data)
-            brmi = case.builder(data)
-            backend = check_rk_source_roundtrip(RKBRMI(brmi); ad_backend=REVERSE)
-            @test backend.model.layout.total == 1
-            likelihood = scalar_likelihood(backend)
-            for u in scalar_probes(1)
-                @test Base.invokelatest(likelihood, u) ≈
-                    offset_oracle(data, case.offset(data), u) atol=1e-10 rtol=1e-11
-            end
-            get(case, :stan, true) && check_against_stan(backend, brmi, case.label)
-            @test data == original
+for case in OFFSETS
+    @stestset "offset: $(case.label)" begin
+        data = scalar_data()
+        other = changed_scalars(data)
+        original = deepcopy(data)
+        a, b = offset_fit(case), RKBRMI(case.builder(other))
+        # The joint model below compares the gradients of the cases Stan can trace.
+        check_rk_source_roundtrip(a; ad_backend=get(case, :stan, true) ? nothing : REVERSE)
+        @test a.model.layout.total == 1
+        # Another value emits the same program and moves the density.
+        check_one_program(a, b, data)
+        la, lb = scalar_likelihood(a), scalar_likelihood(b)
+        for u in scalar_probes(1)
+            @test Base.invokelatest(la, u) ≈
+                offset_oracle(data, case.offset(data), u) atol=1e-10 rtol=1e-11
+            @test Base.invokelatest(lb, u) ≈
+                offset_oracle(other, case.offset(other), u) atol=1e-10 rtol=1e-11
+            get(case, :moves, true) &&
+                @test !isapprox(Base.invokelatest(la, u), Base.invokelatest(lb, u); rtol=1e-6)
         end
-    end
-end
-
-@stestset "another value emits the same program and moves the density" begin
-    data = scalar_data()
-    other = changed_scalars(data)
-    for case in OFFSETS
-        @testset "$(case.label)" begin
-            a, b = check_one_program(case.builder, data, other)
-            # SBBRMI serves both values with one program too: the value is Stan data.
-            get(case, :stan, true) &&
-                @test StanBlocks.stan_code(SBBRMI(case.builder(data); mod=@__MODULE__)) ==
-                    StanBlocks.stan_code(SBBRMI(case.builder(other); mod=@__MODULE__))
-            la, lb = scalar_likelihood(a), scalar_likelihood(b)
-            for u in scalar_probes(1)
-                @test Base.invokelatest(lb, u) ≈
-                    offset_oracle(other, case.offset(other), u) atol=1e-10 rtol=1e-11
-                get(case, :moves, true) &&
-                    @test !isapprox(Base.invokelatest(la, u), Base.invokelatest(lb, u); rtol=1e-6)
-            end
-        end
-    end
-end
-
-@stestset "a composed model agrees with SBBRMI at both values, in one program" begin
-    data = scalar_data()
-    other = changed_scalars(data)
-    for case in COMPOSED
-        @testset "$(case.label)" begin
-            for d in (data, other)
-                brmi = case.builder(d)
-                backend = check_rk_source_roundtrip(RKBRMI(brmi); ad_backend=REVERSE)
-                check_against_stan(backend, brmi, case.label)
-            end
-            check_one_program(case.builder, data, other)
+        # SBBRMI serves both values with one program too: the value is Stan data.
+        get(case, :stan, true) &&
             @test StanBlocks.stan_code(SBBRMI(case.builder(data); mod=@__MODULE__)) ==
                 StanBlocks.stan_code(SBBRMI(case.builder(other); mod=@__MODULE__))
-        end
+        @test data == original
     end
 end
 
-# A precomputed column also provides an independent check of the staged operand,
-# with the same stated prior on both interaction coefficients.
-@stestset "an interaction operand equals a precomputed column" begin
-    data = scalar_data()
-    other = changed_scalars(data)
-    scalar = @brm begin
-        mu ~ 1 + (slope * x) & x2
-        effect(mu, :) ~ Normal(0, 2)
-        y .~ Normal.(mu, 0.8)
-    end
-    column = @brm begin
-        mu ~ 1 + slope_x & x2
-        effect(mu, :) ~ Normal(0, 2)
-        y .~ Normal.(mu, 0.8)
-    end
-    for d in (data, other)
-        rs = check_rk_source_roundtrip(RKBRMI(scalar(d)); ad_backend=REVERSE)
-        rc = RKBRMI(column(merge(d, (; slope_x=d.slope .* d.x))))
-        ps = rk_logdensity_problem(rs; ad_backend=REVERSE)
-        pc = rk_logdensity_problem(rc; ad_backend=REVERSE)
-        @test LogDensityProblems.dimension(ps) == LogDensityProblems.dimension(pc)
-        for u in scalar_probes(LogDensityProblems.dimension(ps))
-            vs, gs = LogDensityProblems.logdensity_and_gradient(ps, u)
-            vc, gc = LogDensityProblems.logdensity_and_gradient(pc, u)
-            @test vs ≈ vc atol=1e-12 rtol=1e-12
-            @test gs ≈ gc atol=1e-12 rtol=1e-12
-        end
-    end
-    check_one_program(scalar, data, other)
+@stestset "all offsets in one model agree with SBBRMI" begin
+    brmi = joint_offsets()(joint_data(scalar_data()))
+    backend = check_rk_source_roundtrip(RKBRMI(brmi); ad_backend=REVERSE)
+    @test backend.model.layout.total == length(JOINT_OFFSETS) == 16
+    check_against_stan(backend, "all offsets")
+    # Beside others every predictor has rows; alone, a predictor of scalars has none.
+    check_against_stan(offset_fit(OFFSET_ALONE), OFFSET_ALONE.label)
 end
 
-# The reporter's composition: a precomputed column is the same model at every value
-# of the scalar, as a positive control that the two programs read one number each.
-@stestset "the scalar spelling equals a precomputed column" begin
-    data = scalar_data()
-    scalar = @brm begin
-        sigma ~ Exponential(1)
-        level ~ Normal(0, 1)
-        log(q) ~ 0 + offset(level) + offset(log(x2)) + offset(slope * x)
-        readout = q[row]
-        y .~ Normal.(readout, sigma)
-    end
-    column = @brm begin
-        sigma ~ Exponential(1)
-        level ~ Normal(0, 1)
-        log(q) ~ 0 + offset(level) + offset(log(x2)) + offset(slope_x)
-        readout = q[row]
-        y .~ Normal.(readout, sigma)
-    end
-    for slope in (-0.4, 0.9)
-        d = merge(data, (; slope))
-        rs = RKBRMI(scalar(d))
-        rc = RKBRMI(column(merge(d, (; slope_x=slope .* d.x))))
-        ps = rk_logdensity_problem(rs; ad_backend=REVERSE)
-        pc = rk_logdensity_problem(rc; ad_backend=REVERSE)
-        @test coordinate_names(rs.model.layout) == coordinate_names(rc.model.layout)
-        for u in scalar_probes(2)
-            vs, gs = LogDensityProblems.logdensity_and_gradient(ps, u)
-            vc, gc = LogDensityProblems.logdensity_and_gradient(pc, u)
-            @test vs ≈ vc atol=1e-12 rtol=1e-12
-            @test gs ≈ gc atol=1e-12 rtol=1e-12
+for case in COMPOSED
+    @stestset "composed: $(case.label)" begin
+        data = scalar_data()
+        # The printed program is the same at the second value, so one round trip is enough.
+        backends = [RKBRMI(case.builder(d)) for d in (data, changed_scalars(data))]
+        check_rk_source_roundtrip(first(backends); ad_backend=REVERSE)
+        check_one_program(backends..., data)
+        codes = map(backends, (data, changed_scalars(data))) do backend, d
+            (; problem, code) = check_against_stan(backend, case.label)
+            haskey(case, :column) && check_against_column(problem,
+                case.column(merge(d, (; slope_x=d.slope .* d.x))))
+            code
         end
+        @test codes[1] == codes[2]
     end
 end
 
@@ -365,7 +333,7 @@ end
     for case in OFFSETS
         case.label == "a gather" && continue
         @testset "$(case.label)" begin
-            fit = RKBRMI(case.builder(data))
+            fit = offset_fit(case)
             omitted = reprocess(fit, rows)
             offset(d) = case.offset(merge((; gv=data.gv, count=data.count, pos=data.pos,
                 slope=data.slope), d))
@@ -442,7 +410,7 @@ end
     end
     brmi = builder(data)
     fit = check_rk_source_roundtrip(RKBRMI(brmi); ad_backend=REVERSE)
-    check_against_stan(fit, brmi, "prior and offset")
+    check_against_stan(fit, "prior and offset")
     rows = (; x=data.x[1:3], y=data.y[1:3])
     @test reprocess(fit, rows) isa RKBRMI
     # refused: a design cannot change a fitted prior (brm-use reactivekernels.md).
@@ -452,11 +420,9 @@ end
 @stestset "a design binder binds what a reprocess binds" begin
     data = scalar_data()
     rows = (; x=data.x[1:3], x2=data.x2[1:3], y=data.y[1:3])
-    for (label, builder) in (("offset", OFFSETS[1].builder),
-            ("assignment", OFFSET_ASSIGNMENT.builder),
-            ("a scalar alone", OFFSET_ALONE.builder))
-        @testset "$label" begin
-            fit = RKBRMI(builder(data))
+    for case in (OFFSETS[1], OFFSET_ASSIGNMENT, OFFSET_ALONE)
+        @testset "$(case.label)" begin
+            fit = offset_fit(case)
             binder = rk_design_binder(fit)
             for design in (rows, merge(rows, (; slope=0.9)),
                     (; x=data.x[2:5], x2=data.x2[2:5], y=data.y[2:5], slope=1.3))
@@ -469,15 +435,12 @@ end
 @stestset "a data-free replay reads the scalar like a frozen one" begin
     data = scalar_data()
     rows = (; x=data.x[1:3], y=data.y[1:3])
-    for (label, builder) in (("offset", OFFSETS[1].builder),
-            ("column times scalar", OFFSETS[2].builder),
-            ("assignment", OFFSET_ASSIGNMENT.builder),
-            ("a scalar alone", OFFSET_ALONE.builder))
-        @testset "$label" begin
-            fit = RKBRMI(builder(data))
+    for case in (OFFSETS[1], OFFSETS[2], OFFSET_ASSIGNMENT, OFFSET_ALONE)
+        @testset "$(case.label)" begin
+            fit = offset_fit(case)
             state = brm_fitted_state(fit)
             for design in (rows, merge(rows, (; slope=0.9)))
-                template = builder(design)
+                template = case.builder(design)
                 @test BRM._brm_declaration_text(template) == state.declaration
                 free = RKBRMI(template, state)
                 frozen = reprocess(fit, design)
@@ -489,7 +452,7 @@ end
         end
     end
     # An unbound operand must not make different declarations interchangeable.
-    state = brm_fitted_state(RKBRMI(OFFSETS[1].builder(data)))
+    state = brm_fitted_state(offset_fit(OFFSETS[1]))
     @test_throws "exported from another model" RKBRMI(OFFSETS[2].builder(rows), state)
     transform = @brm begin
         mu ~ 0 + standardize(slope * x)

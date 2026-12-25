@@ -168,13 +168,14 @@ function same_posterior_rk(brmi; seeds=1:3)
     rk, problem
 end
 
-function same_jax_module(rk, problem; seeds=1:2)
+function same_jax_module(rk, problem; seeds=1:2,
+        forms=(BRM_JAX_DENSITY_FORMS..., "constrain_jit"))
     src = jax_source(rk.model, BRM.rk_bound_plan(rk))
     @test src isa JAXSource
     brm_jax_require_python() || return
     n = LogDensityProblems.dimension(problem)
     us = [0.1 .* randn(Xoshiro(seed), n) for seed in seeds]
-    run = brm_jax_run(src, [BRM.rk_bound_data(rk, src)], [us])
+    run = brm_jax_run(src, [BRM.rk_bound_data(rk, src)], [us]; forms)
     for (j, u) in enumerate(us)
         lp, grad = LogDensityProblems.logdensity_and_gradient(problem, u)
         point = run.datasets[1]["points"][j]
@@ -424,7 +425,9 @@ end
     end
     patches = Page.renewal_patch_data()
     pool = [200.0 * g for g in eachindex(patches.pop)]
-    same_jax_module(same_posterior_rk(epirenewal_pooled_patch_model(merge(patches, (; pool))); seeds=1:1)...; seeds=1:1)
+    # Every form of this module has to run in Python, not only the compared ones.
+    same_jax_module(same_posterior_rk(epirenewal_pooled_patch_model(merge(patches, (; pool))); seeds=1:1)...;
+        seeds=1:1, forms=BRM_JAX_FORMS)
 end
 
 # ── the model's own rule for a day's infections: `renewal(...; infect)` ──────────────

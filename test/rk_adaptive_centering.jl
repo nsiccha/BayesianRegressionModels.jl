@@ -425,6 +425,9 @@ end
         rk_logdensity_problem(rk; ad_backend=AD), AD; fields=true), rk)
     @test [r.term for r in rows] == vcat(fill(1, S), 2)
     @test last(rows).level == "g"
+    # The plain-data rows carry each cell's scale shift.
+    @test [c.scale.log_scale_shift for c in adaptive_centering_cells(rk).cells
+           if c.family === :car] ≈ vcat(log.(inv_scale[area_of]) ./ 2, 0.0)
 end
 
 @stestset "a cdar walk alone: innovation scales are the walk's marginal spread" begin

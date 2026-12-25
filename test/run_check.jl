@@ -1,0 +1,133 @@
+# Self-check for test/run.jl on toy files (stdlib only; a few short `julia`
+# processes):
+#
+#     julia --project=test test/run_check.jl
+using Test
+
+const TOYS = Dict(
+    # Two sets a filter can choose between.
+    "fruit.jl" => """
+        using Test, ToyShared
+        include($(repr(joinpath(@__DIR__, "testset_filter.jl"))))
+        @stestset "apple" begin println("ran apple"); @test true end
+        @stestset "orange" begin println("ran orange"); @test true end
+        """,
+    "vegetable.jl" => """
+        using Test, ToyShared
+        include($(repr(joinpath(@__DIR__, "testset_filter.jl"))))
+        @stestset "leek" begin println("ran leek"); @test true end
+        print("a line without its end")
+        """,
+    # Its failed sets do not keep the later ones from running, up to the third.
+    "bruised.jl" => """
+        using Test, ToyShared
+        include($(repr(joinpath(@__DIR__, "testset_filter.jl"))))
+        @stestset "plum" begin println("ran plum"); @test 1 == 2; println("ended plum") end
+        @stestset "pear" begin println("ran pear"); @test true end
+        @stestset "fig" begin error("toy fig") end
+        @stestset "date" begin println("ran date"); @test 1 == 2 end
+        @stestset "lime" begin println("ran lime"); @test true end
+        """,
+    "red.jl" => """
+        using Test, ToyShared
+        @testset "red" begin @test 1 == 2 end
+        """,
+    "throws.jl" => """
+        using Test, ToyShared
+        error("toy failure")
+        """,
+    # Checks that a package is absent, and imports it afterwards.
+    "absent.jl" => """
+        using Test
+        @test !any(key -> key.name == "ToyShared", keys(Base.loaded_modules))
+        using ToyShared
+        @test ToyShared.loaded
+        """,
+    "ToyShared.jl" => """
+        __precompile__(false)
+        module ToyShared
+        const loaded = true
+        __init__() = println("loaded ToyShared")
+        end
+        """)
+
+function run_toys(files...; filter="", failfast=false)
+    mktempdir() do dir
+        foreach(((name, text),) -> write(joinpath(dir, name), text), pairs(TOYS))
+        args = [joinpath(dir, file) for file in files]
+        out = IOBuffer()
+        command = addenv(`$(Base.julia_cmd()) --startup-file=no $(joinpath(@__DIR__, "run.jl")) $args`,
+            "JULIA_LOAD_PATH" => join([dir, "@stdlib"], Sys.iswindows() ? ';' : ':'),
+            "BRM_TEST_FILTER" => filter, "JULIA_TEST_FAILFAST" => failfast)
+        ok = success(pipeline(command; stdout=out, stderr=out))
+        text = String(take!(out))
+        # Each state line without its directory and its seconds.
+        lines = [replace(line, r"^TEST_FILE (\w+) \S*/(\w+)\.jl( \d+\.\d s)?$" =>
+                s"\1 \2") => endswith(line, " s")
+            for line in split(text, '\n') if startswith(line, "TEST_FILE ")]
+        (; ok, text, states=first.(lines), timed=first.(Base.filter(last, lines)))
+    end
+end
+
+@testset "each file's state goes out as it happens" begin
+    run = run_toys("vegetable.jl", "red.jl", "throws.jl", "fruit.jl")
+    @test !run.ok
+    @test run.states == ["queued vegetable", "queued red", "queued throws", "queued fruit",
+        "start vegetable", "passed vegetable", "start red", "failed red",
+        "start throws", "failed throws", "start fruit", "passed fruit"]
+    @test run.timed == ["passed vegetable", "failed red", "failed throws", "passed fruit"]
+    @test occursin("toy failure", run.text)
+    # The shared package loads after the queue is known and before the first file.
+    position(text) = first(findfirst(text, run.text))
+    @test position("TEST_FILE queued") < position("loaded ToyShared") < position("TEST_FILE start")
+end
+
+@testset "a file's later sets run after a failed one, until three have failed" begin
+    run = run_toys("bruised.jl:plum,pear,fig", "vegetable.jl")
+    @test !run.ok
+    @test run.states[3:end] == ["start bruised", "failed bruised", "start vegetable", "passed vegetable"]
+    @test occursin("ended plum", run.text) && occursin("ran pear", run.text) &&
+        occursin("toy fig", run.text)
+    @test occursin("failed sets: \"plum\", \"fig\"", run.text)
+    whole = run_toys("bruised.jl")
+    @test !whole.ok
+    @test occursin("ran date", whole.text) && !occursin("ran lime", whole.text)
+    first_only = run_toys("bruised.jl"; failfast=true)
+    @test !first_only.ok
+    @test occursin("ran plum", first_only.text)
+    @test !occursin("ended plum", first_only.text) && !occursin("ran pear", first_only.text)
+end
+
+@testset "a file can check that a package is absent before it imports it" begin
+    run = run_toys("absent.jl")
+    @test run.ok
+    @test run.states == ["queued absent", "start absent", "passed absent"]
+end
+
+@testset "a file's own filters choose its sets and leave the other files whole" begin
+    run = run_toys("fruit.jl:orange", "vegetable.jl")
+    @test run.ok
+    @test !occursin("ran apple", run.text)
+    @test occursin("ran orange", run.text) && occursin("ran leek", run.text)
+    both = run_toys("fruit.jl:orange, apple")
+    @test both.ok && occursin("ran apple", both.text) && occursin("ran orange", both.text)
+    # A filter that matches nothing in its file is an error of that file alone.
+    none = run_toys("fruit.jl:pear", "vegetable.jl")
+    @test !none.ok
+    @test none.states[3:end] == ["start fruit", "failed fruit", "start vegetable", "passed vegetable"]
+end
+
+@testset "filters for a file that cannot choose its sets stop the run" begin
+    run = run_toys("vegetable.jl", "red.jl:red")
+    @test !run.ok
+    @test occursin("red.jl has no `@stestset`", run.text) && occursin("\"red\"", run.text)
+    @test isempty(run.states) && !occursin("ran leek", run.text)
+end
+
+@testset "BRM_TEST_FILTER skips a file without a match" begin
+    run = run_toys("fruit.jl", "vegetable.jl"; filter="leek")
+    @test run.ok
+    @test run.states[3:end] == ["start fruit", "skipped fruit", "start vegetable", "passed vegetable"]
+    @test run.timed == ["passed vegetable"]
+    @test !run_toys("fruit.jl", "vegetable.jl"; filter="pear").ok
+end

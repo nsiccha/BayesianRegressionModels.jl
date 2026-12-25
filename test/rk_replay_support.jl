@@ -14,5 +14,5 @@ function graph_value(rk, want, u)
 end
 
 point(rk) = collect(range(-0.6, 0.8; length=rk.model.layout.total))
-density(rk, u) = LogDensityProblems.logdensity(
-    rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
+include(joinpath(@__DIR__, "rk_density.jl"))
+const density = rk_density
