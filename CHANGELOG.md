@@ -19,7 +19,8 @@ instead of failing at run time.
   SBBRMI. In `mu ~ 1 + (1 | a) + (1 | b)` a constant moves freely between the
   intercept and either grouping's effects, which no centring of a level removes.
   The sampler now moves in the intercept plus the groupings' weighted means, those
-  means and the contrasts between levels; the same holds for a slope. The model,
+  means and the contrasts between levels; the same holds for a slope, and for a
+  grouping beside another one compiled as sum-to-zero contrasts. The model,
   its priors, start values and returned draws do not change. What changes is the
   sampler's own coordinates: the wrapper's `reparametrizer` is a WarmupHMC
   `ComposedReparametrization` around the cells, `adaptive_centering_controls` rows

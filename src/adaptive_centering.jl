@@ -2967,8 +2967,10 @@ function _adaptive_ranef_locations(model, blocks, unc_names;
         out[block] = _adaptive_block_locations(block, blocks, margins, rows, nested,
                                                projector, coefficient)
     end
+    absorbing(predictor, label) = _adaptive_absorbing_coordinate(d, predictor, label,
+        coefficient(predictor, label), unc_names)
     isnothing(means) || _adaptive_split_means!(means, out, blocks, margins, nested,
-                                               projector, coefficient, held)
+                                               projector, absorbing, held)
     out
 end
 

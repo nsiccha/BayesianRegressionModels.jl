@@ -3556,9 +3556,11 @@ plus the block's weighted mean effect, in that mean, and in the contrasts betwee
 the block's levels. The weights are the coefficient's own row weights (a level's
 share of the rows for an intercept, `sum(x^2)` within the level for a slope),
 read from the design; a grouping that contains another one uses fixed weights
-instead, with which the finer levels stay centred on one level each. This is a fixed, volume-preserving change of coordinates
-before the centring: the model, its priors, start values and returned draws are
-the same. The contrasts are centred on the projections above without the
+instead, with which the finer levels stay centred on one level each. Beside a
+grouping compiled as sum-to-zero contrasts, the coefficient is the sampled
+`s2z_theta`, which already includes that grouping's mean. This is a fixed,
+volume-preserving change of coordinates before the centring: the model, its
+priors, start values and returned draws are the same. The contrasts are centred on the projections above without the
 coefficient, and the mean on 0. The coordinates of a block stay as they are when
 no term has such a coefficient, and
 - when the coefficient has its own population cell, or a scale reads it: that

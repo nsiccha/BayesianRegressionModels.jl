@@ -18,6 +18,8 @@
 #   own inverse, so `u` has the prior of `z`: independent standard normals;
 # - a matched population coefficient absorbs the block's mean,
 #   `beta' = beta + sum_g p[g] * b[k, g]`, with weights `p` that sum to one.
+#   Beside the sum-to-zero contrasts of another grouping, `beta` is the sampled
+#   sum of the coefficient and that grouping's mean.
 #
 # Both steps have log-Jacobian 0 and the model, its priors and its returned
 # draws do not change. The `n - 1` contrasts carry no constant, so their cells
@@ -92,6 +94,21 @@ function _adaptive_held_coefficients(blocks, population_blocks, level_blocks, pr
         union!(held, _adaptive_read_coordinates(b))
     end
     _AdaptiveHeldCoefficients(held, Set{Symbol}(predictors))
+end
+
+# The coordinate that can absorb the mean of a grouping's effects on coefficient
+# `label`: the coefficient's own (`coordinate`), or, where the sum-to-zero
+# contrasts of another grouping absorbed the coefficient, the sampled sum of it
+# and that grouping's mean. The rows read that sum as they would the coefficient.
+function _adaptive_absorbing_coordinate(descriptor, predictor, label, coordinate, unc_names)
+    coordinate == 0 || return coordinate
+    for b in _brm_absorbing_blocks(descriptor, predictor)
+        b isa S2ZEffectBlock || continue
+        p = findfirst(==(label), b.population_columns)
+        isnothing(p) && continue
+        return something(findfirst(==("$(b.population).$p"), unc_names), 0)
+    end
+    0
 end
 
 _adaptive_level_scaled(::AdaptiveCenteringBlock) = false
