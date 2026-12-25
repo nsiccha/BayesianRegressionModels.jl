@@ -103,13 +103,16 @@ function _adaptive_term_rows(p::_AdaptiveProjector, predictor::Symbol,
                              coefficient::Symbol, ranef::RanefBlock)
     context = _adaptive_projector_context(p)
     lookup = Dict{Any,Int}(_brm_transport_level(l) => g for (g, l) in enumerate(ranef.levels))
-    for declaration in context.group_declarations
+    for (i, declaration) in enumerate(context.group_declarations)
         declaration.predictor === predictor && declaration.id === ranef.id || continue
         declaration.descriptor isa Tuple && continue
         membership = declaration.raw_group isa MultiMembershipTerm
         membership && _brm_mm_group_names(declaration.raw_group) != ranef.group && continue
-        plans = _brm_simple_random_effect_plans(p.brmi, predictor, context;
-                                                select = x -> x === declaration)
+        # Both contexts list the model's declarations in the same order.
+        source = membership ? _adaptive_member_context(p) : context
+        chosen = source.group_declarations[i]
+        plans = _brm_simple_random_effect_plans(p.brmi, predictor, source;
+                                                select = x -> x === chosen)
         for plan in something(plans, ())
             isnothing(plan.by) || continue
             membership || plan.group === ranef.group || continue

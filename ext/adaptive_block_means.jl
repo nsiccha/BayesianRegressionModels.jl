@@ -60,7 +60,7 @@ const _BlockMeansProblem = WarmupHMC.ReparametrizedProblem{<:_BlockMeansReparame
 # `problem`, a wrapper of split cells, composed with the fixed map that returns
 # its positions to the model. Without a split block it is the wrapper itself.
 _with_block_means(problem, ::Nothing) = problem
-function _with_block_means(problem::WarmupHMC.ReparametrizedProblem, means)
+function _with_block_means(problem, means::Vector{BRM._AdaptiveBlockMeans})
     isempty(means) && return problem
     inner, adaptive = _fixed_and_adaptive(problem.reparametrizer)
     adaptive, plan = _composable(adaptive, problem.scoring_plan)

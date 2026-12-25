@@ -129,7 +129,8 @@ walked(df) = @brm df begin
 end
 
 layout_names(rk) = String.(BRM._rk_layout_coordinate_names(rk))
-at(names, name) = only(findall(==(name), names))
+# The `k`-th population coefficient of `mu`; a single one has no index.
+coefficient(names, k) = findall(startswith("pop_mu.beta_pop"), names)[k]
 
 # The `(group, coefficient)` margins whose mean is a coordinate of its own.
 split_margins(rows) = Set((r.group, r.margin.coefficient) for r in rows if r.level === :mean)
@@ -261,7 +262,7 @@ end
     r = tanh(x[only(A.cholesky_free)])
     effects_a = Diagonal(exp.(x[A.log_scales])) * [1 0; r sqrt(1 - r^2)] * z_a
     effects_b = exp(x[only(B.log_scales)]) .* vec(z_b)
-    intercept, slope = at(names, "pop_mu.beta_pop.1"), at(names, "pop_mu.beta_pop.2")
+    intercept, slope = coefficient(names, 1), coefficient(names, 2)
     @test y[intercept] ≈ x[intercept] - dot(rows_a, effects_a[1, :]) - dot(rows_b, effects_b)
     @test y[slope] ≈ x[slope] - dot(square_a, effects_a[2, :])
     others = setdiff(eachindex(x), A.effects, B.effects, (intercept, slope))
@@ -294,7 +295,7 @@ end
                for l in M.ranef.levels] ./ length(df.y)
     share_a = [count(==(l), df.a) for l in A.ranef.levels] ./ length(df.y)
     effects(b) = exp(x[only(b.log_scales)]) .* vec(y[b.effects])
-    beta = at(names, "pop_mu.beta_pop.1")
+    beta = coefficient(names, 1)
     @test sum(share_m) ≈ 1
     @test y[beta] ≈ x[beta] - dot(share_m, effects(M)) - dot(share_a, effects(A))
     rows = adaptive_centering_controls(adaptive_centering_problem(rk, target, AD), rk)
@@ -384,7 +385,7 @@ end
     ia, ib = level(blocks[:a], :a), level(blocks[:b], :b)
     fitted = mean(map(eachcol(draws)) do d
         effect(b, i) = exp(d[only(b.log_scales)]) .* d[vec(b.effects)][i]
-        d[at(names, "pop_mu.beta_pop.1")] .+ effect(blocks[:a], ia) .+ effect(blocks[:b], ib)
+        d[coefficient(names, 1)] .+ effect(blocks[:a], ia) .+ effect(blocks[:b], ib)
     end)
     X = [ones(length(df.y)) (ia .== (2:4)') (ib .== (2:5)')]
     @test maximum(abs, fitted .- X * (X \ df.y)) < 0.25
