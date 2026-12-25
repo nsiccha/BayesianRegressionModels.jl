@@ -181,13 +181,25 @@ end
 
 # A cell law that broadcasts takes its bounds by position (snag
 # censored-bounds-a6c0c5df). `law` is the observation of the toy cell.
-macro toy_cell(law, loc=:(exp(eta[i]) .+ time[obs[i]]))
+macro toy_cell(law)
     esc(quote
         @brm begin
             eta ~ 1 + (1 | p | subject)
             obs = groups(obs_subject => subject)
             @plate for i in eachindex(subject)
-                loc[i] = $loc
+                loc[i] = exp(eta[i]) .+ time[obs[i]]
+                $law
+            end
+        end
+    end)
+end
+# The toy cell of one number.
+macro toy_number(law)
+    esc(quote
+        @brm begin
+            eta ~ 1 + (1 | p | subject)
+            @plate for i in eachindex(subject)
+                loc[i] = exp(eta[i]) + time[i]
                 $law
             end
         end
@@ -223,20 +235,20 @@ end
 @testset "one number per cell: positional bounds are described as the keyword ones" begin
     # A cell of several entries has no undotted law, so only this one can give
     # its bounds by keyword.
-    data = (; subject=[1, 2], obs_subject=[1, 2], time=[0.2, 0.3], lo=[0.0, 0.1],
+    data = (; subject=[1, 2], time=[0.2, 0.3], lo=[0.0, 0.1],
         hi=[0.5, 0.9], y=[0.4, 1.2])
     for (keyword, positional) in (
-            @toy_cell(y[i] ~ censored(Normal(loc[i], 0.3); lower=lo[i]), exp(eta[i]) + time[i]) =>
-                @toy_cell(y[i] .~ censored.(Normal.(loc[i], 0.3), lo[i], nothing), exp(eta[i]) + time[i]),
+            @toy_number(y[i] ~ censored(Normal(loc[i], 0.3); lower=lo[i])) =>
+                @toy_number(y[i] .~ censored.(Normal.(loc[i], 0.3), lo[i], nothing)),
             # The keyword `upper=nothing` is no limit either.
-            @toy_cell(y[i] ~ censored(Normal(loc[i], 0.3); lower=lo[i], upper=nothing), exp(eta[i]) + time[i]) =>
-                @toy_cell(y[i] .~ censored.(Normal.(loc[i], 0.3), lo[i], nothing), exp(eta[i]) + time[i]),
-            @toy_cell(y[i] ~ censored(Normal(loc[i], 0.3); upper=hi[i]), exp(eta[i]) + time[i]) =>
-                @toy_cell(y[i] .~ censored.(Normal.(loc[i], 0.3), nothing, hi[i]), exp(eta[i]) + time[i]),
-            @toy_cell(y[i] ~ censored(Normal(loc[i], 0.3); lower=lo[i], upper=hi[i]), exp(eta[i]) + time[i]) =>
-                @toy_cell(y[i] .~ censored.(Normal.(loc[i], 0.3), lo[i], hi[i]), exp(eta[i]) + time[i]),
-            @toy_cell(y[i] ~ truncated(Normal(loc[i], 0.3); lower=0.0, upper=5.0), exp(eta[i]) + time[i]) =>
-                @toy_cell(y[i] .~ truncated.(Normal.(loc[i], 0.3), 0.0, 5.0), exp(eta[i]) + time[i]))
+            @toy_number(y[i] ~ censored(Normal(loc[i], 0.3); lower=lo[i], upper=nothing)) =>
+                @toy_number(y[i] .~ censored.(Normal.(loc[i], 0.3), lo[i], nothing)),
+            @toy_number(y[i] ~ censored(Normal(loc[i], 0.3); upper=hi[i])) =>
+                @toy_number(y[i] .~ censored.(Normal.(loc[i], 0.3), nothing, hi[i])),
+            @toy_number(y[i] ~ censored(Normal(loc[i], 0.3); lower=lo[i], upper=hi[i])) =>
+                @toy_number(y[i] .~ censored.(Normal.(loc[i], 0.3), lo[i], hi[i])),
+            @toy_number(y[i] ~ truncated(Normal(loc[i], 0.3); lower=0.0, upper=5.0)) =>
+                @toy_number(y[i] .~ truncated.(Normal.(loc[i], 0.3), 0.0, 5.0)))
         @test described_density(keyword, data) == described_density(positional, data)
     end
 end
