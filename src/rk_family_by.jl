@@ -319,7 +319,10 @@ function _rk_family_by_observation!(defs, bindings, taken, observation,
     name = observation.name
     isempty(distribution.kwargs) && length(distribution.args) >= 2 || error(
         "RK backend: response `$name ~ family_by(code, D1, D2, …)` takes a code and its laws")
-    code, laws = first(distribution.args), distribution.args[2:end]
+    # `Base.tail` and a loop rather than `[2:end]` on values of unknown type:
+    # packages add `lastindex` methods, which would drop this function's cached
+    # code and its callers'.
+    code, laws = first(distribution.args), Base.tail(distribution.args)
     _rk_family_by_check_response_code(name, code, length(laws), columns)
     ports, actuals = Symbol[], Any[]
     function port!(stem, argument)
@@ -378,8 +381,10 @@ function _rk_family_by_observation!(defs, bindings, taken, observation,
         end
         weight === nothing ? density : Expr(:call, :*, weight, density)
     end
-    body = foldr(((k, term), rest) -> Expr(:if, Expr(:call, :(==), code_port, k), term, rest),
-        collect(enumerate(terms))[1:end-1]; init=last(terms))
+    body = last(terms)
+    for k in length(terms)-1:-1:1
+        body = Expr(:if, Expr(:call, :(==), code_port, k), terms[k], body)
+    end
     density = _rk_ast_fresh_name(string(name, "_family_by_logdensity"), taken)
     if _rk_family_by_response_source!(defs, bindings, density, ports,
             Tuple(graph_laws), kind, weight) === nothing

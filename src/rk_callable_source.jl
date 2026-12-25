@@ -182,11 +182,14 @@ _rk_callable_counts(@nospecialize(callable), (arity, keywords)) = isempty(keywor
 # These two read the callable untyped, so that a model's every function shares
 # one compiled copy of them.
 function _rk_callable_signatures(@nospecialize(callable), found::Set{Tuple{Int,Tuple}})
-    signatures = Tuple{Int,Tuple}[]
+    # Sorted as `Any`: copying part of a `Vector{Tuple{Int,Tuple}}` compiles
+    # against `convert(Ptr{T}, x)`, so loading LLVM.jl, which adds a method to
+    # it, would drop the cached code of every caller up to `RKBRMI`.
+    signatures = Any[]
     for called in found
         push!(signatures, _rk_callable_signature(callable, called))
     end
-    sort!(unique!(signatures))
+    Tuple{Int,Tuple}[signature for signature in sort!(unique!(signatures))]
 end
 function _rk_any_signature_counts(@nospecialize(callable), signatures::Vector{Tuple{Int,Tuple}})
     for signature in signatures
@@ -242,7 +245,8 @@ function _rk_resolve_callable_sources(emitted::_RKEmittedProgram)
             if length(signatures) > 1 && _rk_any_signature_counts(callable, signatures)
                 # One entry per signature; that signature's calls read it.
                 names = Symbol[entry]
-                for s in signatures[2:end]
+                # Not `signatures[2:end]`: see `_rk_callable_signatures`.
+                for s in Iterators.drop(signatures, 1)
                     name = _rk_signature_entry(entry, s)
                     while name in used
                         name = Symbol(name, "_")

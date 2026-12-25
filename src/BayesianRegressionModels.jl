@@ -41,6 +41,7 @@ using StatsBase: AbstractWeights, AnalyticWeights, FrequencyWeights,
                  aweights, fweights, pweights, uweights, weights
 import CategoricalArrays as CA
 import StatsFuns
+using Preferences: @load_preference
 using StatsFuns: normcdf, norminvcdf
 include("traceable_definitions.jl")
 include("likelihood_distributions.jl")
