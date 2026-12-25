@@ -1018,9 +1018,7 @@ function _brm_spl_verify_prior(p::BRMSparseLaplaceProblem, u0)
         u[p.population] .+= 0.1 .* randn(rng, length(p.population))
         z = randn(rng, length(p.integrated))
         uA = _brm_slap_zero_integrated!(copy(u), p)
-        _brm_spl_gaussian_parameters!(p, uA)
-        _brm_spl_gmrf_parameters!(p, uA)
-        _brm_spl_cdar_parameters!(p, uA)
+        _brm_spl_prior_parameters!(p, uA)
         u[p.integrated] .= z
         Δ = _rk_slap_prior(p.kernels, u) - _rk_slap_prior(p.kernels, uA)
         isapprox(Δ, -_brm_spl_prior_quad(p, z) / 2; rtol=1e-9, atol=1e-9) ||
@@ -1028,9 +1026,7 @@ function _brm_spl_verify_prior(p::BRMSparseLaplaceProblem, u0)
                 "the Gaussian of their blocks in their packed coordinates (adaptive " *
                 "centring or a constrained block), so the sparse Laplace does not apply")
     end
-    _brm_spl_gaussian_parameters!(p, u0)
-    _brm_spl_gmrf_parameters!(p, u0)
-    _brm_spl_cdar_parameters!(p, u0)
+    _brm_spl_prior_parameters!(p, u0)
     nothing
 end
 
@@ -1750,6 +1746,15 @@ end
     nothing
 end
 
+# The parameters of the integrated effects' priors at the packed point `u`, which
+# the problem holds: a declared Gaussian's mean and precision, a field's factors
+# and a walk's persistence.
+function _brm_spl_prior_parameters!(p, u)
+    _brm_spl_gaussian_parameters!(p, u)
+    _brm_spl_gmrf_parameters!(p, u)
+    _brm_spl_cdar_parameters!(p, u)
+end
+
 function _brm_spl_prior!(fc, g, hnz, p::BRMSparseLaplaceProblem, z, fb=nothing;
         correction=zeros(length(fc)))
     fill!(fc, 0.0)
@@ -2115,9 +2120,7 @@ function _brm_spl_population(p::BRMSparseLaplaceProblem, φ::AbstractVector;
     uA = copy(p.u)
     uA[p.population] .= φ
     _brm_slap_zero_integrated!(uA, p)
-    _brm_spl_gaussian_parameters!(p, uA)
-    _brm_spl_gmrf_parameters!(p, uA)
-    _brm_spl_cdar_parameters!(p, uA)
+    _brm_spl_prior_parameters!(p, uA)
     C, dC, A, values = _brm_spl_cmaps(p, uA; tangents)
     (; uA, values, A, C, dC)
 end
@@ -2965,6 +2968,9 @@ function _brm_spl_draws(p::BRMSparseLaplaceProblem, m::Integer, state_at;
             draws[p.integrated, k] .+= _brm_spl_draw(p, state, rng)
             continue
         end
+        # The state may be an earlier search's, so the problem can hold another
+        # point's prior parameters.
+        _brm_spl_prior_parameters!(p, state.uA)
         fc = zeros(nc)
         logw = zeros(nc, conditional)
         proposals = Matrix{Float64}(undef, n, conditional)
