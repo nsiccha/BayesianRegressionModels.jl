@@ -447,8 +447,9 @@ end
 
 # Whole, the block is the one of the fully observed model: the same law on the same
 # coordinates, on both backends. The law itself is compared with Stan by density and
-# gradient in rk_coordinate_transport.jl (Student-t and stratified blocks) and
-# fixed_ranef_scales.jl (known scales); here one of the three is, without `yc`.
+# gradient in rk_coordinate_transport.jl (Student-t and stratified blocks). Here two of
+# the three are compared by density, without `yc`: no other test compares a block over
+# several margins with every SD known and the correlation sampled.
 same_law(a, b) = isequal(a, b) || (typeof(a) == typeof(b) && (a isa AbstractArray || a isa Tuple ?
     length(a) == length(b) && all(same_law.(a, b)) :
     fieldcount(typeof(a)) > 0 && all(f -> same_law(getfield(a, f), getfield(b, f)), 1:fieldcount(typeof(a)))))
@@ -472,6 +473,7 @@ stan_parameters(brmi) = match(r"(?ms)^parameters \{(.*?)^\}",
     end
     @test !same_law(rk_bucket(RKM.student_t(RKM.WHOLE)), rk_bucket(RKM.known_scales(RKM.WHOLE)))
     same_rk_stan_target(RKM.student_t(RKM.WHOLE_OMIT_C), "student_t")
+    same_rk_stan_target(RKM.known_scales(RKM.WHOLE_OMIT_C), "known_scales")
 end
 
 # `brm_coordinate_transport` does not pair R2D2 blocks, omitted response or not, so

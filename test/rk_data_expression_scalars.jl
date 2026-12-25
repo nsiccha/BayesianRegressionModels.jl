@@ -89,7 +89,7 @@ const OFFSETS = map((
     (; case..., builder=offset_builder(case.lines...))
 end
 const OFFSET_ASSIGNMENT = only(c for c in OFFSETS if c.label == "a data-only assignment")
-const OFFSET_ALONE = only(c for c in OFFSETS if c.label == "a scalar alone")
+const OFFSET_ALONE = only(c for c in OFFSETS if c.label == "a form of scalars alone")
 
 # All offsets Stan can trace in one model: the k-th predictor `mu_k` holds one and has
 # its own response `y_k`, so an intercept's derivative depends on its own offset only.
@@ -304,8 +304,8 @@ end
     backend = check_rk_source_roundtrip(RKBRMI(brmi); ad_backend=REVERSE)
     @test backend.model.layout.total == length(JOINT_OFFSETS) == 16
     check_against_stan(backend, "all offsets")
-    # Beside others every predictor has rows; alone, a scalar's predictor has none.
-    check_against_stan(offset_fit(OFFSET_ALONE), "a scalar alone")
+    # Beside others every predictor has rows; alone, a predictor of scalars has none.
+    check_against_stan(offset_fit(OFFSET_ALONE), OFFSET_ALONE.label)
 end
 
 for case in COMPOSED

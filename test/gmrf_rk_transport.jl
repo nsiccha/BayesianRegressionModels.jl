@@ -36,6 +36,7 @@ function gmrf_sampled_correlation()
     end
 end
 
+# Against Stan the errors are near 1e-14, in the value and in the gradient.
 @testset "Native GMRF backend transport and exported fitted replay" begin
     # The hyperparameters' and the correlation's coordinates, and the field's channels.
     for (label, build, others, channels) in (
@@ -70,8 +71,8 @@ end
                 value, gradient = sampler_value_and_gradient!(sampler, similar(u), point)
                 sv, sg = BS.log_density_gradient(stan.model, brm_rk_to_stan(transport, point);
                     propto=false, jacobian=true)
-                @test value ≈ sv atol=2e-8 rtol=2e-10
-                @test gradient ≈ brm_stan_to_rk(transport, sg) atol=3e-7 rtol=3e-7
+                @test value ≈ sv atol=1e-12 rtol=1e-12
+                @test gradient ≈ brm_stan_to_rk(transport, sg) atol=1e-12 rtol=1e-12
             end
             @testset "serialized fitted replay" begin
                 state = brm_fitted_state(rk)
@@ -98,8 +99,8 @@ end
                 for point in (zeros(length(u)), u)
                     sv = BS.log_density(replay_stan.model, brm_rk_to_stan(transport, point);
                         propto=false, jacobian=true)
-                    @test LDP.logdensity(replay_lp, point) ≈ sv atol=2e-8 rtol=2e-10
-                    @test LDP.logdensity(state_lp, point) ≈ sv atol=2e-8 rtol=2e-10
+                    @test LDP.logdensity(replay_lp, point) ≈ sv atol=1e-12 rtol=1e-12
+                    @test LDP.logdensity(state_lp, point) ≈ sv atol=1e-12 rtol=1e-12
                 end
             end
         end
