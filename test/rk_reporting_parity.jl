@@ -232,29 +232,21 @@ end
         @test undeclared(report)
     end
 
-    # A truncated prior of a declared parameter. The Stan route states its
-    # support in another form, with finite bounds too, so compare what both say.
-    # The lower bound shows that RK states the truncation. How an open upper side
-    # is printed is not this test's subject.
-    stated = (;
-        half_normal=(@brm begin
-            sigma ~ truncated(Normal(0, 1), 0, Inf)
-            mu ~ 1 + x
-            y .~ Normal.(mu, sigma)
-        end) => raw"\mathbf1\{0\le y\le ",
-        floored=(@brm begin
-            mu ~ 1 + hsgp(x; k=3)
-            length_scale(mu, hsgp(x)) ~ truncated(LogNormal(0, 1); lower=length_scale_floor)
-            y .~ Normal.(mu, 1.0)
-        end) => raw"\mathbf1\{\mathrm{length\_scale\_floor}\le y\le ")
-    @testset "$name" for (name, (builder, truncation)) in pairs(stated)
-        report, stan = described(builder)
-        @test report.complete
-        @test issubset(stan.equations, report.equations)
-        @test any(contains(truncation), report.equations)
-        @test ids(report) == ids(stan)
-        @test undeclared(report)
-    end
+    # On Stan the prior of an addressed length scale is its emitted call
+    # (`lower_conditioning`), which has no description, and its lower bound is the
+    # emitted `fmax(...)`. RK states the law as written.
+    report, stan = described(@brm begin
+        mu ~ 1 + hsgp(x; k=3)
+        length_scale(mu, hsgp(x)) ~ truncated(LogNormal(0, 1); lower=length_scale_floor)
+        y .~ Normal.(mu, 1.0)
+    end)
+    @test report.complete && undeclared(report)
+    @test issubset(stan.equations, report.equations)
+    @test count(contains(raw"\mathbf1\{\mathrm{length\_scale\_floor}\le y\le "),
+        report.equations) == 1
+    @test ids(report) == ids(stan)
+    floor = only(p.support for p in report.priors if last(p.id) === :rho_iso)
+    @test keys(floor) == (:lower,) && string(floor.lower) == "length_scale_floor"
 
     # SBBRMI refuses `Inf` as a response bound, so this one is on RK alone.
     report = brm_description(RKBRMI((@brm begin
@@ -262,4 +254,73 @@ end
         y .~ truncated.(Normal.(mu, 1.0), 0.5, Inf)
     end)(TERM_DATA)))
     @test report.complete && undeclared(report)
+end
+
+# A truncation is stated once, and the support has its bounds however they are
+# written. An open side is no bound.
+@testset "the bounds of a truncated prior" begin
+    declared(law) = @eval @brm begin
+        sigma ~ $law
+        mu ~ 1 + x
+        y .~ Normal.(mu, sigma)
+    end
+    effect_prior(law) = @eval @brm begin
+        mu ~ 1 + x
+        effect(mu, x) ~ $law
+        y .~ Normal.(mu, 1.0)
+    end
+    deviation(law) = @eval @brm begin
+        mu ~ 1 + x + (1 | g)
+        sd(mu, g) ~ $law
+        y .~ Normal.(mu, 1.0)
+    end
+    length_scale_prior(law) = @eval @brm begin
+        mu ~ 1 + hsgp(x; k=3)
+        length_scale(mu, hsgp(x)) ~ $law
+        y .~ Normal.(mu, 1.0)
+    end
+    support(d, id) = only(p.support for p in d.priors if p.id == id)
+    truncations(d) = count(contains(raw"\mathbf1\{"), d.equations)
+
+    @testset "declared parameter: $law" for (law, bounds) in (
+            :(truncated(Normal(0, 1), 0, 5)) => (; lower=0, upper=5),
+            :(truncated(Normal(0, 1); lower=0, upper=5)) => (; lower=0, upper=5),
+            :(truncated(Normal(0, 1), 0, Inf)) => (; lower=0),
+            :(truncated(Normal(0, 1); lower=0, upper=Inf)) => (; lower=0),
+            :(truncated(Normal(0, 1), 0.5, nothing)) => (; lower=0.5),
+            :(truncated(LogNormal(0, 1), nothing, 3)) => (; upper=3))
+        report, stan = described(declared(law))
+        @test report.complete
+        @test report.prose == stan.prose
+        @test report.equations == stan.equations
+        @test truncations(report) == 1
+        @test support(report, (:parameter, :sigma)) == bounds
+        @test support(stan, (:parameter, :sigma)) == bounds
+    end
+
+    # A bound that is another quantity is stated by its name.
+    report, stan = described(@brm begin
+        tau ~ Exponential(1)
+        sigma ~ truncated(Normal(0, 1), tau, 5)
+        mu ~ 1 + x
+        y .~ Normal.(mu, sigma)
+    end)
+    @test report.equations == stan.equations && truncations(report) == 1
+    @test support(report, (:parameter, :sigma)).lower.name === :tau
+    @test support(report, (:parameter, :sigma)).upper == 5
+
+    @testset "addressed prior: $id" for (id, builder, bounds) in (
+            ((:population, :mu, :x), effect_prior(:(truncated(Normal(0, 2), -1, 3))),
+                (; lower=-1, upper=3)),
+            ((:population, :mu, :x), effect_prior(:(truncated(Normal(0, 2); lower=0, upper=Inf))),
+                (; lower=0)),
+            ((:random_effect, :mu__g, :g, :sd, 1), deviation(:(truncated(Normal(0, 1), 0.1, 2))),
+                (; lower=0.1, upper=2)),
+            ((:parameter, :hsgp_x, :rho_iso), length_scale_prior(:(truncated(LogNormal(0, 1), 2.5, 9))),
+                (; lower=2.5, upper=9)))
+        report, stan = described(builder)
+        @test report.complete
+        @test truncations(report) == 1
+        @test support(report, id) == support(stan, id) == bounds
+    end
 end

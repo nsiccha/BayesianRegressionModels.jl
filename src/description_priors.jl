@@ -10,11 +10,8 @@ function _brmd_prior(d, id, expression, support, source, anchors, notation, text
         env=last(_brmd_cell_environment(cell.column,env,(:prior,id...,:cell);owner=cell.owner))
         _brmd_cell_products!(env.products,emitted,expression,env.factors)
     end
-    if expression isa ExprColumn
-        support=merge(support,(; (k=>_brmd_snapshot(v) for (k,v) in pairs(getkwargs(expression))
-            if k in (:lower,:upper))...))
-    end
     value = _brmd_distribution(expression, env, (:prior, id...))
+    expression isa ExprColumn && (support=_brmd_written_support(getf(expression),expression,value,support))
     if value isa BRMDescriptionComponent && _brmd_law(value.callable)===:uniform
         a=value.arguments
         support=merge((;lower=isempty(a) ? 0.0 : first(a),upper=isempty(a) ? 1.0 : a[2]),support)
@@ -22,6 +19,23 @@ function _brmd_prior(d, id, expression, support, source, anchors, notation, text
     anchor = get(anchors,id,nothing)
     BRMPriorDescription(id, value, support, source,
         isnothing(anchor) ? nothing : String(anchor), env.provenance)
+end
+
+# The support with the bounds the law is written with: a family's keywords, and
+# those of a truncation by keyword or by position. An open side bounds nothing.
+_brmd_written_support(_f,expression,_value,support) =
+    merge(support,(; (k=>_brmd_snapshot(v) for (k,v) in pairs(getkwargs(expression))
+        if k in (:lower,:upper))...))
+function _brmd_written_support(::typeof(truncated),_expression,value,support)
+    bounds=value isa BRMDescriptionComponent ? _brmd_bounds(value) : nothing
+    isnothing(bounds) && return support
+    for (side,narrower) in ((:lower,max),(:upper,min))
+        bound,known=bounds[side],get(support,side,nothing)
+        (isnothing(bound) || bound isa Real && isinf(bound)) && continue
+        bound isa Real && known isa Real && (bound=narrower(known,bound))
+        support=merge(support,NamedTuple{(side,)}((bound,)))
+    end
+    support
 end
 
 _brmd_default_normal() = ExprColumn(Normal,0.0,1.0)

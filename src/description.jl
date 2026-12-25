@@ -93,6 +93,8 @@ number of digits; a description constructed without it is English.
 order. `sections` holds the same sentences and equations per described
 component, `(; id, prose, equations)` in that order, so a reader sees each
 part's equations right after its sentences; the Markdown is written from them.
+What a declared parameter's declaration says about its law is not repeated for
+its prior.
 A shared record-component section also has `members`, the collection/key pairs
 to which the explanation applies. Its `id` identifies the first use.
 A description constructed without sections has one section holding all of
