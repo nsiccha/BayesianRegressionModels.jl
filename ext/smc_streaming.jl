@@ -146,7 +146,7 @@ function BRM.brm_smc_carry(model::Union{BRM.BRMI,BRM.RKBRMI};
     carried_reference(rk, posterior, preprocessing, id)
 end
 
-# `saved_id`: the binding's name in a checkpoint, which the target keeps if it is one.
+# `saved_id`: the binding's name where it was stored (`binding_name`).
 function prepare_window(carried::BRM.BRMSMCCarriedReference, model::BRM.BRMI, ad_backend;
         coordinates=nothing, saved_id=nothing)
     coordinates in (nothing, :auto) || throw(ArgumentError(
@@ -160,7 +160,7 @@ function prepare_window(carried::BRM.BRMSMCCarriedReference, model::BRM.BRMI, ad
         BRM.RKBRMI(model, carried.preprocessing)
     streaming_source(rk, carried.preprocessing) == carried.source_id || throw(ArgumentError(
         "BRM SMC: the window source or frozen preprocessing differs from the carried posterior"))
-    id = saved_id !== nothing && is_binding(rk, saved_id) ? saved_id : binding_identity(rk)
+    id = binding_name(rk, saved_id)
     selection = coordinates === nothing ? (;) : (; coordinates)
     target = PPL.prepare_smc_window(rk.model, BRM.rk_bound_plan(rk),
         BRM._rk_preparation_point(rk); previous=carried.posterior,
@@ -187,7 +187,8 @@ function BRM.brm_smc_tune(carried::BRM.BRMSMCCarriedReference, model::BRM.BRMI;
         overwrite=false,
         options=PPL.SMCOptions(), coordinates=nothing,
         ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
-    _, _, target = prepare_window(deepcopy(carried), model, ad_backend; coordinates)
+    _, _, target = prepare_window(deepcopy(carried), model, ad_backend; coordinates,
+        saved_id=stopped_name(resume, checkpoint_dir))
     controls = tuning_controls(; temperatures, pilot, max_reflections,
         recording_target, pilot_evaluations, reference_inflation, grid_start)
     PPL.tune_smc(target; rng, init, reference, controls..., pilot_steps, options,
@@ -228,7 +229,8 @@ function BRM.brm_smc_update(carried::BRM.BRMSMCCarriedReference, model::BRM.BRMI
         BRM._brm_throw_if_interrupted(node)
         # Own the retained summary so later caller edits cannot change a fit.
         previous = deepcopy(carried)
-        rk, id, target = prepare_window(previous, model, ad_backend; coordinates)
+        rk, id, target = prepare_window(previous, model, ad_backend; coordinates,
+            saved_id=saved_name(options.tuning))
         state = PPL.initialize_smc(target; rng, particles, options)
         state = finish(state, stages, node)
         BRM.BRMSMCWindowFit(rk, previous, state, ad_backend, previous.model_id, id, coordinates)
