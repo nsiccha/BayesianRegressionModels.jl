@@ -489,6 +489,43 @@ end
     @test calls[] == 0
 end
 
+@stestset "a window and a slice bring their own missing entries" begin
+    data = svi_mi_data(Xoshiro(911); regions=8)
+    regions_of(regions) = let keep = in(regions).(data.region)
+        (; region=data.region[keep], a=data.a[keep], y=data.y[keep])
+    end
+    early, late = regions_of(1:4), regions_of(5:8)
+    missing_rows(d) = findall(ismissing, d.a)
+    @test missing_rows(early) != missing_rows(late)
+    few = (; SVI_OPT..., stop_after=3, ndraws=0)
+    state = brm_svi_checkpoint(brm_svi_fit(svi_mi_model(early); rng=Xoshiro(912), few...))
+    # A checkpoint of an earlier BRM does not record the rows with missing entries.
+    older = deepcopy(state)
+    delete!(older.preprocessing.fits, (:missing_rows, :a))
+    prepared = RKBRMI(svi_mi_model(late), state.preprocessing; resample_groups=(:region,))
+    for (from, window) in ((state, svi_mi_model(late)), (older, svi_mi_model(late)),
+            (state, prepared))
+        next = brm_svi_checkpoint(brm_svi_fit(from, window; rng=Xoshiro(913), few...))
+        @test Set(keys(next.units)) == Set(1:8)
+        for region in 1:4
+            @test next.units[region].M == state.units[region].M
+        end
+        for region in 5:8
+            entries = [key.level for key in next.units[region].keys
+                if get(key, :coefficient, nothing) === :missing]
+            @test sort(entries) == filter(r -> late.region[r] == region, missing_rows(late))
+        end
+    end
+    # A slice of the units, bound with the full model's preprocessing.
+    full = brm_fitted_state(RKBRMI(svi_mi_model(regions_of(1:8)); completions=[:a]))
+    for (slice, regions) in ((early, 1:4), (late, 5:8))
+        rk = RKBRMI(svi_mi_model(slice), full; resample_groups=(:region,))
+        fitted = brm_svi_checkpoint(brm_svi_fit(rk; rng=Xoshiro(914), few...))
+        @test Set(keys(fitted.units)) == Set(regions)
+        @test fitted.preprocessing.fits[(:missing_rows, :a)].rows == missing_rows(slice)
+    end
+end
+
 @stestset "fixed shared values are part of the target" begin
     data = svi_spacetime_data(Xoshiro(501))
     rk = RKBRMI(svi_spacetime_model(

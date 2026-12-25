@@ -59,6 +59,8 @@ what [`brm_fitted_state`](@ref) returns. It holds
 - `responses`: response names in the model. A response omitted at fit time
   stays unobserved on replay, even when the design supplies its values.
   Its element type is stored under `(:omitted_response, name)` in `fits`;
+- the rows in which an `mi(x)` covariate was missing are stored under
+  `(:missing_rows, x)` in `fits`, since the fit's draws hold one value for each;
 - `held_out`: legacy response marks, retained to read format-2 states. New fits store `()`.
 
 Level sets include the group labels of the fitted subjects; means, SDs, level
@@ -101,7 +103,8 @@ Base.@nospecializeinfer function brm_fitted_state(@nospecialize(rk::RKBRMI))
     BRMFittedState(_BRM_FITTED_STATE_FORMAT, _rk_frozen_values(rk, names),
         sort!(collect(fit_inputs)), reads,
         Dict{Symbol,Symbol}(_rk_plan_fit_inputs(rk.plan)),
-        _rk_recorded_fits(rk), _rk_fitted_constants(rk), _rk_fitted_scalars(rk),
+        merge!(_rk_recorded_fits(rk), _rk_recorded_missing_rows(rk)),
+        _rk_fitted_constants(rk), _rk_fitted_scalars(rk),
         _brm_declaration_text(brm_source(rk)),
         _rk_replay_statements(emitted, rk.plan), _rk_layout_coordinate_names(rk),
         _rk_fitted_column_types(rk),
@@ -246,6 +249,21 @@ Base.@nospecializeinfer function _rk_recorded_fits(@nospecialize(rk::RKBRMI))
     _brm_with_frozen_replay(_RKFrozenPlanning(parent(rk),
         constants, nothing, _rk_regression(rk.plan).inactive),
         _BRMFrozenReplay(training, Set{Symbol}(), nothing, record))
+    record
+end
+
+# The rows whose missing entries `rk` samples, which its draws hold by position.
+# They describe the rows of one binding and are no preprocessing, so what compares
+# or fingerprints preprocessing (`_rk_recorded_fits`) leaves them out. A replay of
+# a state that lacks them could not be checked, and does not claim them either.
+Base.@nospecializeinfer function _rk_recorded_missing_rows(@nospecialize(rk::RKBRMI))
+    record = Dict{Tuple{Symbol,Symbol},Any}()
+    for (source, rows) in _rk_completion_rows(rk.plan)
+        key = (:missing_rows, source)
+        rk.fitted === nothing || !isempty(rk.fitted.resample) ||
+            haskey(rk.fitted.state.fits, key) || continue
+        record[key] = rows
+    end
     record
 end
 
@@ -1991,6 +2009,10 @@ from the fit-role inputs (`x_fit`).
 [`reprocess`](@ref) and [`rk_design_binder`](@ref) on the result replay further
 designs from `state` as well. `brmi` must be the fit's model (the same
 declaration); a design `reprocess` refuses is refused with the same error.
+There is one exception: with `resample_groups`, an `mi(x)` covariate may be missing in
+other rows than in the fit. The result is then a model of `brmi`'s own rows, such
+as a window of new units for `brm_svi_fit`, whose missing entries are its own
+coordinates, and a draw of the fit does not apply to it.
 If an older state marked a response with `held_out`, omit that column on
 every replay. Re-exporting the state preserves the mark.
 """
@@ -2102,7 +2124,7 @@ Base.@nospecializeinfer _rk_fitted_replay(@nospecialize(template::BRMI),
 Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BRMI),
         @nospecialize(new_data), state::BRMFittedState, @nospecialize(resample_groups),
         @nospecialize(previous::Union{Nothing,RKBRMI}), prefix, coordinates)
-    coordinates in (:fixed, :growing) || throw(ArgumentError(
+    coordinates in (:fixed, :growing, :bridged) || throw(ArgumentError(
         "$prefix: unsupported coordinate replay mode $coordinates"))
     coordinates === :growing && !isempty(resample_groups) && throw(ArgumentError(
         "$prefix: growing windows retain the fitted group levels"))
@@ -2112,6 +2134,16 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     plan, emitted, state = _rk_fitted_replay_plan(template, new_data, state;
         resample_groups=groups, prefix,
         inactive=previous === nothing ? nothing : _rk_regression(previous.plan).inactive)
+    # A state opened with resampled groups is a model of its own rows: a window of
+    # new units, or a slice of the units. Its missing entries are its own, as its
+    # levels are, and no draw of the fit applies to it.
+    # Else they are those of the model whose draws the replay reads.
+    record = previous === nothing ? state.fits : _rk_recorded_missing_rows(previous)
+    fit_rows = Dict{Symbol,Any}(source => rows
+        for ((tag, source), rows) in record if tag === :missing_rows)
+    previous === nothing && !isempty(groups) || coordinates === :bridged ||
+        _rk_check_completion_rows(plan, fit_rows, (), state.coordinates; prefix,
+            growing=coordinates === :growing)
     groups = Tuple(sort!(collect(groups)))
     frozen = _rk_frozen_subset(state, _rk_resampled_fit_inputs(state, groups))
     program, bound, model = _rk_fitted_build(emitted, plan, frozen, previous;
@@ -2119,7 +2151,9 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     model_plan = previous !== nothing && model === previous.model ? previous.model_plan : plan
     backend = RKBRMI(_brm_resolve_optional_priors(template), plan, model;
         program, bound, source=template, fitted=_RKFittedReplay(state, frozen, groups), model_plan,
-        draw_binding=previous !== nothing && isempty(groups) ? previous.prepared.draw_binding : Ref(nothing))
+        draw_binding=previous !== nothing && isempty(groups) &&
+            (coordinates !== :bridged || _rk_completion_rows(plan) == fit_rows) ?
+            previous.prepared.draw_binding : Ref(nothing))
     if isempty(groups)
         names = _rk_layout_coordinate_names(backend)
         if coordinates === :growing

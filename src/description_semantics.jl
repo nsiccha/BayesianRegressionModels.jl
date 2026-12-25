@@ -498,7 +498,7 @@ function _brmd_constants(plan)
              term_key=_brmd_record_term_key(plan,key,entry))
           for (key,entry) in sort!(collect(plan.preproc); by=p -> string(first(p)))
           if !(entry.kind in (:submodel_hook, :collection_cells, :component_cell,
-                              :declared_extent)))
+                              :declared_extent, :path_times)))
 end
 
 # The spelling (`_brm_term_full_key`) of the `hsgp` term a fitted basis belongs

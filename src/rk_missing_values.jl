@@ -702,11 +702,17 @@ function _rk_model_population_columns(term; cellmeans=false, context=nothing)
     # (`_rk_model_offset_spec`): it adds no design column.
     term isa ExprColumn && getf(term) === offset && length(getargs(term)) == 1 &&
         _rk_offset_is_summand(only(getargs(term))) && return ()
+    cellmeans |= _rk_cell_product(term)
     _rk_completed_interaction(term) && return _rk_model_interaction_columns(term,
-        operand -> _rk_model_population_columns(operand; context))
+        operand -> _rk_model_population_columns(operand; cellmeans, context))
     column = _rk_model_population_column(term, context)
     column === nothing ? _brm_design_columns(term; cellmeans) : (column,)
 end
+
+# A product of several categorical columns has one coefficient per cell here
+# (`_rk_gate_cover_identified!`), where the shared design has contrasts.
+_rk_cell_product(term) = term isa ExprColumn && getf(term) === (&) &&
+    length(_brm_product_names(term).categorical) > 1
 
 # An `&` term that reads a completed covariate: its geometry takes each operand's
 # model columns.

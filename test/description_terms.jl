@@ -155,13 +155,18 @@ end
 end
 
 @testset "an interaction names the level its column marks" begin
-    # `ref="b"` moves b to the front, so the remaining columns mark a and c.
-    model = @brm TERM_DATA begin
+    # `ref="b"` moves b to the front, so beside x the remaining columns mark a and
+    # c. Without x every level has a slope.
+    beside = @brm TERM_DATA begin
+        mu ~ 1 + x + x & factor(g; ref="b")
+        y .~ Normal.(mu, 1.0)
+    end
+    alone = @brm TERM_DATA begin
         mu ~ 1 + x & factor(g; ref="b")
         y .~ Normal.(mu, 1.0)
     end
-    report = stan_report(model)
-    marked = Set(m.captures[1] for e in report.equations
-                 for m in eachmatch(r"mathbf1\\\{[^=]*=\\text\{([abc])\}", e))
-    @test marked == Set(["a", "c"])
+    marked(model) = Set(m.captures[1] for e in stan_report(model).equations
+                        for m in eachmatch(r"mathbf1\\\{[^=]*=\\text\{([abc])\}", e))
+    @test marked(beside) == Set(["a", "c"])
+    @test marked(alone) == Set(["a", "b", "c"])
 end

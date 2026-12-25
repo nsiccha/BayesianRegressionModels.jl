@@ -3,5 +3,5 @@
 # status: open
 # stages_pass: brmi,parse,slic_model,stan_code,stan_compile,stan_eval,stan_generate,stan_instantiate,stan_shapes,transform,wrap
 
-loc ~ 1 + a + ar(g1, p=1)
+loc ~ 1 + a + ar(t, p=1)
 y1 .~ Normal.(loc, 1)

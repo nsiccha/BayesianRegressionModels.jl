@@ -1032,6 +1032,13 @@ function population_draws(model, draws::AbstractMatrix, unc_names; groups,
     out
 end
 
+# What identifies a random-effect block across a fit and a model of the same
+# declaration. An `|ID|` names one block. A block without one belongs to its own
+# predictor, which only its binding tells: `mu ~ 1 + (1 | g)` and
+# `log(sigma) ~ 1 + (1 | g)` share the ID (none), the group and the strata.
+_ranef_transport_key(b) =
+    (b.id, isnothing(b.id) ? b.binding : nothing, b.group, b.by)
+
 """
     transport_draws(from, to, draws, unc_from, unc_to;
                     resample = (), rng = Random.default_rng()) -> Matrix{Float64}
@@ -1180,7 +1187,7 @@ function transport_draws(from, to, draws::AbstractMatrix, unc_from, unc_to;
             isempty(blocks_from) ? "(none)" :
                 join(unique(string(b.group) for b in blocks_from), ", "), ".")
     end
-    by_key = Dict((b.id, b.group, b.by) => b for b in blocks_from)
+    by_key = Dict(_ranef_transport_key(b) => b for b in blocks_from)
     pos_from = _ranef_name_positions(unc_from)
 
     n_draws = size(draws, 1)
@@ -1243,8 +1250,7 @@ function transport_draws(from, to, draws::AbstractMatrix, unc_from, unc_to;
         # or population coordinates that remain parameters are copied by name
         # in the fall-through below.
         bt.generated && continue
-        key = (bt.id, bt.group, bt.by)
-        bf = get(by_key, key, nothing)
+        bf = get(by_key, _ranef_transport_key(bt), nothing)
         isnothing(bf) && error(
             "BRM prediction: target model has random-effect block ",
             "`$(bt.binding)` (group `$(bt.group)`", isnothing(bt.id) ? "" : ", id `$(bt.id)`",

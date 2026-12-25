@@ -2828,7 +2828,8 @@ end
 # each addressable for its own prior -- instead of K-1 treatment contrasts
 # against a reference level pinned at zero. Later categorical terms stay
 # treatment-coded (their full indicator sets would be collinear with the
-# first's), and so does every interaction. `0` is only a marker in BRM
+# first's); an interaction follows its own rule (`_brm_slope_per_level`). `0` is
+# only a marker in BRM
 # (`_brm_additive_terms` drops it) and there is no implicit intercept, so "no
 # intercept" means "no `1` among the additive terms".
 #
@@ -2873,9 +2874,29 @@ function _brm_categorical_term_block(term::ExprColumn{typeof(factor)})
         return ref == first(fit) ? name(inner) :
             Symbol(string(name(inner), "__ref_", ref))
     end
-    ref isa Integer && ref != 1 ? Symbol(name(inner), :__ref_, ref) : name(inner)
+    ref isa Integer && haskey(getkwargs(term), :ref) || return name(inner)
+    levels = _brm_integer_factor_levels(name(inner), parent(backing))
+    !isempty(levels) && first(levels) isa Integer ?
+        _brm_integer_factor_block(name(inner), ref, levels) : name(inner)
 end
 _brm_categorical_term_block(_term) = nothing
+
+# `factor(x; ref=k)` on integer codes: `k` names a level by its value, as in R's
+# `relevel`, never a position. The coding swaps `k` with the lowest code, so the
+# reference sorts first: code 1, or the smallest level of a column whose codes
+# start below 1. The block keeps `x`'s name when nothing is swapped.
+_brm_integer_factor_levels(source::Symbol, raw) = _brm_fitted(
+    values -> _brm_fit_levels(_brm_factor_values(values)),
+    raw isa CA.CategoricalVector ? :factor_levels : :levels, source, raw)
+_brm_integer_factor_base(levels) = Int(min(1, first(levels)))
+_brm_integer_factor_block(source::Symbol, ref::Integer, levels) =
+    ref == _brm_integer_factor_base(levels) ? source :
+    Symbol(source, :__ref_, ref < 0 ? "m$(-ref)" : ref)
+_brm_relevel_code(value::Integer, ref::Integer, base::Integer=1) =
+    value == ref ? oftype(value, base) : value == base ? oftype(value, ref) : value
+_brm_check_integer_reference(levels, ref::Integer, source::Symbol; prefix) =
+    ref in levels || error("$prefix: `factor($source; ref=$ref)` ref is not an " *
+        "observed level (levels $(repr(collect(levels))))")
 
 # The opt-out is brms' own switch (decision `1u6tdi3`): `factor(g; cmc=false)`
 # -- "cell-mean coding" off -- keeps K-1 treatment contrasts in a predictor
@@ -2956,7 +2977,7 @@ function _brm_categorical_population_columns(
         raw, source::Symbol, block::Symbol,
         effect_addresses::Tuple=(block,); ref::Union{Integer,AbstractString}=1,
         cellmeans::Bool=false, levels::Union{Nothing,AbstractVector}=nothing,
-        fitted=_brm_unfitted)
+        fitted=_brm_unfitted, coded::Bool=true, reference=nothing)
     _brm_is_categorical_data(raw) || return nothing
     first_level = cellmeans ? 1 : 2
     # A replay re-emission codes the FITTED level set, read off the recorded
@@ -2970,8 +2991,10 @@ function _brm_categorical_population_columns(
             # `levels` carries the fitted level values when `raw` is already
             # recoded (string `factor(...; ref=...)` recodes to integer codes
             # into `levels`), so the level set is `levels` itself, also when a
-            # replay frame observes only some of them.
-            n_levels, indices = length(levels), raw
+            # replay frame observes only some of them. An integer relevel holds
+            # level values still (`coded=false`).
+            n_levels = length(levels)
+            indices = coded ? raw : _brm_apply_fitted_levels(levels, raw)
         elseif !_brm_fit_frozen(source)
             n_levels, indices = _brm_level_index(raw)
             levels = _brm_fit_levels(raw)
@@ -2993,7 +3016,8 @@ function _brm_categorical_population_columns(
         values = Float64[index == level ? 1.0 : 0.0 for index in indices]
         preprocess = _BRMPopulationPreprocess(
             :population_factor_dummy,
-            (; levels, level, n_levels, ref), source)
+            (; levels, level, n_levels, ref,
+               (isnothing(reference) ? (;) : (; reference))...), source)
         # A cell mean is addressable on its own (`effect(lp, g_lvl_2)`) as well
         # as through its block; a treatment contrast only through its block.
         addresses = cellmeans ? (label, effect_addresses...) : effect_addresses
@@ -3025,6 +3049,13 @@ function _brm_factor_level_value(c, level::Integer)
     value = c.levels[level]
     c.ref == 1 && return value
     value == 1 ? c.ref : value == c.ref ? 1 : value
+end
+
+# The sorted levels of the data column a level indicator's record codes, in the
+# column's own values.
+function _brm_dummy_source_levels(c)
+    c.ref isa Integer && c.ref != 1 || return sort(map(_sb_level_value, collect(c.levels)))
+    sort([_brm_relevel_code(level, c.ref) for level in c.levels])
 end
 
 # A matrix term has one public coefficient label per column, but the backend
@@ -3175,24 +3206,31 @@ function _brm_population_columns(term::ExprColumn{typeof(factor)};
     end
     kwargs = getkwargs(term)
     all(k -> k === :ref || k === :cmc, keys(kwargs)) || return nothing
-    ref_raw = get(kwargs, :ref, 1)
-    ref_raw isa Integer || return nothing
-    # The column's level set: a frozen SBBRMI re-emission supplies the fitted one.
-    max_level = maximum(_brm_fit_levels(raw_values))
-    1 <= ref_raw <= max_level || error(
-        "BRM backend lowering: `factor($(name(inner)); ref=$ref_raw)` ref " *
-        "out of range (max level $max_level)")
-
+    ref = get(kwargs, :ref, 1)
+    ref isa Integer || return nothing
     source = name(inner)
-    block = ref_raw == 1 ? source : Symbol(source, :__ref_, ref_raw)
-    recoded = ref_raw == 1 ? raw_values :
-        Int[value == ref_raw ? 1 : value == 1 ? ref_raw : value
-            for value in raw_values]
-    addresses = ref_raw == 1 ? (source,) : (block, source)
-    # The recoded integers are the level values, so a fitted level set applies;
-    # the string path recodes against the frame's own levels and takes none.
+    # The column's fitted level set: a frozen replay reads the training one, and
+    # a frozen SBBRMI re-emission supplies it (`_SBFittedLevels`).
+    fit_levels = _brm_integer_factor_levels(source, raw)
+    if haskey(kwargs, :ref) && !isempty(fit_levels)
+        _brm_check_integer_reference(fit_levels, ref, source; prefix="BRM backend lowering")
+        base = _brm_integer_factor_base(fit_levels)
+        if ref != base
+            block = _brm_integer_factor_block(source, ref, fit_levels)
+            relevel(values) = Int[_brm_relevel_code(value, ref, base) for value in values]
+            levels = sort(relevel(fit_levels))
+            # Codes from 1 on record the swapped codes and their `ref`. Where the
+            # codes start below 1 the record holds the level values themselves,
+            # reference first, which every reader takes as they are (`ref=1`).
+            base == 1 && return _brm_categorical_population_columns(relevel(raw_values),
+                source, block, (block, source); ref, cellmeans, fitted, levels, coded=false)
+            return _brm_categorical_population_columns(raw_values, source, block,
+                (block, source); ref=1, cellmeans, fitted, levels=relevel(levels),
+                coded=false, reference=Int(ref))
+        end
+    end
     _brm_categorical_population_columns(
-        recoded, source, block, addresses; ref=ref_raw, cellmeans, fitted)
+        raw_values, source, source, (source,); ref=1, cellmeans, fitted)
 end
 _brm_population_columns(term; cellmeans::Bool=false, fitted=_brm_unfitted) =
     let column = _brm_population_column(term, fitted)
@@ -3295,12 +3333,47 @@ end
 _brm_interaction_key_operand(column, is_categorical::Bool) =
     is_categorical ? column.effect_block : column.label
 
+# ---- the slopes of `x & g`, a product of continuous and categorical columns ----
+#
+# R's rule: `g` is coded by contrasts in `x & g` only when the formula has `x`
+# itself. Without it (`mu ~ 1 + x & g`) every level has its own slope; contrasts
+# would fix the first level's slope at zero. A further product of the same
+# columns (`x & g + x & h`) keeps contrasts, as a second categorical main effect
+# does: the first one's slopes add up to `x` already. The rule asks what the
+# formula says, so it does not depend on the data or on a replay's levels.
+# A product of several categorical columns has contrasts here.
+_brm_product_operands(term) = term isa ExprColumn && getf(term) === (&) ?
+    reduce(vcat, map(_brm_product_operands, collect(Any, getargs(term)))) : Any[term]
+_brm_operand_name(operand::NamedColumn) = string(name(operand))
+_brm_operand_name(operand::ExprColumn) = string(getf(operand), "(",
+    join(map(_brm_operand_name, getargs(operand)), ","), ";",
+    join(("$key=$(repr(value))" for (key, value) in pairs(getkwargs(operand))), ","), ")")
+_brm_operand_name(operand) = repr(operand)
+# The names of a term's continuous and of its categorical operands, each sorted:
+# operand order carries no meaning.
+function _brm_product_names(term)
+    operands = _brm_product_operands(term)
+    categorical = map(o -> !isnothing(_brm_categorical_term_block(o)), operands)
+    (; continuous=sort!(String[_brm_operand_name(o) for o in operands[.!categorical]]),
+       categorical=sort!(String[_brm_operand_name(o) for o in operands[categorical]]))
+end
+function _brm_slope_per_level(term, terms)
+    term isa ExprColumn && getf(term) === (&) || return false
+    product = _brm_product_names(term)
+    length(product.categorical) == 1 && !isempty(product.continuous) || return false
+    same = filter(other -> other.continuous == product.continuous,
+        [_brm_product_names(other) for other in terms if !_brm_is_grouped_term(other)])
+    any(other -> isempty(other.categorical), same) && return false
+    first_product = findfirst(other -> length(other.categorical) == 1, same)
+    isnothing(first_product) || same[first_product].categorical == product.categorical
+end
+
 function _brm_population_columns(term::ExprColumn{typeof(&)};
                                  cellmeans::Bool=false, fitted=_brm_unfitted)
     args = getargs(term)
     length(args) == 2 || return nothing
-    left = _brm_population_columns(args[1]; fitted)
-    right = _brm_population_columns(args[2]; fitted)
+    left = _brm_population_columns(args[1]; cellmeans, fitted)
+    right = _brm_population_columns(args[2]; cellmeans, fitted)
     (isnothing(left) || isnothing(right) ||
      any(c -> isnothing(c.source), left) ||
      any(c -> isnothing(c.source), right)) && return nothing
@@ -3314,7 +3387,8 @@ end
 Materialise the backend-neutral population design for the first common surface:
 an additive intercept, continuous raw-data columns, pure numeric data
 expressions, fitted `zscale`/`standardize`/`center` columns, pairwise
-continuous/categorical interactions, treatment contrasts for integer,
+continuous/categorical interactions (one slope per level without the continuous
+main effect -- `_brm_slope_per_level`), treatment contrasts for integer,
 string, or `CategoricalVector` columns (cell means for the first such term of
 a predictor without an intercept -- `_brm_cellmeans_block`), and pure
 data-derived fixed `offset(...)` terms.
@@ -3339,13 +3413,15 @@ end
 # treating a mixed formula as an unsupported population design.
 # Which of `terms` the shared design codes by cell means. At most one term is,
 # and only the FIRST coefficient-bearing term carrying `_brm_cellmeans_block`'s
-# block name: a repeated categorical stays treatment-coded. Grouped and fixed
-# terms code no coefficients and never take the flag.
+# block name: a repeated categorical stays treatment-coded. A product takes the
+# flag when it has one slope per level. Grouped and fixed terms code no
+# coefficients and never take it.
 function _brm_cellmeans_term_flags(terms; implicit_intercept::Bool=false)
     block = _brm_cellmeans_block(terms; implicit_intercept)
     map(terms) do term
         (_brm_is_grouped_term(term) || !isnothing(_brm_population_fixed_term(term))) &&
             return false
+        _brm_slope_per_level(term, terms) && return true
         flag = !isnothing(block) && _brm_categorical_term_block(term) === block &&
             !_brm_requests_treatment_coding(term)
         flag && (block = nothing)

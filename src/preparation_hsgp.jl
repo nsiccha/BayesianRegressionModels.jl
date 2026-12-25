@@ -952,7 +952,7 @@ function _brm_hsgp_projection_fit(orthogonal::Symbol, PHI::AbstractMatrix,
         _brm_hsgp_projection_fit(orthogonal, PHI[rows, :],
                                  map(value -> value[rows], values))
     end
-    (; orthogonal, per_level)
+    (; orthogonal, per_level, group.levels)
 end
 
 _brm_hsgp_project(::Nothing, PHI, _values) = PHI
@@ -972,12 +972,18 @@ function _brm_hsgp_project(projection::NamedTuple, PHI::AbstractMatrix,
     (; per_level) = projection
     length(group.idx) == size(PHI, 1) || error(
         "hsgp: internal per-level projection row-count mismatch")
+    # The rows' codes may count other levels than the fit's (a plan rebuilt for
+    # new rows), so a level finds its projection by label.
+    fitted_levels = get(projection, :levels, group.levels)
     blocks = map(sort!(unique(group.idx))) do level
-        level in eachindex(per_level) || error(
-            "hsgp: internal error — row level $level has no fitted projection " *
-            "($(length(per_level)) fitted levels)")
+        label = group.levels[level]
+        fitted = findfirst(isequal(label), fitted_levels)
+        isnothing(fitted) && error(
+            "hsgp: `orthogonal_to=` with `by=` fits a projection on each level's " *
+            "training rows, and level `$label` has none: the fit has levels " *
+            "$(collect(fitted_levels))")
         rows = findall(==(level), group.idx)
-        rows => _brm_hsgp_project(per_level[level], PHI[rows, :],
+        rows => _brm_hsgp_project(per_level[fitted], PHI[rows, :],
                                   map(value -> value[rows], values))
     end
     T = promote_type(float(eltype(PHI)), (eltype(last(block)) for block in blocks)...)
