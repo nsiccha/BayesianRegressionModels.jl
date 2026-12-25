@@ -120,6 +120,9 @@ Cholesky factor or the solver fails, `log_density`, `log_prior`, `log_likelihood
 `log_jacobian` return `-inf`, so a sampler rejects the point and goes on. Other
 functions of the module, such as `constrain`, raise if they reach the failure.
 
+A model with an exact `gp(x)` has no JAX module: `jax_source` refuses it with a
+`JAXEmissionError`. The approximation `hsgp(x)` can be exported.
+
 ## Data preparation
 
 `rk_bound_data(rk, source)` returns exactly the columns listed by `model.DATA`,

@@ -28,14 +28,15 @@ instead of failing at run time.
   `InverseGamma`, `FDist` and `BetaPrime` and for the laws of a `family_by`. It ended
   the fit with a `DomainError`. A negative value still raises, and so does an invalid
   value from the data.
-- **Breaking:** the JAX module of a model answers `-inf` at these points too. It raised
-  an error, which ended the run. Such a module needs a commit of a JAX fork, as one
-  with `MvNormal(mu, K)` did already, and refuses to import on a released JAX. New
-  among them are models with `BetaBinomial` or another response of the entry above,
-  with a `family_by` that has a sampled or computed scale, rate or shape, and with
-  `cor=multigroup(Omega, tau)`. Regressions with a `Normal`, `Poisson`,
-  `NegativeBinomial2`, `Bernoulli`, `Gamma` or `LogNormal` response still run on a
-  released JAX. `jax_requirements(source)` lists what to install.
+- **Breaking:** the JAX module of a model answers `-inf` at such a point if the model
+  has `BetaBinomial` or another response of the entry above, a `family_by` with a
+  sampled or computed scale, rate or shape, or `cor=multigroup(Omega, tau)`. It raised
+  an error, which ended the run. Such a module now needs a commit of a JAX fork, as
+  one with `MvNormal(mu, K)` or an ODE did already, and refuses to import on a
+  released JAX. `jax_requirements(source)` lists what to install. Regressions with a
+  `Normal`, `Poisson`, `NegativeBinomial2`, `Bernoulli`, `Gamma` or `LogNormal`
+  response still run on a released JAX. `jax_source` still refuses a model with an
+  exact `gp(x)` or with `multigroup((x, y), lambda; method=:inducing)`.
 - **Breaking:** `gp_chol_latent(K, z)` throws a
   `ReactiveKernels.FactorizationFailure` for a `K` without a factor. It was an
   `ArgumentError`, and its message no longer names the pivot.
