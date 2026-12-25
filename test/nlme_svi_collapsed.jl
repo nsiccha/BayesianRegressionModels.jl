@@ -244,6 +244,24 @@ end
         sparse_globals=:sites)
 end
 
+@stestset "collapsed sites and the loadings of a low-rank factor" begin
+    m = svi_collapsed_nlme()
+    opt = (; SVI_COLLAPSED_OPT..., centering=nothing, ndraws=0, rng=Xoshiro(21))
+    first_window = brm_svi_fit(m; opt..., max_iterations=60, family=LowRankGlobal(2))
+    d = first_window.diagnostics
+    sparse = findall(in(d.sparse_globals.coordinates), d.globals)
+    @test any(!iszero, d.q.Β[sparse, :])
+    state = brm_svi_checkpoint(first_window)
+    # Their covariance is dense, which the sparse precision cannot hold.
+    @test_throws "has loadings on them" brm_svi_fit(state, m; opt..., max_iterations=1,
+        sparse_globals=:collapsed)
+    @test brm_svi_fit(state, m; opt..., max_iterations=1).diagnostics.iterations == 1
+    # A fresh fit may start there: its prior is the model's own.
+    fresh = brm_svi_fit(m; opt..., start=state, max_iterations=2, family=LowRankGlobal(2),
+        sparse_globals=:collapsed)
+    @test all(iszero, fresh.diagnostics.q.Β[sparse, :])
+end
+
 @stestset "collapsed sites under the default centering and coupling" begin
     m = svi_collapsed_nlme()
     ex = SVI_COLLAPSED_EXACT

@@ -619,8 +619,21 @@ function _brm_svi_resolve_sparse(previous, mode)
     mode
 end
 
-# A window that carries a joint factor starts from it.
+# The joint factor replaces the sparse globals' rows of the global factor. Loadings
+# a fresh fit's start gives those rows are dropped. A carried factor's are part of
+# the window's prior, whose curvature over the sparse globals is then dense and not
+# on P's pattern. A window that carries a joint factor starts from it.
 function _brm_svi_collapsed_start!(sites::_BRMSVICollapsedSites, t, q)
+    loadings = view(q.Β, sites.base.globals, :)
+    if any(!iszero, loadings)
+        hasproperty(t, :prior) && t.prior isa _BRMSVIStreamingPrior && throw(ArgumentError(
+            "brm_svi_fit: sparse_globals = :collapsed gives the sparse globals a joint " *
+            "factor of their own, but the previous window's low-rank global factor has " *
+            "loadings on them ($(join(first(_brm_svi_coordinate_names(t, [p for p in
+                sites.base.globals if any(!iszero, view(q.Β, p, :))]), 5), ", "))); " *
+            "continue with sparse_globals = :sites"))
+        fill!(loadings, 0.0)
+    end
     _brm_svi_carried_joint(t) === nothing || _brm_svi_collapsed_solve!(sites, t, q)
     sites
 end
