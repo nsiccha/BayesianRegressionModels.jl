@@ -3894,13 +3894,16 @@ struct _BRMOwnedData
     data::Any
     columns::Dict{Symbol,Any}
 end
-_brm_owned_data(df) = _BRMOwnedData(df, Dict{Symbol,Any}())
+# Not specialized on the table, whose type spells the model's columns: a process
+# compiles this once for every model (`test/rk_planning_specialization.jl`).
+Base.@nospecializeinfer _brm_owned_data(@nospecialize(df)) =
+    _BRMOwnedData(df, Dict{Symbol,Any}())
 _brm_owned_data(df::_BRMOwnedData) = df
 # The frame of `columns` BRM computed itself, which need no copy.
 _brm_owned_columns(columns::Dict{Symbol,Any}) = _BRMOwnedData((;), columns)
 # The frame without the caller's data, for a replay that keeps it: it answers
 # as `df` answered so far, whatever happens to the caller's data afterwards.
-_brm_sealed_data(df) = df
+Base.@nospecializeinfer _brm_sealed_data(@nospecialize(df)) = df
 _brm_sealed_data(df::_BRMOwnedData) = _brm_owned_columns(copy(getfield(df, :columns)))
 
 # Asking for a column reads it, so a sealed frame holds each one asked for.
