@@ -133,6 +133,20 @@ bounded(df) = @brm df begin
     y .~ Normal.(mu, sigma)
 end
 
+fielded(df) = @brm df begin
+    mu ~ 1 + x + hsgp(x; k=4) + (1 | a) + (1 | b)
+    effect(mu, Intercept) ~ Normal(0.5, 3)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+# Groupings of `mu` beside one of `sigma`, for exact totals.
+two_predictors(df) = @brm df begin
+    mu ~ 1 + x + (1 + x | a) + (1 | b)
+    log(sigma) ~ 1 + (1 | unit)
+    effect(mu, :) ~ Normal(0, 2)
+    effect(sigma, Intercept) ~ Normal(0, 1)
+    y .~ Normal.(mu, sigma)
+end
 # A `cdar` level frame on `mu` beside groupings of a second predictor.
 walked(df) = @brm df begin
     mu ~ 1 + x + (1 | a) + (0 + x | b) + cdar(t; by=s)
@@ -192,7 +206,7 @@ end
             ("three levels", deep, Set([(:s, :Intercept), (:b, :Intercept)])),
             ("strata", stratified, only_b),
             ("Student-t", student, only_b), ("R2D2 budget", budget, with_slope),
-            ("bounded scale", bounded, ab))
+            ("bounded scale", bounded, ab), ("beside an HSGP", fielded, ab))
         @testset "$name" begin
             rk = RKBRMI(model(df))
             target = rk_logdensity_problem(rk; ad_backend=AD)
@@ -494,4 +508,30 @@ end
     @test split_margins(adaptive_centering_controls(adaptive, sb)) ==
         Set([(:a, :Intercept), (:b, :Intercept)])
     check_exact(target, adaptive_centering_problem(sb, target, AD; centeredness=0.6), rng)
+end
+
+@stestset "SBBRMI: beside exact totals and sum-to-zero contrasts" begin
+    df = toy()
+    rng = Xoshiro(13)
+    b = (:b, :Intercept)
+    # Totals of `sigma`'s grouping; then `a` as sum-to-zero contrasts, whose
+    # coefficient absorbs the mean of `b`.
+    for (model, options, orders, expected) in (
+            (two_predictors, (; total_groups=[:unit]), (:declared, :learned),
+             Set([(:a, :Intercept), (:a, :x), b])),
+            (crossed, (; total_groups=(), s2z_groups=[:a], s2z_rho=1.0), (:declared,),
+             Set([b])))
+        sb = SBBRMI(model(df); mod=@__MODULE__, options...)
+        target = Base.invokelatest(StanBlocks.stan_instantiate, sb.model)
+        for order in orders
+            n = length(adaptive_centering_controls(adaptive_centering_problem(sb, target, AD;
+                ranef_order=order), sb))
+            for controls in (nothing, rand(rng, n))
+                adaptive = adaptive_centering_problem(sb, target, AD; ranef_order=order,
+                                                      centeredness=controls)
+                @test split_margins(adaptive_centering_controls(adaptive, sb)) == expected
+                check_exact(target, adaptive, rng)
+            end
+        end
+    end
 end
