@@ -14,6 +14,9 @@ struct _BRMGroupDeclaration{E,EF,G,D}
     descriptor::D
 end
 
+# Preparation consumes a model as syntax. Encoding the complete source tree in
+# this carrier's type forces every later planner to compile again per formula.
+# Retain the original values, including callable identity, as runtime fields.
 """
     _BRMBackendContext
 
@@ -22,9 +25,6 @@ likelihood-decorator prepass state, observed row axes and explicit gather
 consumer axes. It also caches grouped-term source declarations in
 formula order. Concrete backends own all later representation choices.
 """
-# Preparation consumes a model as syntax. Encoding the complete source tree in
-# this carrier's type forces every later planner to compile again per formula.
-# Retain the original values, including callable identity, as runtime fields.
 struct _BRMBackendContext{D<:AbstractDict,PP<:AbstractDict,TO<:AbstractDict,RA<:AbstractDict,TP}
     parent::BRMI
     data::D
@@ -3014,7 +3014,9 @@ function _brm_population_level_value(column, level::Union{Nothing,Integer}=nothi
         "BRM backend lowering: population column `$(column.label)` is not a " *
         "categorical level indicator")
     c = preprocess.const_
-    level = something(level, c.level)
+    _brm_factor_level_value(c, something(level, c.level))
+end
+function _brm_factor_level_value(c, level::Integer)
     if c.ref isa AbstractString
         ref_code = findfirst(isequal(c.ref), c.levels)
         code = level == 1 ? ref_code : level == ref_code ? 1 : level

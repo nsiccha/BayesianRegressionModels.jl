@@ -17,7 +17,7 @@ StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
 ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
 
 [compat]
-AlgebraOfVega = "0.2.108"
+AlgebraOfVega = "0.2.207"
 DocumenterVitepress = "0.3.14"
 JSON = "1"
 KLU = "0.6.2"
@@ -37,7 +37,7 @@ path = ".."
 
 [sources.AlgebraOfVega]
 url = "https://github.com/nsiccha/AlgebraOfVega.jl.git"
-rev = "61735aecd76dc4a88f36cbe243627d92fbcff7ea"
+rev = "a61bae86c4c13b4afd97026898443af7bf261078"
 
 [sources.Distributions]
 url = "https://github.com/nsiccha/Distributions.jl.git"

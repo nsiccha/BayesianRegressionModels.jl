@@ -14,6 +14,7 @@
 
 using Test
 using BayesianRegressionModels
+import CategoricalArrays as CA
 
 const LPE_DATA = (;
     y = [0.3, -1.2, 0.8, 1.9, -0.4, 0.1, 1.1, -0.7, 0.5, 2.0, -1.5, 0.9],
@@ -216,4 +217,60 @@ end
     @test isempty(grouping_factors(ungrouped, :mu))
     @test isempty(hierarchical_outcomes(ungrouped))
     @test [o.response for o in hierarchical_outcomes(lpe_model(data))] == [:y, :z]
+end
+
+@testset "predictors classifies every data column" begin
+    n = length(LPE_DATA.y)
+    levels = LPE_DATA.g
+    data = merge(LPE_DATA, (;
+        category = CA.categorical(levels),
+        code = repeat(1:3, 4),
+        flag = repeat([true, false], 6),
+        gaps = [i == 2 ? missing : v for (i, v) in enumerate(LPE_DATA.x)],
+        code_gaps = [i == 2 ? missing : 1 + i % 3 for i in 1:n],
+    ))
+    of(formula) = predictors(brm("mu ~ $formula; y .~ Normal.(mu, 1)"; mod=@__MODULE__)(data), :mu)
+    # One text, categorical or missing-valued column left the whole formula
+    # without predictors.
+    @test of("1 + x + g") ==
+        (; intercept=true, continuous=[:x], categorical=[:g], re_terms=NamedTuple[])
+    @test of("1 + x + category").categorical == [:category]
+    @test of("1 + code + flag").categorical == [:code, :flag]
+    @test of("1 + gaps + code_gaps") ==
+        (; intercept=true, continuous=[:gaps], categorical=[:code_gaps], re_terms=NamedTuple[])
+    # A wrapped column lands where the bare one does.
+    @test of("1 + factor(g) + zscale(x)") ==
+        (; intercept=true, continuous=[:x], categorical=[:g], re_terms=NamedTuple[])
+    @test only(of("1 + (1 + x + g | code)").re_terms).inner ==
+        (; intercept=true, continuous=[:x], categorical=[:g], re_terms=NamedTuple[])
+end
+
+@testset "a 0 in the formula is no intercept" begin
+    of(formula) = predictors(brm("mu ~ $formula; y .~ Normal.(mu, 1)"; mod=@__MODULE__)(LPE_DATA), :mu)
+    @test !of("0 + x").intercept
+    @test of("1 + x").intercept
+    dropped = of("1 + (0 + x | g)")
+    @test dropped.intercept
+    @test !only(dropped.re_terms).inner.intercept
+    @test only(of("0 + x + (1 | g)").re_terms).inner.intercept
+    @test !of("0 + (x + (0 + w))").intercept
+end
+
+@testset "an outcome's argument keeps everything the predictor is wrapped in" begin
+    df = (; x=[0.1, 0.4, 0.2, 0.9], exposure=[1.0, 2.0, 4.0, 3.0], k=[1, 0, 2, 3],
+          y=[0.3, 0.1, 0.5, 0.2])
+    brmi = @brm df begin
+        eta ~ 1 + x
+        mu ~ 1 + x
+        k .~ Poisson.(exp.(eta + log.(exposure)))
+        y .~ Normal.(mu, 1.0)
+    end
+    count, normal = outcomes(brmi)
+    entry = only(linear_predictor_args(count))
+    @test (entry.link_lp, entry.link_fn) == (:eta, exp)
+    # `exp.(eta)` alone is not the rate: the exposure is in `expr` only.
+    @test occursin("exposure", string(entry.expr))
+    @test getf(entry.expr) === exp
+    bare = only(linear_predictor_args(normal))
+    @test (bare.link_lp, bare.link_fn, name(bare.expr)) == (:mu, identity, :mu)
 end

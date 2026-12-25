@@ -36,8 +36,8 @@ function me end
 """
     s(x)
 
-Add a penalized one-dimensional thin-plate regression spline to an `SBBRMI`
-linear predictor. The fixed rank-10 basis contains the
+Add a penalized one-dimensional thin-plate regression spline to a linear
+predictor. The fixed rank-10 basis contains the
 unpenalized null space `{1, x}` and eight penalty-whitened range columns whose
 shared smoothing standard deviation has a standard half-normal prior.
 
@@ -47,8 +47,8 @@ unique training values are required; keyword arguments such as `k=` and
 does not receive an additional population coefficient.
 
 Prediction and replay through [`reprocess`](@ref) or [`restan_data`](@ref) use
-the frozen training basis by default. This marker is implemented only by the
-StanBlocks backend; it is not a deterministic B-spline expansion.
+the frozen training basis by default. Both backends (`RKBRMI` and `SBBRMI`)
+implement this marker; it is not a deterministic B-spline expansion.
 
 See [Formula terms](@ref) for an example and a comparison with
 `bs(...)` formulas. Dispatch tag — see `_sb_s`.
