@@ -99,6 +99,59 @@ end
         predictor = :log_F, term = :hsgp_op_log_dose_by_subject)
 end
 
+# A column the model computes is data, so its terms ablate as they do when the
+# data supply it. `mo(diet)` over a computed `diet` used to leave the predictor
+# without any coefficient label, and `term_draws` refused every coefficient.
+recoded(k::AbstractVector) = copy(k)
+
+@testset "terms over columns the model computes ablate like supplied ones" begin
+    raw = (; y = collect(range(0.0, 1.0; length = N)),
+           amount = collect(range(1.0, 8.0; length = N)), vessel = repeat(1:3, 4),
+           diet_code = repeat(1:4, 3), arm = repeat(["a", "b", "c"], 4),
+           X = [sin(i * j) for i in 1:N, j in 1:2])
+    computed = @brm begin
+        x = log.(amount) .- 1.0
+        bottle = 1.0 .* (vessel .== 2) .+ 1.0 .* (vessel .== 3)
+        diet = recoded(diet_code)
+        kind = recoded(arm)
+        mu ~ 1 + bottle + mo(diet) + x + hsgp(x; k = 5, extrapolate = :clamp)
+        shift ~ 1 + kind + X
+        loc = mu + shift
+        y .~ Normal.(loc, 1.0)
+    end
+    supplied = @brm begin
+        mu ~ 1 + bottle + mo(diet) + x + hsgp(x; k = 5, extrapolate = :clamp)
+        shift ~ 1 + kind + X
+        loc = mu + shift
+        y .~ Normal.(loc, 1.0)
+    end
+    columns = (; y = raw.y, x = log.(raw.amount) .- 1.0,
+               bottle = Float64.(raw.vessel .> 1), diet = raw.diet_code, kind = raw.arm, X = raw.X)
+    dc = brm_descriptor(computed, raw; mod = @__MODULE__, highlights = ())
+    ds = brm_descriptor(supplied, columns; mod = @__MODULE__, highlights = ())
+    # `term_draws` resolves by name, so the names alone stand in for the model.
+    names(stem, ks...) = ["$stem.$k" for k in ks]
+    mu, shift, weights = "pop_mu_beta_pop", "pop_shift_beta_pop", "hsgp_x_beta_raw"
+    unc = [names(mu, 1:4...); names(shift, 1:5...); names(weights, 1:5...)]
+    draws = randn(MersenneTwister(20261224), 3, length(unc)) .+ 10
+    zeroed(d, predictor, term) = unc[findall(
+        iszero, term_draws(d, draws, unc; predictor, term)[1, :])]
+    for (predictor, term, expected) in (
+            (:mu, :Intercept, names(mu, 1)), (:mu, :bottle, names(mu, 2)),
+            (:mu, :mo_diet, names(mu, 3)), (:mu, :x, names(mu, 4)),
+            (:mu, :hsgp_x, names(weights, 1:5...)),
+            (:shift, :kind_lvl_3, names(shift, 3)), (:shift, :kind, names(shift, 2, 3)),
+            (:shift, :X, names(shift, 4, 5)))
+        @test zeroed(dc, predictor, term) == expected
+        @test zeroed(ds, predictor, term) == expected
+    end
+    # A refused label is answered with the coefficients there are.
+    @test_throws "labels are (:Intercept, :bottle, :mo_diet, :x)" term_draws(
+        dc, draws, unc; predictor = :mu, term = :weight)
+    @test_throws "(:Intercept, :kind_lvl_2, :kind_lvl_3, :X_col_1, :X_col_2, :X, :kind)" term_draws(
+        dc, draws, unc; predictor = :shift, term = :weight)
+end
+
 if !RUNTIME
     @info "BRM_TERM_RUNTIME=0 — skipping the compiled-model half"
 else

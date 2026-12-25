@@ -3160,7 +3160,10 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 _RKPopulationLaw[entry[3] for entry in population],
                 designs, coefficients; prior_data)
             replacements[first(first(population))] = name
-            foreach(entry -> replacements[first(entry)] = nothing, population[2:end])
+            # Not `population[2:end]`: see `_rk_callable_signatures`.
+            for entry in Iterators.drop(population, 1)
+                replacements[first(entry)] = nothing
+            end
         end
         affine = _rk_ast_affine(predictor, coefs, colactual, refactual; values, replacements)
         if _rk_rowless_affine(predictor, coefs, affine)

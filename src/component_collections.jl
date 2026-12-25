@@ -320,6 +320,8 @@ function _brm_collection_design(builder, df; group_sources=nothing)
 end
 
 function (builder::_BRMCollectionBuilder)(df)
+    # The records are read here, before the lowered model's builder runs.
+    df = _brm_owned_data(df)
     source, columns = _brm_collection_design(builder, df)
     brm(source; mod=builder.scope)(_BRMReplayData(df, columns))
 end

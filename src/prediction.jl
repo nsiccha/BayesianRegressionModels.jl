@@ -1462,7 +1462,8 @@ compiler-owned coordinate order.
   label (`:hsgp_op_log_dose`, the labels [`brm_term_coordinates`](@ref) uses),
   or a population coefficient label (`:Intercept`, a column such as `:age`, a
   wrapped term's design key, an interaction column) or categorical predictor
-  (`:site` in `1 + site` or `factor(site; cmc=false)`) — the addresses
+  (`:site` in `1 + site` or `factor(site; cmc=false)`) or numeric matrix
+  (`:X`, all its columns) — the addresses
   [`brm_population_effect_coordinates`](@ref) resolves.
 - `to` — the target value for the term's carrier. Only `:zero` is supported.
 
@@ -1569,16 +1570,25 @@ _term_draws_total_blocks(d::BRMDescriptor, predictor::Symbol) =
     hasproperty(d.plan, :bindings) ?
         [b for b in total_effect_blocks(d.plan) if b.predictor === predictor] : []
 
-# The population addresses of `predictor`: its `beta_pop` coefficient labels,
-# the columns an exact total-coefficient block absorbed, and its categorical
-# blocks — exactly what `brm_population_effect_coordinates` accepts as
-# `coefficient`.
+# The population addresses of `predictor`, the ones
+# `brm_population_effect_coordinates` accepts as `coefficient`: its `beta_pop`
+# coefficient labels and the block addresses of its string factors and matrices,
+# the columns an exact total-coefficient or sum-to-zero block absorbed, and its
+# categorical blocks. The first two are read from the emitted design's own
+# record. `popcoefnames` walks the formula as written, where a column the model
+# computes (`d = f(x)`) is not data yet: it cannot name `mo(d)`, and one term it
+# cannot name used to leave the predictor without any label.
 function _term_draws_population_labels(d::BRMDescriptor, predictor::Symbol)
     brmi = d.plan.parent
+    bindings = hasproperty(d.plan, :bindings) ? d.plan.bindings : Dict()
     labels = Symbol[]
-    numeric = _brm_labels(brmi, predictor)
-    isnothing(numeric) || append!(labels, numeric)
-    for b in _term_draws_total_blocks(d, predictor)
+    for entry in _brm_population_effect_entries(brmi)
+        entry.logical === predictor || continue
+        append!(labels, something(
+            _brm_population_labels(bindings, brmi, entry.block, predictor), Symbol[]))
+        append!(labels, _brm_design_block_addresses(bindings, entry.block))
+    end
+    for b in _brm_absorbing_blocks(d, predictor)
         append!(labels, b.population_columns)
     end
     append!(labels, sort!(collect(keys(_sb_cat_address_map(brmi, predictor))),

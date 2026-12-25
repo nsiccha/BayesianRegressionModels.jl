@@ -28,6 +28,8 @@ function Base.getproperty(d::_BRMCellFormulaColumns, key::Symbol)
     bindings = getfield(d, :bindings)
     haskey(bindings, key) ? bindings[key] : getproperty(getfield(d, :columns), key)
 end
+# A cell's inputs come from a model, which owns its data already.
+_brm_owned_data(d::_BRMCellFormulaInputs) = d
 data(d::_BRMCellFormulaInputs) = _BRMCellFormulaColumns(data(d.raw), d.bindings)
 maybedata(d::_BRMCellFormulaInputs) = _BRMCellFormulaColumns(maybedata(d.raw), d.bindings)
 function capturedata(d::_BRMCellFormulaInputs, names::Tuple)

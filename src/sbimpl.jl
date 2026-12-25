@@ -2809,6 +2809,8 @@ function generative_plan(plan::GenerativePlan, new_df;
     # exact-total blocks read their fitted grouping records themselves.
     fitted = isempty(selected) ? filter(((_, entry),) ->
         !(entry.kind in (:group_index, :multi_membership)), plan.preproc) : plan.preproc
+    # The builder and the fitted terms below read one copy of the new columns.
+    new_df = _brm_owned_data(new_df)
     brmi = Base.invokelatest(plan.builder,new_df)
     sb = SBBRMI(brmi;mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=selected,
                 _frozen_preproc=isempty(fitted) ? nothing : fitted, _replay=true)
