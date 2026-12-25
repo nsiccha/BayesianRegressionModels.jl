@@ -24,7 +24,7 @@ const ORB = OpenResponseBounds
 
 const X = [-1.0, 0.0, 1.0, 2.0]
 const DATA = (; x=X, y=[0.6, 0.9, 0.7, 1.4], z=[0.6, 0.9, 1.4, 1.1], w=[0.7, 1.2, 0.8, 1.9],
-    lo=[0.5, -Inf, 0.5, -Inf], hi=[Inf, 1.5, Inf, 2.0])
+    lo=[0.5, -Inf, 0.5, -Inf], hi=[Inf, 1.5, Inf, 2.0], k=[1, 2, 1, 3], code=[1, 2, 2, 1])
 stan_program(model; data=DATA) = stan_code(SBBRMI(model(data); mod=ORB, total_groups=()))
 
 # The log density of a model whose rows add `rows(i, Normal(mu[i], 1))`.
@@ -64,9 +64,30 @@ const LAW = :(Normal.(mu, 1.0))
             end
         end
     end
-    weighted(upper) = response(:(weighted.(truncated.($LAW, 0.5, $upper), fweights(k))))
-    data = merge(DATA, (; k=[1, 2, 1, 3]))
-    @test stan_program(weighted(:Inf); data) == stan_program(weighted(:nothing); data)
+    # Weights stay on a law that is open on both sides.
+    weighted(law) = response(:(weighted.($law, fweights(k))))
+    for (infinite, open) in (
+            :(truncated.($LAW, 0.5, Inf)) => :(truncated.($LAW, 0.5, nothing)),
+            :(truncated.($LAW, -Inf, Inf)) => LAW, :(censored.($LAW, -Inf, Inf)) => LAW)
+        @test stan_program(weighted(infinite)) == stan_program(weighted(open))
+    end
+end
+
+@stestset "an infinite bound on `family_by` writes the Stan program of `nothing`" begin
+    by_row = :(family_by.(code, $LAW, Normal.(mu, 2.0)))
+    response(law) = ORB.model(:(y .~ $law))
+    parameter(law) = ORB.model(:(s ~ $law), :(y .~ Normal.(mu, s)))
+    chosen = :(family_by(2, Gamma(2.0, 1.0), Normal(0, 2)))
+    for (build, infinite, open) in (
+            (response, :(truncated.($by_row, 0.5, Inf)), :(truncated.($by_row, 0.5, nothing))),
+            (response, :(truncated.($by_row, -Inf, 2.0)), :(truncated.($by_row, nothing, 2.0))),
+            (response, :(censored.($by_row, 0.6, Inf)), :(censored.($by_row, 0.6, nothing))),
+            (parameter, :(truncated($chosen, 0.5, Inf)), :(truncated($chosen, 0.5, nothing))),
+            # A bound of one law. Stan takes none in a response's `family_by`.
+            (parameter, :(family_by(2, Gamma(2.0, 1.0), truncated(Normal(0, 2), 0.5, Inf))),
+                :(family_by(2, Gamma(2.0, 1.0), truncated(Normal(0, 2), 0.5, nothing)))))
+        @test stan_program(build(infinite)) == stan_program(build(open))
+    end
 end
 
 @stestset "an infinite bound in a cell writes the Stan program of `nothing`" begin
