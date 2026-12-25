@@ -710,7 +710,10 @@ struct _SBFactorSource
     block::Symbol
     source::Symbol
     ref::Union{Int,String}
+    # The code an integer reference is swapped with (`_brm_integer_factor_base`).
+    base::Int
 end
+_SBFactorSource(block, source, ref) = _SBFactorSource(block, source, ref, 1)
 
 # Values with an explicit level order, which the categorical pipeline reads
 # through `_brm_fit_levels` like a `CategoricalVector`'s declared levels.
@@ -738,15 +741,14 @@ struct _SBFittedLevels{T,V<:AbstractVector{T},L<:AbstractVector} <: _SBLeveledVe
     levels::L
 end
 
-# `factor(x; ref=k)` on integer levels swaps level `k` with level 1, so the
-# treatment coding's level-1 reference is `k`. An integer-leveled
-# `CategoricalVector` codes its unwrapped values.
+# `factor(x; ref=k)` on integer levels swaps level `k` with the lowest code
+# (`_brm_integer_factor_base`), so the treatment coding's first level, the
+# reference, is `k`. An integer-leveled `CategoricalVector` codes its unwrapped
+# values.
 _sb_integer_factor_values(raw::CA.CategoricalVector) = Int.(CA.unwrap.(raw))
 _sb_integer_factor_values(raw) = raw
-_sb_relevel_code(r::Integer, ref::Integer) =
-    r == ref ? one(r) : isone(r) ? oftype(r, ref) : r
-_sb_relevel_codes(raw::AbstractVector{<:Integer}, ref::Integer) =
-    ref == 1 ? raw : Int[_sb_relevel_code(r, ref) for r in raw]
+_sb_relevel_codes(raw::AbstractVector{<:Integer}, ref::Integer, base::Integer) =
+    ref == base ? raw : Int[_brm_relevel_code(r, ref, base) for r in raw]
 
 # The sorted string levels with `ref` swapped into first place, the order a
 # string `factor(...)` codes; `source` names the column in the errors.
@@ -779,7 +781,7 @@ function _sb_factor_replay_values(raw_ref::_SBFactorSource, ref::Int, raw)
     values isa AbstractVector{<:Integer} || error(
         "sbimpl: reprocess: `factor($(raw_ref.source); ref=$ref)` requires " *
         "integer-coded categorical data, got $(typeof(raw))")
-    _sb_relevel_codes(values, ref)
+    _sb_relevel_codes(values, ref, raw_ref.base)
 end
 _sb_factor_replay_values(_raw_ref::_SBFactorSource, ::String, raw) =
     _brm_factor_values(raw)
@@ -790,8 +792,13 @@ _sb_factor_replay_values(_raw_ref::_SBFactorSource, ::String, raw) =
 _sb_factor_refit_levels(_raw_ref::Symbol, values) = _brm_fit_levels(values)
 _sb_factor_refit_levels(raw_ref::_SBFactorSource, values) =
     _sb_factor_refit_levels(raw_ref, raw_ref.ref, values)
-_sb_factor_refit_levels(_raw_ref::_SBFactorSource, ::Int, values) =
-    _brm_fit_levels(values)
+function _sb_factor_refit_levels(raw_ref::_SBFactorSource, ref::Int, values)
+    levels = _brm_fit_levels(values)
+    first(levels) == raw_ref.base || error(
+        "sbimpl: reprocess: `factor($(raw_ref.source); ref=$ref)` ref is not the first " *
+        "level of a fresh fit on the new data; build the model from the new data")
+    levels
+end
 _sb_factor_refit_levels(raw_ref::_SBFactorSource, ref::String, values) =
     _sb_string_factor_levels(_brm_fit_levels(values), ref, raw_ref.source)
 
@@ -819,14 +826,13 @@ _sb_level_value(x::CA.CategoricalValue) = CA.unwrap(x)
 _sb_level_value(x) = x
 _sb_factor_source_level(_raw_ref::Symbol, level) = _sb_level_value(level)
 _sb_factor_source_level(raw_ref::_SBFactorSource, level) =
-    _sb_factor_source_level(raw_ref.ref, _sb_level_value(level))
-_sb_factor_source_level(ref::Int, level) = _sb_relevel_code(level, ref)
-_sb_factor_source_level(_ref::String, level) = level
+    raw_ref.ref isa String ? _sb_level_value(level) :
+    _brm_relevel_code(_sb_level_value(level), raw_ref.ref, raw_ref.base)
 _sb_fitted_source_levels(_raw_ref::Symbol, levels) = sort(map(_sb_level_value, levels))
 _sb_fitted_source_levels(raw_ref::_SBFactorSource, levels) =
     _sb_fitted_source_levels(raw_ref, raw_ref.ref, levels)
-_sb_fitted_source_levels(_raw_ref::_SBFactorSource, ref::Int, levels) =
-    sort(_sb_relevel_codes(collect(levels), ref))
+_sb_fitted_source_levels(raw_ref::_SBFactorSource, ref::Int, levels) =
+    sort(_sb_relevel_codes(collect(levels), ref, raw_ref.base))
 _sb_fitted_source_levels(_raw_ref::_SBFactorSource, ::String, levels) =
     sort(collect(levels))
 
@@ -834,9 +840,11 @@ function _sb_fit_factor_levels(brmi::BRMI, frozen)
     levels = Dict{Symbol,AbstractVector}()
     conflicts = Dict{Symbol,String}()
     for (key, e) in frozen
-        e.kind in (:factor, :ranef_factor_dummy) || continue
+        # A categorical operand of an interaction records each indicator.
+        e.kind in (:factor, :ranef_factor_dummy, :population_factor_dummy) || continue
         source = _sb_factor_source_column(e.raw_ref)
-        fitted = _sb_fitted_source_levels(e.raw_ref, _sb_factor_record_levels(e))
+        fitted = e.kind === :population_factor_dummy ? _brm_dummy_source_levels(e.const_) :
+            _sb_fitted_source_levels(e.raw_ref, _sb_factor_record_levels(e))
         known = get!(levels, source, fitted)
         isequal(known, fitted) || (conflicts[source] =
             "sbimpl: frozen replay: categorical records of column `$source` " *
@@ -2725,6 +2733,13 @@ plan = generative_plan(builder, schedule; mod=@__MODULE__)
 new_population_plan = generative_plan(plan, new_schedule)
 ```
 
+The plan form evaluates the fit's draws on `new_df`, so it keeps the fitted
+preprocessing, as [`reprocess`](@ref) does: the mean and SD of `zscale(x)`, the
+levels of a factor, the interval of an `hsgp(x)` basis, and the times of an
+`ar(time)` or `dar(time)` path. Only the levels of the grouping factors come
+from `new_df`. A factor level the fit did not see is refused. For a new fit on
+`new_df`, with preprocessing of its own, call `generative_plan(builder, new_df)`.
+
 The `SBBRMI` form has no reusable formula builder to apply to genuinely new
 groups; use [`reprocess`](@ref) on that plan for the existing frozen-constant
 replay semantics instead.
@@ -2787,17 +2802,19 @@ function generative_plan(plan::GenerativePlan, new_df;
     # conventional blocks of one group rebuilds mixed. An empty selection also
     # preserves an explicit conventional opt-out.
     selected = [b.group => b.predictor for b in total_effect_blocks(plan)]
-    # A rebuild for new groups keeps every `constant(...)` at its fitted value;
-    # the new data need not carry what it was computed from. It evaluates the
-    # fit's draws on the new rows (`_replay`).
-    constants = filter(((_, entry),) -> entry.kind === :constant, plan.preproc)
-    isempty(selected) && return generative_plan(plan.builder,new_df;
-        mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=(),
-        _frozen_preproc=isempty(constants) ? nothing : constants, _replay=true)
+    # A rebuild evaluates the fit's draws on the new rows (`_replay`), so it
+    # keeps the fitted preprocessing: a coefficient means what it meant in the
+    # fit only on the fitted scaling, levels and basis. Grouping levels alone
+    # come from the new rows, and `transport_draws` matches those by label. The
+    # exact-total blocks read their fitted grouping records themselves.
+    fitted = isempty(selected) ? filter(((_, entry),) ->
+        !(entry.kind in (:group_index, :multi_membership)), plan.preproc) : plan.preproc
+    # The builder and the fitted terms below read one copy of the new columns.
+    new_df = _brm_owned_data(new_df)
     brmi = Base.invokelatest(plan.builder,new_df)
     sb = SBBRMI(brmi;mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=selected,
-                _frozen_preproc=plan.preproc, _replay=true)
-    _generative_plan(sb,plan.builder,cv_groups)
+                _frozen_preproc=isempty(fitted) ? nothing : fitted, _replay=true)
+    _generative_plan(_sb_keep_fitted_terms(sb,fitted,new_df),plan.builder,cv_groups)
 end
 
 
@@ -3490,6 +3507,7 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
         n_locations = length(first(spatial_axes))
         all(x -> length(x) == n_locations, spatial_axes) || error(
             "sbimpl: reprocess: spatial HSGP axes must have equal lengths")
+        _brm_check_hsgp_domain(c.fits, spatial_axes; prefix="sbimpl: reprocess")
         time = collect(Float64, _brm_df_column(df, last(e.raw_ref)))
         at = _brm_df_column(df, c.at)
         at isa AbstractVector{<:Integer} &&
@@ -3656,6 +3674,12 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
             "`ragged(y, group) ~ …` observation, a spelling BRM retired in " *
             "570403f6; this model was built by an older BRM. Rebuild it with the " *
             "observation in its `@plate` cell (`y[rows[i]] ~ …`) and refit.")
+    elseif e.kind === :path_times
+        freeze && _sb_check_path_times(e, _brm_df_column(df, e.raw_ref))
+        new_preproc[key] = freeze ? e : PreprocEntry(:path_times,
+            merge(e.const_, (; times=_brm_ar_time(e.const_.term === :dar ? dar : ar,
+                e.raw_ref, _brm_df_column(df, e.raw_ref); prefix="sbimpl: reprocess"))),
+            e.raw_ref, true)
     elseif e.kind === :rw
         # `rw(time)`: a forecast appends steps past the fitted grid; each row
         # reads its own point.
@@ -11290,7 +11314,7 @@ _sb_collect_terms_expr!(acc, ::typeof(|), x) = push!(acc, x)
 # stays formula-only and `coef * col` has exactly one spelling (`lp = coef * col`).
 _sb_collect_terms_expr!(acc, ::typeof(*), x) = push!(acc, x)
 # `factor(c, ref=k)`: configurable reference level for a categorical
-# column. Re-encode at term-collection time (swap level k <-> level 1)
+# column. Re-encode at term-collection time (swap level k <-> the lowest code)
 # and inject a synthetic NamedColumn with the recoded data, so the
 # downstream categorical pipeline (treatment-coded dummies relative to
 # level 1) reuses unchanged. An integer-leveled `CategoricalVector` codes its
@@ -11317,16 +11341,17 @@ _sb_collect_terms_expr!(acc, ::typeof(factor), x::ExprColumn) = begin
     raw = _as_int_vec(data)
     isnothing(raw) && error("sbimpl: `factor($(name(inner)))` expects integer, string or " *
         "`CategoricalVector` data, got $(typeof(data))")
-    ref_raw = get(kw, :ref, 1)
-    ref = _as_integer(ref_raw)
-    isnothing(ref) && error("sbimpl: `factor(...; ref=k)` expects an integer level, got $(typeof(ref_raw))")
-    max_level = maximum(_brm_fit_levels(raw))
-    1 <= ref <= max_level || error("sbimpl: `factor($(name(inner)); ref=$ref)` ref out of range (max level $max_level)")
-    ref == 1 && return push!(acc, NamedColumn(name(inner), backing))
-    block = Symbol(name(inner), :__ref_, ref)
-    codes = _sb_relevel_codes(raw, ref)
+    haskey(kw, :ref) || return push!(acc, NamedColumn(name(inner), backing))
+    ref = _as_integer(kw.ref)
+    isnothing(ref) && error("sbimpl: `factor(...; ref=k)` expects an integer level, got $(typeof(kw.ref))")
+    levels = _brm_integer_factor_levels(name(inner), parent(_as_data_column(parent(inner))))
+    _brm_check_integer_reference(levels, ref, name(inner); prefix="sbimpl")
+    base = _brm_integer_factor_base(levels)
+    ref == base && return push!(acc, NamedColumn(name(inner), backing))
+    block = _brm_integer_factor_block(name(inner), ref, levels)
     push!(acc, NamedColumn(block, DataColumn(_SBReleveledFactor(
-        codes, _brm_fit_levels(codes), _SBFactorSource(block, name(inner), Int(ref))))))
+        _sb_relevel_codes(raw, ref, base), sort(_sb_relevel_codes(collect(Int, levels), ref, base)),
+        _SBFactorSource(block, name(inner), Int(ref), base)))))
 end
 # A string `factor(...)` term as the categorical column `_sb_emit_cat!` codes:
 # the backend-neutral string design's `sort(unique)` level order with the
@@ -11444,24 +11469,26 @@ _sb_pop_cols!(cols, t::ExprColumn, data, stmts, pop_terms=(); obs_n=nothing, ran
     _sb_pop_cols_expr!(cols, getf(t), t, data, stmts, pop_terms; obs_n, ran_terms, direct_terms, target, group_block_lookup, term_overrides)
 _sb_pop_cols_expr!(cols, ::Any, t, data, stmts, pop_terms=(); obs_n=nothing, ran_terms=(), direct_terms=(), target=nothing, group_block_lookup=Dict(), term_overrides=Dict{Symbol,Any}()) =
     _sb_maybe_push_col!(cols, _sb_predictor_col(t, data, stmts, pop_terms; obs_n, ran_terms, direct_terms, target, group_block_lookup, term_overrides))
-_sb_pop_cols_expr!(cols, ::typeof(&), t, data, stmts, _pop_terms=(); kwargs...) =
-    _sb_interaction_cols!(cols, t, data, stmts)
+_sb_pop_cols_expr!(cols, ::typeof(&), t, data, stmts, pop_terms=(); kwargs...) =
+    _sb_interaction_cols!(cols, t, data, stmts;
+        first_level=_brm_slope_per_level(t, pop_terms) ? 1 : 2)
 
 # `a & b` interaction expansion. Three supported operand-type combinations:
 #   cont x cont -> 1 column (elementwise product)
-#   cont x cat  -> K-1 columns (a .* (c == k ? 1 : 0) for k=2..K)
+#   cont x cat  -> K-1 columns (a .* (c == k ? 1 : 0) for k=2..K), or K from
+#                  `first_level=1` on (`_brm_slope_per_level`)
 #   cat  x cat  -> (K1-1)*(K2-1) columns (product of level-k1, level-k2 dummies)
 # Reference level is always 1 (treatment coding; matches brms).
 # Observed operands are materialised at walker time. Completed covariates
 # remain Stan expressions, multiplied by observed vectors or factor contrasts
 # before their column references enter the downstream design matrix.
-function _sb_interaction_cols!(cols, t::ExprColumn, data, stmts)
+function _sb_interaction_cols!(cols, t::ExprColumn, data, stmts; first_level::Int=2)
     args = getargs(t)
     length(args) == 2 ||
         error("sbimpl: interaction `&` expects exactly 2 operands, got $(length(args))")
     l = _sb_interaction_operand(args[1], data, stmts)
     r = _sb_interaction_operand(args[2], data, stmts)
-    _sb_interaction_expand!(cols, data, stmts, l, r)
+    _sb_interaction_expand!(cols, data, stmts, l, r; first_level)
 end
 
 struct _SBInteractionValue{T}
@@ -11525,13 +11552,14 @@ _sb_interaction_operand(t, _data, _stmts) = error(
 )
 
 # cont x cont
-_sb_interaction_expand!(cols, data, stmts, l::NamedTuple{<:Any,<:Tuple}, r::NamedTuple{<:Any,<:Tuple}) = begin
+_sb_interaction_expand!(cols, data, stmts, l::NamedTuple{<:Any,<:Tuple}, r::NamedTuple{<:Any,<:Tuple};
+                        first_level::Int=2) = begin
     if l.kind === :cont && r.kind === :cont
         col_name = Symbol(:int_, l.name, :_x_, r.name)
         _sb_interaction_product!(cols, data, stmts, col_name,
             l.name, l.vec, r.name, r.vec; continuous=true)
     elseif l.kind === :cont && r.kind === :cat
-        for lvl in 2:r.n_levels
+        for lvl in first_level:r.n_levels
             col_name = Symbol(:int_, l.name, :_x_, r.name, :_lvl_, lvl)
             dummy = Float64.(r.idx .== lvl)
             _sb_interaction_product!(cols, data, stmts, col_name,
@@ -11540,7 +11568,7 @@ _sb_interaction_expand!(cols, data, stmts, l::NamedTuple{<:Any,<:Tuple}, r::Name
     elseif l.kind === :cat && r.kind === :cont
         # Symmetric: reuse the :cont × :cat branch with swapped operands so
         # column names consistently put the cont term first.
-        _sb_interaction_expand!(cols, data, stmts, r, l)
+        _sb_interaction_expand!(cols, data, stmts, r, l; first_level)
     elseif l.kind === :cat && r.kind === :cat
         n = length(l.idx)
         length(r.idx) == n || error(
@@ -12672,6 +12700,34 @@ function _sb_term_group_block(::typeof(hsgp), call)
     (; fields=[field])
 end
 
+# An `ar`/`dar` path has one latent value per fitted row, in row order, and the
+# program reads the time column only for its length. So the draws of the fit
+# belong to its times, which this record keeps for `reprocess` to compare: the
+# column itself passes through. `term` is `:ar` or `:dar`.
+# A frozen re-emission on other rows (a rebuilt plan) is held to the fit's.
+function _sb_record_path_times!(data, term::Symbol, source::Symbol, times)
+    key = Symbol(:__sb_path_times__, term, :_, source)
+    frozen = _sb_frozen_preproc_entry(data, key, :path_times, source)
+    isnothing(frozen) || _sb_check_path_times(frozen, times)
+    _sb_record_preproc!(data, key, something(frozen,
+        PreprocEntry(:path_times, (; term, times=copy(times)), source, true)))
+end
+
+# A frozen replay evaluates the fitted path, so its rows must be the fitted
+# ones from the first on: a leading part of the path is that path.
+function _sb_check_path_times(e::PreprocEntry, raw)
+    (; term, times) = e.const_
+    column = "`$term($(e.raw_ref))`"
+    raw isa AbstractVector || error("sbimpl: reprocess: the time column of $column must be a vector")
+    n = length(raw)
+    n <= length(times) && all(i -> isequal(raw[i], times[i]), 1:n) && return nothing
+    error("sbimpl: reprocess: $column holds one latent value per fitted time, in ",
+        "the order of the fitted rows, and the new data has other times. Its path ",
+        "does not carry to them, and a forecast of it is not supported. Keep the ",
+        "fitted times (or the first of them, in their order), or use ",
+        "`freeze_constants=false` to rebuild the term for a new fit.")
+end
+
 # `ar(time; p=1)` AR(1) residual submodel. Routes to `_sb_ar1`, which owns the
 # phi / epsilon parameters and returns the per-row u[t] as a single length-N
 # column. popefs multiplies by an overall beta -- harmless, but a direct-
@@ -12684,6 +12740,7 @@ _sb_predictor_term!(stmts, data, ::typeof(ar), t; target=nothing, kwargs...) = b
     # for named data columns, but be defensive -- the submodel uses it as a
     # length probe via `num_elements(time)`.
     data[xname] = prepared.state.time
+    _sb_record_path_times!(data, :ar, xname, prepared.state.time)
     # Namespace the AR(1) column (and thus the `_sb_ar1` phi/epsilon parameters it
     # owns) by the RESPONSE, not just the time column: two `ar(time; p=1)` terms
     # over the SAME time axis on different responses (e.g. a shared-Rt model with
@@ -12704,6 +12761,7 @@ _sb_predictor_term!(stmts, data, ::typeof(dar), t;
     prepared = _brm_prepare_term(t, target,
         (; data=Dict{Symbol,Any}(xname => raw)))
     data[xname] = prepared.state.time
+    _sb_record_path_times!(data, :dar, xname, prepared.state.time)
     col_name = Symbol(:dar_, target, :_, xname)
     submodel = _sb_dar_submodel_expr(term_overrides, t)
     push!(stmts, Expr(:call, :~, col_name, _sb_term_model_call(

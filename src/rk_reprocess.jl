@@ -53,6 +53,9 @@ through [`rk_bound_plan`](@ref).
   `gp(...)`, an `ar(...)` or `dar(...)` path, an `me(...)` term and a
   structured group field hold the training rows' latent values by row
   position, so they are refused (`freeze_constants=false` rebuilds).
+  So do the sampled missing entries of an `mi(x)` covariate: `x` must be
+  missing in the fit's rows (and groups, with group totals), or its missing
+  entries are drawn for the new rows with `resample_covariates`, below.
 - `freeze_constants=false`: fresh-fit semantics, equivalent to rebuilding on
   `new_data` (`RKBRMI` of the rebound model); its coordinates need not match
   `rk`'s.
@@ -120,7 +123,8 @@ end
 # sharing that graph instead of building its own (`_rk_fit_graph_serves`).
 Base.@nospecializeinfer function _rk_reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_data);
         freeze_constants::Bool, @nospecialize(resample_groups),
-        @nospecialize(resample_covariates), keep_observed::Bool, own_kernel::Bool)
+        @nospecialize(resample_covariates), keep_observed::Bool, own_kernel::Bool,
+        bridged::Bool=false)
     prefix = "RK reprocess"
     covariates = _rk_forecast_covariates(rk.plan, resample_covariates, keep_observed; prefix)
     isempty(covariates) || freeze_constants || throw(ArgumentError("$prefix: " *
@@ -145,15 +149,23 @@ Base.@nospecializeinfer function _rk_reprocess(@nospecialize(rk::RKBRMI), @nospe
     end
     new_data = _brm_collection_replay_data(brm_source(rk), new_data)
     _rk_frozen_reprocess(rk, new_data; resample_groups, covariates, car_units, prefix,
-        own_kernel)
+        own_kernel, bridged)
 end
+
+# The next target of an SMC bridge. The bridge weighs each draw by this model's own
+# density, so unlike a prediction from the draws it may have its missing entries in
+# other rows, as when cumulative data are sorted by unit. Like `reprocess`, it
+# copies the columns it reads.
+Base.@nospecializeinfer _rk_bridge_replay(@nospecialize(rk::RKBRMI), @nospecialize(new_data)) =
+    _rk_reprocess(rk, _brm_owned_data(new_data); freeze_constants=true, resample_groups=(),
+        resample_covariates=(), keep_observed=false, own_kernel=true, bridged=true)
 
 # Once per design. Neither this nor the helpers below specialize on the fit or
 # its model, whose types spell the model's columns, so a process compiles them
 # once for every model (snag `brm-methods-spec-39436695`).
 Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_data);
         @nospecialize(resample_groups), @nospecialize(covariates),
-        @nospecialize(car_units), prefix, own_kernel::Bool=true)
+        @nospecialize(car_units), prefix, own_kernel::Bool=true, bridged::Bool=false)
     groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix)
     _rk_refuse_level_correlated_resample(parent(rk), groups; prefix)
     _rk_refuse_grouped_hsgp_resample(parent(rk), groups; prefix)
@@ -164,7 +176,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     end
     # A data-free backend (`RKBRMI(brmi, state)`) replays from its fitted state.
     rk.fitted === nothing || return _rk_fitted_replay_of(brm_source(rk), new_data,
-        _rk_fitted_state(rk), resample_groups, rk, prefix, :fixed)
+        _rk_fitted_state(rk), resample_groups, rk, prefix, bridged ? :bridged : :fixed)
     training = _rk_frozen_training(parent(rk))
     unknown = setdiff(groups, keys(training))
     isempty(unknown) || error(
@@ -205,11 +217,14 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
         _rk_replay_statements(replayed, plan); prefix)
     _rk_check_replay_priors(replayed, plan, _rk_scalar_data(parent(rk)), new_data; prefix)
     _rk_check_replay_terms(plan, groups; prefix)
+    bridged || _rk_check_completion_rows(plan, _rk_completion_rows(rk.plan), covariates,
+        _rk_layout_coordinate_names(rk); prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
     # The fit's program, translated once, binds the replay's data too, unless
     # a callable differs under the same name.
     program = _rk_same_callables(retained, replayed) ? rk.program : _RKOnce()
-    compatible = isempty(groups) && isempty(covariates)
+    compatible = isempty(groups) && isempty(covariates) &&
+        (!bridged || _rk_completion_rows(plan) == _rk_completion_rows(rk.plan))
     generated_design = if compatible
         fit = isnothing(rk.generated_design) ? rk : rk.generated_design.fit
         (; fit, data=_brm_sealed_data(new_data))
@@ -429,6 +444,59 @@ function _rk_forecast_covariates(plan, resample_covariates, keep_observed; prefi
 end
 _rk_value_completions(plan::_RKValuePlan) = plan.completions
 _rk_value_completions(plan) = ()
+
+# The rows each completion's missing entries stand for, by covariate: one entry
+# per row, in the order the program reads them, and with group totals the end of
+# each group among them (`ends`), which says whose share an entry is.
+Base.@nospecializeinfer function _rk_completion_rows(@nospecialize(plan))
+    rows = Dict{Symbol,NamedTuple{(:rows, :ends),Tuple{Vector{Int},Vector{Int}}}}()
+    for c in _brm_statements(_rk_value_completions(plan))
+        rows[c.source] = (; rows=collect(Int, plan.columns[c.missing_rows]),
+            ends=c.totals === nothing ? Int[] : collect(Int, plan.columns[c.totals.ends]))
+    end
+    rows
+end
+
+# A missing entry the fit samples is a coordinate of its own row, and the
+# program places the coordinates by position. A replay with as many missing
+# entries in other rows would read the entry of one row as another's, so the
+# rows must be the fit's (as on SBBRMI). Entries drawn for the design itself
+# (`resample_covariates`), and entries the fit does not sample because no
+# likelihood term reads them, are no coordinates of the fit. A `growing` window
+# keeps the fitted rows and may add rows after them.
+Base.@nospecializeinfer function _rk_check_completion_rows(@nospecialize(plan), fitted,
+        @nospecialize(covariates), fitted_names; prefix, growing::Bool=false)
+    replayed = _rk_completion_rows(plan)
+    for source in sort!(collect(keys(replayed)))
+        source in covariates && continue
+        any(name -> _rk_record_root(name) === source, fitted_names) || continue
+        fit = get(fitted, source, nothing)
+        if fit === nothing
+            @warn "$prefix: the fitted state was exported by an earlier BRM and does " *
+                "not record in which rows `$source` was missing. The fit's draws hold one " *
+                "value for each of those rows, so this replay is right only when " *
+                "`$source` is missing in the same rows; export the state again to check it" maxlog=1
+            continue
+        end
+        now = replayed[source]
+        now == fit && continue
+        growing && isempty(now.ends) && isempty(fit.ends) &&
+            length(now.rows) >= length(fit.rows) &&
+            now.rows[1:length(fit.rows)] == fit.rows && continue
+        error("$prefix: `mi($source)` needs its missing entries in the fit's rows" *
+            (now.rows == fit.rows ? ", in the fit's groups" : "") *
+            ": the fit's draws hold one value for each of them, which belongs to its row. " *
+            (now.rows == fit.rows ? "" : "`$source` is missing in $(_rk_rows_text(now.rows)), " *
+                "and was missing in $(_rk_rows_text(fit.rows)) of the fit's data. ") *
+            "To predict on other rows, draw their missing entries: " *
+            "`reprocess(rk, new_data; resample_covariates=[:$source], keep_observed=true)` " *
+            "on a fit with `completions=[:$source]`. " *
+            "To fit them, rebuild with `freeze_constants=false`")
+    end
+end
+_rk_rows_text(rows) = isempty(rows) ? "no row" :
+    (length(rows) == 1 ? "row " : "rows ") * join(sort(rows)[1:min(end, 8)], ", ") *
+    (length(rows) > 8 ? ", … ($(length(rows)) rows)" : "")
 
 # Coordinate names without the missing entries of the named covariates: a
 # completion's coordinates are scoped under its source (`x.<draws>…`).
@@ -1018,10 +1086,11 @@ _rk_statement_text(statement) = "statement: " * _rk_program_text(statement)
 
 _rk_unlocated(x) = x
 function _rk_unlocated(x::Expr)
-    args = Any[_rk_unlocated(a) for a in x.args]
+    unlocated = _brm_map_args(_rk_unlocated, x)
+    args = unlocated.args
     x.head === :macrocall && length(args) >= 2 && args[2] isa LineNumberNode &&
         (args[2] = LineNumberNode(0))
-    Expr(x.head, args...)
+    unlocated
 end
 
 # A statement stored with its macro calls' places (a fitted state exported
@@ -1162,9 +1231,11 @@ end
 # the plate's cell column from `emitted`, and the 0.2 -> 0.3 explicit-syntax
 # equivalences (`stan_add`/`stan_sub` kernels for `+`/`-`/`.+`/`.-`, and n-ary
 # `.+(a, b, c)` / `.*(a, b, c)` for left-nested `(a .+ b) .+ c` / `(a .* b) .* c`).
-function _rk_stored_program(program, emitted::_RKEmittedProgram)
+# `current` is `emitted`'s own text, for a caller that has printed it already.
+function _rk_stored_program(program, emitted::_RKEmittedProgram,
+        current::Vector{String}=_rk_program_statements(emitted))
     rewritten = _rk_cell_looped_observations(map(_rk_stored_statement, program), emitted)
-    _rk_stored_statement_order(_rk_stored_explicit_program(rewritten, emitted), emitted)
+    _rk_stored_statement_order(_rk_stored_explicit_program(rewritten, emitted, current), current)
 end
 
 # A program stored through 0.3.14 may state a name below its first read: an
@@ -1174,8 +1245,9 @@ end
 # statements in another order are the same model: they are read in this
 # program's order. The coordinates' order is compared on its own
 # (`_rk_fitted_replay_of`); moving a definition up to its reader keeps it.
-function _rk_stored_statement_order(stored::Vector{String}, emitted::_RKEmittedProgram)
-    current = String[_rk_statement_text(s) for s in emitted.main.args if !(s isa LineNumberNode)]
+# `program` is this program's text (`_rk_program_statements`).
+function _rk_stored_statement_order(stored::Vector{String}, program::Vector{String})
+    current = filter(startswith("statement: "), program)
     places = findall(startswith("statement: "), stored)
     statements = stored[places]
     (statements == current || sort(statements) != sort(current)) && return stored
@@ -1210,8 +1282,8 @@ function _rk_stan_kernel_op(line::AbstractString)
     nothing
 end
 
-function _rk_stored_explicit_program(stored::Vector{String}, emitted::_RKEmittedProgram)
-    current = _rk_program_statements(emitted)
+function _rk_stored_explicit_program(stored::Vector{String}, emitted::_RKEmittedProgram,
+        current::Vector{String}=_rk_program_statements(emitted))
     length(stored) >= length(current) && @view(stored[1:length(current)]) == current &&
         return stored
     # Strip BRM's exact 0.2 `stan_add`/`stan_sub` definitions that `emitted` no

@@ -99,13 +99,28 @@ end
 
 @testset "dar replay and descriptor contract" begin
     sb = SBBRMI(dar_model(); mod=@__MODULE__)
-    replay = reprocess(sb, dar_df(7))
-    @test replay.data[:t] == collect(1.0:7.0)
-    @test StanBlocks.stan_code(replay.model) == StanBlocks.stan_code(sb.model)
+    # The path has one latent value per fitted time, by position: the fitted
+    # times and a leading part of them are the fitted path, others are not.
+    for n in (4, 2)
+        replay = reprocess(sb, dar_df(n))
+        @test replay.data[:t] == collect(1.0:n)
+        @test StanBlocks.stan_code(replay.model) == StanBlocks.stan_code(sb.model)
+    end
+    for t in ([1.0, 2.0, 3.0, 4.0, 5.0], [2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0], [1.0, 3.0])
+        @test_throws "`dar(t)` holds one latent value per fitted time" reprocess(
+            sb, (; t, y=zeros(length(t))))
+    end
+    fresh = reprocess(sb, dar_df(7); freeze_constants=false)
+    @test fresh.data[:t] == collect(1.0:7.0)
+    # The fresh times are the ones a later replay is held to.
+    @test reprocess(fresh, dar_df(7)).data[:t] == collect(1.0:7.0)
 
     d = brm_descriptor(sb)
     @test any(o -> o.logical === :dar_mu_t, d.outputs)
     @test :reprocess in Symbol[op.name for op in d.operations]
+    # The times a replay is held to are no fitted constant of the model.
+    @test !any(c -> any(k -> k.kind === :path_times, c.fitted_constants),
+        brm_description(sb).components)
 
     duplicate_time = (; t=[1.0, 2.0, 2.0, 4.0], y=zeros(4))
     @test_throws "strictly increasing" SBBRMI(dar_model(duplicate_time); mod=@__MODULE__)

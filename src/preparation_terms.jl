@@ -215,9 +215,9 @@ function _brm_prepare_term(term::ExprColumn{typeof(interval_censored)},
         (source, upper_source))
 end
 
-# `differenced`: the term integrates its increments (dar, rw) and needs a
-# strictly increasing axis; `persistence`: the increments carry a sampled AR(1)
-# coefficient (dar) — a random walk (rw) has none, so it owns no `ar` slot.
+# `differenced`: the term integrates its increments (dar, rw); `persistence`: the
+# increments carry a sampled AR(1) coefficient (dar) — a random walk (rw) has
+# none, so it owns no `ar` slot.
 function _brm_prepare_ar_term(term, target, context, differenced;
                               persistence::Bool=differenced)
     args, kw = getargs(term), getkwargs(term)
@@ -225,11 +225,7 @@ function _brm_prepare_ar_term(term, target, context, differenced;
     all(key -> key === :p, keys(kw)) && get(kw, :p, 1) == 1 || error(
         "BRM term preparation: AR terms currently require p=1")
     source, raw = _brm_term_data(nameof(getf(term)), only(args), context)
-    time = collect(Float64, raw)
-    isempty(time) && error("BRM term preparation: AR time axis cannot be empty")
-    all(isfinite, time) || error("BRM term preparation: AR time axis must be finite")
-    differenced && !all(>(0), diff(time)) && error(
-        "BRM term preparation: dar time axis must be strictly increasing")
+    time = _brm_ar_time(getf(term), source, raw; prefix="BRM term preparation")
     ar_prior = persistence ? _brm_term_prior_expression(
         term, target, context, :term_ar;
         default=ExprColumn(Normal, 0.5, 0.2)) : nothing
@@ -240,12 +236,24 @@ function _brm_prepare_ar_term(term, target, context, differenced;
         (; target, time, ar_prior, sd_prior), (source,))
 end
 
-function _brm_replay_ar_time(raw, differenced)
+# The times of an `ar(t)` or `dar(t)` path. The path has one state per row, each
+# following the state of the row before, so the rows must be one series in the
+# order of time: unsorted rows would link the wrong observations, and rows that
+# share a time would be two steps.
+function _brm_ar_time(callable, source, raw; prefix)
+    (raw isa CA.CategoricalVector || nonmissingtype(eltype(raw)) === Bool) && error(
+        "$prefix: the time axis of `$(nameof(callable))($source)` must be a plain " *
+        "numeric vector")
     time = collect(Float64, raw)
-    isempty(time) && error("BRM term replay: AR time axis cannot be empty")
-    all(isfinite, time) || error("BRM term replay: AR time axis must be finite")
-    differenced && !all(>(0), diff(time)) && error(
-        "BRM term replay: dar time axis must be strictly increasing")
+    isempty(time) && error("$prefix: AR time axis cannot be empty")
+    all(isfinite, time) || error("$prefix: AR time axis must be finite")
+    row = findfirst(<=(0), diff(time))
+    isnothing(row) || error(
+        "$prefix: the time axis of `$(nameof(callable))($source)` must be strictly " *
+        "increasing: each row is one step after the row before it, but row " *
+        "$(row + 1) has time $(time[row + 1]) after $(time[row]). Sort the rows by " *
+        "`$source`; for several series use `cdar($source; by=series)`, and for rows " *
+        "that share a time `rw($source)`")
     time
 end
 _brm_prepare_term(term::ExprColumn{typeof(ar)}, target::Symbol, context) =
@@ -852,7 +860,7 @@ end
 function _brm_replay_ar(callable, training, fresh::ExprColumn, context)
     source, raw = _brm_term_data(nameof(callable), only(getargs(fresh)), context)
     source === training.source || error("BRM term replay: AR source changed")
-    time = _brm_replay_ar_time(raw, callable !== ar)
+    time = _brm_ar_time(callable, source, raw; prefix="BRM term replay")
     _BRMPreparedTerm(callable, source,
         merge(training.state, (; time)), training.dependencies)
 end
@@ -861,7 +869,8 @@ _brm_replay_term(callable::Union{typeof(ar),typeof(dar)}, training,
     _brm_replay_ar(callable, training, fresh, context)
 function _brm_replay_term(callable::Union{typeof(ar),typeof(dar)}, training,
                           fresh::_BRMPreparedTerm, context)
-    time = _brm_replay_ar_time(context.data[training.source], callable !== ar)
+    time = _brm_ar_time(callable, training.source, context.data[training.source];
+        prefix="BRM term replay")
     _BRMPreparedTerm(callable, training.source,
         merge(training.state, (; time)), training.dependencies)
 end

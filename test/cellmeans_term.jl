@@ -299,10 +299,11 @@ end
     heavy_sb = sbbrmi(heavy)
     @test stan(reprocess(heavy_sb, (; patch=[2, 2], y=[0.0, 0.0]))) == stan(heavy_sb)
 
-    # A reusable generative plan is a FRESH build on the new frame (new
-    # population): levels, and with them the level addresses, come from that
-    # frame. A frame without the addressed level refuses loudly and names the
-    # addresses that do exist, rather than re-pointing the prior.
+    # A plan rebuilt for new rows keeps the fitted levels, and with them the
+    # level addresses: a frame without the addressed level still reads the prior
+    # and the coefficient of the level it names. A new build from the builder
+    # takes the frame's own levels, and refuses loudly where the addressed one is
+    # not among them, rather than re-pointing the prior.
     builder = @brm begin
         mu ~ 0 + factor(patch)
         effect(mu, patch_lvl_3) ~ Normal(log(50), 0.5)
@@ -312,8 +313,11 @@ end
     rebuilt = generative_plan(plan, (; patch=[3, 1, 2], y=[0.0, 0.0, 0.0]))
     @test rebuilt.data[:patch_idx] == [3, 1, 2]
     @test rebuilt.data[:patch_n_levels] == 3
+    fewer = generative_plan(plan, (; patch=[3, 1], y=[0.0, 0.0]))
+    @test fewer.data[:patch_idx] == [3, 1]
+    @test fewer.data[:patch_n_levels] == 3
     @test_throws "`patch_lvl_1`, `patch_lvl_2`" generative_plan(
-        plan, (; patch=[3, 1], y=[0.0, 0.0]))
+        builder, (; patch=[3, 1], y=[0.0, 0.0]); mod=@__MODULE__, total_groups=())
 end
 
 @testset "BridgeStan: K coordinates, exact cells, density and gradient" begin

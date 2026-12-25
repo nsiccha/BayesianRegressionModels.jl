@@ -118,6 +118,17 @@ end
     @test evaluate(likelihood(refit), refit) ≈ kept
 end
 
+# `brm_smc_update` makes its next target through this replay, not `reprocess`.
+@stestset "RKBRMI: the next target of a sampler keeps its own rows" begin
+    rk = RKBRMI(STANDARDIZED(table()))
+    design = (; x=[3.0, 5.0], y=[0.1, 0.9])
+    target = BRM._rk_bridge_replay(rk, design)
+    design.x .= [-20.0, 30.0]
+    design.y .= [9.0, -9.0]
+    @test evaluate(likelihood(target), target) ≈
+        line_loglik(anchored([3.0, 5.0], BEFORE.x), [0.1, 0.9])
+end
+
 @stestset "RKBRMI: generated draws on a design read the design as it was replayed" begin
     model = @brm begin
         a ~ Normal(0, 1)
@@ -261,4 +272,22 @@ end
     end
     model(data)
     @test getfield(data, :reads) == Dict(:x => 1, :y => 1)
+end
+
+const WALK = @brm begin
+    mu ~ 1 + rw(week)
+    y .~ Normal.(mu, 1.0)
+end
+@stestset "a plan rebuilt on new rows reads one copy of them" begin
+    fit = (; week=[1.0, 2.0, 3.0, 4.0], y=[0.5, 1.0, 1.5, 0.2])
+    plan = generative_plan(WALK, fit; mod=@__MODULE__)
+    design = (; week=[2.0, 3.0], y=[0.1, 0.9])
+    # The builder reads the rows, then the walk's fitted grid is applied to them.
+    counted = CountingTable(design)
+    rebuilt = generative_plan(plan, counted)
+    @test getfield(counted, :reads) == Dict(:week => 1, :y => 1)
+    expected = deepcopy(rebuilt.data)
+    design.week .= [4.0, 1.0]
+    design.y .= [9.0, -9.0]
+    @test isequal(rebuilt.data, expected)
 end

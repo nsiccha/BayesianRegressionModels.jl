@@ -230,8 +230,10 @@ grouping column of a block without one is refused as ambiguous.
 An interaction term is addressed the way the formula spells it:
 `effect(mu, gen & mathz)` sets one shared `Normal` prior over every
 `beta_pop` column the `gen & mathz` term emits — one column for a
-continuous × continuous interaction, `K-1` for a continuous × categorical
-one. Operand order does not matter (`a & b` and `b & a` are the same
+continuous × continuous interaction; for a continuous × categorical one, one
+slope per level when the formula has no main effect of the continuous column
+(`mu ~ 1 + x & g`), else `K-1` differences from the first level's slope
+(`mu ~ 1 + x + x & g`). Operand order does not matter (`a & b` and `b & a` are the same
 address). Each emitted column keeps its own `int_…` label (see
 [`popcoefnames`](@ref)), and addressing one of those labels directly refines
 the whole-term address on that column alone.
@@ -727,6 +729,10 @@ protect(x::Real) = x
 Treat `x` as a categorical predictor with optional reference level
 `ref`. Dispatch tag — backend buckets it into the categorical-predictor
 path in `introspection.jl` and `_sb_cat` (sbimpl).
+
+`ref` names a level by its value: `factor(sex; ref=1)` on codes 0 and 1 compares
+with 1, and `factor(site; ref=3)` is refused when no row has site 3. Without it
+the smallest level is the reference.
 
 Under an intercept the term is K−1 treatment contrasts against `ref`. As the
 first categorical term of a predictor WITHOUT an intercept it is cell-mean coded

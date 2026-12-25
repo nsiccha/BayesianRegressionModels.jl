@@ -40,8 +40,7 @@ end
 smc_model(model::BRM.BRMI) = BRM.RKBRMI(model)
 smc_model(model::BRM.RKBRMI) = model
 smc_names(rk::BRM.RKBRMI) = PPL.coordinate_names(rk.model.layout)
-smc_update_model(template::BRM.RKBRMI, data) =
-    BRM.reprocess(template, data; freeze_constants=true)
+smc_update_model(template::BRM.RKBRMI, data) = BRM._rk_bridge_replay(template, data)
 
 include("smc_laplace.jl")
 
@@ -148,14 +147,13 @@ function checkpoint_targets(template::BRM.RKBRMI, checkpoint;
         data, previous_data, ad_backend)
     checkpoint.format == 1 || throw(ArgumentError("unsupported BRM SMC checkpoint format"))
     check_identity(template, checkpoint.model_id, "training template")
-    rk = data === nothing ? template : BRM.reprocess(template, data; freeze_constants=true)
+    rk = data === nothing ? template : smc_update_model(template, data)
     check_identity(rk, checkpoint.binding_id, "current binding")
     previous = if checkpoint.previous_id === nothing
         previous_data === nothing || throw(ArgumentError("an initial-fit checkpoint has no previous data"))
         nothing
     else
-        old = previous_data === nothing ? template :
-            BRM.reprocess(template, previous_data; freeze_constants=true)
+        old = previous_data === nothing ? template : smc_update_model(template, previous_data)
         check_identity(old, checkpoint.previous_id, "previous binding")
         old
     end

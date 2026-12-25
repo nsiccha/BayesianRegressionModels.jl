@@ -50,8 +50,10 @@ end
         for i in shuffle(rng, 1:n)[1:max(1, n ÷ 4)]
             y_mi[i] = missing
         end
+        # The time of each row, sorted and without repeats: `ar(t)`, `dar(t)`.
+        t = collect(1.0:n)
         DataFrame(; a, b, c, d, g1, g2, g3, c1, c2, c3, exposure,
-                    y1, y2, k1, k2, bin_n, bin_succ, bin_y, y_mi)
+                    y1, y2, k1, k2, bin_n, bin_succ, bin_y, y_mi, t)
     end
 
     # NamedTuple view of `df`, merged with namespace-dispatched extras so

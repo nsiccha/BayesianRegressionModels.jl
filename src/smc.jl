@@ -201,6 +201,8 @@ Update a completed fit to the posterior for `cumulative_data`, which must
 contain the complete data intended for the new posterior, not just the new
 rows. Replays the original training template with frozen preprocessing and
 the same coordinates. New group levels and incompatible layouts are refused.
+The missing entries of an `mi(x)` covariate may lie in other rows than before,
+as when the data are sorted by unit, but there must be as many of them.
 
 For a Laplace fit, pass a prepared next problem in place of `cumulative_data`.
 Build it with `brm_laplace_problem(reprocess(training_rk, cumulative_data); ...)`

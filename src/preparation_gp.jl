@@ -342,7 +342,10 @@ function _brm_prepare_term(term::ExprColumn{typeof(hsgp)}, target::Symbol, conte
             _brm_hsgp_replay_axes(fitted_axes, fits, nothing, :error;
                 prefix="RK reprocess", names=sources,
                 fixed_domain=!isnothing(domain_fits))
+        # Replay values under `:clamp` are held to the training range, which
+        # lies in the domain, so they may lie anywhere.
         isnothing(domain_fits) || cov === :periodic ||
+            (_brm_frozen_replay() !== nothing && extrapolate === :clamp) ||
             _brm_check_hsgp_domain(domain_fits, fitted_axes;
                                    prefix="BRM term preparation")
         _brm_check_hsgp_anchor(domain_fits, anchor; prefix="BRM term preparation")

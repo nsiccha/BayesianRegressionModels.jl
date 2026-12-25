@@ -20,6 +20,12 @@ grouped_model(d) = @brm d begin
     y .~ Normal.(mu, 1)
 end
 
+completed_model(d) = @brm d begin
+    mi(x) .~ Normal.(0, 1)
+    mu ~ 1 + x
+    y .~ Normal.(mu, 1)
+end
+
 function accumulated_input(x, gain)
     carry = 0.0
     map(x) do value
@@ -109,8 +115,39 @@ weighted_variance(s) = vec((s.positions .- weighted_mean(s)).^2 * s.weights)
     @test_throws ArgumentError brm_smc_resume(rk, next_cp; data=later)
     replay = brm_smc_resume(rk, next_cp; data=later, previous_data=data)
     @test brm_smc_fit(replay).state.positions == brm_smc_fit(next).state.positions
+    # The model holds its own copy of the data, so a change to the caller's array
+    # reaches no fit, and the fit continues.
     first_data.y[1] += 1
+    @test brm_smc_fit(initial).state.positions == fit.state.positions
+    # A change to the model's own data is refused.
+    rk_bound_data(initial.template).y[1] += 1
     @test_throws ArgumentError brm_smc_fit(initial)
+end
+
+@testset "a data update may move the missing entries of a covariate" begin
+    # Cumulative data sorted by unit: a new reading before the missing one moves it
+    # from row 2 to row 3. The bridge weighs by the new model's own density.
+    training = (; x=[0.4, missing, -0.2], y=[0.5, 0.1, -0.3])
+    cumulative = (; x=[0.4, 1.1, missing, -0.2], y=[0.5, 0.9, 0.1, -0.3])
+    fit = brm_smc_fit(completed_model(training); rng=Xoshiro(23), particles=64, options)
+    @test_throws "needs its missing entries in the fit's rows" reprocess(fit.template, cumulative)
+    partial = brm_smc_update(fit, cumulative; stages=0)
+    backend = AutoEnzyme(; mode=Enzyme.Reverse)
+    density(rk, u) = LogDensityProblems.logdensity(rk_logdensity_problem(rk; ad_backend=backend), u)
+    fresh = RKBRMI(completed_model(cumulative))
+    @test PPL.coordinate_names(partial.backend.model.layout) == PPL.coordinate_names(fresh.model.layout)
+    for u in ([0.3, -0.4, 0.8], [-1.2, 0.5, 0.1])
+        @test density(partial.backend, u) ≈ density(fresh, u)
+    end
+    updated = brm_smc_fit(partial)
+    restored = brm_smc_fit(brm_smc_resume(fit.template,
+        roundtrip(brm_smc_checkpoint(partial)); data=cumulative))
+    @test restored.state.positions == updated.state.positions
+    # A window after this one is compared with the rows the posterior belongs to.
+    rows(carried) = carried.preprocessing.fits[(:missing_rows, :x)].rows
+    @test rows(brm_smc_carry(fit)) == [2]
+    @test rows(brm_smc_carry(updated)) == [3]
+    @test brm_fitted_state(fit.template).fits[(:missing_rows, :x)].rows == [2]
 end
 
 @testset "BRM SMC freezes training preprocessing and group coordinates" begin

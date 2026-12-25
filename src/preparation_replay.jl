@@ -93,7 +93,11 @@ function _brm_replay_preprocess(::Val{:population_factor_dummy}, entry,
             "integer-coded categorical data")
         Int[value == ref ? 1 : value == 1 ? ref : value for value in raw]
     end
-    levels = freeze ? entry.const_.levels : _brm_fit_levels(recoded)
+    # A record whose codes start below 1 holds the level values, `reference`
+    # first; a fresh fit orders its own levels so.
+    reference = get(entry.const_, :reference, nothing)
+    levels = freeze ? entry.const_.levels :
+        _brm_refit_reference_first(_brm_fit_levels(recoded), ref, reference, entry.raw_ref; prefix)
     length(levels) == entry.const_.n_levels || error(
         "$prefix: categorical population predictor `$(entry.raw_ref)` has " *
         "$(length(levels)) levels, but the fitted interaction design has " *
@@ -101,10 +105,21 @@ function _brm_replay_preprocess(::Val{:population_factor_dummy}, entry,
         "the model.")
     indices = _brm_apply_fitted_levels(levels, recoded; prefix)
     values = Float64[index == entry.const_.level ? 1.0 : 0.0 for index in indices]
-    fit = (; levels, level=entry.const_.level,
-           n_levels=entry.const_.n_levels, ref)
     _BRMPreprocessResult((primary=values,), _BRMPreprocEntry(
-        :population_factor_dummy, fit, entry.raw_ref, true))
+        :population_factor_dummy, merge(entry.const_, (; levels)), entry.raw_ref, true))
+end
+
+# The levels of a fresh fit of an integer `factor(x; ref=k)`, `k` first: the
+# swapped codes sort it first when it is among them.
+function _brm_refit_reference_first(levels, ref, reference, source; prefix)
+    if !isnothing(reference)
+        _brm_check_integer_reference(levels, reference, source; prefix)
+        return Int[_brm_relevel_code(level, reference, first(levels)) for level in levels]
+    end
+    ref == 1 || first(levels) == 1 || error(
+        "$prefix: `factor($source; ref=$ref)` ref is not the first level of a fresh " *
+        "fit on the new data; build the model from the new data")
+    levels
 end
 
 # String mirror of the integer `factor(...; ref=...)` replay above. Fit time
@@ -168,8 +183,8 @@ function _brm_check_hsgp_domain(fits, axes; prefix="BRM replay")
         center, half_width = fits[axis]
         lower, upper = center - half_width, center + half_width
         all(value -> lower <= value <= upper, axes[axis]) || error(
-            "$prefix: `hsgp(...; domain=...)` axis $axis contains training " *
-            "values outside its fixed domain ($lower, $upper)")
+            "$prefix: `hsgp(...; domain=...)` axis $axis contains values " *
+            "outside its fixed domain ($lower, $upper)")
     end
     nothing
 end

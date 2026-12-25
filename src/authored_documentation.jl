@@ -26,13 +26,31 @@ function _brm_is_doc(x)
 end
 _brm_undoc(x) = _brm_is_doc(x) ? _brm_undoc(x.args[4]) : x
 
+# `Expr(head, args...)` around the argument list `args`, which it then owns.
+function _brm_expr(head::Symbol, args::Vector{Any})
+    x = Expr(head)
+    x.args = args
+    x
+end
+# A fresh expression with `f` applied to each argument of `x`. BRM copies whole
+# programs this way for every comparison of their text, and
+# `Expr(x.head, map(f, x.args)...)` narrows and widens the element type of the
+# argument list on the way, at about twenty times the cost.
+function _brm_map_args(f::F, x::Expr) where {F}
+    args = Vector{Any}(undef, length(x.args))
+    for i in eachindex(args)
+        args[i] = f(x.args[i])
+    end
+    _brm_expr(x.head, args)
+end
+
 # Julia inserts Core.@doc in top-level blocks, but retains a literal followed
 # by its declaration as two statements inside loops. Canonicalize that surface
 # before either collecting metadata or compiling the scientific declaration.
 _brm_normalize_docs(x) = x
 function _brm_normalize_docs(x::Expr)
     x.head in (:quote, :$) && return deepcopy(x)
-    x.head === :block || return Expr(x.head, map(_brm_normalize_docs, x.args)...)
+    x.head === :block || return _brm_map_args(_brm_normalize_docs, x)
     statements = Any[]
     location = LineNumberNode(0)
     i = 1
@@ -55,12 +73,12 @@ function _brm_normalize_docs(x::Expr)
         push!(statements, _brm_normalize_docs(statement))
         i += 1
     end
-    Expr(:block, statements...)
+    _brm_expr(:block, statements)
 end
 _brm_strip_docs(x) = _brm_strip_normalized_docs(_brm_normalize_docs(x))
 _brm_strip_normalized_docs(x) = x
 _brm_strip_normalized_docs(x::Expr) = _brm_is_doc(x) ? _brm_strip_normalized_docs(x.args[4]) :
-    x.head in (:quote, :$) ? deepcopy(x) : Expr(x.head, map(_brm_strip_normalized_docs, x.args)...)
+    x.head in (:quote, :$) ? deepcopy(x) : _brm_map_args(_brm_strip_normalized_docs, x)
 
 function _brm_documentation_lhs(lhs)
     lhs isa Symbol && return (lhs,)
