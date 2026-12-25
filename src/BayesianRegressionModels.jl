@@ -263,6 +263,7 @@ include("rk_adaptive_centering.jl")
 include("rk_adaptive_population.jl")
 include("adaptive_cdar_coordinates.jl")
 include("adaptive_centering_cells.jl")
+include("adaptive_centering_scales.jl")
 include("rk_centering_cells.jl")
 include("posterior_diagnostics.jl")
 include("rk_reporting.jl")
@@ -469,6 +470,8 @@ export AbstractAdaptiveCenteringBlock, AdaptiveCenteringBlock,
        adaptive_centering_problem, adaptive_centering_controls,
        adaptive_centering_cells,
        adaptive_centering_frame,
+       adaptive_centering_log_scale,
+       adaptive_centering_scale_table,
        select_hsgp_centeredness,
        select_ranef_centeredness
 export brm_output_draws, brm_predictive_draws, hsgp_coordinate_draws, hsgp_transform_draws, hsgp_boundary_check

@@ -1813,7 +1813,7 @@ function _rk_ast_gp_block!(definitions, taken, term; bindings=Pair{Symbol,Any}[]
         location, `brm_gp_latent(covariance, $z)`: the $(options.cov === :periodic ? "periodic" :
             "exponentiated-quadratic") covariance's Cholesky factor times `$z`."""
     _rk_ast_block_call!(definitions, taken, "brm_gp", block,
-        Expr(:call, :brm_gp_latent, covariance, z); doc), (; length_scale=rho, sigma)
+        Expr(:call, :brm_gp_latent, covariance, z); doc), (; length_scale=rho, sigma), (z,)
 end
 
 function _rk_ast_gp_names(plan::_RKStructuralPlan)
@@ -1825,6 +1825,10 @@ function _rk_ast_gp_names(plan::_RKStructuralPlan)
     end
     names
 end
+
+# The coordinates RKPPL gives the sampled steps of a non-centered `@scan`, by
+# the first array it carries (RKPPL `_scan_innovation_name`).
+_rk_scan_draws(state) = Symbol(:_ppl_scan_z_, state)
 
 # An AR(1) latent path, as StanBlocks' `_sb_ar1`: the sampled
 # `phi_raw ~ Normal(0, 1)`, the `phi = tanh(phi_raw)` stationarity map and the
@@ -1854,7 +1858,8 @@ function _rk_ast_ar_block!(definitions, taken, nsteps)
         Draws `$phi_raw ~ Normal(0, 1)` with persistence `$phi = tanh($phi_raw)`, then
         `$state[1] ~ Normal(0, 1)` and `$state[$t] = $phi * $state[$t - 1] + $eps` with
         `$eps ~ Normal(0, 1)`. Returns the path `$state`."""
-    _rk_ast_block_call!(definitions, taken, "brm_ar1", block, state; doc)
+    _rk_ast_block_call!(definitions, taken, "brm_ar1", block, state; doc),
+        (_rk_scan_draws(state),)
 end
 
 function _rk_ast_ar_names(plan::_RKStructuralPlan)
@@ -1904,7 +1909,7 @@ function _rk_ast_dar_block!(definitions, taken, term, nsteps; bindings=Pair{Symb
         `$innovation ~ Normal(0, 1)`, and `$level[$t] = $level[$t - 1] + $increment[$t]`.
         Returns the level path `$level`."""
     _rk_ast_block_call!(definitions, taken, "brm_differenced_ar1", block, level; doc),
-        (; ar=beta, sigma)
+        (; ar=beta, sigma), (_rk_scan_draws(level),)
 end
 
 # An areal field, as StanBlocks' `_sb_car_icar` / `_sb_car_bym2`: the ICAR field
@@ -2847,9 +2852,10 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 refactual[index] = term.options.latent
             elseif kind === :dar
                 refactual[index] = _rk_ast_fresh_name(string(term.label, "_level"), taken)
-                call, locals = _rk_ast_dar_block!(defs,
+                call, locals, draws = _rk_ast_dar_block!(defs,
                     taken, term, length(plan.columns[term.options.source]); bindings)
                 push!(stmts, Expr(:call, :~, refactual[index], call))
+                _rk_hyper_block_record!(coordinates, refactual[index], draws)
                 _rk_start_term_record!(coordinates, predictor.name, term, refactual[index], locals)
             elseif kind === :car
                 # rows find their graph position by the fitted area labels
@@ -3018,8 +3024,9 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         end
         for term in predictor.terms
             term.kind === :spline || continue
-            spline_stmts, locals = _rk_ast_value_spline(defs, term, taken)
+            spline_stmts, locals, draws = _rk_ast_value_spline(defs, term, taken)
             append!(stmts, spline_stmts)
+            _rk_hyper_block_record!(coordinates, term.options.id, draws)
             _rk_start_term_record!(coordinates, predictor.name, term, term.options.id, locals)
         end
         for term in predictor.terms
@@ -3085,14 +3092,17 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             isempty(term.columns) && error(
                 "RK backend: internal: gp predictor `$(predictor.name)` " *
                 "feeds no response")
-            call, locals = _rk_ast_gp_block!(defs, taken, term; bindings)
+            call, locals, draws = _rk_ast_gp_block!(defs, taken, term; bindings)
             push!(stmts, Expr(:call, :~, term.options.f, call))
+            _rk_hyper_block_record!(coordinates, term.options.f, draws)
             _rk_start_term_record!(coordinates, predictor.name, term, term.options.f, locals)
         end
         for term in predictor.terms
             term.kind === :ar || continue
-            push!(stmts, Expr(:call, :~, term.options.state, _rk_ast_ar_block!(defs, taken,
-                length(plan.columns[only(term.columns)]))))
+            call, draws = _rk_ast_ar_block!(defs, taken,
+                length(plan.columns[only(term.columns)]))
+            push!(stmts, Expr(:call, :~, term.options.state, call))
+            _rk_hyper_block_record!(coordinates, term.options.state, draws)
         end
         for term in predictor.terms
             term.kind === :me || continue
@@ -3157,6 +3167,8 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 _rk_ast_dotted(:Exponential, theta)))
             push!(stmts, Expr(:call, :~, L, Expr(:call, :LKJCholesky, K, eta)))
             push!(stmts, Expr(:(=), parameter.name, Expr(:call, :.*, scales, L)))
+            _rk_hyper_block_record!(coordinates, scales, ())
+            _rk_hyper_block_record!(coordinates, L, ())
         elseif parameter.family === :LKJCholesky
             # A level correlation's factor: its free values share Stan's
             # `cholesky_factor_corr` transform and carry over by name.

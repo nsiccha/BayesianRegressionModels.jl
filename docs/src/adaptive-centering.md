@@ -69,7 +69,12 @@ cell is centred on (population coefficient, factor levels, containing cells), th
 earlier terms it conditions on, and each block's scales, correlation and
 mixing. Its docstring states the map those rows define, so code outside BRM
 can rebuild the wrapper's exact map and Jacobian, for example in another
-language. The wrapper exposes a grid from zero
+language. An HSGP cell's log scale need not be rebuilt from its row:
+[`adaptive_centering_scale_table`](@ref) collects the rows into numeric arrays and
+[`adaptive_centering_log_scale`](@ref) computes it from them, natively or in the
+source ReactiveKernels' `jax_source` and `cpp_source` emit.
+
+The wrapper exposes a grid from zero
 to one per supported cell. A position loss measures scale variation in
 candidate frames; a gradient loss measures position–gradient dependence.
 WarmupHMC chooses each control from these losses during warm-up, so no pilot

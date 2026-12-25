@@ -131,19 +131,36 @@ _adaptive_cell_totals(model, names) = _total_centering_columns(model, names)
 _adaptive_cell_s2z(::RKBRMI, names) = nothing
 _adaptive_cell_s2z(model, names) = _s2z_centering_cells(model, names)
 
-# A hyperparameter coordinate and its declared bounds (`_adaptive_constrain`).
+# An HSGP basis block's spectrum by name. A spatial × periodic term
+# (`periodic=:month`) multiplies a squared-exponential spectrum over its spatial
+# axes by the period's, and owns one length scale for each: a name of its own,
+# so that a reader of `:periodic` rows refuses it.
+_adaptive_cell_spectrum(b) =
+    isempty(b.harmonics) ? (isfinite(b.nu) ? :matern : :exp_quad) :
+    isempty(b.omega2) ? :periodic : :space_periodic
+
 # A Matérn HSGP cell's kernel (decision 0l5dowx): its smoothness `nu` and the
 # log constant `matern_log_constant` of its spectral density. Other cells
 # carry neither.
 _adaptive_cell_kernel(b) = isfinite(b.nu) ?
     (; nu=b.nu, matern_log_constant=b.matern_log_constant) : (;)
 
+# A hyperparameter coordinate and its declared bounds (`_adaptive_constrain`).
 _adaptive_cell_hyper(coordinate, lower, upper) = (; coordinate, lower, upper)
 
+# Level `g`'s hyperparameters of a grouped HSGP. A predictor with covariate
+# slopes is a kind of its own, so that a reader of `:log_predictor` rows, which
+# would leave the slopes out, refuses it.
 function _adaptive_cell_level_hypers(s::_HSGPLevelScale, g)
-    s.predicted && return [(; kind=:log_predictor, intercept=s.intercept,
-        sd=_adaptive_cell_hyper(s.sd, s.sd_lower, s.sd_upper),
-        z=s.sd == 0 ? 0 : s.z[g])]
+    if s.predicted
+        level = (; intercept=s.intercept,
+            sd=_adaptive_cell_hyper(s.sd, s.sd_lower, s.sd_upper),
+            z=s.sd == 0 ? 0 : s.z[g])
+        s.n_slopes == 0 && return [(; kind=:log_predictor, level...)]
+        slopes = [(; r.coordinate, r.lower, r.upper, r.value)
+                  for r in view(s.slopes, (g - 1) * s.n_slopes .+ (1:s.n_slopes))]
+        return [(; kind=:log_linear_predictor, level..., slopes)]
+    end
     [(; kind=:bounded, coordinate=i, lower=lo, upper=hi)
      for (i, lo, hi) in zip(s.coordinates, s.lower, s.upper)]
 end
@@ -301,7 +318,7 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
         bi = length(blocks) + 1
         key = (b.logical, b.term)
         level_index = term_levels[key] = get(term_levels, key, 0) + 1
-        spectrum = !isempty(b.harmonics) ? :periodic : isfinite(b.nu) ? :matern : :exp_quad
+        spectrum = _adaptive_cell_spectrum(b)
         sigma = _adaptive_cell_hyper(b.sd, b.sd_lower, b.sd_upper)
         length_scales = [_adaptive_cell_hyper(i, lo, hi) for (i, lo, hi) in
                          zip(b.length_scales, b.length_scale_lower, b.length_scale_upper)]
@@ -313,8 +330,8 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
                 level=nothing, level_index, term=k, effect=b.effects[k],
                 name=names[b.effects[k]], target=b.target_c[k],
                 scale=(; spectrum, sigma, length_scales,
-                         omega2=spectrum === :periodic ? Float64[] : b.omega2[k, :],
-                         harmonic=spectrum === :periodic ? b.harmonics[k] : 0.0,
+                         omega2=isempty(b.omega2) ? Float64[] : b.omega2[k, :],
+                         harmonic=isempty(b.harmonics) ? 0.0 : b.harmonics[k],
                          _adaptive_cell_kernel(b)...),
                 location=(;)))
         end
@@ -547,11 +564,14 @@ position in the grouping's level order, 1 for an ungrouped term), `term` (the
 basis function), `effect`, `name`, `target` (the weight's compiled frame: 0 on
 an RKBRMI; an SBBRMI term may compile each basis at its own `centeredness`),
 `scale = (; spectrum, sigma, length_scales, omega2, harmonic)` and
-`location = (;)`. `spectrum` is `:exp_quad`, `:matern` or `:periodic`; `sigma`
-and each of `length_scales` are `(; coordinate, lower, upper)`, `coordinate == 0`
-marking a known value (`lower == upper`); `omega2` holds the basis function's
-squared frequency per axis (`:exp_quad`, `:matern`), and `harmonic` its harmonic
-(`:periodic`). A `:matern` scale also holds the kernel's smoothness `nu` and its
+`location = (;)`. `spectrum` is `:exp_quad`, `:matern`, `:periodic` or
+`:space_periodic` (a term over spatial axes and a period, `periodic = :month`);
+`sigma` and each of `length_scales` are `(; coordinate, lower, upper)`,
+`coordinate == 0` marking a known value (`lower == upper`); `omega2` holds the
+basis function's squared frequency per axis (`:exp_quad`, `:matern`, and the
+spatial axes of `:space_periodic`), and `harmonic` its harmonic (`:periodic`,
+`:space_periodic`). A `:space_periodic` cell has two `length_scales`: the
+spatial axes' first, then the period's. A `:matern` scale also holds the kernel's smoothness `nu` and its
 spectral density's log constant `matern_log_constant` (`c` below).
 
 A `car` cell (`family = :car`, one per area; an `:icar` field's cells in its
@@ -565,13 +585,16 @@ or a scaled `:icar` island's `theta`), `effect`, `name`,
 `(; coordinate, lower, upper)`; `rho.coordinate == 0` for `:icar`; the cell's scale
 is `sigma`, times `sqrt(1 - rho)` when `share`, times `exp(log_scale_shift)`,
 which is `1 / sqrt(s_c)` for a scaled `:icar` `phi` cell) and
-`location = (; intercept, phi, log_inv_scale)`.
+`location = (; intercept, phi, log_inv_scale)`. A field whose marginal SD or
+mixing share is a known or computed value has no cells.
 
 A `cdar` cell (`family = :cdar`, one per group × step innovation, group
 fastest) has `cell`, `family`, `block`, `binding`, `margin`, `level` (`nothing`),
 `level_index` (the group), `term` (the innovation's position), `effect`,
 `name`, `scale = (; sigma, rho, cdiag, step)` and `location = (;)`. A known
-marginal SD has `sigma.coordinate == 0` and `sigma.lower == sigma.upper`.
+marginal SD has `sigma.coordinate == 0` and `sigma.lower == sigma.upper`, and a
+known persistence `rho.coordinate == 0` and `rho.lower == rho.upper`. A walk
+whose SD or persistence is computed from model values has no cells.
 
 A population cell's block: `block`, `family` (`:pop`), `binding`, `margin`,
 `target`, `log_scale` and `location`, as its one cell has them.
@@ -604,12 +627,16 @@ A grouped HSGP level block has `family = :hsgp`, `kind = :levels`, `binding`,
 within this basis), `location = (;)`, and
 `scale = (; spectrum, sigma, length_scales, rho_floor, omega2)`, `spectrum` being
 `:exp_quad` or `:matern` (with `nu` and `matern_log_constant`).
-Each hyperparameter is either `(; kind=:bounded, coordinate, lower, upper)`
-as above, or `(; kind=:log_predictor, intercept, sd, z)`, whose log value is
-`x[intercept] + constrain(sd) * x[z]`. An intercept coordinate of 0 omits the
-intercept; `sd.coordinate == 0` omits the level effect. `sd` has the ordinary
-`(; coordinate, lower, upper)` form. A predicted length scale is floored at
-`rho_floor` after exponentiation.
+Each hyperparameter is `(; kind=:bounded, coordinate, lower, upper)`
+as above, `(; kind=:log_predictor, intercept, sd, z)`, whose log value is
+`x[intercept] + constrain(sd) * x[z]`, or, where its predictor has covariates,
+`(; kind=:log_linear_predictor, intercept, sd, z, slopes)`, whose log value adds
+`value * β` for each of `slopes`, `(; coordinate, lower, upper, value)`: `value`
+is the level's covariate, and `β` is `x[coordinate]` when `lower` is `-Inf` and
+the coordinate constrained to its bounds otherwise. An intercept coordinate of 0
+omits the intercept; `sd.coordinate == 0` omits the level effect. `sd` has the
+ordinary `(; coordinate, lower, upper)` form. A predicted length scale is
+floored at `rho_floor` after exponentiation.
 
 Exact totals and S2Z cells have `family = :scalar`, `cell`, `block`, `effect`,
 `name`, their own `target`, `scale = (; log_coordinate)` (the raw log-scale
@@ -670,9 +697,11 @@ compiled value `y = x[effect] * s^(t - c)`, and the log-Jacobian adds
 `a` of `omega2` for `:exp_quad` (`ρ_a = ρ_1` for every axis when
 `length_scales` holds one),
 `ℓ = log σ + (c + Σ_a log ρ_a - (ν + d/2) * log(2ν + Σ_a ρ_a^2 * omega2[a])) / 2`
-over the `d` axes for `:matern` (`ν = nu`, `c = matern_log_constant`), or
+over the `d` axes for `:matern` (`ν = nu`, `c = matern_log_constant`),
 `ℓ = log σ + (log 2 + log(besselix(harmonic, 1 / ρ_1^2))) / 2` for `:periodic`
-(`besselix(ν, z) = I_ν(z) * exp(-z)`, the scaled modified Bessel function).
+(`besselix(ν, z) = I_ν(z) * exp(-z)`, the scaled modified Bessel function), or
+`ℓ = log σ + Σ_a (log(ρ_1 * sqrt(2π)) / 2 - ρ_1^2 * omega2[a] / 4)
++ (log 2 + log(besselix(harmonic, 1 / ρ_2^2))) / 2` for `:space_periodic`.
 Then `log s = ℓ` while `ℓ > -110`, and `-150 + log(1 + exp(ℓ + 150))` below,
 a smooth floor that keeps `s^(t - c)` a normal Float64 at every control.
 
@@ -698,8 +727,8 @@ log-Jacobian `(target - c) * x[scale.log_coordinate]`.
 A `car` or `cdar` cell is a scalar cell with target 0: with its location `loc`
 and scale `s`, `y = (x[effect] - c * loc) * s^(-c)` and the log-Jacobian adds
 `-c * log s`. Write `σ = sigma.lower` for a known marginal SD, otherwise
-`σ = constrain(x[sigma.coordinate])`. Write
-`ρ = constrain(x[rho.coordinate])`, where `constrain(v) = lower + exp(v)` for an
+`σ = constrain(x[sigma.coordinate])`. Write `ρ = rho.lower` for a known
+persistence, otherwise `ρ = constrain(x[rho.coordinate])`, where `constrain(v) = lower + exp(v)` for an
 infinite `upper` and `lower + (upper - lower) * σ(v)` otherwise:
 
 - `car`: `log s = log σ + share * log(1 - ρ) / 2`, and `loc` is

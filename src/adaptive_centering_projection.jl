@@ -91,7 +91,9 @@ _adaptive_term_generated(::typeof(rw), descriptor, logical, entry) =
 Every `rw(...)` term of an `SBBRMI` or `GenerativePlan` that adaptive centring
 reads: zero-start walks of order 1 or 2 (their innovations become `:rw_walk`
 cells) and sum-to-zero walks (read in locations only). A walk is left out, and
-keeps its emitted frame, when its SD has a declared upper bound or a lower bound
+keeps its emitted frame, when its SD is a known or computed value
+(`sd(mu, rw(t)) = 0.5`: it has no coordinate), when its SD has a declared upper
+bound or a lower bound
 other than 0 (its coordinate is then not `log sigma`), when it is emitted in
 generated quantities, or when a replay appends steps past the fitted grid
 (`n_new_steps > 0`). A walk whose coordinates or row steps disagree with its
@@ -108,6 +110,7 @@ function _adaptive_walk_terms(model, unc_names)
         for entry in _brm_term_coordinate_entries(brmi, logical)
             getf(entry.value) === rw || continue
             _adaptive_term_generated(rw, descriptor, logical, entry) && continue
+            isnothing(_brm_term_assigned_value(brmi, logical, entry.value, :sd)) || continue
             path = brm_term_coordinates(descriptor, logical, unc_names;
                                         term=entry.term,
                                         parameter=_adaptive_walk_role(entry))

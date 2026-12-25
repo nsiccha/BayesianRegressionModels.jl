@@ -1221,7 +1221,9 @@ function _adaptive_bound_values(descriptor, output::BRMOutput, side::Symbol,
         "BRM adaptive centering: `$owner` $role has $(length(values)) " *
         "$side bounds for $n compiler-owned coordinates.",
     )
-    all(isfinite, values) || error(
+    # A vector of upper bounds holds `Inf` for a coordinate without one
+    # (`sd(mu, g, Intercept) ~ Uniform(0, 100)` beside an unbounded slope SD).
+    all(v -> isfinite(v) || side === :upper && v == Inf, values) || error(
         "BRM adaptive centering: `$owner` $role $side bounds must be finite.",
     )
     values
@@ -1230,11 +1232,12 @@ end
 # Stan Math's `inv_logit` (`stan/math/prim/fun/inv_logit.hpp`), so a
 # lower-upper-bounded coordinate reads the value the compiled model constrains
 # to rather than a reassociated approximation of it.
+# The constant stands in the body as a literal: RK's C++ emitter refuses a global.
 const _ADAPTIVE_LOG_EPSILON = log(eps(Float64))
-function _adaptive_inv_logit(x)
+@eval @_brm_source function _adaptive_inv_logit(x)
     if x < 0
         e = exp(x)
-        x < _ADAPTIVE_LOG_EPSILON && return e
+        x < $_ADAPTIVE_LOG_EPSILON && return e
         return e / (1 + e)
     end
     inv(1 + exp(-x))
@@ -1242,7 +1245,7 @@ end
 
 # Stan's `lb_constrain` (`exp(x) + lower`) and finite `lub_constrain`
 # (`(upper - lower) * inv_logit(x) + lower`) for a `_adaptive_bounds` pair.
-_adaptive_constrain(x, lower, upper) =
+@_brm_source _adaptive_constrain(x, lower, upper) =
     isfinite(upper) ? (upper - lower) * _adaptive_inv_logit(x) + lower :
                       exp(x) + lower
 
@@ -1362,7 +1365,7 @@ end
 
 # One length scale or marginal SD of an HSGP block at the unconstrained point
 # `x`: its constrained coordinate, or its known value at coordinate 0.
-_adaptive_hsgp_hyper(x, coordinate::Int, lower, upper) =
+@_brm_source _adaptive_hsgp_hyper(x, coordinate::Int, lower, upper) =
     iszero(coordinate) ? lower : _adaptive_constrain(x[coordinate], lower, upper)
 
 # Whether a formula term is emitted in generated quantities: no observed
@@ -2161,9 +2164,10 @@ end
 const _ADAPTIVE_HSGP_LOG_SCALE_FLOOR = -150.0
 const _ADAPTIVE_HSGP_LOG_SCALE_EXACT = _ADAPTIVE_HSGP_LOG_SCALE_FLOOR + 40.0
 
-_adaptive_hsgp_floor(value) = value > _ADAPTIVE_HSGP_LOG_SCALE_EXACT ? value :
-    _ADAPTIVE_HSGP_LOG_SCALE_FLOOR +
-    log1pexp(value - _ADAPTIVE_HSGP_LOG_SCALE_FLOOR)
+# Literals for RK's C++ emitter, as in `_adaptive_inv_logit`.
+@eval @_brm_source _adaptive_hsgp_floor(value) = value > $_ADAPTIVE_HSGP_LOG_SCALE_EXACT ? value :
+    $_ADAPTIVE_HSGP_LOG_SCALE_FLOOR +
+    log1pexp(value - $_ADAPTIVE_HSGP_LOG_SCALE_FLOOR)
 
 function _adaptive_hsgp_log_scale(x::AbstractVector,
                                   block::_HSGPAdaptiveCenteringBlock,
@@ -2224,14 +2228,15 @@ end
 # A Matérn HSGP's log spectral scale (`brm_hsgp_matern_log_sqrt_spd`) from the
 # log marginal SD, the kernel's log constant `c`, the summed log length scales
 # and `spread = 2nu + sum_j rho_j^2 omega2[b, j]` over the `d` axes. Shared by
-# the per-basis and the per-level HSGP cells.
-@inline _adaptive_hsgp_matern_log_scale(log_sigma, c, log_rho, nu, d, spread) =
+# the per-basis and the per-level HSGP cells and by the table of
+# `adaptive_centering_log_scale`, whose emitted code reads these definitions.
+@_brm_source _adaptive_hsgp_matern_log_scale(log_sigma, c, log_rho, nu, d, spread) =
     log_sigma + 0.5 * ((c + log_rho) - (nu + 0.5 * d) * log(spread))
 
 # One axis's term of an exp-quad HSGP's log spectral scale, `log(sqrt(2 pi) *
 # rho) / 2 - rho^2 * omega2 / 4` (`brm_hsgp_log_sqrt_spd`), added to `value`
 # one summand at a time. Shared by the per-basis and the per-level HSGP cells.
-@inline _adaptive_hsgp_axis_log_scale(value, rho, omega2) =
+@_brm_source _adaptive_hsgp_axis_log_scale(value, rho, omega2) =
     (value + 0.5 * log(rho * 2.5066282746310002)) - 0.25 * rho * rho * omega2
 
 # The cdar path has its own metadata type for the same reason the HSGP path
@@ -2280,18 +2285,19 @@ Base.show(io::IO, b::_CDARAdaptiveCenteringBlock) = print(
     ", ", b.n_groups, "×", b.n_steps, " walk cells)",
 )
 
-# Both backends keep a known SD in the block itself. Only a sampled SD
-# needs a lookup in the backend's unconstrained coordinates.
-_adaptive_cdar_sd(sampled, prior) = sampled()
-_adaptive_cdar_sd(sampled, known::_BRMKnownTermValue) = (0, known.value, known.value)
+# Both backends keep a known SD or persistence in the block itself, as
+# coordinate 0 with both bounds at the value. Only a sampled one needs a lookup
+# in the backend's unconstrained coordinates. A computed one has neither a
+# coordinate nor a fixed value, so both leave its walk out.
+_adaptive_cdar_hyper(sampled, prior) = sampled()
+_adaptive_cdar_hyper(sampled, known::_BRMKnownTermValue) = (0, known.value, known.value)
 
 _adaptive_cdar_sigma(block, x) = iszero(block.sigma) ? block.sigma_lower :
     _adaptive_constrain(x[block.sigma], block.sigma_lower, block.sigma_upper)
 
 function _adaptive_cdar_physical(block::_CDARAdaptiveCenteringBlock, x::AbstractVector)
     sigma = _adaptive_cdar_sigma(block, x)
-    rho = _adaptive_constrain(x[block.rho], block.rho_lower, block.rho_upper)
-    sigma, rho
+    sigma, _adaptive_cdar_rho(block, x)
 end
 
 function _adaptive_cdar_log_scale(x::AbstractVector,
@@ -2338,7 +2344,9 @@ following the same descriptor-to-declaration route as
 [`_adaptive_hsgp_centering_blocks`](@ref). Each of the `P * W` innovations is
 one scalar cell with zero location and its marginal prior spread
 `sigma * sqrt(C[p, p] * (1 - rho^(2w)) / (1 - rho^2))`; `c=0` is the emitted
-`eta` frame. A known marginal SD is read directly. A sampled marginal SD
+`eta` frame. A known marginal SD or persistence is read directly. A walk with a
+computed one (`sd(mu, cdar(t)) = exp(a)`) is left out and keeps its emitted
+frame. A sampled marginal SD
 may be `<lower=a>` or `<lower=a, upper=b>` and the
 persistence any declared interval inside `[0, 1]` (an explicit `Uniform(a, b)`
 prior narrows either); the cells read both through Stan's own transform. The
@@ -2358,6 +2366,9 @@ function _adaptive_cdar_centering_blocks(model, unc_names)
         for entry in _brm_term_coordinate_entries(plan.parent, logical)
             getf(entry.value) === cdar || continue
             _adaptive_term_generated(cdar, descriptor, logical, entry) && continue
+            sd_prior, ar_prior = (_brm_term_assigned_value(plan.parent, logical, entry.value, role)
+                                  for role in (:sd, :ar))
+            any(_brm_is_derived_term_value, (sd_prior, ar_prior)) && continue
 
             innovations = brm_term_coordinates(
                 descriptor, logical, unc_names;
@@ -2389,8 +2400,7 @@ function _adaptive_cdar_centering_blocks(model, unc_names)
                 "`eta` coordinates this transform requires.",
             )
 
-            prior = _brm_term_assigned_value(plan.parent, logical, entry.value, :sd)
-            sigma = _adaptive_cdar_sd(prior) do
+            sigma = _adaptive_cdar_hyper(sd_prior) do
                 sd = _adaptive_same_hsgp_owner(brm_term_coordinates(
                     descriptor, logical, unc_names;
                     term=entry.term, parameter=:sd,
@@ -2401,13 +2411,17 @@ function _adaptive_cdar_centering_blocks(model, unc_names)
                 bounds = only.(_adaptive_bounds(descriptor, sd.output, 1, entry.term, "marginal SD"))
                 (only(sd.coordinates), bounds...)
             end
-            rho = _adaptive_same_hsgp_owner(brm_term_coordinates(
-                descriptor, logical, unc_names;
-                term=entry.term, parameter=:ar,
-            ), owner, "persistence")
-            length(rho.coordinates) == 1 || error(
-                "BRM adaptive centering: cdar `$(entry.term)` must have one persistence coordinate.",
-            )
+            rho = _adaptive_cdar_hyper(ar_prior) do
+                ar = _adaptive_same_hsgp_owner(brm_term_coordinates(
+                    descriptor, logical, unc_names;
+                    term=entry.term, parameter=:ar,
+                ), owner, "persistence")
+                length(ar.coordinates) == 1 || error(
+                    "BRM adaptive centering: cdar `$(entry.term)` must have one persistence coordinate.",
+                )
+                (only(ar.coordinates),
+                 _adaptive_cdar_rho_bounds(descriptor, ar.output, entry.term)...)
+            end
 
             isnothing(l_key) || l_key isa Symbol || error(
                 "BRM adaptive centering: cdar `$(entry.term)` declaration does " *
@@ -2443,13 +2457,10 @@ function _adaptive_cdar_centering_blocks(model, unc_names)
                 "has a non-finite or non-positive marginal variance.",
             )
 
-            rho_lower, rho_upper =
-                _adaptive_cdar_rho_bounds(descriptor, rho.output, entry.term)
             push!(out, _CDARAdaptiveCenteringBlock(
                 logical, entry.term, P, W,
                 collect(innovations.coordinates),
-                sigma...,
-                only(rho.coordinates), rho_lower, rho_upper,
+                sigma..., rho...,
                 cdiag, isnothing(l_raw) ? nothing : Matrix{Float64}(l_raw),
             ))
         end
@@ -2459,7 +2470,7 @@ function _adaptive_cdar_centering_blocks(model, unc_names)
     for block in out
         append!(claimed, block.effects)
         iszero(block.sigma) || push!(claimed, block.sigma)
-        push!(claimed, block.rho)
+        iszero(block.rho) || push!(claimed, block.rho)
     end
     length(unique(claimed)) == length(claimed) || error(
         "BRM adaptive centering: emitted cdar blocks claim overlapping " *
@@ -2663,7 +2674,9 @@ inside `[0, 1]`. The metadata is fail-closed: a missing or misnumbered
 `struct_idx`, a non-positive scaling factor, a share interval leaving `[0, 1]`
 and declaration/artifact coordinate drift all raise before a reparametrizer is
 built. A field emitted in generated quantities (no observed likelihood reaches
-it) has no sampler coordinate and is skipped.
+it) has no sampler coordinate and is skipped. A field whose marginal SD or
+mixing share is a known or computed value (`mixing(mu, car(g)) = 0.4`) is left
+out too and keeps its emitted frame.
 """
 function _adaptive_car_centering_blocks(model, unc_names)
     descriptor = brm_descriptor(model)
@@ -2675,6 +2688,9 @@ function _adaptive_car_centering_blocks(model, unc_names)
         for entry in _brm_term_coordinate_entries(plan.parent, logical)
             getf(entry.value) === car || continue
             _adaptive_term_generated(car, descriptor, logical, entry) && continue
+            # an SD or share the model sets with `=` has no coordinate
+            all(role -> isnothing(_brm_term_assigned_value(
+                plan.parent, logical, entry.value, role)), (:sd, :mixing)) || continue
             _, _, _, type, scaled = _brm_car_arguments(entry.value)
             bym2 = type === :bym2
             scaled = scaled && !bym2
@@ -2925,8 +2941,9 @@ function _adaptive_ranef_locations(model, blocks, unc_names;
     isempty(blocks) && return out
     d = model isa BRMDescriptor ? model : brm_descriptor(model)
     margins = _adaptive_block_margins(d)
-    rows = _adaptive_group_rows(d.plan, blocks)
-    nested = _adaptive_nested_bindings(d.plan, blocks, margins)
+    index = _adaptive_group_index(d.plan, blocks)
+    rows = _adaptive_group_rows(index, blocks)
+    nested = _adaptive_nested_bindings(index, margins)
     projector = _AdaptiveProjector(d.plan.parent, walks,
         (predictor, label) -> _adaptive_population_coordinate(d, predictor, label,
                                                               unc_names),
@@ -3028,8 +3045,7 @@ end
 # The row codes of the blocks whose codes are their own levels `1:n_groups`. One
 # stratum of a stratified block is left out (its codes number every stratum's
 # levels), so it is never placed in or around another block.
-function _adaptive_group_rows(plan, blocks)
-    index = _adaptive_group_index(plan, blocks)
+function _adaptive_group_rows(index, blocks)
     rows = Dict{Symbol,AbstractVector}()
     for block in blocks
         value = get(index, block.ranef.binding, nothing)
@@ -3108,11 +3124,12 @@ end
 # `(binding, predictor)` pairs whose grouping is nested in a coarser grouping of
 # another block on the same predictor: every level of the first occurs with one
 # level of the second on the predictor's rows, and the second has fewer levels.
-# Rows are compared through the blocks' group-index data, which index the same
-# rows when they have the same length; blocks whose rows cannot be aligned
-# (different lengths, a resampled index) are not compared.
-function _adaptive_nested_bindings(plan, blocks, margins)
-    index = _adaptive_group_index(plan, blocks)
+# `index` holds each binding's level per row (`_adaptive_group_index`, or
+# `_rk_adaptive_group_index` on RKBRMI), a stratified block's over the levels of
+# every stratum. Two of them index the same rows when they have the same length;
+# blocks whose rows cannot be aligned (different lengths, a resampled index) are
+# not compared.
+function _adaptive_nested_bindings(index, margins)
     by_predictor = Dict{Symbol,Vector{Symbol}}()
     for (binding, labels) in margins, label in labels
         haskey(index, binding) || continue

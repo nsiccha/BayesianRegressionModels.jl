@@ -16,8 +16,9 @@
 # cell Dirichlet densities (`cell_total_coordinates.jl`), a cell vector
 # argument (`preparation_shapes.jl`), the centering cells
 # (`rk_centering_cells.jl`), the `constant(...)` finiteness check
-# (`rk_data_assignments.jl`), the RW2 walk (`rw2_walk.jl`) and the one-axis
-# HSGP helpers (`preparation_hsgp.jl`, `StatisticalPreparation`).
+# (`rk_data_assignments.jl`), the RW2 walk (`rw2_walk.jl`), the one-axis
+# HSGP helpers (`preparation_hsgp.jl`, `StatisticalPreparation`) and the log
+# scale of an HSGP centering cell (`adaptive_centering_scales.jl`).
 #
 # Until snag `translating-web-10c74a8e`, the partition, cell vector,
 # centering, finiteness and RW2 definitions (and until BRM 0.3.69 the
