@@ -784,7 +784,9 @@ effects are drawn from its Laplace approximation, the Gaussian at its
 conditional mode with covariance (−H_i)⁻¹, or, with `conditional = K > 0`, from
 its exact conditional posterior by importance resampling: `K` proposals per
 unit from that Gaussian, weighted by the model's conditional density, one
-resampled. All units' `k`-th proposals are scored by one model evaluation.
+resampled. All units' `k`-th proposals are scored by one model evaluation. A
+proposal at which an ODE solve fails or the density is not finite has weight
+zero; where a unit has no other proposal, the call is an error.
 
 - `draws` — the model's packed unconstrained coordinates (rows, the order of
   `rk_restore_draws`) × draws; its population rows are `P`. Pass it to
@@ -840,24 +842,58 @@ function _brm_laplace_resample(p::BRMLaplaceProblem, state, K, rng)
     ε = [randn(rng, length(block), K) for block in blocks]
     proposals = [state.u[block] .+ state.factors[i].U \ ε[i]
         for (i, block) in enumerate(blocks)]
-    logw = Matrix{Float64}(undef, length(blocks), K)
+    logw = fill(-Inf, length(blocks), K)
     u = copy(state.u)
-    for j in 1:K
-        for (i, block) in enumerate(blocks)
-            u[block] .= view(proposals[i], :, j)
+    function score!(units, j)
+        for i in units
+            u[blocks[i]] .= view(proposals[i], :, j)
         end
-        units = _brm_laplace_unit_values(m, _rk_pointwise_values(m.pointwise, u), u)
-        for i in eachindex(blocks)
-            logw[i, j] = units[i] + sum(abs2, view(ε[i], :, j)) / 2
+        values = _brm_laplace_proposal_values(m, u)
+        values === nothing && return
+        for i in units
+            logw[i, j] = values[i] + sum(abs2, view(ε[i], :, j)) / 2
         end
+    end
+    foreach(j -> score!(eachindex(blocks), j), 1:K)
+    # One unit's failed solve fails the evaluation of all units' `j`-th
+    # proposals. The others' are independent of it, so leaving them out keeps
+    # the rest a sample. A unit left with none is scored alone, the other units
+    # at their modes.
+    for i in eachindex(blocks)
+        all(==(-Inf), view(logw, i, :)) || continue
+        copyto!(u, state.u)
+        foreach(j -> score!((i,), j), 1:K)
     end
     z = Vector{Vector{Float64}}(undef, length(blocks))
     ess = Vector{Float64}(undef, length(blocks))
     for i in eachindex(blocks)
-        w = exp.(view(logw, i, :) .- maximum(view(logw, i, :)))
-        ess[i] = sum(w)^2 / sum(abs2, w)
-        pick = searchsortedfirst(cumsum(w), rand(rng) * sum(w))
-        z[i] = proposals[i][:, min(pick, K)]
+        pick, ess[i] = _brm_importance_pick(view(logw, i, :), rng)
+        z[i] = proposals[i][:, pick]
     end
     (; z, ess)
+end
+
+# Every unit's density with one proposal each, `nothing` where a solve fails.
+function _brm_laplace_proposal_values(m::BRMNLMEModel, u)
+    pointwise = try
+        _rk_pointwise_values(m.pointwise, u)
+    catch err
+        _rk_nlme_is_numerical_failure(err) || rethrow()
+        return nothing
+    end
+    _brm_laplace_unit_values(m, pointwise, u)
+end
+
+# Resample one proposal by its log weight; returns its index and the effective
+# number of proposals. A proposal without a finite density has weight zero.
+function _brm_importance_pick(logw, rng)
+    top = maximum(l -> isfinite(l) ? l : -Inf, logw)
+    top == -Inf && _brm_nlme_error("brm_laplace_draws: none of the $(length(logw)) " *
+        "proposals has a finite density at this population draw; pass more proposals " *
+        "(`conditional`), or `conditional = 0` for draws from the Laplace Gaussian")
+    w = [isfinite(l) ? exp(l - top) : 0.0 for l in logw]
+    pick = min(searchsortedfirst(cumsum(w), rand(rng) * sum(w)), length(w))
+    # At the ends of the cumulative sum rounding can point at a weight of zero.
+    w[pick] > 0 || (pick = argmax(w))
+    pick, sum(w)^2 / sum(abs2, w)
 end

@@ -1741,7 +1741,9 @@ end
 @inline function _brm_spl_add_value!(fc, correction::AbstractVector, component, value)
     increment = value - correction[component]
     total = fc[component] + increment
-    correction[component] = (total - fc[component]) - increment
+    # An infinite total has no rounding to carry: `Inf - Inf` would make the
+    # next term's sum NaN.
+    correction[component] = isfinite(total) ? (total - fc[component]) - increment : 0.0
     fc[component] = total
     nothing
 end
@@ -2992,10 +2994,7 @@ function _brm_spl_draws(p::BRMSparseLaplaceProblem, m::Integer, state_at;
             end
         end
         for c in 1:nc
-            lw = view(logw, c, :)
-            wts = exp.(lw .- maximum(lw))
-            importance_ess[c, k] = sum(wts)^2 / sum(abs2, wts)
-            pick = min(searchsortedfirst(cumsum(wts), rand(rng) * sum(wts)), conditional)
+            pick, importance_ess[c, k] = _brm_importance_pick(view(logw, c, :), rng)
             for i in p.components[c]
                 draws[p.integrated[i], k] = proposals[i, pick]
             end
