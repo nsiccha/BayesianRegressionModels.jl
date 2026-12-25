@@ -49,6 +49,6 @@ function prepare(::Type{RKBRMI}, brmi)
     (; model, target, schema=adaptive_centering_cells(model))
 end
 
-wrap(fit, controls) = adaptive_centering_problem(fit.model, fit.target, AD; centeredness=controls)
+wrap(fit, controls) = adaptive_centering_problem(fit.model, fit.target, AD; block_means=false, centeredness=controls)
 
 end
