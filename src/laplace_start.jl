@@ -102,19 +102,12 @@ function _brm_laplace_start_draws(rk::RKBRMI, n; rng, ad_backend, subject_group,
     brm_laplace_draws(p, _brm_pathfinder_draws(p, init; ndraws=n, rng); rng).draws
 end
 
-# The population coordinates' prior medians, every other population coordinate
-# at the unit point (the start of `brm_nlme_start(m)`).
-function _brm_laplace_prior_median(p)
-    backend, view, unit = _brm_laplace_parts(p)
-    first(_brm_nlme_prior_median_point(backend, view, unit))[p.population]
-end
-_brm_laplace_parts(p::BRMLaplaceProblem) = (p.model.backend, p.model.view, p.model.unit)
-_brm_laplace_parts(p::BRMStructuredLaplaceProblem) = (p.backend, p.view,
-    _brm_nlme_unit_point(p.backend, p.view; shared_point=nothing))
-# The sparse problem has no NLME view: the prior medians read only its packed
-# coordinate names, from its zero start point.
-_brm_laplace_parts(p::Union{BRMSparseLaplaceProblem,_BRMSampledLaplaceProblem}) =
-    (p.backend, (; coordinates=_rk_layout_coordinate_names(p.backend)), zero(p.u))
+# The population coordinates at their prior medians: `brm_start`'s point, which
+# covers the hyperparameters of every term. A coordinate whose prior has no
+# finite median stays at zero.
+_brm_laplace_prior_median(p) = _rk_preparation_point(_brm_laplace_backend(p))[p.population]
+_brm_laplace_backend(p) = p.backend
+_brm_laplace_backend(p::BRMLaplaceProblem) = p.model.backend
 
 # Implemented by `BayesianRegressionModelsPathfinderExt`: Pathfinder over the
 # Laplace problem `p` from `φ0`, `ndraws` draws (coordinates × draws) from its
