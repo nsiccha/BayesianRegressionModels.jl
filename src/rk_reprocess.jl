@@ -1007,10 +1007,11 @@ _rk_statement_text(statement) = "statement: " * _rk_program_text(statement)
 
 _rk_unlocated(x) = x
 function _rk_unlocated(x::Expr)
-    args = Any[_rk_unlocated(a) for a in x.args]
+    unlocated = _brm_map_args(_rk_unlocated, x)
+    args = unlocated.args
     x.head === :macrocall && length(args) >= 2 && args[2] isa LineNumberNode &&
         (args[2] = LineNumberNode(0))
-    Expr(x.head, args...)
+    unlocated
 end
 
 # A statement stored with its macro calls' places (a fitted state exported
@@ -1151,9 +1152,11 @@ end
 # the plate's cell column from `emitted`, and the 0.2 -> 0.3 explicit-syntax
 # equivalences (`stan_add`/`stan_sub` kernels for `+`/`-`/`.+`/`.-`, and n-ary
 # `.+(a, b, c)` / `.*(a, b, c)` for left-nested `(a .+ b) .+ c` / `(a .* b) .* c`).
-function _rk_stored_program(program, emitted::_RKEmittedProgram)
+# `current` is `emitted`'s own text, for a caller that has printed it already.
+function _rk_stored_program(program, emitted::_RKEmittedProgram,
+        current::Vector{String}=_rk_program_statements(emitted))
     rewritten = _rk_cell_looped_observations(map(_rk_stored_statement, program), emitted)
-    _rk_stored_statement_order(_rk_stored_explicit_program(rewritten, emitted), emitted)
+    _rk_stored_statement_order(_rk_stored_explicit_program(rewritten, emitted, current), current)
 end
 
 # A program stored through 0.3.14 may state a name below its first read: an
@@ -1163,8 +1166,9 @@ end
 # statements in another order are the same model: they are read in this
 # program's order. The coordinates' order is compared on its own
 # (`_rk_fitted_replay_of`); moving a definition up to its reader keeps it.
-function _rk_stored_statement_order(stored::Vector{String}, emitted::_RKEmittedProgram)
-    current = String[_rk_statement_text(s) for s in emitted.main.args if !(s isa LineNumberNode)]
+# `program` is this program's text (`_rk_program_statements`).
+function _rk_stored_statement_order(stored::Vector{String}, program::Vector{String})
+    current = filter(startswith("statement: "), program)
     places = findall(startswith("statement: "), stored)
     statements = stored[places]
     (statements == current || sort(statements) != sort(current)) && return stored
@@ -1199,8 +1203,8 @@ function _rk_stan_kernel_op(line::AbstractString)
     nothing
 end
 
-function _rk_stored_explicit_program(stored::Vector{String}, emitted::_RKEmittedProgram)
-    current = _rk_program_statements(emitted)
+function _rk_stored_explicit_program(stored::Vector{String}, emitted::_RKEmittedProgram,
+        current::Vector{String}=_rk_program_statements(emitted))
     length(stored) >= length(current) && @view(stored[1:length(current)]) == current &&
         return stored
     # Strip BRM's exact 0.2 `stan_add`/`stan_sub` definitions that `emitted` no
