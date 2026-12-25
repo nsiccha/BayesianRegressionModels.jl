@@ -8,24 +8,29 @@ subresource-integrity hashes; the three modes render identical output.
 | File              | Package    | Version | sha256                                                           |
 |-------------------|------------|---------|------------------------------------------------------------------|
 | vega.min.js       | vega       | 6.4.0   | 8f6a3587cf8d4f42c7e08120e3eb05d067e746d554e39d2dcf52acc0bd5ba28f |
-| vega-lite.min.js  | vega-lite  | 6.5.0   | 2a4c743a5556291f9f00e0c91c2003ad1c73e80a0994d58f55c97e1fc6c805cf |
+| vega-lite.min.js  | vega-lite  | 6.5.0   | 530462eed69ada260f88543231669e8d61ea03fa31253069bdbf95a0d9d3ef67 |
 | vega-embed.min.js | vega-embed | 7.4.0   | ce2af3455101e8c854181c62547064904b4c1f2ad5350c1dee9d7aff8119c4de |
 
 Vega and Vega-Embed provenance: `https://cdn.jsdelivr.net/npm/<pkg>@<version>/build/<file>`,
 byte-identical to their bare npm URLs at these versions (verified 2026-12-02).
 
-Vega-Lite is built from the maintained continuous-legend and literal-field repairs in
-`nsiccha/vega-lite`, source commit `d5e46a1859151ae87189902cd5e3e4bf4f640d2e`
-(upstream main `2e892a15c227f72022c2d7c04135e375a1bdae04`, version 6.5.0).
-The distribution commit is `a9564ffcbf5b8f6a187217018f9435c84b5b0821`;
-its `build/vega-lite.min.js` is served by the commit-pinned jsDelivr GitHub URL
-in `src/js_runtime.jl`. Reproduce with Node 24.21.0 / npm 11.19.0:
-`npm ci --no-audit --no-fund`, then `npm run build`. The source repair retains
+Vega-Lite comes from `nsiccha/vega-lite`, source commit
+`96cacea8f2937d40b018c5b8b570fe5458f90764`
+(upstream main `3b5f5d4c3f084420d8abbbfc7a8dd5bdbf7b1adc`, version 6.5.0).
+The distribution commit is `b4f801603a16b522856a0f1fd14ff521b33a37ad`.
+Its `build/vega-lite.min.js` is served by the commit-pinned jsDelivr GitHub URL
+in `src/js_runtime.jl`. Reproduce with Node 26.14.0 / npm 11.21.3:
+`npm ci --no-audit --no-fund --ignore-scripts`, then `npm run build`.
+
+This build supports [region selections](https://github.com/vega/vega-lite/pull/9723)
+and gives an empty lasso a valid SVG path. It retains
 continuous fill/stroke legends, keeps a disabled channel from hiding another
-channel's guide, and merges identical explicit continuous paint scales. It also
-preserves escaped literal field names, default regression/loess output keys,
-and quoted tooltip/ARIA labels. The exact source and distribution commits
-above identify the matching compiler used by the static converter below.
+channel's guide, merges identical explicit continuous paint scales, preserves
+escaped literal field names, default regression/loess/flatten output keys, and
+quoted tooltip/ARIA labels, and keeps conditional colour rules (`config.scale.invalid`
+and value conditions on field-encoded `color`/`fill`/`stroke`) out of unrelated
+symbol legends. The exact source and distribution commits above identify the
+matching compiler used by the static converter below.
 
 Bytes are stored pristine, including trailing `sourceMappingURL` comments
 (a missing `.map` fails silently in devtools; no runtime effect).
@@ -48,24 +53,25 @@ Update recipe (bump the trio):
 ## Static export compiler
 
 `vsave` selects Vega-Lite 6.5.0 in the maintained
-[vl-convert release `aov-legend-84f001ffebf1`](https://github.com/nsiccha/vl-convert/releases/tag/aov-legend-84f001ffebf1).
-Its source commit is `84f001ffebf1d268bb7f13ddadcd76a75221c574`, based on
+[vl-convert release `aov-legend-233307bc0b84`](https://github.com/nsiccha/vl-convert/releases/tag/aov-legend-233307bc0b84).
+Its source commit is `233307bc0b8474cf1e34d24abc3ad8f5910af387`, based on
 upstream `aceea6d5d46b9aeacf3ee824ae2d53a6fd9f9e56` (2.0.0-rc7).
 The embedded compiler is built from the same Vega-Lite source commit
-`d5e46a1859151ae87189902cd5e3e4bf4f640d2e` as the browser bundle above.
+`96cacea8f2937d40b018c5b8b570fe5458f90764` as the browser bundle above.
 The fork's `vl-convert-vendor/LEGEND-PATCH.md` records the build procedure.
 
-The [native build run](https://github.com/nsiccha/vl-convert/actions/runs/47052992175)
-tested each platform before publishing these archives. Each archive contains
+The [native build run](https://github.com/nsiccha/vl-convert/actions/runs/50563997131)
+tested and packaged the three archives. Each archive contains
 `bin/aov-build.json` with source/compiler commits, platform, Rust version and
-the executable's SHA-256. Downloaded archives, metadata and executable hashes
-were verified on 2026-12-03 against the release's `SHA256SUMS`:
+the executable's SHA-256. The published archives were checked against
+[`SHA256SUMS`](https://github.com/nsiccha/vl-convert/releases/download/aov-legend-233307bc0b84/SHA256SUMS)
+and their metadata and executable hashes verified on 2026-12-20.
 
 | Archive | SHA-256 |
 | --- | --- |
-| `vl-convert_linux-64.zip` | `0208ebeb30e4ec83c26b2b4fc67fde96d0b00be6e1c9b43bfd2a3b2c5484493e` |
-| `vl-convert_osx-arm64.zip` | `4aabdf8fbc10e5c44efc958821b3fe8d6d967cb342532d716ab27540985d4b91` |
-| `vl-convert_win-64.zip` | `7bc9cc5980b215ffaec818ad0452c99ba6a155b2dfc4380b0180b0c35d605afa` |
+| `vl-convert_linux-64.zip` | `3d227106bbbbce211ad847b414cc93ef0efea13ccdb6af676f53387bf46a4c9e` |
+| `vl-convert_osx-arm64.zip` | `12ec68aac3618a17a90b19db2489966a678017ca404b1fd837b1ea37e87a74ca` |
+| `vl-convert_win-64.zip` | `7a5b7d4d9ed61208cffcb7d564513b73b24f18e81afcab909b002da44df796b6` |
 
 `.github/workflows/test.yml` pins these URLs and checksums for AoV's test matrix.
 When replacing this release, verify its compiler matches the browser repair,
@@ -94,12 +100,15 @@ builds stay pristine; only their inline copy differs, at those sites.
 
 ## AoV's own runtime and stylesheet
 
-`aov-runtime.js` (the `window.AoV.*` browser runtime) and `aov.css` (the head
-stylesheet) are AoV's own sources, not vendored third-party builds: edit them
-here directly. They are the single source of both forms `vega_head` emits —
-inlined by default (`vega_runtime()` returns the runtime inline), and loaded
-by URL under `vega_head(source=:vendor, runtime=:linked)`, so a page carries a
-few hundred bytes of tags instead of ~96 KB the browser can cache.
+Edit AoV's browser runtime (`window.AoV.*` in `aov-runtime.js`) and stylesheet
+(`aov.css`) here directly. By default, `vega_head()` inlines both files once
+per page, about 660 KB before compression. `vega_runtime()` returns just the
+inline script.
+Run `wc -c vendor/aov-runtime.js vendor/aov.css` from the repository root
+for the current byte counts.
+
+With `vega_head(source=:vendor, runtime=:linked)`, the page carries only a
+few hundred bytes of tags for these files and the browser can cache them.
 
 Every `source=:vendor` URL — the trio and, when linked, these two — is
 `<base>/<file>?v=<first 16 hex of the file's sha256>`, so the bytes behind one
