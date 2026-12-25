@@ -1,6 +1,7 @@
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
-using Distributions: Normal, Exponential, Beta, Gamma, LocationScale, TDist
+using Distributions: Normal, Exponential, Beta, Gamma, LocationScale, LogNormal, TDist,
+    censored, truncated
 using StanBlocks
 import BridgeStan as BS
 
@@ -195,4 +196,70 @@ described(builder) = (brmi = builder(TERM_DATA);
         @test_throws "brm_description: unsupported RK term $name in mu" brm_description(
             RKBRMI(location(term)(TERM_DATA)))
     end
+end
+
+# `nothing`, `Inf` and `length_scale_floor` stand in a formula like the names of
+# columns, but the model declares none of them.
+@testset "a formula's constants are no declarations" begin
+    undeclared(d) = isdisjoint((n.name for n in d.notation),
+        (:nothing, :Inf, :length_scale_floor))
+    ids(d) = [p.id for p in d.priors]
+    same = (;
+        censored_below=(@brm begin
+            mu ~ 1 + x
+            y .~ censored.(Normal.(mu, 1.0), 1.0, nothing)
+        end),
+        truncated_above=(@brm begin
+            mu ~ 1 + x
+            y .~ truncated.(Normal.(mu, 1.0), nothing, 3.0)
+        end),
+        truncated_below=(@brm begin
+            mu ~ 1 + x
+            y .~ truncated.(Normal.(mu, 1.0), 0.5, nothing)
+        end),
+        half_normal_effect=(@brm begin
+            mu ~ 1 + x
+            effect(mu, x) ~ truncated(Normal(0, 2), 0, Inf)
+            y .~ Normal.(mu, 1.0)
+        end))
+    @testset "$name" for (name, builder) in pairs(same)
+        report, stan = described(builder)
+        @test report.complete && stan.complete
+        @test report.prose == stan.prose
+        @test report.equations == stan.equations
+        @test ids(report) == ids(stan)
+        @test [p.support for p in report.priors] == [p.support for p in stan.priors]
+        @test undeclared(report)
+    end
+
+    # A truncated prior of a declared parameter. The Stan route states its
+    # support in another form, with finite bounds too, so compare what both say.
+    # The lower bound shows that RK states the truncation. How an open upper side
+    # is printed is not this test's subject.
+    stated = (;
+        half_normal=(@brm begin
+            sigma ~ truncated(Normal(0, 1), 0, Inf)
+            mu ~ 1 + x
+            y .~ Normal.(mu, sigma)
+        end) => raw"\mathbf1\{0\le y\le ",
+        floored=(@brm begin
+            mu ~ 1 + hsgp(x; k=3)
+            length_scale(mu, hsgp(x)) ~ truncated(LogNormal(0, 1); lower=length_scale_floor)
+            y .~ Normal.(mu, 1.0)
+        end) => raw"\mathbf1\{\mathrm{length\_scale\_floor}\le y\le ")
+    @testset "$name" for (name, (builder, truncation)) in pairs(stated)
+        report, stan = described(builder)
+        @test report.complete
+        @test issubset(stan.equations, report.equations)
+        @test any(contains(truncation), report.equations)
+        @test ids(report) == ids(stan)
+        @test undeclared(report)
+    end
+
+    # SBBRMI refuses `Inf` as a response bound, so this one is on RK alone.
+    report = brm_description(RKBRMI((@brm begin
+        mu ~ 1 + x
+        y .~ truncated.(Normal.(mu, 1.0), 0.5, Inf)
+    end)(TERM_DATA)))
+    @test report.complete && undeclared(report)
 end
