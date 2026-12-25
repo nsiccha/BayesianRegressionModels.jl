@@ -989,7 +989,8 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
     # The subject owning each row of the grouping column.
     row_subject = Int[subject_index[_brm_transport_level(label)]
         for label in backend.plan.columns[group]]
-    completion_subjects = _brm_nlme_row_subjects(backend, row_subject).completions
+    completion_subjects = _brm_nlme_row_subjects(backend, row_subject,
+        (group, keys(nested_groups)...)).completions
     role = fill(:unclaimed, length(names))
     subject = zeros(Int, length(names))
     claim!(i, r) = (role[i] === :unclaimed || error(
@@ -1657,11 +1658,16 @@ end
 # stop the model. A completion with measured entries is in the fit through
 # them. A fitted value they read is still traced when something in the fit
 # reads it.
-_brm_nlme_row_subjects(backend::RKBRMI, subjects) = _brm_nlme_row_subjects(
-    backend.plan, subjects, _rk_unfitted_names(_rk_bound_roles(backend)))
-_brm_nlme_row_subjects(_plan, _subjects, _unfitted) =
+#
+# A completion whose law names no subjects is on the grouping column's rows when it
+# has as many, unless it is a table (`_brm_nlme_table_completions`). `groups` are the
+# grouping column and the ones nested in it.
+_brm_nlme_row_subjects(backend::RKBRMI, subjects, groups) = _brm_nlme_row_subjects(
+    backend.plan, subjects, _rk_unfitted_names(_rk_bound_roles(backend)), groups)
+_brm_nlme_row_subjects(_plan, _subjects, _unfitted, _groups) =
     (; completions=Dict{Symbol,Any}(), observations=Dict{Symbol,Any}())
-function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted)
+function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups)
+    tables = _brm_nlme_table_completions(plan, groups)
     assignments = Dict(a.name => a.expression for a in plan.assignments
         if a isa _BRMPreparedAssignment)
     predictors = Dict(p.name => p for p in plan.regression.predictors)
@@ -1714,6 +1720,8 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted)
         elseif haskey(predictors, name)
             p = predictors[name]
             length(get(plan.columns, p.row_source, ())) == length(subjects) ? subjects : nothing
+        elseif name in tables
+            nothing
         elseif haskey(completions, name)
             c = completions[name]
             owned = combine(map(arg -> rows(arg, name), c.distribution.args), name)
@@ -1754,6 +1762,65 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted)
         owned === nothing || (observed[o.name] = owned)
     end
     (; completions=completed, observations=observed)
+end
+
+# The completions with rows of their own, such as a table of devices: the model
+# reads each one only through data indices (`x[device]`), none of which also picks a
+# value that reads `groups` (as `eta[owner]` and `x[owner]` do where the grouping
+# column has one row per unit), and its law reads none of `groups`. Such a table can
+# have as many rows as the grouping column by chance. A completion whose reads are
+# not seen here is no table.
+function _brm_nlme_table_completions(plan::_RKValuePlan, groups)
+    completions = Dict(c.source => c for c in plan.completions)
+    isempty(completions) && return Set{Symbol}()
+    assignments = Dict(a.name => a.expression for a in plan.assignments
+        if a isa _BRMPreparedAssignment)
+    predictors = Dict(p.name => p for p in plan.regression.predictors)
+    # The measured or missing rows of a column: a part of its rows, no index of the data's.
+    parts = Set(n for c in plan.completions for n in (c.observed_rows, c.missing_rows))
+    key(index) = index isa _BRMPreparedRef ? index.name : index
+    # Everything `value` reads, through predictors and laws, each with the index into
+    # its rows (`nothing` where it is read row by row).
+    function reads!(seen, value, index)
+        if value isa _BRMPreparedRef
+            (value.name, index) in seen && return seen
+            push!(seen, (value.name, index))
+            if haskey(assignments, value.name)
+                reads!(seen, assignments[value.name], index)
+            elseif haskey(predictors, value.name)
+                for term in predictors[value.name].terms, column in term.columns
+                    reads!(seen, _BRMPreparedRef(column, :observation), index)
+                end
+            elseif haskey(completions, value.name)
+                reads!(seen, completions[value.name].distribution, index)
+            end
+        elseif value isa _BRMPreparedExpr
+            gather = value.callable === getindex && length(value.args) == 2 &&
+                !(last(value.args) isa _BRMPreparedRef && last(value.args).name in parts)
+            for (k, arg) in enumerate(value.args)
+                reads!(seen, arg, gather && k == 1 ? key(last(value.args)) : index)
+            end
+            foreach(arg -> reads!(seen, arg, index), values(value.kwargs))
+        end
+        seen
+    end
+    seen = Set{Tuple{Symbol,Any}}()
+    measured = Set(c.observed for c in plan.completions)
+    for o in plan.observations
+        o isa _BRMPreparedObservation && !(o.name in measured) || continue
+        reads!(seen, o.distribution, nothing)
+        reads!(seen, o.weight, nothing)
+    end
+    for name in Iterators.flatten((keys(predictors), keys(completions)))
+        any(((read, _),) -> read === name, seen) ||
+            reads!(seen, _BRMPreparedRef(name, :observation), nothing)
+    end
+    unit_indices = Set{Any}(index for (read, index) in seen if read in groups)
+    Set{Symbol}(name for (name, c) in completions
+        if all(((read, index),) -> read !== name ||
+                index !== nothing && !(index in unit_indices), seen) &&
+            !any(((read, _),) -> read in groups,
+                reads!(Set{Tuple{Symbol,Any}}(), c.distribution, nothing)))
 end
 
 # The grouping-axis rows of a completion's missing cells, in the order of its
@@ -1883,7 +1950,8 @@ function _brm_nlme_attribution(backend::RKBRMI, view::BRMNLMEView, query, point)
     end
     any(iszero, row_subject) && error(
         "brm_nlme_model: internal: a row of `$(view.group)` belongs to no subject")
-    traced = _brm_nlme_row_subjects(backend, row_subject)
+    traced = _brm_nlme_row_subjects(backend, row_subject,
+        (view.group, keys(view.nested_groups)...))
     completion_subjects = traced.completions
     attribution = Pair{Symbol,Vector{Int}}[]
     measured = Symbol[]

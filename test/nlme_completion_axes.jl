@@ -126,3 +126,64 @@ end
     @test_throws "emits this model differently from this one" RKBRMI(
         model, BRM._rk_with_fitted_program(state, program))
 end
+
+# A table of as many devices as there are observations is still no column of the
+# units' rows: its entries belong to the devices, whoever reads them.
+@stestset "a table as long as the data keeps its own rows" begin
+    law_model(d) = @brm d begin
+        sigma ~ Exponential(1)
+        mi(a) .~ Normal.(0.5, 1.0)
+        eta ~ 1 + (1 | region)
+        y .~ Normal.(eta .+ a[device], sigma)
+    end
+    # The table's law and a predictor have the devices' rows too.
+    predictor_model(d) = @brm d begin
+        sigma ~ Exponential(1)
+        mu_a ~ 1 + w
+        mi(a) .~ Normal.(mu_a, 1.0)
+        dev ~ 1 + a
+        read = dev[device]
+        eta ~ 1 + read + (1 | region)
+        y .~ Normal.(eta, sigma)
+    end
+    named_model(d) = @brm d begin
+        sigma ~ Exponential(1)
+        mi(a) .~ Normal.(0.5, 1.0)
+        read = a[device]
+        eta ~ 1 + read + (1 | region)
+        y .~ Normal.(eta, sigma)
+    end
+    long = Vector{Union{Missing,Float64}}(randn(Xoshiro(2), 16))
+    long[[3, 7]] .= missing
+    d = (; region=repeat(1:4, inner=4), a=long, w=randn(Xoshiro(3), 16), y=randn(Xoshiro(4), 16),
+        device=[1, 2, 4, 5, 3, 6, 8, 9, 7, 10, 11, 12, 3, 13, 14, 15])
+    for model in (named_model, law_model, predictor_model), completions in (nothing, :noncentered)
+        x = completions === nothing ? RKBRMI(model(d)) : RKBRMI(model(d); completions)
+        view = brm_nlme_view(x)
+        entries = findall(n -> startswith(string(n), "a."), view.coordinates)
+        @test length(entries) == 2 && all(==(:shared_latent), view.role[entries])
+        # One row more in the table, which nothing reads: the same model of the data.
+        longer = RKBRMI(model((; d..., a=[d.a; 0.7], w=[d.w; 0.1]));
+            (completions === nothing ? (;) : (; completions))...)
+        @test brm_nlme_view(longer).role == view.role
+        @test brm_nlme_model(x; ad_backend=NLME_AD) isa BRMNLMEModel
+    end
+end
+
+# A covariate with one row per unit is on the units' rows, though the observations
+# read it through an index: the index that also picks their unit's effects.
+@stestset "a unit's own covariate read through an index stays the unit's" begin
+    d = (; region=1:4, a=Union{Missing,Float64}[0.2, missing, -0.4, missing],
+        owner=[2, 2, 1, 4, 3, 3, 4, 1], y=randn(Xoshiro(4), 8))
+    x = RKBRMI((@brm d begin
+        sigma ~ Exponential(1)
+        mi(a) .~ Normal.(0.5, 1.0)
+        eta ~ 1 + (1 | region)
+        y .~ Normal.(eta[owner] .+ a[owner], sigma)
+    end); completions=:noncentered)
+    view = brm_nlme_view(x; subject_group=:region)
+    entries = [findfirst(==(Symbol("a.z_mis.", k)), view.coordinates) for k in 1:2]
+    @test view.role[entries] == [:subject_effect, :subject_effect]
+    @test view.subject[entries] == [2, 4]
+    @test brm_nlme_model(x; ad_backend=NLME_AD, subject_group=:region) isa BRMNLMEModel
+end

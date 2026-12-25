@@ -1460,7 +1460,9 @@ reads no unit's draws stays centred and is accepted; and a regression-plan
 response and on a reordered response with the same length as the subject
 column, and ordinary completions with repeated rows on a longer response.
 Shares, free entries, observed entries and downstream responses follow the
-gathered subjects; groups spanning subjects are refused. Lower-bounded free entries
+gathered subjects; groups spanning subjects are refused. A table with as many rows
+as there are observations keeps its own rows, and a covariate with one row per unit
+stays the unit's, though both are read through an index. Lower-bounded free entries
 are unit draws with their exact density remainder. Lockstep and unit
 densities and native gradients are compared with the full RK model.
 Run it in the test environment. `mi_lower_totals.jl` also covers the bounded
