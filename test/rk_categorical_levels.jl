@@ -29,7 +29,7 @@ include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, Distributions, StanBlocks
 using Enzyme, LogDensityProblems
 # Qualified: RKPPL also exports `LogitLink`, which the `Ordinal` model names.
-import ReactiveKernels, ReactiveKernelsPPL
+import ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsJAX
 using DifferentiationInterface: AutoEnzyme
 import CategoricalArrays as CA
 const BRM = BayesianRegressionModels

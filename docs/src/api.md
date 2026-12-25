@@ -16,6 +16,7 @@ Build a model from a declaration and bind its data. See [Model syntax](model-syn
 AbstractColumn
 BRMBuilder
 BRMComponent
+BRMFormulaViolation
 BRMI
 Data
 DataColumn
@@ -26,6 +27,8 @@ MissingColumn
 NamedColumn
 brm
 brm_components
+brm_formula_calls
+brm_formula_violation
 getargs
 getf
 getkwargs
@@ -41,6 +44,7 @@ Choose a backend, construct an inference problem and retain fitted state. See [B
 ```@docs
 AbstractAdaptiveCenteringBlock
 AdaptiveCenteringBlock
+BayesianRegressionModels.BRMBoundRecord
 BRMCoordinatePair
 BRMCoordinateTransport
 BRMCoordinateTransportError
@@ -53,6 +57,7 @@ BRMLaplacePlan
 BRMLaplaceProblem
 BRMNLMEConditionalProblem
 BRMNLMEJointMap
+BRMNLMEModel
 BRMNLMEUnitProblem
 BRMNLMEView
 BRMNLMEViewError
@@ -79,6 +84,7 @@ adaptive_centering_cells
 adaptive_centering_frame
 adaptive_centering_controls
 adaptive_centering_problem
+brm_backend_agreement
 brm_check_coordinate_transport
 brm_coordinate_transport
 brm_cut_family
@@ -133,7 +139,11 @@ brm_svi_combine
 BayesianRegressionModels.brm_svi_device_runner
 brm_svi_fit
 brm_svi_optimizer_checkpoint
+BayesianRegressionModels.brm_svi_record_iterate!
 brm_svi_resume
+BayesianRegressionModels.brm_svi_set_state!
+BayesianRegressionModels.brm_svi_state
+BayesianRegressionModels.brm_svi_unit_factor
 rk_logdensity_problem
 rk_sampler_query
 s2z_effect_blocks
@@ -149,12 +159,6 @@ Additional exports in this task group:
 | Origin | Names |
 |:--|:--|
 | BayesianRegressionModels | `LowRankGlobal`, `MeanFieldGlobal`, `RKDesignBinder`, `brm_filter_resume`, `brm_nlme_conditional_problem`, `brm_nlme_joint_map`, `brm_smc_resume`, `brm_smc_runs` |
-
-### [`BRMNLMEModel`](@id BRMNLMEModel)
-
-Prepared population model returned by [`brm_nlme_model`](@ref). It retains the
-RK backend, unit partition and conditional likelihood workspaces used by NLME
-and variational fitting.
 
 ### [`brm_laplace_problem`](@id brm_laplace_problem)
 
@@ -176,8 +180,8 @@ operation below.
 
 ### [`brm_stan_point_to_rk`](@id brm_stan_point_to_rk)
 
-Transform a Stan unconstrained point into RK coordinates, including the
-transport's nonlinear blocks. Its contract is documented with the inverse,
+Transform a Stan unconstrained point, or a matrix of draws (coordinates × draws),
+into RK coordinates, including the transport's nonlinear blocks. Its contract is documented with the inverse,
 [`brm_rk_point_to_stan`](@ref).
 
 ## Draws and summaries
@@ -337,6 +341,10 @@ Additional exports in this task group:
 | BayesianRegressionModels | `BRMDescriptionCoverage`, `brm_description_prior_anchor`, `rk_translate_artifact` |
 
 ### [`stan_code`](@id stan_code)
+
+```@docs
+Main.StanBlocks.stan_code(::SBBRMI)
+```
 
 StanBlocks' function, with a method for `SBBRMI` once StanBlocks is loaded
 (`using BayesianRegressionModels, StanBlocks`): `stan_code(sb::SBBRMI)` returns

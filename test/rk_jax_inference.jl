@@ -21,7 +21,7 @@
 #
 using Test, Random, Statistics, LinearAlgebra
 using BayesianRegressionModels, Distributions
-using ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsJAX
 using Enzyme, ADTypes, LogDensityProblems
 using WarmupHMC, MCMCDiagnosticTools
 using JSON, SHA

@@ -53,7 +53,7 @@
 # Run: julia --startup-file=no --project=test test/rk_cpp_cells.jl
 
 using Test, Libdl, BayesianRegressionModels, Distributions
-using ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsCpp
 import CategoricalArrays as CA
 import Eigen_jll
 include(joinpath(@__DIR__, "testset_filter.jl"))

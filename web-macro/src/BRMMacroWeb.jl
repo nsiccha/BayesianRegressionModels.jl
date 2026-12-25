@@ -22,13 +22,13 @@ using StanBlocks
 using StanBlocks: stan_code
 using Distributions
 using OrderedCollections: OrderedDict
-using WarmupHMC: initialize_mcmc, adaptive_warmup_mcmc
+using WarmupHMC: WarmupHMC, adaptive_warmup_mcmc
 using JSON
 # `vdata` is AoV's alias of `data`: the pipeline struct has a `data` property.
-using AlgebraOfVega: vega_head, vega_runtime, auto_remap_node, with_plot_caption,
-    config, pointinterval, lineribbon, to_node, ppc_overlay,
+using AlgebraOfVega: vega_head, auto_remap_node, with_plot_caption,
+    config, pointinterval, lineribbon, to_node,
     vdata, mapping, visual, histogram,
-    ECDFPlot, VLines, nonnumeric, Scatter
+    ECDFPlot, VLines, nonnumeric, sorter, Scatter
 
 # The @brm macro and backend implementations live in the main
 # `BayesianRegressionModels` package (moved out of web-macro in `ns/devibe`
@@ -60,7 +60,10 @@ using BayesianRegressionModels: AbstractColumn, MissingColumn, DataColumn,
     # Accessors used unqualified by html_expr.jl and stan_compile code.
     name, getargs, getf, getkwargs, getop,
     # Macro / pipeline entry points called by Formula and AppData.
-    parse!, _brm, maybedata
+    parse!, _brm, maybedata,
+    # How the package reads a model expression, for the panels in ppc_kinds.jl.
+    _brm_data_value, _brm_is_elementwise_builtin, _BRMBroadcastCall,
+    _brm_dotted_product, _brm_julia_product, _brm_broadcast_matvec
 # Extension hooks — use `import` (not `using`) so a confidential -ext.jl can
 # ADD methods to the same function binding rather than creating a shadowing
 # local function.
@@ -109,8 +112,8 @@ end
 # and load each present one. Each adds a `dataset_extras(::Val{:<prefix>}, df)`
 # method and pushes its formula calls into `_ALLOWED_CALLS`. The discovered
 # prefixes are recorded in `CONFIDENTIAL_EXT_PREFIXES`, which drives the
-# example-visibility gate (example_entry.jl) and gallery recording (app_data.jl),
-# so BRM's tracked source names no specific client project.
+# example-visibility gate (example_entry.jl), so BRM's tracked source names no
+# specific client project.
 const CONFIDENTIAL_EXT_PREFIXES = let dir = @__DIR__
     prefixes = String[]
     for _name in sort(readdir(dir))

@@ -36,6 +36,11 @@ rk_artifact_version() = 5
 # can join the RK backend without silently becoming an artifact kind.
 const _RK_ARTIFACT_PLAN_TYPES = Union{_RKStructuralPlan,_RKValuePlan}
 
+# Artifact emission consumes a BRMI as syntax. Specializing this public
+# keyword entry on the complete formula-tree type recompiles the same planner
+# wrapper for every model in a corpus, even though `_brm_rk_plan` already has
+# the corresponding abstraction barrier. Keep the original BRMI value while
+# reusing one inferred entry across structurally different models.
 """
     emit_rk_artifact(brmi::BRMI; case_id, provenance=nothing, brm_pin=nothing)
 
@@ -55,11 +60,6 @@ represent as separate RKPPL declaration paths.
 caller-supplied (the worker resolves the pin from its checkout; nothing
 here shells out). Fails closed on a malformed emission.
 """
-# Artifact emission consumes a BRMI as syntax. Specializing this public
-# keyword entry on the complete formula-tree type recompiles the same planner
-# wrapper for every model in a corpus, even though `_brm_rk_plan` already has
-# the corresponding abstraction barrier. Keep the original BRMI value while
-# reusing one inferred entry across structurally different models.
 Base.@nospecializeinfer function emit_rk_artifact(@nospecialize(brmi::BRMI);
         case_id::AbstractString,
         provenance=nothing, brm_pin=nothing, kwargs...)

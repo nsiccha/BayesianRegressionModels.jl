@@ -42,7 +42,7 @@ function main()
     # 1. single patch: R_t posterior bands vs truth
     R = columns(load("single_R.json"))
     spec_R = (data(R) * mapping(:day => "day", :q50 => "reproduction number R_t") * lineribbon(bands=BANDS)
-              + data(R) * mapping(:day => "day", :truth => "reproduction number R_t") * visual(Lines; color=:black, linestyle=[6, 4])) *
+              + data(R) * mapping(:day => "day", :truth => "reproduction number R_t") * visual(Lines; color=:black, linestyle=:dash)) *
              config(width=640, height=280, title="Single patch: R_t recovered from 56 days of cases (50/80/95 % bands; dashed = truth)")
     emit("single_R", spec_R)
 
@@ -50,14 +50,12 @@ function main()
     FC = columns(load("forecast_cases.json")); FY = columns(load("forecast_Y.json"))
     obs = (; day=FY.day, observed=Float64.(FY.observed), phase=FY.phase)
     spec_F = (data(FC) * mapping(:day => "day", :q50 => "daily cases") * lineribbon(bands=BANDS)
-              + data(FY) * mapping(:day => "day", :truth => "daily cases") * visual(Lines; color=:black, linestyle=[6, 4])
+              + data(FY) * mapping(:day => "day", :truth => "daily cases") * visual(Lines; color=:black, linestyle=:dash)
               + data(obs) * mapping(:day => "day", :observed => "daily cases"; color=:phase => "observation") * visual(Scatter; markersize=7)
-              + data((; x=[42.5])) * mapping(:x => "day") * visual(VLines; color=:gray, linestyle=[2, 3])) *
+              + data((; x=[42.5])) * mapping(:x => "day") * visual(VLines; color=:gray, linestyle=:dot)) *
              config(width=640, height=300, title="Forecast: fitted on days 1–42, the random walk's prior tail carries days 43–56 (posterior predictive bands; dashed = true expected cases)")
     emit("forecast", spec_F)
 
-    # (`opacity=` is the AoV mark spelling — `alpha` passes through untranslated; Makie linestyle symbols lower to
-    #  `strokeDash: "dash"`, not a VL dash array — AlgebraOfVega snag filed 2026-09-16 — so dash arrays are explicit.)
     # 3./4. six patches — NO facets: AoV's facet lowering splits every colour group into filtered sub-layers
     #      (`transform: [{filter: ...}]`), which the kb-aov/v1 envelope rejects (AlgebraOfVega todo 1fmmgdb).
     #      One panel, one colour per patch, explicit per-patch layers with their own data (no colour MAPPING,
@@ -69,7 +67,7 @@ function main()
         rows = columns(filter(r -> r.patch == g, PRr)); c = PALETTE[g]
         band = data(rows) * mapping(:day => "day", :q025 => "R_{g,t}", :q975 => "R_{g,t}") * visual(Band; color=c, opacity=0.18)
         med  = data(rows) * mapping(:day => "day", :q50 => "R_{g,t}") * visual(Lines; color=c, linewidth=2)
-        tru  = data(rows) * mapping(:day => "day", :truth => "R_{g,t}") * visual(Lines; color=c, linestyle=[6, 4])
+        tru  = data(rows) * mapping(:day => "day", :truth => "R_{g,t}") * visual(Lines; color=c, linestyle=:dash)
         layers_R = layers_R === nothing ? band + med + tru : layers_R + band + med + tru
     end
     spec_PR = layers_R * config(width=640, height=320,
@@ -82,7 +80,7 @@ function main()
         rows = columns(filter(r -> r.patch == g, PYr)); c = PALETTE[g]
         obs  = (; day=rows.day, observed=Float64.(rows.observed))
         med  = data(rows) * mapping(:day => "day", :q50 => "daily cases") * visual(Lines; color=c, linewidth=2)
-        tru  = data(rows) * mapping(:day => "day", :truth => "daily cases") * visual(Lines; color=c, linestyle=[6, 4])
+        tru  = data(rows) * mapping(:day => "day", :truth => "daily cases") * visual(Lines; color=c, linestyle=:dash)
         pts  = data(obs) * mapping(:day => "day", :observed => "daily cases") * visual(Scatter; color=c, markersize=5)
         layers_Y = layers_Y === nothing ? med + tru + pts : layers_Y + med + tru + pts
     end
@@ -103,14 +101,14 @@ function main()
     segs = vcat([(; kind=r.kind, idx=r.idx, y=r.lo) for r in err], [(; kind=r.kind, idx=r.idx, y=r.hi) for r in err])
     spec_K = (data(columns(segs)) * mapping(:idx => "element (36 K weights, 48 weekly deviations, 6 seeds)", :y => "posterior − truth"; group=:idx, color=:kind => "quantity") * visual(Lines; linewidth=1.5)
               + data(columns(err)) * mapping(:idx => "element (36 K weights, 48 weekly deviations, 6 seeds)", :err => "posterior − truth"; color=:kind => "quantity") * visual(Scatter; markersize=6)
-              + data((; x=[0, length(err) + 1], y=[0.0, 0.0])) * mapping(:x => "element (36 K weights, 48 weekly deviations, 6 seeds)", :y => "posterior − truth") * visual(Lines; color=:black, linestyle=[6, 4])) *
+              + data((; x=[0, length(err) + 1], y=[0.0, 0.0])) * mapping(:x => "element (36 K weights, 48 weekly deviations, 6 seeds)", :y => "posterior − truth") * visual(Lines; color=:black, linestyle=:dash)) *
              config(width=640, height=300, title="Six coupled patches: the quantities the PR returns, recovered — posterior median and 95 % interval minus the truth (dashed = 0)")
     emit("patch_recovery", spec_K)
 
     # 6. delay model: the daily reporting-delay PMF — truth, posterior bands over draws, at the posterior means
     Dp = columns(load("delay_pmf.json"))
     spec_D = (data(Dp) * mapping(:lag => "reporting delay (days)", :q50 => "daily mass") * lineribbon(bands=BANDS)
-              + data(Dp) * mapping(:lag => "reporting delay (days)", :truth => "daily mass") * visual(Lines; color=:black, linestyle=[6, 4])
+              + data(Dp) * mapping(:lag => "reporting delay (days)", :truth => "daily mass") * visual(Lines; color=:black, linestyle=:dash)
               + data(Dp) * mapping(:lag => "reporting delay (days)", :at_posterior_means => "daily mass") * visual(Scatter; color=:black, markersize=6)) *
              config(width=640, height=260, title="Reporting delay fitted from a right-truncated linelist (250 events, 80 strata): PMF bands over posterior draws, dashed = truth, points = PMF at the posterior means")
     emit("delay_pmf", spec_D)

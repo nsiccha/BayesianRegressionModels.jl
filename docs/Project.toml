@@ -9,13 +9,15 @@ KLU = "ef3ab10e-7fda-4108-b977-705223b18434"
 LogExpFunctions = "2ab3a3ac-af41-5b50-aa03-7779005ae688"
 NodeJS = "2bd173c7-0d6d-553b-b6af-13a54713934c"
 ReactiveKernels = "78e9f072-d36b-4c73-b7a3-751b0eb26cf9"
+ReactiveKernelsCpp = "7aed6336-22ab-4d7f-8166-6ae0ccaa516a"
+ReactiveKernelsJAX = "fa048812-0f9d-4efb-96ab-a06c7e29b4a8"
 ReactiveKernelsPPL = "e266ea2a-6817-46cd-8bec-6238f0035f44"
 SelectedInversion = "043bf095-3f01-458a-9f1c-8cf4448fe908"
 StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
 ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
 
 [compat]
-AlgebraOfVega = "0.2.108"
+AlgebraOfVega = "0.2.207"
 DocumenterVitepress = "0.3.14"
 JSON = "1"
 KLU = "0.6.2"
@@ -35,7 +37,7 @@ path = ".."
 
 [sources.AlgebraOfVega]
 url = "https://github.com/nsiccha/AlgebraOfVega.jl.git"
-rev = "61735aecd76dc4a88f36cbe243627d92fbcff7ea"
+rev = "a61bae86c4c13b4afd97026898443af7bf261078"
 
 [sources.Distributions]
 url = "https://github.com/nsiccha/Distributions.jl.git"
@@ -43,7 +45,17 @@ rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.ReactiveKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "8283f4e8bee4ccf286239605c7b2bd98813f3a78"
+rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+
+[sources.ReactiveKernelsJAX]
+url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
+rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+subdir = "packages/ReactiveKernelsJAX"
+
+[sources.ReactiveKernelsCpp]
+url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
+rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+subdir = "packages/ReactiveKernelsCpp"
 
 [sources.ReactiveKernelsPPL]
 # RKPPL's own repository; same commit as test/Project.toml.

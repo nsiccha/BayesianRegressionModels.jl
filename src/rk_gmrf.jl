@@ -125,7 +125,9 @@ function brm_gmrf_rows(support, east, north, time, channel)
 end
 
 # A footprint field's fitted support, from the fit-role columns in the graph.
-struct _BRMGMRFFootprintSupport{C}
+# Generated code reads these fields by position (`BRMBoundRecord`): their order
+# is part of the interface. Add a field at the end, and say so in the changelog.
+struct _BRMGMRFFootprintSupport{C} <: BRMBoundRecord
     geometry::_BRMGMRFFootprint
     channels::C
 end

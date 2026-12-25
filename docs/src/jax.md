@@ -45,7 +45,7 @@ Markdown.parse("The dataset has " * string(Int(run["rows"])) * " observations in
 using Markdown
 mod = Main.BRMDocsComparisons.example_module(:jax)
 code = """
-using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsJAX
 
 model = varying_slopes_model()
 rk = RKBRMI(model)

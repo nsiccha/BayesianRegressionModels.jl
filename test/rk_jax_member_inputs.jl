@@ -1,4 +1,5 @@
 using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernelsJAX
 using ReactiveKernelsDistributionKernels, Enzyme, ADTypes, LogDensityProblems
 include("jax_module_driver.jl")
 

@@ -256,7 +256,7 @@
     # `brokenness` = more failed stages (fewer passes, more fails); zero when
     # no stage state is recorded yet.
     _sort_mtime      = stat(path).mtime
-    _sort_tier       = tier
+    _sort_tier       = tier.n
     _sort_complexity = formula === nothing ? 0 : length(formula)
     _sort_brokenness = length(stages.fail) - length(stages.pass)
     # 0 = open (top), 1 = done / deprioritized (bottom, tied). Ascending

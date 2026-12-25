@@ -17,7 +17,7 @@
 # Run: julia --startup-file=no --project=test test/ordinal_interval_evidence.jl
 using Test, Random
 using BayesianRegressionModels, Distributions, CategoricalArrays
-using ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsJAX
 using Enzyme, LogDensityProblems, SpecialFunctions
 using DifferentiationInterface: AutoEnzyme
 using LogExpFunctions: logsumexp

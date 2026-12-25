@@ -24,6 +24,7 @@ const BridgeStan = StanBlocks.BridgeStan
 # `import`, not `using`: ReactiveKernelsPPL also exports `ProbitLink`,
 # `LogitLink` and `CloglogLink` (BRM snag `brm-ordinal-link-ca8cd39c`).
 import ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsDistributionKernels
+import ReactiveKernelsJAX
 using ReactiveKernelsPPL: jax_source
 using ReactiveKernels: JAXSource
 import Enzyme

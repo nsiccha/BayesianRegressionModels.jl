@@ -234,6 +234,7 @@ include("nlme_svi_cell_units.jl")
 include("nlme_svi_regroup.jl")
 include("nlme_svi.jl")
 include("nlme_svi_device.jl")
+include("nlme_svi_device_state.jl")
 include("nlme_svi_fields.jl")
 include("nlme_svi_field_centering.jl")
 include("nlme_svi_streaming.jl")
@@ -288,6 +289,9 @@ include("conditional_effects.jl")
 include("draw_trees.jl")
 include("draw_tree_axes.jl")
 include("model_view.jl")
+# The names a typed model may call. A new export for formulas is entered there,
+# in the list or, with its reason, among the exclusions.
+include("formula_screen.jl")
 
 # Public surface. The macros and value types everything downstream
 # (web-macro, downstream extensions, tests) reaches for.
@@ -393,8 +397,7 @@ export brm_ordinal, brm_ordinal_lpmf, brm_ordinal_lpmfs, brm_ordinal_rng,
        brm_ordinal_logcdf, brm_ordinal_logccdf, brm_ordinal_cdf,
        brm_ordinal_range, brm_ordinal_range_lpmf, brm_ordinal_range_lpmfs,
        brm_ordinal_range_rng,
-       multi_std_normal, multi_std_normal_lpdf, ranef_b_matrix,
-       brm_ranef_sd, brm_ranef_sd_lpdf
+       multi_std_normal, multi_std_normal_lpdf, ranef_b_matrix
 export Data, MaybeData, maybedata
 export AbstractColumn, MissingColumn, DataColumn, NamedColumn,
        ExprColumn, LikelihoodColumn
@@ -403,6 +406,7 @@ export BRMI, BRMBuilder, brm, SBBRMI, RKBRMI, GenerativeDeclaration, GenerativeP
 export BRMDescriptor, BRMRKDescriptor, BRMInput, BRMOutput, BRMOperation, BRMHighlight,
        BRMHighlightSpec, BRMSubmodel, brm_highlight
 export brm_model_view
+export brm_formula_calls, brm_formula_violation, BRMFormulaViolation
 export BRMDescription, BRMDescriptionComponent, BRMDescriptionContext,
        BRMDescriptionFragment, BRMDescriptionReference, BRMPriorDescription,
        BRMDescriptionCoverage, brm_description, brm_describe_component,
@@ -420,6 +424,7 @@ export brm_descriptor, brm_output, brm_outputs, brm_output_coordinates,
        BRMCoordinatePair, BRMCoordinateTransport, BRMCoordinateTransportError,
        brm_coordinate_transport,
        brm_rk_to_stan, brm_stan_to_rk, brm_check_coordinate_transport,
+       brm_backend_agreement,
        brm_rk_point_to_stan, brm_stan_point_to_rk, brm_stan_gradient_to_rk,
        brm_stan_logdensity_to_rk,
        brm_start,
@@ -500,7 +505,6 @@ export brm_stan_submodel
 export brm_scatter_margins,
        brm_col_variances, brm_r2d2_scale, brm_cat_variances, brm_member_effects,
        multi_membership_intercept, multi_membership_correlated,
-       _sb_s, _sb_t2,
        brm_exp_quad_cov, brm_hsgp_sqrt_spd, brm_hsgp_log_sqrt_spd, brm_hsgp_multigroup_weights,
        brm_hsgp_multigroup_coordinate_weights, brm_multigroup_coordinate_grid,
        brm_hsgp_multigroup_inducing_weights, brm_multigroup_inducing_resolution,
@@ -511,7 +515,7 @@ export brm_scatter_margins,
        brm_hsgp_by_hyper_sqrt_spd, brm_hsgp_by_level_rows,
        brm_periodic_cov, brm_hsgp_periodic_sqrt_spd,
        brm_hsgp_space_periodic_rows,
-       _sb_mi_normal, mi_merge,
+       mi_merge,
        zero_inflated_poisson, zero_inflated_poisson_lpmf,
        zero_inflated_poisson_lpmfs, zero_inflated_poisson_rng,
        hurdle_poisson, hurdle_poisson_lpmf,

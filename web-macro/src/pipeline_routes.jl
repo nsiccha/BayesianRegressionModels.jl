@@ -244,50 +244,43 @@
         # the actual per-kind dispatch happens inside prior_spec /
         # posterior_spec / picker_dims / predictor_label / kind_tag.
         _build_one_ppc(kind, long, frame, which; id_prefix) = begin
-            link_lbl  = kind.link_fn === identity ? string(kind.loc) :
-                        "$(kind.link_fn)($(kind.loc))"
             pred_lbl  = predictor_label(kind)   # `label` is a @param; avoid shadowing
             kind_disp = display_name(kind)
 
             # Non-primary LPs (e.g. `err` in `Normal(loc, err)`) are not
             # likelihood locations -- framing them as a "predictive check
             # of <response>" is wrong, and there's nothing observed to
-            # overlay. Switch to a posterior-of-<link(loc)> framing.
+            # overlay. Head it as the posterior or prior of that argument.
+            subject = kind.is_primary ? string(kind.response) : argument_label(kind)
             heading = if which === :prior
-                kind.is_primary ? "Prior predictive" : "Prior of $link_lbl"
+                kind.is_primary ? "Prior predictive" : "Prior"
             else
-                kind.is_primary ? "Posterior predictive check" :
-                               "Posterior of $link_lbl"
+                kind.is_primary ? "Posterior predictive check" : "Posterior"
             end
-            subject = kind.is_primary ? string(kind.response) : link_lbl
             title   = "$subject$pred_lbl -- $heading"
-            spec = if which === :prior
-                prior_spec(kind, long, frame; title)
+            # Simulated Binomial outcomes are shown as shares of their trials
+            # (`_predicted`), so the observed counts are too. Only a primary
+            # posterior panel has an observed layer.
+            shares = !isnothing(kind.n_trials)
+            obs_y = if which === :posterior && kind.is_primary
+                data_dict = __parent__.context!().run.stan.fit.data_dict
+                obs_y_raw = data_dict[Symbol(kind.response)]
+                shares ? obs_y_raw ./ data_dict[Symbol(kind.n_trials)] : obs_y_raw
             else
-                # Binomial outcomes are counts; predicted `link(loc)` is
-                # a probability. Convert observed counts to proportions
-                # so both layers share the same response scale. Only
-                # primary LPs need the obs vector at all.
-                obs_y = if kind.is_primary
-                    obs_y_raw = __parent__.context!().run.stan.fit.data_dict[Symbol(kind.response)]
-                    is_binomial = kind.family === Binomial || kind.family === BinomialLogit
-                    is_binomial && !isnothing(kind.n_trials) ?
-                        obs_y_raw ./ __parent__.context!().run.stan.fit.data_dict[Symbol(kind.n_trials)] :
-                        obs_y_raw
-                else
-                    nothing
-                end
-                posterior_spec(kind, long, frame, obs_y; title)
+                nothing
             end
+            spec = panel_spec(kind, long, frame, obs_y; title)
             isnothing(spec) && return nothing
 
-            cap = if which === :prior
-                "Prior-predictive draws of $link_lbl$pred_lbl ($(kind.family) family, $kind_disp)"
-            elseif kind.is_primary
-                "Posterior draws of $link_lbl$pred_lbl, with observed $(kind.response) overlaid ($kind_disp)"
-            else
-                "Posterior draws of $link_lbl$pred_lbl ($kind_disp)"
-            end
+            drawn = kind.is_primary ?
+                "Outcomes $subject simulated from $which draws" *
+                    (shares ? ", as shares of $(kind.n_trials)" : "") *
+                    " ($(nameof(kind.family)) family, $kind_disp)" :
+                "$(uppercasefirst(string(which))) draws of $subject$pred_lbl ($kind_disp)"
+            cap = drawn *
+                (is_category_outcome(kind) ? ". Intervals hold 50% and 95% of the simulated shares" :
+                 has_bands(kind) ? ". Bands hold 50% and 95% of the draws" : "") *
+                (isnothing(obs_y) ? "" : ". $(observed_mark(kind)): observed $subject")
 
             dims = picker_dims(kind)
             plot_block = isnothing(dims) ?
@@ -555,24 +548,10 @@
 
     @get stan() = h.pre(context!().run.stan.src)
 
-    # Serve AoV's vega-embed runtime as plain JS so the docs page can
-    # `<script src="...">` it before a gallery card swaps in. The
-    # gallery card response embeds inline `<script>AoV.embed(…)>` calls
-    # for the auto-PPC plot; htmx evaluates those on swap, but they
-    # need `window.AoV` already defined. The docs theme loads this URL
-    # via setupHtmxoEmbed. (Mirrors AoV's own `aov_runtime_js` route.)
-    @get aov_runtime_js() = let
-        wrapped = sprint(show, MIME"text/html"(), vega_runtime())
-        body = replace(wrapped, r"^\s*<script[^>]*>"i => "")
-        body = replace(body, r"</script>\s*$"i => "")
-        MIMEResponse("application/javascript; charset=utf-8", body)
-    end
-
     # Gallery bundle, mounted at /pipeline/gallery. `index` is the shell
     # (card grid of placeholder articles); `card(slug)` returns the full
     # rendered content for one example (formula + SLIC + auto-PPC + Stan
-    # source); `record` triggers the AppData IP that walks every gallery
-    # URL through `compute_steps` and dumps the static HTML for deploy.
+    # source).
     @include gallery = begin
         # Showable subset of `examples.entries()` (drops markdown-only
         # notes and confidential <prefix>-* entries when their <prefix>-ext.jl isn't on disk).
@@ -594,19 +573,15 @@
             )
         end
 
-        # Card content for one example/preset, addressed by slug.
-        # Path-based so static-deploy recording works -- query-string
-        # URLs lose their differentiator when GitHub Pages strips the
-        # query before file lookup. Formula is set up under the example's
-        # namespace (so a `<prefix>-*` item gets `dataset_extras(::Val{:<prefix>},
-        # df)` extras) and run through `compute_steps` to terminal state
-        # via `polling_fetchindex` -- same machinery the stage buttons
-        # use, so the user sees the progress treebar during compile + fit.
+        # Card content for one example/preset, addressed by slug. Formula is
+        # set up under the example's namespace (so a `<prefix>-*` item gets
+        # `dataset_extras(::Val{:<prefix>}, df)` extras) and run through
+        # `compute_steps` to terminal state via `polling_fetchindex` -- same
+        # machinery the stage buttons use, so the user sees the progress
+        # treebar during compile + fit.
         #
         # The rendered card contains: input formula, SLIC body, Stan
-        # source, auto-PPC section. One self-contained HTML response,
-        # recorded as `live-brm/pipeline/gallery/card/<slug>.html` for
-        # static deploy.
+        # source, auto-PPC section, in one self-contained HTML response.
         #
         # `force=true` invalidates both caches; gated on `is_htmx(__req__)`
         # so direct reloads don't blow the cache.
@@ -653,49 +628,6 @@
                         h.pre(h.code(run.stan.src; class="language-stan")),
                     )
                 end
-            end
-        end
-
-        # Drive the AppData IP to dump every gallery URL (gallery shell +
-        # library + per-card content x full + HX shapes) into
-        # `docs/src/public/live-brm/`. Long-running (Stan compile + fit
-        # per item, serialised), so it goes through `polling_fetchindex`:
-        # first hit kicks off a Task and returns a polling progress
-        # fragment; subsequent polls show the per-path
-        # `prepare_progress!` markers; when finished, the do-block
-        # renders the summary article.
-        #
-        # Override the deploy URL prefix via `RECORD_BASE_PREFIX` env var
-        # (default `/BayesianRegressionModels.jl/dev/live-brm`); override
-        # the output directory via the `record_dir` query param.
-        @get record(; record_dir::String="", record_base::String="", force::Bool=false) = begin
-            rd = isempty(record_dir) ?
-                joinpath(dirname(dirname(@__DIR__)), "docs", "src", "public", "live-brm") :
-                record_dir
-            rb = isempty(record_base) ?
-                get(ENV, "RECORD_BASE_PREFIX", "/BayesianRegressionModels.jl/dev/live-brm") :
-                record_base
-            polling_fetchindex(__appdata__.record_gallery, rd, rb;
-                               poll_url=query_url(__self__/"record"; record_dir=rd, record_base=rb),
-                               label="Recording BRM gallery",
-                               force) do summary
-                h.article(
-                    h.header(h.h2("Gallery recorded")),
-                    h.p("Wrote ", h.code(string(summary.n_paths)),
-                        " routes (x full + HX shapes) into ",
-                        h.code(summary.record_dir), "."),
-                    h.ul(
-                        h.li(h.code(string(summary.n_html)),  " .html"),
-                        h.li(h.code(string(summary.n_other)), " other"),
-                        h.li(h.code(string(summary.n_items)), " gallery items"),
-                    ),
-                    h.p(h.strong("Next: "),
-                        h.code("git add docs/src/public/live-brm && git commit && git push"),
-                        " -- CI deploys the rest."),
-                    h.p("Re-record (overwrites cache): ",
-                        h.a("/pipeline/gallery/record?force=true";
-                            href=__self__/"record?force=true")),
-                )
             end
         end
     end

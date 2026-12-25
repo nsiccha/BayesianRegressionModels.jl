@@ -2,6 +2,7 @@
 # docstring in `BayesianRegressionModels` or its StanBlocks extension, so a
 # misplaced docstring (such as inserting a helper or `const` between a docstring
 # and its function) fails here in seconds rather than only in `Docs.yml`.
+# The last set finds a docstring no definition carries at all.
 # Run: julia --project=test test/api_docstrings.jl
 using Test, BayesianRegressionModels, Distributions, StanBlocks
 
@@ -68,4 +69,54 @@ end
         primary_event=Uniform(0, 1), upper=12.0, interval=1.0)
     @test double_interval_censored(LogNormal(1.6, 0.5), Uniform(0, 1), nothing, 12.0, 1.0) == d_kw
     @test double_interval_censored(LogNormal(1.6, 0.5), nothing, nothing, 12.0; interval=1.0) == d_kw
+end
+
+@testset "every exported name is defined" begin
+    undefined = filter(name -> !isdefined(BayesianRegressionModels, name),
+        names(BayesianRegressionModels))
+    @test undefined == Symbol[]
+end
+
+# A comment or a blank line between a docstring and its definition detaches the
+# two: Julia then reads the text as a statement of its own, and its help shows
+# nothing. The parser is the judge, so nothing here depends on the layout.
+_unattached_texts(x, out, line) = out
+function _unattached_texts(x::Expr, out=Int[], line=Ref(0))
+    x.head in (:toplevel, :module, :block) || return out
+    for a in x.args
+        if a isa LineNumberNode
+            line[] = a.line
+        elseif a isa AbstractString || Meta.isexpr(a, :string)
+            push!(out, line[])
+        else
+            _unattached_texts(a, out, line)
+        end
+    end
+    out
+end
+
+@testset "every docstring is attached to a definition" begin
+    parsed(text) = _unattached_texts(Meta.parseall(text))
+    text = "\"\"\"\ndoc\n\"\"\"\n"
+    @test isempty(parsed(text * "f(x) = 1\n"))
+    @test parsed(text * "# note\nf(x) = 1\n") == [1]
+    @test parsed(text * "\nf(x) = 1\n") == [1]
+    @test parsed("module M\n" * text * "# note\nf(x) = 1\nend\n") == [2]
+
+    root = pkgdir(BayesianRegressionModels)
+    unattached = String[]
+    for folder in ("src", "ext"), (dir, _, files) in walkdir(joinpath(root, folder)), file in files
+        endswith(file, ".jl") || continue
+        path = joinpath(dir, file)
+        for line in _unattached_texts(Meta.parseall(read(path, String); filename=path))
+            push!(unattached, string(relpath(path, root), ":", line))
+        end
+    end
+    @test unattached == String[]
+end
+
+# Both back ends implement `s(x)`; its help said only StanBlocks did.
+@testset "the help of s(x) names both back ends" begin
+    help = string(@doc BayesianRegressionModels.s)
+    @test occursin("RKBRMI", help) && occursin("SBBRMI", help)
 end
