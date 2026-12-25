@@ -29,7 +29,10 @@ instead of failing at run time.
   its Stan data or its replays. Before, a query prepared ahead of such a change
   read the new `x` beside the old `y`, a likelihood of no data set there ever
   was. To use changed data, build the model again. A model's columns are no
-  longer the caller's arrays (`===`), and a view becomes an array.
+  longer the caller's arrays (`===`), and a view becomes an array. A model
+  built on views, such as a `SubDataFrame`, therefore has another checkpoint
+  identity: continue its saved SVI and SMC checkpoints with the version that
+  wrote them. Ordinary columns and ranges keep theirs.
 
 ## 0.3.161
 

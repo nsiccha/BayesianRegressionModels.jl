@@ -188,6 +188,10 @@ end
     for backend in (rk, late, replay)
         @test only(rk_draw_values(backend, U, (:levels,)).levels) == expected
     end
+    # The replay reads its records again for the draws of its fit, after the
+    # change. Any other read finds the columns the model made of the records.
+    completed = rk_generated_replay(replay, rk_generated_draws(rk, U; seed=3)).backend
+    @test only(rk_draw_values(completed, U, (:levels,)).levels) == expected
 end
 
 @stestset "a copy keeps a column's type and content" begin
