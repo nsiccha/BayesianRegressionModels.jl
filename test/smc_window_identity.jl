@@ -64,15 +64,24 @@ end
 @testset "A binding's identity reads equal columns alike, one array or two" begin
     B = BayesianRegressionModels
     v = [0.1, 0.4, -0.2, 0.3]
-    build(x, z) = RKBRMI(@brm (; x, z, y=[0.2, 0.1, 0.5, -0.3]) begin
+    line = @brm begin
         mu ~ 1 + x + z
         y .~ Normal.(mu, 1.0)
-    end)
-    shared, apart = build(v, v), build(copy(v), copy(v))
-    # Positive control: the array is still one in the binding, and the older formula
-    # tells the two apart.
+    end
+    columns(x, z) = (; x, z, g=["a", "a", "b", "b"], y=[0.2, 0.1, 0.5, -0.3])
+    build(x, z) = RKBRMI(line(columns(x, z)))
+    # Through BRM 0.3.166 a model held the caller's arrays, so one array under two names
+    # was one in the binding. A model now copies each column (0.3.167). Columns BRM
+    # supplies itself are not copied, which gives the binding of before.
+    held(builder, x, z) = RKBRMI(builder(
+        B._brm_owned_columns(Dict{Symbol,Any}(pairs(columns(x, z))))))
+    shared, apart = held(line, v, v), build(v, v)
+    # Positive control: one array in the one binding, two in the other, and the older
+    # formula tells them apart.
     data = B._rk_identity_data(shared)
     @test data.x === data.z
+    data = B._rk_identity_data(apart)
+    @test data.x == data.z && data.x !== data.z
     old(rk, tag="t") = B._brm_rk_binding_identity(rk, tag; by_value=false)
     @test old(shared) != old(apart)
     for identity in (E.binding_identity, rk -> B._brm_rk_binding_identity(rk, "brm-svi-v1"))
@@ -82,13 +91,13 @@ end
     # A Laplace target has its own identity, which always read them alike.
     laplace(rk) = E.binding_identity(brm_laplace_problem(rk;
         ad_backend=AutoEnzyme(; mode=Enzyme.Reverse), structured=false))
-    grouped(x, z) = RKBRMI(@brm (; x, z, g=["a", "a", "b", "b"], y=[0.2, 0.1, 0.5, -0.3]) begin
+    grouped = @brm begin
         mu ~ 1 + x + z + (1 | g)
         y .~ Normal.(mu, 1.0)
-    end)
-    one, two = grouped(v, v), grouped(copy(v), copy(v))
+    end
+    one, two = held(grouped, v, v), RKBRMI(grouped(columns(v, v)))
     @test old(one) != old(two)
-    @test laplace(one) == laplace(two) != laplace(grouped(v, reverse(v)))
+    @test laplace(one) == laplace(two) != laplace(RKBRMI(grouped(columns(v, reverse(v)))))
     # One array, and columns that differ, keep the identity they always had.
     for rk in (shared, build(v, reverse(v)))
         @test B._brm_rk_binding_identity(rk, "t") == old(rk)
@@ -104,6 +113,10 @@ end
     # A checkpoint that holds the older formula's identity still names its model.
     saved = old(apart, E.SMC_BINDING_TAG)
     @test saved != E.binding_identity(apart)
+    @test E.is_binding(apart, saved)
+    # So does one a version through 0.3.166 stored for one array under both names.
+    saved = old(shared, E.SMC_BINDING_TAG)
+    @test saved != old(apart, E.SMC_BINDING_TAG)
     @test E.is_binding(apart, saved)
     @test_throws "binding has changed" E.check_identity(build(v, reverse(v)), saved, "binding")
 end

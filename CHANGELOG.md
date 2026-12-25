@@ -36,10 +36,12 @@ instead of failing at run time.
   response's values still needs the response.
 - Fixed: an SMC or SVI checkpoint could be refused, for SMC with "binding has changed",
   when two equal data columns were one array in one session and two arrays in the other.
-  Equal columns now read alike. A model with two separate equal arrays gets a new
-  identity by this. What an older version stored for it continues: checkpoints, tuning
-  schedules (`SMCOptions(; tuning)`) and stopped tuning runs (`resume`).
-  `brm_smc_compare` takes a fit restored from an older checkpoint beside a new one.
+  0.3.167 copies each column, so it refused every SMC checkpoint of an earlier fit whose
+  table held one array under two names. Equal columns now read alike. A model with two
+  separate equal arrays gets a new identity by this. What an older version stored for it
+  continues: checkpoints, tuning schedules (`SMCOptions(; tuning)`) and stopped tuning
+  runs (`resume`). `brm_smc_compare` takes a fit restored from an older checkpoint
+  beside a new one.
   - A data or window update continues from the stored fit or the stored carry. If you
     build either again with this version, a tuning run or schedule from an older version
     does not match it and has to start again.
