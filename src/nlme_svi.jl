@@ -795,12 +795,20 @@ function _brm_svi_local_draws(rng, q, batch, curvature, reoptimize, design)
     (; units, reoptimization)
 end
 
-# Unit-gradient attempts per visit, including the auxiliary baseline and the
-# re-optimization steps (`unit_reoptimize`, below) when used.
-_brm_svi_unit_calls(q, i, c) =
+# Unit-gradient attempts per visit, including the re-optimization steps
+# (`unit_reoptimize`, below) when used and the auxiliary baseline of a visit whose
+# coupling takes a step (`baseline`).
+_brm_svi_unit_calls(q, i, c; baseline=true) =
     (_brm_svi_unit_curvature_mode(c) === :orthogonal && _brm_svi_dense_unit(q, i) ?
         2length(q.M[i]) * (1 + _brm_svi_unit_reoptimize(c)) : 2) +
-    _brm_svi_coupling_baseline_calls(q, i, c)
+    (baseline ? _brm_svi_coupling_baseline_calls(q, i, c) : 0)
+
+# The gradient calls of the run's visits, without or with a coupling baseline in
+# each: a run counts one only in the visits whose coupling takes a step.
+_brm_svi_visit_calls(run, c, baseline) =
+    sum(get(run.sampling, :field_neighbor_calls, ()); init=0) +
+    sum(i -> run.sampling.visits[i] * (_brm_svi_unit_calls(run.q, i, c; baseline) +
+        _brm_svi_collapsed_unit_calls(run.sites, i)), eachindex(run.sampling.visits); init=0)
 
 # ── Re-optimizing each batch unit at the drawn globals (`unit_reoptimize`) ────
 #
@@ -1358,7 +1366,7 @@ function _brm_svi_iteration!(rng, t, q, global_opt, batch, lr_global, β;
     # with its own coordinates integrated out (src/nlme_svi_collapsed.jl).
     collapsed = sites isa _BRMSVICollapsedSites
     probes = collapsed ? Vector{Any}(nothing, length(batch)) : nothing
-    use_baseline = coupling_baseline && coupling !== nothing &&
+    use_baseline = coupling_baseline && coupling !== nothing && coupling_scale > 0 &&
         any(i -> !isempty(coupling.V[i]), batch)
     baselines = use_baseline ? [zeros(length(t.units[i])) for i in batch] : nothing
     baseline_target = use_baseline ? _brm_svi_coupling_baseline_target(t) : nothing
@@ -1839,14 +1847,15 @@ function _brm_svi_iteration_controls(run, c, phase, it)
        reoptimize_newton=_brm_svi_reoptimize_newton(c))
 end
 
-_brm_svi_batch_calls(run, t, c, indices) =
-    sum(i -> _brm_svi_unit_calls(run.q, i, c), indices; init=0) +
-        _brm_svi_collapsed_calls(run.sites, t, indices)
+_brm_svi_batch_calls(run, t, c, indices, steps) =
+    sum(i -> _brm_svi_unit_calls(run.q, i, c; baseline=steps.coupling_scale > 0),
+        indices; init=0) + _brm_svi_collapsed_calls(run.sites, t, indices)
 
 function _brm_svi_iteration_draws(t, run, c, phase, n; rng=run.rng)
     n isa Integer && n >= 0 || throw(ArgumentError("iteration_draws needs a nonnegative iteration count"))
     curvature = _brm_svi_unit_curvature_mode(c)
     reoptimize = _brm_svi_unit_reoptimize(c)
+    steps = _brm_svi_iteration_controls(run, c, phase, run.iteration + 1)
     map(1:n) do _
         batch = _brm_svi_batch(rng, run.sampler, c.batch_size)
         epsilon, eta = _brm_svi_global_noise(rng, run.q)
@@ -1854,7 +1863,7 @@ function _brm_svi_iteration_draws(t, run, c, phase, n; rng=run.rng)
         units, reoptimization = _brm_svi_local_draws(rng, run.q, batch.indices,
             curvature, reoptimize, _brm_svi_design_normals)
         (; batch, epsilon, eta, field, units, reoptimization,
-           unit_gradient_calls=_brm_svi_batch_calls(run, t, c, batch.indices))
+           unit_gradient_calls=_brm_svi_batch_calls(run, t, c, batch.indices, steps))
     end
 end
 
@@ -1871,7 +1880,7 @@ function _brm_svi_numerical_step!(run, t, c, phase)
         run.sampling.visits[i] += 1
         run.sampling.draws[i] += batch.multiplicities[k]
     end
-    run.unit_gradient_calls += _brm_svi_batch_calls(run, t, c, batch.indices)
+    run.unit_gradient_calls += _brm_svi_batch_calls(run, t, c, batch.indices, steps)
     value = try
         _brm_svi_iteration!(run.rng, t, q, run.adam, batch.indices,
             steps.lr, steps.β; weights=batch.weights, sites=run.sites, options...)
@@ -2759,7 +2768,8 @@ global coordinates (`globals`), `seconds` of optimization in this call,
 probabilities, work, visits and draw counts (`sampling`), and
 `unit_gradient_calls` (2 attempts per visit of a unit, 2d per visit of a dense
 unit of d coordinates under `unit_curvature = :orthogonal`, plus one auxiliary
-mean-point gradient attempt for a unit with coupling). An unusable auxiliary
+mean-point gradient attempt for a unit whose coupling takes a step, so none while
+exploration holds the coupling at zero). An unusable auxiliary
 point uses a zero baseline and still counts as an attempt. Diagnostics also
 hold the prepared `model` and the run's `optimizer` state
 ([`brm_svi_optimizer_checkpoint`](@ref) copies it). The draws come from a copy

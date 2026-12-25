@@ -153,7 +153,9 @@ end
 
 _brm_svi_coupling(q) = hasproperty(q, :coupling) ? q.coupling : nothing
 
-# Older optimizer checkpoints retain their baseline policy and call count.
+# Older optimizer checkpoints retain their baseline policy. Where the coupling takes
+# no step (independent exploration) the baseline has no reader and is not evaluated;
+# checkpoints written before that counted one per visit there too.
 _brm_svi_coupling_baseline(c) = get(c, :coupling_baseline, false)
 _brm_svi_coupling_baseline_calls(q, i, c) =
     _brm_svi_coupling_baseline(c) && _brm_svi_coupling(q) !== nothing &&
