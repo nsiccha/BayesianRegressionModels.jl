@@ -68,6 +68,8 @@ const EXTENDED = [
     (:_rk_callable_source!, :((d, b, e, ::\$FUNCTION))),
     (:_rk_callable_source!, :((d, b, e, ::\$FUNCTION, ::Val{2}))),
     (:_rk_callable_source!, :((d, b, e, ::\$FUNCTION, ::Val{2}, ::Val{(:k,)}))),
+    (:_rk_submodel_rhs!, :((d, s, data, b, target, ::\$FUNCTION, rhs))),
+    (:brm_distribution_type, :((::\$FAMILY,))),
     ((name, :((::\$type,))) for name in VOCABULARY for type in (Symbol, Function, StandIn))...,
     ((name, :((::\$StandIn,))) for name in (:_rk_kernel_stan_builtin, :_rk_kernel_function_arguments))...]
 const ALL = [OWN; WHOLE; (BRM._brm_rk_plan, (BRM.BRMI,))]

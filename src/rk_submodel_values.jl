@@ -60,10 +60,12 @@ function _rk_prepare_submodel_values(program; collection_cell=false)
         getf(rhs) === kernel && continue
         definitions, statements = Expr[], Expr[]
         columns, bindings = Dict{Symbol,Any}(), Pair{Symbol,Any}[]
+        # A model adds a method for each function of its own: see
+        # `_rk_emit_density_source!`.
         claimed = getf(rhs) isa BRMComponent ?
-            _rk_submodel_rhs!(definitions, statements, columns, bindings,
+            Base.invokelatest(_rk_submodel_rhs!, definitions, statements, columns, bindings,
                 operation.name, getf(rhs), rhs; reserved=available, collection_cell) :
-            _rk_submodel_rhs!(definitions, statements, columns, bindings,
+            Base.invokelatest(_rk_submodel_rhs!, definitions, statements, columns, bindings,
                 operation.name, getf(rhs), rhs)
         claimed === nothing && continue
         definitions = Expr[_rk_canonical_source_definition(d) for d in definitions]
