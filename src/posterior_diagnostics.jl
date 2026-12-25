@@ -399,20 +399,26 @@ function brm_gradientplot end
     brm_predictionsplot(conditional; kwargs...)
 
 Plot conditional predictions. Requires `using TreeArrays, AlgebraOfVega`;
-intervals follow [`brm_summarize_draws`](@ref).
+intervals follow [`brm_summarize_draws`](@ref). The value axis names them, as in
+`Response (95/80/50% HDI)`: `HDI` for the shortest intervals (`how=:hdi`), `ETI`
+for equal-tailed ones (`how=:eti`).
 """
 function brm_predictionsplot end
 """
     brm_comparisonsplot(contrast; x_by, kwargs...)
 
 Plot conditional comparisons. Requires `using TreeArrays, AlgebraOfVega`;
-intervals follow [`brm_summarize_draws`](@ref).
+intervals follow [`brm_summarize_draws`](@ref). The value axis names them, as in
+`Response (95/80/50% HDI)`: `HDI` for the shortest intervals (`how=:hdi`), `ETI`
+for equal-tailed ones (`how=:eti`).
 """
 function brm_comparisonsplot end
 """
     brm_slopesplot(slope; kwargs...)
 
 Plot conditional slopes. Requires `using TreeArrays, AlgebraOfVega`;
-intervals follow [`brm_summarize_draws`](@ref).
+intervals follow [`brm_summarize_draws`](@ref). The value axis names them, as in
+`Response (95/80/50% HDI)`: `HDI` for the shortest intervals (`how=:hdi`), `ETI`
+for equal-tailed ones (`how=:eti`).
 """
 function brm_slopesplot end

@@ -1127,7 +1127,12 @@ end
 #
 # For cumulative-logit the scalar density delegates to Stan's native
 # ordered_logistic_lpmf after applying discrimination to both eta and the
-# cutpoints. Probit and cloglog use their exact native CDF/log-CDF primitives.
+# cutpoints. Cloglog uses its exact native CDF/log-CDF primitives. The probit log
+# tails are StanBlocks' `normal_lcdf_stable` and `normal_lccdf_stable`: the
+# gradient of Stan's own `normal_lcdf` is off by up to about 2e-5 (relative)
+# from 1 to 40 standard deviations out, and its `normal_lccdf` is -inf beyond
+# about 8.25. The stable forms match 256-bit values and gradients to 1e-12
+# (test/ordinal_links.jl).
 # Stopping-ratio has no native Stan distribution, so its sequential hazards are
 # accumulated directly in log space.
 StanBlocks.@deffun begin
@@ -1136,21 +1141,18 @@ StanBlocks.@deffun begin
             log_inv_logit(z)
         else
             if link == 2
-                normal_lcdf(z, 0., 1.)
+                normal_lcdf_stable(z, 0., 1.)
             else
                 log1m_exp(-exp(z))
             end
         end
     end
-    # The probit upper tail is the lower tail at -z: Stan's `normal_lccdf`
-    # returns -inf beyond about 8.25 standard deviations, while `normal_lcdf`
-    # follows the tail asymptotically.
     @stanonly brm_ordinal_logccdf(z::real, link::int)::real = begin
         if link == 1
             log_inv_logit(-z)
         else
             if link == 2
-                normal_lcdf(-z, 0., 1.)
+                normal_lccdf_stable(z, 0., 1.)
             else
                 -exp(z)
             end
@@ -4312,6 +4314,13 @@ _sb_holds_restricted(x::Expr) =
 # the public newest-world entry for consumer-defined method-based families
 # and extensions. This boundary is used only while compiling a model,
 # never during sampling.
+"""
+    stan_code(sb::SBBRMI) -> String
+
+Return the transpiled Stan source generated from `sb.model`. Forwards
+to `StanBlocks.stan_code`. Useful for inspecting what the sbimpl walker
+emitted before compiling.
+"""
 StanBlocks.stan_code(sb::SBBRMI) = Base.invokelatest(StanBlocks.stan_code, sb.model)
 
 """

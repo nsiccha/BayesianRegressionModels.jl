@@ -440,7 +440,9 @@ _brmd_term_math(c,x::BRMDescriptionReference) = something(_brmd_factor_math(c,x.
     _brmd_beta(c,x.name)*"\\,"*brm_description_math(c,x))
 _brmd_term_math(c,x) = brm_description_math(c,x)
 _brmd_term_math(c,x::BRMDescriptionComponent) = _brmd_term_call_math(x.callable,c,x)
-_brmd_term_call_math(_f,c,x) = _brmd_beta(c,_brmd_callable_name(x.callable))*"\\,"*_brmd_covariate_math(c,x)
+# A direct term (`_sb_is_direct_term`) enters the predictor without a coefficient.
+_brmd_term_call_math(f,c,x) = _sb_is_direct_term(f) ? brm_description_math(c,x) :
+    _brmd_beta(c,_brmd_callable_name(x.callable))*"\\,"*_brmd_covariate_math(c,x)
 _brmd_term_call_math(::typeof(+),c,x) = join((_brmd_term_math(c,a) for a in x.arguments)," + ")
 _brmd_term_call_math(::typeof(-),c,x) = join((_brmd_term_math(c,a) for a in x.arguments)," - ")
 _brmd_term_call_math(::typeof(offset),c,x) = _brmd_covariate_math(c,only(x.arguments))
@@ -451,7 +453,7 @@ function _brmd_term_call_math(::typeof(factor),c,x)
     a isa BRMDescriptionReference || return brm_description_math(c,x)
     something(_brmd_factor_math(c,a.name),"0")
 end
-for f in (s,t2,gp,hsgp,me,mi,mo,mo1,ar,dar,rw,cdar,car,interval_censored)
+for f in (me,mi,mo,ar,interval_censored)
     @eval _brmd_term_call_math(::$(typeof(f)),c,x) = brm_description_math(c,x)
 end
 _brmd_term_call_math(::typeof(kernel),c,x) = _brmd_kernel_math(c,x)
@@ -680,6 +682,7 @@ function _brmd_builtin_call(::typeof(t2),c)
         equations=("f(x_j,z_j)=X_{0,j}\\beta+\\sum_{h\\in\\{rr,rn,nr\\}}Z_{h,j}u_h,\\quad u_h\\mid\\tau_h\\sim\\mathcal N(0,\\tau_h^2I)",),covers=(c.id,))
 end
 function _brmd_gp_fragment(c,approximate)
+    approximate && haskey(c.keywords,:periodic) && return _brmd_hsgp_space_periodic_fragment(c)
     covariance=get(c.keywords,:cov,:exp_quad)
     covariance isa BRMDescriptionComponent && covariance.callable===cov_by &&
         return _brmd_hsgp_chosen_fragment(c,covariance,approximate)
@@ -705,6 +708,8 @@ function _brmd_gp_fragment(c,approximate)
         push!(equations,"f(x)=\\sum_{k=1}^{M}q_k\\left[z_{k,c}\\cos(2\\pi kx/"*period*")+z_{k,s}\\sin(2\\pi kx/"*period*")\\right]")
         push!(equations,"q_k=\\tau\\sqrt{2e^{-a}I_k(a)},\\quad a=\\ell^{-2},\\quad z_{k,c},z_{k,s}\\sim\\mathcal N(0,1)")
         push!(prose,_brmd_text(c,:periodic_harmonics))
+        fitted=_brmd_hsgp_fitted(c)
+        isnothing(fitted) || push!(prose,_brmd_text(c,:periodic_basis_size;size=only(fitted.K)))
     elseif covname===:exp_quad || _brm_hsgp_matern(_brm_hsgp_cov_name(covname))
         grouped=haskey(c.keywords,:by)
         z=grouped ? "z_{g(j),k}" : "z_k"
@@ -716,14 +721,8 @@ function _brmd_gp_fragment(c,approximate)
             nu=Dict(0.5=>"1/2",1.5=>"3/2",2.5=>"5/2")[_brm_hsgp_matern_nu(_brm_hsgp_cov_name(covname))]
             push!(equations,"q_k=\\tau\\left(\\frac{2^d\\pi^{d/2}\\Gamma(\\nu+d/2)(2\\nu)^{\\nu}}{\\Gamma(\\nu)}\\prod_r\\ell_r\\right)^{1/2}\\left(2\\nu+\\sum_r\\ell_r^2\\omega_{kr}^2\\right)^{-(\\nu+d/2)/2},\\quad\\nu="*nu)
         end
-        push!(equations,"\\phi_k(x)=\\prod_r L_r^{-1/2}\\sin[\\omega_{kr}(x_r-c_r+L_r)],\\quad\\omega_{kr}=\\frac{k_r\\pi}{2L_r}")
-        sources=Tuple(a.name for a in c.arguments if a isa BRMDescriptionReference)
-        fitted=filter(e->e.kind===:hsgp && e.source isa Tuple &&
-            Tuple(a.name for a in e.source if a isa BRMDescriptionReference)==sources,c.fitted_constants)
-        for e in fitted
-            fits=get(e.value,:fits,nothing)
-            isnothing(fits) || push!(prose,_brmd_text(c,:approximation_domain;fits,sizes=get(e.value,:K,())))
-        end
+        push!(equations,_BRMD_SINE_BASIS)
+        append!(prose,_brmd_hsgp_domain_prose(c,c.arguments))
         get(c.keywords,:iso,true)===true && push!(prose,_brmd_text(c,:isotropic_length_scale))
         grouped && push!(prose,_brmd_text(c,:grouped_basis_weights))
         if grouped && haskey(c.keywords,:cor)
@@ -738,15 +737,88 @@ function _brmd_gp_fragment(c,approximate)
             # With `by=` the projection is fitted on each group's rows (decision 15hn91t).
             span,text=_brmd_hsgp_projection(orthogonal)
             per_group=grouped ? "^{(g)}" : ""
-            push!(equations,"\\Phi"*per_group*"_{\\mathrm{"*_brmd_text(c,:math_used)*"}}=(I-P"*per_group*"_{"*span*"})\\Phi"*per_group*"_{\\mathrm{"*_brmd_text(c,:math_raw)*"}}")
+            push!(equations,_brmd_hsgp_projection_equation(c,span,per_group))
             push!(prose,_brmd_text(c,grouped ? Symbol(text,:_by_group) : text))
         end
         push!(prose,_brmd_text(c,:partial_centering))
     else
         return nothing
     end
+    approximate && append!(prose,_brmd_hsgp_option_prose(c))
     BRMDescriptionFragment(; prose=Tuple(prose),equations=Tuple(equations),covers=Tuple(covers))
 end
+
+# The fitted basis of this very term, or `nothing` where none is recorded: a
+# model-derived axis has no values to fit one to.
+function _brmd_hsgp_fitted(c)
+    key=get(c.provenance,:term_key,nothing)
+    isnothing(key) && return nothing
+    index=findfirst(e->isequal(e.term_key,key),c.fitted_constants)
+    isnothing(index) ? nothing : c.fitted_constants[index].value
+end
+# A center and half-width to five digits of the half-width, so that a center of
+# 2005.5 keeps its digits and rounding noise around 0 is 0.
+function _brmd_fitted_domain(center,half_width)
+    digits=4-floor(Int,log10(abs(half_width)))
+    map((center,half_width)) do x
+        value=round(x;digits)
+        isinteger(value) && abs(value)<1e6 ? string(Int(value)) : string(value)
+    end
+end
+# One sentence per axis: the center, half-width and number of its sine functions.
+function _brmd_hsgp_domain_prose(c,axes)
+    fitted=_brmd_hsgp_fitted(c)
+    fits=isnothing(fitted) ? nothing : get(fitted,:fits,nothing)
+    isnothing(fits) && return String[]
+    prose=map(zip(axes,fits,fitted.K)) do (axis,fit,size)
+        center,half_width=_brmd_fitted_domain(fit...)
+        _brmd_text(c,:approximation_domain;axis="\$"*brm_description_math(c,axis)*"\$",center,half_width,size)
+    end
+    length(fits)>1 && push!(prose,_brmd_text(c,:approximation_basis_size;size=prod(fitted.K[1:length(fits)])))
+    prose
+end
+# The options that change the function the basis defines, one sentence each.
+function _brmd_hsgp_option_prose(c)
+    k=c.keywords
+    math(x)="\$"*brm_description_math(c,x)*"\$"
+    prose=String[]
+    isnothing(get(k,:rows,nothing)) || push!(prose,_brmd_text(c,:masked_rows;column=math(k.rows)))
+    haskey(k,:anchor) && push!(prose,_brmd_text(c,:anchored_process;value=math(k.anchor)))
+    haskey(k,:at) && push!(prose,_brmd_text(c,:gathered_rows;column=math(k.at)))
+    haskey(k,:multiply) && push!(prose,_brmd_text(c,:multiplied_rows;column=math(k.multiply)))
+    get(k,:extrapolate,:error)===:clamp && push!(prose,_brmd_text(c,:clamped_extrapolation))
+    prose
+end
+# `hsgp(space...,time; periodic=:time)`: a sine basis over the spatial axes
+# times the harmonics of a periodic kernel over the last one, each with its own
+# length scale (`_sb_hsgp_space_periodic`).
+function _brmd_hsgp_space_periodic_fragment(c)
+    space,time=Base.front(c.arguments),last(c.arguments)
+    t=brm_description_math(c,time)
+    period=brm_description_math(c,c.keywords.period)
+    prose=String[_brmd_text(c,:space_periodic_process;
+        axes=join(("\$"*brm_description_math(c,a)*"\$" for a in space),", "),
+        axis="\$"*t*"\$",period="\$"*period*"\$")]
+    equations=String[
+        "f(x,"*t*")=\\sum_{k=1}^{M}\\sum_{h=1}^{H}\\phi_k(x)\\,q_k r_h\\left[z_{kh,c}\\cos(2\\pi h\\,"*t*"/"*period*
+            ")+z_{kh,s}\\sin(2\\pi h\\,"*t*"/"*period*")\\right],\\quad z_{kh,c},z_{kh,s}\\sim\\mathcal N(0,1)",
+        "q_k=\\tau\\prod_r(\\sqrt{2\\pi}\\ell_1)^{1/2}\\exp\\left(-\\frac14\\sum_r\\ell_1^2\\omega_{kr}^2\\right)",
+        "r_h=\\sqrt{2e^{-a}I_h(a)},\\quad a=\\ell_2^{-2}",
+        _BRMD_SINE_BASIS]
+    append!(prose,_brmd_hsgp_domain_prose(c,space))
+    fitted=_brmd_hsgp_fitted(c)
+    isnothing(fitted) || push!(prose,_brmd_text(c,:space_periodic_harmonics;size=last(fitted.K)))
+    if get(c.keywords,:orthogonal_to,nothing)!==nothing
+        span,text=_brmd_hsgp_projection(c.keywords.orthogonal_to)
+        push!(equations,_brmd_hsgp_projection_equation(c,span,""))
+        push!(prose,_brmd_text(c,text))
+    end
+    append!(prose,_brmd_hsgp_option_prose(c))
+    BRMDescriptionFragment(;prose=Tuple(prose),equations=Tuple(equations),covers=(c.id,))
+end
+const _BRMD_SINE_BASIS="\\phi_k(x)=\\prod_r L_r^{-1/2}\\sin[\\omega_{kr}(x_r-c_r+L_r)],\\quad\\omega_{kr}=\\frac{k_r\\pi}{2L_r}"
+_brmd_hsgp_projection_equation(c,span,per_group)=
+    "\\Phi"*per_group*"_{\\mathrm{"*_brmd_text(c,:math_used)*"}}=(I-P"*per_group*"_{"*span*"})\\Phi"*per_group*"_{\\mathrm{"*_brmd_text(c,:math_raw)*"}}"
 # `hsgp(...; cov = cov_by(code, K1, K2, …))` (decision 0a7g2lw): the kernel the
 # code selects, which the fitted term records, described as that literal
 # kernel, and the list it is chosen from. Without a record of the selection the
@@ -759,13 +831,8 @@ function _brmd_hsgp_chosen_fragment(c,choice,approximate)
     code_text=code isa BRMDescriptionReference ? "`"*string(code.name)*"`" : string(code)
     chosen=_brmd_text(c,:chosen_covariance;code=code_text,kernels=listed)
     covers=Any[c.id,(node.id for node in brm_description_components(choice))...]
-    sources=Tuple(a.name for a in c.arguments if a isa BRMDescriptionReference)
-    selected=nothing
-    for e in c.fitted_constants
-        e.kind===:hsgp && e.source isa Tuple &&
-            Tuple(a.name for a in e.source if a isa BRMDescriptionReference)==sources &&
-            (selected=get(e.value,:cov,selected))
-    end
+    fitted=_brmd_hsgp_fitted(c)
+    selected=isnothing(fitted) ? nothing : get(fitted,:cov,nothing)
     if selected isa Symbol
         literal=BRMDescriptionComponent(c.id,c.kind,c.callable,c.arguments,
             merge(c.keywords,(;cov=selected)),c.axes,c.outputs,c.priors,c.fitted_constants,
@@ -1058,10 +1125,7 @@ function _brmd_column_math(c,column)
         return join(operands,"\\,")
     elseif p.kind in (:population_factor_dummy,:ranef_factor_dummy)
         k=p.const_
-        level=k.levels[k.level]
-        if k.ref isa Integer
-            level=level==1 ? k.ref : level==k.ref ? 1 : level
-        end
+        level=haskey(k,:ref) ? _brm_factor_level_value(k,k.level) : k.levels[k.level]
         return "\\mathbf1\\{"*brm_description_symbol(c,column.source)*"="*brm_description_math(c,level)*"\\}"
     elseif p.kind===:center
         return "("*brm_description_math(c,p.raw_ref)*"-"*string(p.const_)*")"
@@ -1085,7 +1149,7 @@ function _brmd_extra_terms(c,x::BRMDescriptionReference)
 end
 function _brmd_extra_terms(c,x::BRMDescriptionComponent)
     x.callable===(+) && return Tuple(t for a in x.arguments for t in _brmd_extra_terms(c,a))
-    x.callable in (|,doublepipe,factor,offset,s,t2,gp,hsgp,mo1,dar,rw,cdar,car,kernel) ?
+    _sb_is_direct_term(x.callable) || x.callable in (|,doublepipe,factor,kernel) ?
         (_brmd_term_math(c,x),) : ()
 end
 function _brmd_builtin_kind(::Val{:observation},c)

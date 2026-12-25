@@ -1546,7 +1546,9 @@ function _rk_check_replay_program(fitted::Vector{String}, replay::Vector{String}
         "this model differently from this one ($(pkgversion(@__MODULE__))), so its " *
         "preprocessing cannot be frozen. " * difference *
         "Check that the new data keeps the fitted levels and column types. If it " *
-        "does, export the state again from the fit with this version (`brm_fitted_state`).")
+        "does, export the state again from the fit with this version (`brm_fitted_state`). " *
+        "If CHANGELOG.md asks to refit this model since the version that fitted it, refit " *
+        "it instead: the fit's draws are of another model.")
     error("$prefix: the new data changes the fitted RK program, so its " *
         "preprocessing cannot be frozen. " * difference *
         "Check that the new data keeps the fitted levels and column types, or " *

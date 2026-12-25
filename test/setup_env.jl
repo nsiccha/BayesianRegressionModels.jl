@@ -77,7 +77,7 @@ const PINS = [
     ("HTMXObjects", "https://github.com/nsiccha/HTMXObjects.jl.git", "5dd6bf59efd241883d90f6d01bcc2c04842de01e"), # 0.1.311, devibe
     ("DynamicObjects", "https://github.com/nsiccha/DynamicObjects.jl.git", "b40fbb507691843445e5b8000b9e036f0739576b"), # 0.5.75, pre-inference
     ("TreeArrays", "https://github.com/nsiccha/TreeArrays.jl.git", "e474d649249ab851ffef3e3aeff70f8f7d24533a"),
-    ("AlgebraOfVega", "https://github.com/nsiccha/AlgebraOfVega.jl.git", "61735aecd76dc4a88f36cbe243627d92fbcff7ea"),
+    ("AlgebraOfVega", "https://github.com/nsiccha/AlgebraOfVega.jl.git", "a61bae86c4c13b4afd97026898443af7bf261078"),
     # Public dogfood retains pivoted KLU inversion and its checked boundaries;
     # registered 0.2.2 does not carry these repairs.
     ("SelectedInversion", "https://github.com/nsiccha/SelectedInversion.jl.git", "664f4324a406be5a6bc2c559547e8ac9219f69ff"),
