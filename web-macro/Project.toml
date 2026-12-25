@@ -70,5 +70,5 @@ rev = "5470bb186f9ea73efa2807a9fafd11b866d832f8"
 url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl.git"
 
 [sources.WarmupHMC]
-rev = "983cb757f8fae721b264535492bdbfab44a6d51b"
+rev = "52db9d9743463d95f965a2c20d0b917f98ff5269"
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"

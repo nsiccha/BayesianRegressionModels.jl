@@ -2,7 +2,7 @@
 
 julia_version = "1.10.12"
 manifest_format = "2.0"
-project_hash = "09c2df327a092464d2915516352561e47a9cdf41"
+project_hash = "ea296511a0f7a157988478b2d98857f3e15f6470"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -76,11 +76,11 @@ weakdeps = ["SparseArrays", "StaticArrays"]
 
 [[deps.AlgebraOfVega]]
 deps = ["Base64", "Colors", "Dates", "Dictionaries", "Downloads", "DynamicObjects", "GLM", "HTMX", "HTMXObjects", "JSON", "Loess", "OrderedCollections", "SHA", "Statistics", "StatsBase", "Tables", "Treebars"]
-git-tree-sha1 = "567020e9a83152ef0bd143a46157953e77724f1c"
-repo-rev = "a61bae86c4c13b4afd97026898443af7bf261078"
+git-tree-sha1 = "da3ee1ba651710cf5d9b186f81f6e493727170a4"
+repo-rev = "9c15cb228d85e94266d2ff1d455dde16ba5e779d"
 repo-url = "https://github.com/nsiccha/AlgebraOfVega.jl.git"
 uuid = "a2420894-485a-4f42-a4fc-c4323ec6fb2b"
-version = "0.2.207"
+version = "0.2.216"
 
     [deps.AlgebraOfVega.extensions]
     AlgebraOfVegaHTMXObjectsExt = "HTMXObjects"
@@ -180,10 +180,10 @@ version = "0.4.9"
 uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 
 [[deps.BayesianRegressionModels]]
-deps = ["Bessels", "CategoricalArrays", "DataStructures", "Distributions", "FixedEffects", "InverseFunctions", "Libdl", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "OrderedCollections", "PowerScaling", "Random", "ReparametrizableDistributions", "SHA", "Serialization", "SparseArrays", "SpecialFunctions", "StaticArrays", "Statistics", "StatsBase", "StatsFuns"]
+deps = ["Bessels", "CategoricalArrays", "DataStructures", "Distributions", "FixedEffects", "InverseFunctions", "Libdl", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "OrderedCollections", "PowerScaling", "Random", "ReparametrizableDistributions", "SHA", "Serialization", "SparseArrays", "SpecialFunctions", "StaticArrays", "Statistics", "StatsBase", "StatsFuns", "Treebars"]
 path = ".."
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
-version = "0.3.158"
+version = "0.3.163"
 
     [deps.BayesianRegressionModels.extensions]
     BayesianRegressionModelsAlgebraOfVegaExt = "AlgebraOfVega"
@@ -207,7 +207,6 @@ version = "0.3.158"
     BayesianRegressionModelsSparseMatrixColoringsExt = "SparseMatrixColorings"
     BayesianRegressionModelsStanBlocksExt = "StanBlocks"
     BayesianRegressionModelsTreeArraysExt = "TreeArrays"
-    BayesianRegressionModelsTreebarsExt = "Treebars"
     BayesianRegressionModelsWarmupHMCEnzymeExt = ["WarmupHMC", "Enzyme"]
     BayesianRegressionModelsWarmupHMCExt = "WarmupHMC"
 
@@ -234,7 +233,6 @@ version = "0.3.158"
     SparseMatrixColorings = "0a514795-09f3-496d-8182-132a7b665d35"
     StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
     TreeArrays = "5daaa025-ac78-4e9a-8805-78946e672e43"
-    Treebars = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
     WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 
 [[deps.Bessels]]
@@ -536,11 +534,11 @@ version = "3.6.2"
 
 [[deps.DynamicObjects]]
 deps = ["FileWatching", "Malt", "MappedArrays", "Mmap", "OrderedCollections", "PrecompileTools", "SHA", "ScopedValues", "Serialization", "Treebars"]
-git-tree-sha1 = "127ffbdd7749957e3f06e4c01d9b0fcb8b579667"
-repo-rev = "b40fbb507691843445e5b8000b9e036f0739576b"
+git-tree-sha1 = "779e869b6179789663c08cebb17f3a88eb11f7f7"
+repo-rev = "a35af3efcb4cde05328d95e936097339993d4f3c"
 repo-url = "https://github.com/nsiccha/DynamicObjects.jl.git"
 uuid = "23d02862-63fe-4c6e-8fdb-1d52cbbd39d5"
-version = "0.5.75"
+version = "0.5.86"
 
     [deps.DynamicObjects.extensions]
     DataFramesArrowExt = ["Arrow", "DataFrames"]
@@ -702,19 +700,19 @@ version = "0.3.6"
 
 [[deps.HTMX]]
 deps = ["Markdown", "OrderedCollections", "PrecompileTools", "ScopedValues"]
-git-tree-sha1 = "9f8e5c0dbe97f5c52762929080ee3e4cd39deb1e"
-repo-rev = "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"
+git-tree-sha1 = "339cbcd84d9b157b7a5de6b32230ea34e1ee0340"
+repo-rev = "d6c162053b3ec281d38359648142c1bbc2ac09f7"
 repo-url = "https://github.com/nsiccha/HTMX.jl.git"
 uuid = "27f3e1ef-6ef8-44dc-9e9a-2fb23ed44e83"
-version = "1.4.7"
+version = "1.4.14"
 
 [[deps.HTMXObjects]]
 deps = ["Base64", "CodecZlib", "CodecZstd", "CommonMark", "Dates", "DynamicObjects", "FileWatching", "HTMX", "HTTP", "IntervalSets", "JSON", "LazyArtifacts", "LibGit2", "MIMEs", "Markdown", "PrecompileTools", "REPL", "Random", "SHA", "ScopedValues", "Sockets", "Tables"]
-git-tree-sha1 = "90f54c93fe3b0a2019b908973c42d6376f6faaa8"
-repo-rev = "5dd6bf59efd241883d90f6d01bcc2c04842de01e"
+git-tree-sha1 = "f5bad2a6f88ea1b1a435a8bac8b851a96d377c27"
+repo-rev = "9fc67f67230ce46e9e77a5ef6e0fc3ddc60e1c41"
 repo-url = "https://github.com/nsiccha/HTMXObjects.jl.git"
 uuid = "b12ef442-5798-4353-80f3-9562b03a0cb6"
-version = "0.1.311"
+version = "0.1.339"
 weakdeps = ["Treebars"]
 
     [deps.HTMXObjects.extensions]
@@ -986,6 +984,14 @@ uuid = "a63ad114-7e13-5084-954f-fe012c677804"
 [[deps.MozillaCACerts_jll]]
 uuid = "14a3606d-f60d-562e-9121-12d972cd8159"
 version = "2025.12.2"
+
+[[deps.MutatingFunctions]]
+deps = ["LinearAlgebra", "Random", "Statistics"]
+git-tree-sha1 = "c9d07a17a43b468ae7b5b3222ad4210469a0dedd"
+repo-rev = "b70db297bdd908680c412c0ae1158d95ae9a4c61"
+repo-url = "https://github.com/nsiccha/MutatingFunctions.jl.git"
+uuid = "8a4c2d94-4b3b-4f9e-be63-a3c0cd816e3a"
+version = "0.1.14"
 
 [[deps.NLSolversBase]]
 deps = ["ADTypes", "DifferentiationInterface", "FiniteDiff", "LinearAlgebra"]
@@ -1610,21 +1616,23 @@ uuid = "91464d47-22a1-43fe-8b7f-2d57ee82463f"
 version = "0.1.7"
 
 [[deps.StanBlocks]]
-deps = ["BridgeStan", "FileWatching", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "OrderedCollections", "SHA", "SpecialFunctions", "StanLogDensityProblems", "StaticArrays", "Statistics", "Tables"]
-git-tree-sha1 = "5aa0ec8f571d93ceb685ab7bd8c4a968bab9d6ac"
-repo-rev = "c997aa5e879554ac0f606614db5f970e9d403037"
+deps = ["BridgeStan", "FileWatching", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "MutatingFunctions", "OrderedCollections", "SHA", "SpecialFunctions", "StanLogDensityProblems", "StaticArrays", "Statistics", "Tables"]
+git-tree-sha1 = "bc2272e4934444ede2a043bf2c74fadfd110c9d2"
+repo-rev = "8dec0bad6e7f9de44b038d98eb0c6407288fbe85"
 repo-url = "https://github.com/nsiccha/StanBlocks.jl.git"
 uuid = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
-version = "0.2.112"
+version = "0.2.134"
 
     [deps.StanBlocks.extensions]
     PosteriorDBExt = "PosteriorDB"
     StanBlocksReactiveKernelsExt = "ReactiveKernels"
+    StanBlocksReactiveKernelsJAXExt = ["ReactiveKernels", "ReactiveKernelsJAX"]
     StanBlocksSymbolicsExt = "Symbolics"
 
     [deps.StanBlocks.weakdeps]
     PosteriorDB = "1c4bc282-d2f5-44f9-b6d1-8c4424a23ad4"
     ReactiveKernels = "78e9f072-d36b-4c73-b7a3-751b0eb26cf9"
+    ReactiveKernelsJAX = "fa048812-0f9d-4efb-96ab-a06c7e29b4a8"
     Symbolics = "0c5d862f-8b57-4792-8d23-62f2024744c7"
 
 [[deps.StanLogDensityProblems]]
@@ -1837,11 +1845,11 @@ version = "0.1.17"
 
 [[deps.Treebars]]
 deps = ["Dates", "JSON", "OrderedCollections", "PrecompileTools"]
-git-tree-sha1 = "953be67fb521b8c707e3fb354e684f921651aea7"
-repo-rev = "1e52b7845eb8033697e6a3884210ceba47ddc5c2"
+git-tree-sha1 = "c3d71e16e0ff7cd8481010625ad8939357efd626"
+repo-rev = "debb49e7f10991c3329df9e256c671e8ce7229a1"
 repo-url = "https://github.com/nsiccha/Treebars.jl.git"
 uuid = "e1e568c4-3a56-40a4-95fa-9b9c6c16fccb"
-version = "0.1.12"
+version = "0.1.19"
 
     [deps.Treebars.extensions]
     HTMXObjectsExt = ["HTMXObjects", "HTTP"]
@@ -1873,11 +1881,11 @@ uuid = "4ec0a83e-493e-50e2-b9ac-8f72acf5a8f5"
 
 [[deps.WarmupHMC]]
 deps = ["CRC32c", "Dates", "DifferentiationInterface", "Distributions", "DynamicHMC", "ElasticArrays", "FillArrays", "InverseFunctions", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "MCMCDiagnosticTools", "Mmap", "NearestNeighbors", "OnlineStatsBase", "OptimizationBase", "OptimizationOptimJL", "Pathfinder", "PrecompileTools", "Random", "RecipesBase", "ReparametrizableDistributions", "SciMLBase", "SciMLOperators", "Serialization", "SparseConnectivityTracer", "Statistics", "StatsBase", "TSVD", "Treebars"]
-git-tree-sha1 = "2e0322ef4a2abdb56327124d1884a24040b4da3a"
-repo-rev = "983cb757f8fae721b264535492bdbfab44a6d51b"
+git-tree-sha1 = "c5155b2b345c4b77b0ac8ca46fde396d0b03bc02"
+repo-rev = "52db9d9743463d95f965a2c20d0b917f98ff5269"
 repo-url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 uuid = "60658175-6863-4866-a322-ab51a11c0cfe"
-version = "0.3.59"
+version = "0.3.61"
 
     [deps.WarmupHMC.extensions]
     WarmupHMCEnzymeExt = "Enzyme"
