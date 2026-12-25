@@ -105,8 +105,8 @@ be selected through `values`.
 
 `jax_requirements(source)` lists the packages the module needs, as `pip` takes
 them. A model that can report a numerical failure at a trial point needs a commit of
-a JAX fork, which is then the first entry. Examples are `MvNormal(mu, K)` with a `K`
-computed from parameters, and `hsgp(x; by=g, cor=multigroup(Omega, tau))`. Such a
+a JAX fork, which is then the first entry. Examples are `MvNormal(mu, K)` with a
+covariance matrix `K`, and `hsgp(x; by=g, cor=multigroup(Omega, tau))`. Such a
 module refuses to import on a released JAX and names that requirement.
 
 ## Data preparation
