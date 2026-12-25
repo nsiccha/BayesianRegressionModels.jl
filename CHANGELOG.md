@@ -26,6 +26,22 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.167
+
+- A model holds its own copy of the data columns it reads. `builder(data)` and
+  `@brm data begin … end` copy each column once, and `reprocess` copies the
+  columns it reads from the new data, on `RKBRMI` and `SBBRMI`. A column changed
+  in place afterwards (`df.x ./= 10`) no longer reaches the model, its queries,
+  its Stan data, its replays, the targets of `brm_smc_update` or a plan rebuilt
+  with `generative_plan(plan, new_df)`. Before, a query prepared ahead of such a
+  change read the new `x` beside the old `y`, a likelihood of no data set there
+  ever was, and `brm_smc_fit` refused to continue a fit after one. To use
+  changed data, build the model again. A model's columns are no longer the
+  caller's arrays (`===`), and a view becomes an array. A model built on views,
+  such as a `SubDataFrame`, therefore has another checkpoint identity: continue
+  its saved SVI and SMC checkpoints with the version that wrote them. Ordinary
+  columns and ranges keep theirs.
+
 ## 0.3.166
 
 - **Results change:** draws of the group means that a Stan program recovers for

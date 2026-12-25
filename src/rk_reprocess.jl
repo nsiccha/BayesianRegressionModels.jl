@@ -111,6 +111,9 @@ Base.@nospecializeinfer function reprocess(@nospecialize(rk::RKBRMI), @nospecial
         freeze_constants::Bool=true, @nospecialize(resample_groups=()),
         @nospecialize(resample_covariates=()), keep_observed::Bool=false, kwargs...)
     _rk_check_keywords(kwargs)
+    # The design binder's replay reads the design itself: it finds each input's
+    # column by identity (`_rk_design_column_of`) and keeps no replay.
+    new_data = _brm_owned_data(new_data)
     _rk_reprocess(rk, new_data; freeze_constants, resample_groups, resample_covariates,
         keep_observed, own_kernel=true)
 end
@@ -151,9 +154,10 @@ end
 
 # The next target of an SMC bridge. The bridge weighs each draw by this model's own
 # density, so unlike a prediction from the draws it may have its missing entries in
-# other rows, as when cumulative data are sorted by unit.
+# other rows, as when cumulative data are sorted by unit. Like `reprocess`, it
+# copies the columns it reads.
 Base.@nospecializeinfer _rk_bridge_replay(@nospecialize(rk::RKBRMI), @nospecialize(new_data)) =
-    _rk_reprocess(rk, new_data; freeze_constants=true, resample_groups=(),
+    _rk_reprocess(rk, _brm_owned_data(new_data); freeze_constants=true, resample_groups=(),
         resample_covariates=(), keep_observed=false, own_kernel=true, bridged=true)
 
 # Once per design. Neither this nor the helpers below specialize on the fit or
@@ -223,7 +227,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
         (!bridged || _rk_completion_rows(plan) == _rk_completion_rows(rk.plan))
     generated_design = if compatible
         fit = isnothing(rk.generated_design) ? rk : rk.generated_design.fit
-        (; fit, data=new_data)
+        (; fit, data=_brm_sealed_data(new_data))
     end
     replay = _rk_seed_coordinate_records!(RKBRMI(parent(rk), plan, rk.model; program,
         source=brm_source(rk), model_plan=rk.model_plan, generated_design,
@@ -764,6 +768,14 @@ function Base.getproperty(d::_BRMReplayData, key::Symbol)
     value isa _BRMReplayFailure && error(value.message)
     value
 end
+
+# A replay's entry point copies `data` before it builds this view, and the
+# backend computed `values`, so rebinding to the view copies nothing.
+_brm_owned_data(d::_BRMReplayData) =
+    _BRMReplayData(_brm_owned_data(getfield(d, :data)), getfield(d, :values))
+_brm_sealed_data(d::_BRMReplayData) =
+    _BRMReplayData(_brm_sealed_data(getfield(d, :data)), getfield(d, :values))
+_brm_rebind_pass(d::_BRMReplayData) = _brm_rebind_frame(d)
 
 # A constant's value for this replay, which the frame carries under the
 # constant's name wherever it is nested.

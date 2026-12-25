@@ -115,7 +115,12 @@ weighted_variance(s) = vec((s.positions .- weighted_mean(s)).^2 * s.weights)
     @test_throws ArgumentError brm_smc_resume(rk, next_cp; data=later)
     replay = brm_smc_resume(rk, next_cp; data=later, previous_data=data)
     @test brm_smc_fit(replay).state.positions == brm_smc_fit(next).state.positions
+    # The model holds its own copy of the data, so a change to the caller's array
+    # reaches no fit, and the fit continues.
     first_data.y[1] += 1
+    @test brm_smc_fit(initial).state.positions == fit.state.positions
+    # A change to the model's own data is refused.
+    rk_bound_data(initial.template).y[1] += 1
     @test_throws ArgumentError brm_smc_fit(initial)
 end
 
