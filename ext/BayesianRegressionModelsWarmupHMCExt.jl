@@ -41,6 +41,9 @@ mutable struct BRMAdaptiveCenteringState{N} <: _BRMRanefCenteringState{N}
     pair_walk_start::Vector{Int}
     pair_walks::Vector{Int}
     pair_walk_weights::Vector{Float64}
+    pair_sum_start::Vector{Int}
+    pair_sums::Vector{Int}
+    pair_sum_weights::Vector{Float64}
     extended::Bool
     pair_offset::Vector{Float64}
     location_cells::Vector{Int}
@@ -143,6 +146,9 @@ function _ranef_container_layout(blocks, locations, originals, pair_blocks, pair
     walk_start = ones(Int, n + 1)
     walks = Int[]
     walk_weights = Float64[]
+    sum_start = ones(Int, n + 1)
+    sums = Int[]
+    sum_weights = Float64[]
     for p in 1:n
         bi, k, g = pair_blocks[p], pair_terms[p], pair_groups[p]
         locs = isnothing(locations) ? nothing : locations[bi]
@@ -180,6 +186,24 @@ function _ranef_container_layout(blocks, locations, originals, pair_blocks, pair
                     "is mapped after it; containing blocks must come first.")
                 push!(containers, q)
             end
+            for (block, group, weight) in locs.sums[k, g]
+                ci = findfirst(o -> o === block, originals)
+                isnothing(ci) && error(
+                    "BRM adaptive centering: block `$(blocks[bi].ranef.binding)` is " *
+                    "centred on the effects of block `$(block.ranef.binding)`, which " *
+                    "this wrapper does not map; refusing an inexact transform.")
+                q = pair_lookup[ci][1, group]
+                q < p || error(
+                    "BRM adaptive centering: block `$(blocks[bi].ranef.binding)` is " *
+                    "centred on the effects of block `$(block.ranef.binding)`, which " *
+                    "is mapped after it; containing blocks must come first.")
+                container_start[q] == container_start[q + 1] &&
+                    sum_start[q] == sum_start[q + 1] || error(
+                    "BRM adaptive centering: block `$(block.ranef.binding)` is split " *
+                    "and sits in another grouping; refusing an inexact transform.")
+                push!(sums, q)
+                push!(sum_weights, weight)
+            end
             entries = first_entry:length(containers)
             length(entries) <= _MAX_LOCATION_CONTAINERS || error(
                 "BRM adaptive centering: a cell of block " *
@@ -205,10 +229,11 @@ function _ranef_container_layout(blocks, locations, originals, pair_blocks, pair
         factor_start[p + 1] = length(factors) + 1
         container_start[p + 1] = length(containers) + 1
         walk_start[p + 1] = length(walks) + 1
+        sum_start[p + 1] = length(sums) + 1
     end
     (factor_start, factors, container_start, containers, mask, factor_weights,
-     factor_scales, walk_start, walks, walk_weights,
-     !isempty(factors) || !isempty(containers) || !isempty(walks))
+     factor_scales, walk_start, walks, walk_weights, sum_start, sums, sum_weights,
+     !isempty(factors) || !isempty(containers) || !isempty(walks) || !isempty(sums))
 end
 
 BRMAdaptiveCenteringState(blocks, locations=nothing) =
@@ -242,6 +267,7 @@ _population_location(state, j) =
     state.extended && (state.pair_factor_start[p] < state.pair_factor_start[p + 1] ||
                        state.pair_container_start[p] < state.pair_container_start[p + 1] ||
                        state.pair_walk_start[p] < state.pair_walk_start[p + 1] ||
+                       state.pair_sum_start[p] < state.pair_sum_start[p + 1] ||
                        state.pair_offset[p] != 0)
 
 # Factor entry `f` of a location: `w * x[j]`, times `exp(x[k])` for an entry
@@ -316,6 +342,69 @@ end
     acc + scale * inner
 end
 
+# The weighted cells of split containing groupings in pair `p`'s location
+# (`BRM._AdaptiveRanefLocations.sums`), at a model-frame `x`: as the walk
+# entries above, one scale per grouping, which is 1 for a grouping compiled
+# centred. A split grouping has scalar cells, no mixing weights and no containing
+# grouping of its own.
+@inline function _sum_model_terms(x, state, p)
+    T = eltype(x)
+    acc = zero(T)
+    inner = zero(T)
+    scale = zero(T)
+    current = 0
+    for e in state.pair_sum_start[p]:state.pair_sum_start[p + 1] - 1
+        a = state.pair_sums[e]
+        b = state.pair_blocks[a]
+        if b != current
+            acc += scale * inner
+            inner = zero(T)
+            current = b
+            scale = state.blocks[b].target_c == 0 ?
+                _block_cholesky_entry(x, state.blocks[b], 1, 1) : one(T)
+        end
+        inner += state.pair_sum_weights[e] *
+            x[state.blocks[b].effects[1, state.pair_groups[a]]]
+    end
+    acc + scale * inner
+end
+
+# The same at a source-frame `x`: each cell's compiled value is first rebuilt
+# from its own source, control and location, as `_contained_source_location`
+# rebuilds a containing cell.
+@inline function _sum_source_terms(x, src, state, p, reader)
+    T = promote_type(eltype(x), eltype(src))
+    acc = zero(T)
+    inner = zero(T)
+    scale = zero(eltype(x))
+    log_scale = zero(eltype(x))
+    t = 0.0
+    current = 0
+    for e in state.pair_sum_start[p]:state.pair_sum_start[p + 1] - 1
+        a = state.pair_sums[e]
+        b = state.pair_blocks[a]
+        if b != current
+            acc += (t == 0 ? scale : one(scale)) * inner
+            inner = zero(T)
+            current = b
+            t = state.blocks[b].target_c
+            scale = _block_cholesky_entry(x, state.blocks[b], 1, 1)
+            log_scale = _log_cell_scale(scale, x, state.blocks[b], 1, zero(eltype(x)))
+        end
+        j = state.pair_location[a]
+        L = j == 0 ? zero(T) : convert(T, _location_coordinate(x, src, state, j, reader))
+        for f in state.pair_factor_start[a]:state.pair_factor_start[a + 1] - 1
+            L += _factor_source_term(x, src, state, f, reader)
+        end
+        L += _walk_source_terms(x, src, state, a, reader)
+        u = src[state.blocks[b].effects[1, state.pair_groups[a]]]
+        c = _centering_c(reader, state, a, log_scale)
+        inner += state.pair_sum_weights[e] *
+            (t * L + (u - c * L) * exp(log_scale * (t - c)))
+    end
+    acc + (t == 0 ? scale : one(scale)) * inner
+end
+
 # Pair `p`'s location as its accessor returns it: the conditional mean `m` plus,
 # for a pair centred on a population coefficient, that coefficient's value, plus
 # (`_contained_location`) the factor levels and containing cells its level sits
@@ -351,6 +440,7 @@ end
         acc += _factor_term(x, state, f)
     end
     acc += _walk_model_terms(x, state, p)
+    acc += _sum_model_terms(x, state, p)
     for e in state.pair_container_start[p]:state.pair_container_start[p + 1] - 1
         a = state.pair_containers[e]
         block = state.blocks[state.pair_blocks[a]]
@@ -468,6 +558,7 @@ end
         acc += _factor_source_term(x, src, state, f, reader)
     end
     acc += _walk_source_terms(x, src, state, p, reader)
+    acc += _sum_source_terms(x, src, state, p, reader)
     lo = state.pair_container_start[p]
     buffer = ntuple(_ -> zero(T), Val(_MAX_LOCATION_CONTAINERS))
     for e in lo:state.pair_container_start[p + 1] - 1
@@ -478,6 +569,7 @@ end
             L += _factor_source_term(x, src, state, f, reader)
         end
         L += _walk_source_terms(x, src, state, a, reader)
+        L += _sum_source_terms(x, src, state, a, reader)
         bits = state.pair_container_mask[e]
         for i in 1:e - lo
             (bits >> (i - 1)) & 0x01 == 0x01 && (L += buffer[i])
@@ -521,6 +613,9 @@ mutable struct BRMR2D2AdaptiveCenteringState{N} <: _BRMRanefCenteringState{N}
     pair_walk_start::Vector{Int}
     pair_walks::Vector{Int}
     pair_walk_weights::Vector{Float64}
+    pair_sum_start::Vector{Int}
+    pair_sums::Vector{Int}
+    pair_sum_weights::Vector{Float64}
     extended::Bool
     pair_offset::Vector{Float64}
     location_cells::Vector{Int}
@@ -3460,15 +3555,16 @@ sampled, unbounded population coefficient, the sampler moves in the coefficient
 plus the block's weighted mean effect, in that mean, and in the contrasts between
 the block's levels. The weights are the coefficient's own row weights (a level's
 share of the rows for an intercept, `sum(x^2)` within the level for a slope),
-read from the design. This is a fixed, volume-preserving change of coordinates
+read from the design; a grouping that contains another one uses fixed weights
+instead, with which the finer levels stay centred on one level each. This is a fixed, volume-preserving change of coordinates
 before the centring: the model, its priors, start values and returned draws are
 the same. The contrasts are centred on the projections above without the
 coefficient, and the mean on 0. The coordinates of a block stay as they are when
 no term has such a coefficient, and
 - when the coefficient has its own population cell, or a scale reads it: that
   cell or scale needs the coefficient itself;
-- when its grouping is nested in, or contains, another grouping of the predictor:
-  the finer grouping's levels are centred on the coarser one's, level by level;
+- when its grouping is nested in another grouping of the predictor: its levels are
+  centred on that grouping's effects, one each, and that grouping is the one split;
 - for `mm(...; normalize = false)`: a row's weights do not sum to one, so a
   constant in the effects is none in the predictor;
 - for strata (`gr(g, by = b)`) and Student-t blocks: their levels have different
@@ -4107,8 +4203,8 @@ _control_row(cell, index, names, family; binding=nothing, group=nothing,
 # The coordinates a cell's location reads: its population coefficient, the factor
 # levels and covariates its level sits in (weight-prefixed when not 1, a
 # sum-to-zero walk's path entry also by `exp(<log SD>)`), the coordinate of each
-# containing cell (whose effect is added), and of each walk cell it reads
-# (weight-prefixed), joined by ` + `; `nothing` for a cell centred on 0.
+# containing cell (whose effect is added), and of each walk cell and each cell of
+# a split containing grouping it reads (weight-prefixed), joined by ` + `; `nothing` for a cell centred on 0.
 _weighted_label(w, name) = w == 1 ? name : string(round(w; sigdigits=6), "*", name)
 
 function _location_label(state, p, names)
@@ -4127,6 +4223,10 @@ function _location_label(state, p, names)
     for e in state.pair_walk_start[p]:state.pair_walk_start[p + 1] - 1
         push!(parts, _weighted_label(state.pair_walk_weights[e],
                                      names[_pair_index(state, state.pair_walks[e])]))
+    end
+    for e in state.pair_sum_start[p]:state.pair_sum_start[p + 1] - 1
+        push!(parts, _weighted_label(state.pair_sum_weights[e],
+                                     names[_pair_index(state, state.pair_sums[e])]))
     end
     isempty(parts) ? nothing : join(parts, " + ")
 end

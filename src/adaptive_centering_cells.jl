@@ -22,6 +22,7 @@ function _adaptive_containers_first!(blocks, locations)
         l isa _AdaptiveRanefLocations && !isnothing(l.containers) ?
             length(unique(Iterators.flatten((
                 (objectid(first(c)) for cs in l.containers for c in cs),
+                (objectid(first(c)) for cs in l.sums for c in cs),
                 (objectid(first(w)) for ws in l.walks for w in ws))))) : 0
     end
     sort!(blocks; by=count_containers, alg=Base.Sort.MergeSort)
@@ -300,6 +301,18 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
                     push!(containers, a)
                 end
             end
+            sums = _AdaptiveCellWalk[]
+            if !isnothing(locs) && !isnothing(locs.sums)
+                for (container, level, weight) in locs.sums[k, g]
+                    a = lookup[container][1, level]
+                    a < q || error(
+                        "BRM adaptive centering cells: block `$(r.binding)` is centred " *
+                        "on the effects of block `$(container.ranef.binding)`, which " *
+                        "is mapped after it; containing blocks must come first.")
+                    push!(sums, (; cell=a, weight))
+                end
+            end
+            location = (; coefficient, terms, containers, walks)
             for j in Iterators.flatten((coefficient,
                     (t.coordinate for t in terms), (t.log_scale for t in terms)))
                 j == 0 || !(j in effects) || error(
@@ -312,7 +325,7 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
                 term=k, margin=margin[k], effect=b.effects[k, g],
                 name=names[b.effects[k, g]],
                 conditioning=[lookup[b][l, g] for l in 1:k-1],
-                location=(; coefficient, terms, containers, walks)))
+                location=isnothing(means) ? location : (; location..., sums)))
         end
     end
     # HSGP basis-weight cells next (`_joint_centering_state`): term by term, a
@@ -891,6 +904,9 @@ is the coordinate of term `l` at `levels[i]`, head first, `n` levels in all:
 
 Both steps have log absolute determinant 0. A split block's cells have `level=:mean`
 or `level=(:contrast, level)`, and their locations are those of these coordinates.
+With `block_means=true` every random-effect `location` also has `sums`, rows
+`(; cell, weight)`: add `weight * e_a` for each listed cell `a`, with `e_a` its effect
+as in `containers`. Cells inside a split grouping's head level have them.
 """
 function adaptive_centering_frame(rk::RKBRMI, unc_names=_rk_layout_coordinate_names(rk);
         fields=false, hsgp=true, hsgp_levels=false, population=true,

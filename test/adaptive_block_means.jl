@@ -33,11 +33,12 @@ function toy(; n=60, seed=1)
     ai = [searchsortedfirst([0.5, 0.75, 0.9, 1.0], u) for u in rand(rng, n)]
     bi = [searchsortedfirst([0.3, 0.6, 0.8, 0.95, 1.0], u) for u in rand(rng, n)]
     ai[1:4], bi[1:5] = 1:4, 1:5
+    a, b = string.("a", ai), string.("b", bi)
     x, t = randn(rng, n), rand(rng, 1:6, n)
     t[1:6] = 1:6
     y = 1 .+ [0.8, -0.5, 0.2, -0.9][ai] .+ [0.6, -0.7, 0.1, 0.9, -0.4][bi] .+
         (0.5 .+ [0.3, -0.2, 0.4, 0.0][ai]) .* x .+ 0.3 .* randn(rng, n)
-    (; y, x, t, a=string.("a", ai), b=string.("b", bi),
+    (; y, x, t, a, b, ab=string.(a, "_", b),
        f=string.("f", rand(rng, 1:3, n)), unit=string.("u", ai, "_", rand(rng, 1:2, n)),
        s=string.("s", 1 .+ (ai .> 2)),
        g1=string.("m", rand(rng, 1:4, n)), g2=string.("m", rand(rng, 1:4, n)),
@@ -88,6 +89,18 @@ unnormalized(df) = @brm df begin
 end
 nested(df) = @brm df begin
     mu ~ 1 + (1 | a) + (1 | unit) + (1 | b)
+    effect(mu, Intercept) ~ Normal(0.5, 3)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+interaction(df) = @brm df begin
+    mu ~ 1 + x + (1 | a) + (1 | b) + (1 | ab)
+    effect(mu, Intercept) ~ Normal(0.5, 3)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+deep(df) = @brm df begin
+    mu ~ 1 + (1 | s) + (1 | a) + (1 | unit) + (1 | b)
     effect(mu, Intercept) ~ Normal(0.5, 3)
     sigma ~ Exponential(1.0)
     y .~ Normal.(mu, sigma)
@@ -173,7 +186,9 @@ end
             ("unmatched slope", unmatched, with_slope), ("projected", projected, ab),
             ("mm", membership, Set([(mm, :Intercept), (:a, :Intercept)])),
             ("mm, not normalized", unnormalized, Set([(:a, :Intercept)])),
-            ("nested", nested, only_b), ("strata", stratified, only_b),
+            ("nested", nested, ab), ("interaction", interaction, ab),
+            ("three levels", deep, Set([(:s, :Intercept), (:b, :Intercept)])),
+            ("strata", stratified, only_b),
             ("Student-t", student, only_b), ("R2D2 budget", budget, with_slope),
             ("bounded scale", bounded, ab))
         @testset "$name" begin
@@ -191,8 +206,10 @@ end
             before = adaptive_centering_controls(plain, rk)
             @test isempty(split_margins(before))
             @test [r.index for r in before] == [r.index for r in rows]
-            # A block that is not split keeps its cells and locations.
+            # A block that is not split keeps its cells and locations, unless it
+            # sits in one that is.
             groups = Set(first(m) for m in expected)
+            name in ("nested", "interaction", "three levels") && continue
             for (old, new) in zip(before, rows)
                 old.group in groups || @test isequal(old, new)
             end
@@ -323,6 +340,47 @@ end
         row = only(r for r in rows if r.group === :a && r.level == (:contrast, l))
         w = match(r"(-?[0-9.e-]+)\*pop_mu\.beta_pop\.2", row.location)
         @test parse(Float64, w[1]) ≈ contrast[g] rtol=1e-5
+    end
+end
+
+# With control 1 on a finer grouping's cells, its coordinate is the level's
+# total without its own projections: the coefficient, the effects of the
+# groupings it sits in and its own effect, plus every mean `beta'` absorbed that
+# those do not hold. Levels inside a split grouping's head level included.
+@stestset "a finer grouping is centred on the levels it sits in" begin
+    df = toy()
+    for (model, finer, parents, order) in (
+            (nested, :unit, (:a,), :declared), (interaction, :ab, (:a, :b), :declared),
+            (deep, :unit, (:s, :a), :declared), (interaction, :ab, (:a, :b), :learned))
+        rk = RKBRMI(model(df))
+        names = layout_names(rk)
+        target = rk_logdensity_problem(rk; ad_backend=AD)
+        rows = adaptive_centering_controls(adaptive_centering_problem(rk, target, AD), rk)
+        controls = [r.group === finer ? 1.0 : r.group in parents ? 0.3 : 0.0 for r in rows]
+        adaptive = adaptive_centering_problem(rk, target, AD; ranef_order=order,
+                                              centeredness=controls)
+        x = 0.5 .* randn(Xoshiro(11), length(names))
+        y = last(WarmupHMC.reparametrizer(adaptive)(x))
+        blocks = Dict(b.ranef.group => b for b in adaptive_centering_blocks(rk))
+        effects = Dict(g => exp(y[only(b.log_scales)]) .* vec(y[b.effects])
+                       for (g, b) in blocks)
+        column(g) = getproperty(df, g)
+        beta = y[at(names, "pop_mu.beta_pop.1")]
+        if !(:b in parents)
+            share = [count(==(l), df.b) for l in blocks[:b].ranef.levels] ./ length(df.y)
+            beta += dot(share, effects[:b])
+        end
+        for (i, l) in enumerate(blocks[finer].ranef.levels)
+            row = findfirst(==(l), column(finer))
+            total = beta + effects[finer][i] + sum(parents) do g
+                effects[g][findfirst(==(column(g)[row]), blocks[g].ranef.levels)]
+            end
+            if model === interaction    # the level's mean of `x` times its slope
+                total += mean(df.x[df.ab .== l]) * y[at(names, "pop_mu.beta_pop.2")]
+            end
+            @test x[blocks[finer].effects[1, i]] ≈ total
+        end
+        check_exact(target, adaptive, Xoshiro(12))
     end
 end
 
