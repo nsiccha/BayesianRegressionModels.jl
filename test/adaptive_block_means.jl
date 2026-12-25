@@ -510,28 +510,27 @@ end
     check_exact(target, adaptive_centering_problem(sb, target, AD; centeredness=0.6), rng)
 end
 
-@stestset "SBBRMI: beside exact totals and sum-to-zero contrasts" begin
-    df = toy()
+# `controls` per conditioning order: totals make the generic gradient pass long
+# to compile, so each order is checked at one set of controls.
+function check_beside(model, expected; orders, options...)
+    sb = SBBRMI(model(toy()); mod=@__MODULE__, options...)
+    target = Base.invokelatest(StanBlocks.stan_instantiate, sb.model)
     rng = Xoshiro(13)
-    b = (:b, :Intercept)
-    # Totals of `sigma`'s grouping; then `a` as sum-to-zero contrasts, whose
-    # coefficient absorbs the mean of `b`.
-    for (model, options, orders, expected) in (
-            (two_predictors, (; total_groups=[:unit]), (:declared, :learned),
-             Set([(:a, :Intercept), (:a, :x), b])),
-            (crossed, (; total_groups=(), s2z_groups=[:a], s2z_rho=1.0), (:declared,),
-             Set([b])))
-        sb = SBBRMI(model(df); mod=@__MODULE__, options...)
-        target = Base.invokelatest(StanBlocks.stan_instantiate, sb.model)
-        for order in orders
-            n = length(adaptive_centering_controls(adaptive_centering_problem(sb, target, AD;
-                ranef_order=order), sb))
-            for controls in (nothing, rand(rng, n))
-                adaptive = adaptive_centering_problem(sb, target, AD; ranef_order=order,
-                                                      centeredness=controls)
-                @test split_margins(adaptive_centering_controls(adaptive, sb)) == expected
-                check_exact(target, adaptive, rng)
-            end
-        end
+    for order in orders
+        wrapped(; kw...) = adaptive_centering_problem(sb, target, AD; ranef_order=order, kw...)
+        rows = adaptive_centering_controls(wrapped(), sb)
+        @test split_margins(rows) == expected
+        check_exact(target, wrapped(; centeredness=rand(rng, length(rows))), rng)
     end
+end
+
+@stestset "SBBRMI: beside exact totals of another predictor" begin
+    check_beside(two_predictors, Set([(:a, :Intercept), (:a, :x), (:b, :Intercept)]);
+                 orders=(:declared, :learned), total_groups=[:unit])
+end
+
+# `a` as sum-to-zero contrasts: the coefficient absorbs the mean of `b` alone.
+@stestset "SBBRMI: beside sum-to-zero contrasts" begin
+    check_beside(crossed, Set([(:b, :Intercept)]); orders=(:declared,),
+                 total_groups=(), s2z_groups=[:a], s2z_rho=1.0)
 end
