@@ -1541,9 +1541,9 @@ notation entries and explicit coverage diagnostics. Each described part's
 sentences are followed by its own equations (`description.sections`). An
 incomplete description opens by naming how many parts have no description and
 their callables. Every prior row owns a model-scoped
-anchor; component references link to these targets by default. `prior_anchors`
-remain additional outbound links, in a last table column that is there only
-when at least one prior has one. Use `prefix` for repeated model instances.
+anchor; component references link to these targets by default. The table has
+a last column for outbound links only when a prior has one. `prior_anchors`
+remain additional outbound links. Use `prefix` for repeated model instances.
 The page is written in the description's language (`texts=` of `brm_description`).
 """
 function brm_description_markdown(description::BRMDescription;prefix=nothing)
