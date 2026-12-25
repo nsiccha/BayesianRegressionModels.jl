@@ -4661,6 +4661,12 @@ large, and raising `max_cell_width` permits genuinely dense local blocks.
   automatic work sampling, optimizer continuation and structured streaming carry.
   A prepared model reuses its SVI target only under the same separator policy and
   budgets, a resume finds it again, and snapshots name the inference units.
+- `julia --project=test test/nlme_svi_missing_entries.jl`: missing `mi(x)` entries in
+  `brm_svi_combine` and in later windows. Unit factors are set by hand and no
+  iteration runs, so each entry's start shows which observation it came from.
+  Slices match an entry by its unit and place, a table's entries by the table. In a
+  window on other data unit draws start fresh, and centered or shared entries are
+  refused; checkpoints of an earlier version in both uses.
 - `julia --project=test --threads=2 test/nlme_svi_weighted_resume.jl`: exact
   trajectories for uniform/work batches and dense/structured local factors,
   lazy polishing, thread-count changes and a fresh-process checkpoint resume.

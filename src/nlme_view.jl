@@ -112,7 +112,12 @@ unconstrained coordinate vector (`coordinates`, in packed order).
   `part`, `:draw` or `:iid`; margin `car(area)[part]`, level the draw's or
   area's position).
 - `subject_margins[i]` — the compact coordinates' family margin and grouping
-  level labels for subject `i`.
+  level labels for subject `i`. The level of a missing entry of `mi(x)` is
+  `(; unit, row)`: subject `unit`'s label and the entry's place among that
+  subject's rows of `x`, so it names the same observation in every data set
+  that holds the subject's rows. An entry of `mi(x)::shares(total, rows)` has
+  `(; unit, group, entry)`: the group's place among the subject's groups, and
+  the free entry's place in the group.
 - `mu_references` — one `(; predictor, coefficient, link, population, subject,
   design, eta_scale)` per population coefficient that can be absorbed into a
   subject margin. `population` is the coefficient's packed position, `subject`
@@ -1289,9 +1294,11 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
                 scales=Int[], factor=Int[], fixed=fill(1.0, 1, 1)))
             push!(block_margins, (; block, predictor=record.target, coefficient=:shares))
             c = 0
+            unit_groups = zeros(Int, n)
             for (g, rows) in enumerate(groups_of)
                 i = _brm_nlme_group_subject(owners, rows, record.target, g, group)
-                for _ in 1:(length(rows) - 1)
+                unit_groups[i] += 1
+                for entry in 1:(length(rows) - 1)
                     c += 1
                     p = coordinate(Symbol(record.declaration, ".", c))
                     claim!(p, :subject_effect)
@@ -1299,7 +1306,8 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
                     push!(blocks[i], p)
                     push!(subject_families[i], family)
                     push!(subject_margins[i], (; block, predictor=record.target,
-                        coefficient=:shares, level=g))
+                        coefficient=:shares,
+                        level=(; unit=levels[i], group=unit_groups[i], entry)))
                 end
             end
         elseif kind === :missing_value
@@ -1321,6 +1329,9 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
                 push!(families, (; block, record, stratum=nothing, size=1,
                     scales=Int[], factor=Int[], fixed=fill(1.0, 1, 1)))
                 push!(block_margins, (; block, predictor=record.target, coefficient=:missing))
+                # An entry is named by its unit and its place among that unit's
+                # rows: a row number names another observation in other data.
+                places = _brm_nlme_entry_places(owners, levels)
                 for (k, r) in enumerate(missing_rows)
                     c = coordinate(Symbol(record.declaration, ".", k))
                     claim!(c, :subject_effect)
@@ -1329,7 +1340,7 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
                     push!(blocks[i], c)
                     push!(subject_families[i], family)
                     push!(subject_margins[i], (; block, predictor=record.target,
-                        coefficient=:missing, level=r))
+                        coefficient=:missing, level=places[r]))
                 end
             end
         elseif kind === :submodel
@@ -1834,6 +1845,22 @@ function _brm_nlme_completion_missing_rows(plan::_RKValuePlan, target, nrows)
     collect(Int, plan.columns[c.totals === nothing ? c.missing_rows : c.totals.free_rows])
 end
 
+# The unit owning each row of the grouping column (0 for none).
+function _brm_nlme_row_units(view)
+    owners = zeros(Int, sum(length, view.rows))
+    for (i, rows) in enumerate(view.rows), r in rows
+        owners[r] = i
+    end
+    owners
+end
+
+# Each row's `(; unit, row)`: the label of the unit owning it, and its place among
+# that unit's rows. `owners` lists the owners' positions in `levels`.
+function _brm_nlme_entry_places(owners, levels)
+    seen = zeros(Int, length(levels))
+    [(; unit=levels[i], row=(seen[i] += 1)) for i in owners]
+end
+
 # The completion of `target` when its rows are the grouping column's, else
 # `nothing`.
 function _brm_nlme_axis_completion(plan::_RKValuePlan, target, nrows)
@@ -1944,10 +1971,7 @@ function _brm_nlme_attribution(backend::RKBRMI, view::BRMNLMEView, query, point)
         view, keys(_rk_pointwise_values(query, point)))
     fields = _rk_pointwise_values(query, point)
     L = sum(length, view.rows)
-    row_subject = zeros(Int, L)
-    for (i, rows) in enumerate(view.rows), r in rows
-        row_subject[r] = i
-    end
+    row_subject = _brm_nlme_row_units(view)
     any(iszero, row_subject) && error(
         "brm_nlme_model: internal: a row of `$(view.group)` belongs to no subject")
     traced = _brm_nlme_row_subjects(backend, row_subject,
