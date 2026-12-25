@@ -4976,9 +4976,7 @@ function _sb_emit_prior!(stmts, target, ::typeof(truncated), op)
          getfield(@__MODULE__, token)) : token
     lower = isnothing(spec.lower) ? nothing : _sb_effect_prior_arg(spec.lower)
     upper = isnothing(spec.upper) ? nothing : _sb_effect_prior_arg(spec.upper)
-    # An infinite bound is an open end, as in `Distributions.truncated`.
-    lower isa Real && lower == -Inf && (lower = nothing)
-    upper isa Real && upper == Inf && (upper = nothing)
+    lower, upper = _sb_open_bounds(lower, upper)
     isnothing(lower) && isnothing(upper) &&
         return (push!(stmts, only(translated)); true)
     producer, arguments = if isnothing(lower)
