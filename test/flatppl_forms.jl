@@ -1,11 +1,12 @@
 # Helpers of the emitted programs that FlatPPL reads in another form than Julia's
-# (`ext/rk_flatppl.jl`): the exact GP's latent and the lognormal daily masses. Each
-# form against the native function, and both programs of a model that calls it.
+# (`ext/BayesianRegressionModelsReactiveKernelsFlatPPLExt.jl`): the exact GP's latent and
+# the lognormal daily masses. Each form against the native function, and both programs of
+# a model that calls it.
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, Distributions, LinearAlgebra
-using ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsFlatPPL
 const BRM = BayesianRegressionModels
-const FLAT_EXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
+const FLAT_EXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsFlatPPLExt)
 
 @testset "an exact GP's latent" begin
     latent, native = FLAT_EXT._gp_latent_flat, BRM.StatisticalPreparation.gp_chol_latent

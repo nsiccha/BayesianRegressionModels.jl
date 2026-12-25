@@ -4,10 +4,11 @@
 # value and derivatives are also compared with the native ones there.
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, LinearAlgebra
-using ReactiveKernels, ReactiveKernelsPPL
+using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsFlatPPL
 import JSON
 const BRM = BayesianRegressionModels
-const FLATPPL_EXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
+const FLATPPL_EXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsFlatPPLExt)
+const RK_EXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
 
 # Positions read at every time, one row per channel. The regular later times share
 # conditioning patterns, and the first reads leave patterns to pad.
@@ -40,7 +41,7 @@ end
 @kernel function flatppl_field_density(field, spatial, temporal, L, fitted)
     support = fitted[1]
     geometry = support.geometry
-    return FLATPPL_EXT._gmrf_vecchia_density(field, spatial, temporal, L, geometry)
+    return RK_EXT._gmrf_vecchia_density(field, spatial, temporal, L, geometry)
 end
 
 function write_flatppl_field(directory, name, fx)
@@ -49,7 +50,7 @@ function write_flatppl_field(directory, name, fx)
         (; field=fx.x, spatial=2.5, temporal=3.0, fx.L, fitted); name=:density)
     # The arrays are data. FlatPPL fixes array sizes when it compiles, so the
     # program gives the footprint's sizes as numbers.
-    tables = pairs(ReactiveKernels._flatppl_input(fx.support.geometry))
+    tables = pairs(ReactiveKernelsFlatPPL.translate_input(fx.support.geometry))
     arrays = [k => ReactiveKernelsPPL._flatppl_data(k, v) for (k, v) in tables if !(v isa Int)]
     data = Dict(string(k) => value for (k, (_, value)) in arrays)
     geometry = join([v isa Int ? "$k = $v" : "$k = bound.tables.$k" for (k, v) in tables], ", ")

@@ -1,14 +1,29 @@
+module BayesianRegressionModelsReactiveKernelsFlatPPLExt
+
 # FlatPPL programs (`ReactiveKernels.flatppl_source`, `ReactiveKernelsPPL.flatppl_model`)
 # of a footprint `gmrf` field, an exact GP and the lognormal masses of `censored_pmf`.
-# A `_flatppl_function_call` method gives a form to FlatPPL alone. A source in
-# `_BRM_SOURCES` goes to JAX and C++ too.
+# Their native code loops in place or throws, which a program cannot. Each gets a form
+# that FlatPPL alone reads, by a method of `translate_call`. A source registered with
+# `ReactiveKernels.register_source_provider!` would go to JAX and C++ too.
+
+using BayesianRegressionModels
+using LinearAlgebra: LowerTriangular, diag
+import LogExpFunctions, SpecialFunctions
+using ReactiveKernels
+import ReactiveKernelsFlatPPL
+
+const BRM = BayesianRegressionModels
+const Prep = BRM.StatisticalPreparation
+
+# Translates the call of a prepared graph. `ReactiveKernelsFlatPPL` has no name for it
+# yet (snag `flatppl-public-n-4a131b23`).
+const translate_graph! = ReactiveKernels._FlatPPL.call!
 
 # A footprint field. The native density is one in-place pass over
 # the footprint (`_brm_vecchia_logdensity`), which has no translation. A program
 # reads the same footprint as plain padded tables, and its density is the graph
 # below, built from the scalar definitions the native code uses
 # (`src/gmrf_vecchia_kernels.jl`). `test/gmrf_vecchia_flatppl.jl` compares the two.
-using LinearAlgebra: LowerTriangular, diag
 
 # The footprint's conditioning systems as tables of one width, padded as the SVI
 # buckets are (`_brm_svi_field_pattern`). Distances and lags are listed once each.
@@ -98,19 +113,22 @@ ReactiveKernels.@kernel function _gmrf_vecchia_table_graph(field, spatial_length
 end
 
 # A program's data hold a footprint as its tables, so the graph's first step is done.
-ReactiveKernels._flatppl_input(f::BRM._BRMGMRFFootprint) = _gmrf_vecchia_tables(f)
-ReactiveKernels._flatppl_function_call(ctx, ::typeof(_gmrf_vecchia_tables), args) = only(args)
+ReactiveKernelsFlatPPL.translate_input(f::BRM._BRMGMRFFootprint) = _gmrf_vecchia_tables(f)
+ReactiveKernelsFlatPPL.translate_call(ctx, ::typeof(_gmrf_vecchia_tables), args) = only(args)
 const _gmrf_vecchia_table_density = ReactiveKernels.prepare(_gmrf_vecchia_table_graph)
+ReactiveKernelsFlatPPL.translate_call(ctx, ::typeof(BRM._brm_vecchia_logdensity), args) =
+    translate_graph!(ctx, _gmrf_vecchia_table_density, args)
 
 # x K₁(x). FlatPPL differentiates the product, and the two parts of that derivative
 # cancel as x goes to zero: at 1e-12 its error exceeds the slope. Below 0.1 the
 # program uses the series 1 + 2q Σ qᵏ (log(x/2) - dₖ) / (k! (k + 1)!), q = x²/4,
 # whose first five terms are exact to rounding there. FlatPPL evaluates both forms,
 # so each reads an x of its own range.
-function ReactiveKernels._flatppl_elementwise(ctx, ::typeof(BRM._brm_vecchia_matern))
-    F = ReactiveKernels._FlatPPL
-    special = F.once!(id -> "$id = standard_module(\"special-functions\", \"0.1\")", ctx, :special)
-    F.once!(ctx, :brm_matern) do id
+function ReactiveKernelsFlatPPL.elementwise(ctx, ::typeof(BRM._brm_vecchia_matern))
+    special = ReactiveKernelsFlatPPL.helper!(ctx, :special) do id
+        "$id = standard_module(\"special-functions\", \"0.1\")"
+    end
+    ReactiveKernelsFlatPPL.helper!(ctx, :brm_matern) do id
         digamma(n) = sum(1 / k for k in 1:(n - 1); init=0.0) - Float64(MathConstants.eulergamma)
         series = foldr(0:4; init="0.0") do k, tail
             c, d = 2 / (factorial(k) * factorial(k + 1)), (digamma(k + 1) + digamma(k + 2)) / 2
@@ -131,8 +149,8 @@ ReactiveKernels.@kernel function _gp_latent_graph(K, z)
     return L * z
 end
 const _gp_latent_flat = ReactiveKernels.prepare(_gp_latent_graph)
-ReactiveKernels._flatppl_function_call(ctx, ::typeof(Prep.gp_chol_latent), args) =
-    ReactiveKernels._FlatPPL.call!(ctx, _gp_latent_flat, args)
+ReactiveKernelsFlatPPL.translate_call(ctx, ::typeof(Prep.gp_chol_latent), args) =
+    translate_graph!(ctx, _gp_latent_flat, args)
 
 # The daily masses of a lognormal delay (`censored_pmf`). `_cd_pmf_lognormal` fills
 # arrays in a loop, which FlatPPL has no form for. The loop is not a recurrence: a lag
@@ -140,7 +158,6 @@ ReactiveKernels._flatppl_function_call(ctx, ::typeof(Prep.gp_chol_latent), args)
 # each lag's two integrals itself, from the same scalar definitions
 # (`src/censored_delays.jl`). FlatPPL has no incomplete gamma function, which the
 # gamma and Weibull delays need. `test/flatppl_forms.jl` compares the two.
-import LogExpFunctions, SpecialFunctions
 
 # The loops of these definitions run over literal ranges. RK's FlatPPL writer
 # translates no loop, so it reads them written out.
@@ -210,5 +227,7 @@ ReactiveKernels.@kernel function _cd_pmf_lognormal_graph(D, w, drop_zero, normal
     return normalise ? exp.(log_masses .- LogExpFunctions.logsumexp(log_masses)) : exp.(log_masses)
 end
 const _cd_pmf_lognormal_flat = ReactiveKernels.prepare(_cd_pmf_lognormal_graph)
-ReactiveKernels._flatppl_function_call(ctx, ::typeof(BRM._cd_pmf_lognormal), args) =
-    ReactiveKernels._FlatPPL.call!(ctx, _cd_pmf_lognormal_flat, args)
+ReactiveKernelsFlatPPL.translate_call(ctx, ::typeof(BRM._cd_pmf_lognormal), args) =
+    translate_graph!(ctx, _cd_pmf_lognormal_flat, args)
+
+end
