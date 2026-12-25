@@ -300,7 +300,7 @@ end
         @test src isa JAXSource
         if brm_jax_require_python()
             run = brm_jax_run(src, [brm_jax_inputs(rk, src)], [finite];
-                forms = BRM_JAX_DENSITY_FORMS)
+                forms = (BRM_JAX_DENSITY_FORMS..., "constrain_jit"))
             for (j, u) in enumerate(finite)
                 lp, g = LogDensityProblems.logdensity_and_gradient(problem, u)
                 res = run.datasets[1]["points"][j]

@@ -367,7 +367,7 @@ include(joinpath(@__DIR__, "jax_module_driver.jl"))
 # A stopping-ratio range's `jax.grad` needs RKPPL 0.1.198 (its stage loop was a
 # `lax.while_loop`, which JAX cannot reverse).
 @stestset "RKBRMI coarsened ordinal JAX module" begin
-  read = (BRM_JAX_DENSITY_FORMS..., "log_likelihood.jit")
+  read = (BRM_JAX_DENSITY_FORMS..., "log_likelihood.jit", "constrain_jit")
   # Every form of the first module has to run in Python.
   for (builder, forms) in ((@brm(begin
         eta ~ 0 + x

@@ -412,7 +412,7 @@ const TOY_CASES = [(0, 8, 1.5, 0.4), (2, 8, 0.5, 0.4), (2, 8, 1.5, 0.3), (2, 8, 
         @test src isa JAXSource
         brm_jax_require_python() || continue
         run = brm_jax_run(src, [entry_data(n.b; derived = false)], [[n.u]];
-            forms = BRM_JAX_DENSITY_FORMS)
+            forms = (BRM_JAX_DENSITY_FORMS..., "constrain_jit"))
         res = run.datasets[1]["points"][1]
         @test res["log_density"]["eager"] ≈ n.lp rtol = 1e-12
         @test res["log_density"]["jit"] ≈ n.lp rtol = 1e-12

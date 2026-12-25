@@ -168,7 +168,8 @@ function same_posterior_rk(brmi; seeds=1:3)
     rk, problem
 end
 
-function same_jax_module(rk, problem; seeds=1:2, forms=BRM_JAX_DENSITY_FORMS)
+function same_jax_module(rk, problem; seeds=1:2,
+        forms=(BRM_JAX_DENSITY_FORMS..., "constrain_jit"))
     src = jax_source(rk.model, BRM.rk_bound_plan(rk))
     @test src isa JAXSource
     brm_jax_require_python() || return

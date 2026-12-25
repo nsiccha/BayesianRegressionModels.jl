@@ -82,7 +82,7 @@ include("rkppl_delay_models.jl")
         gt = censored_pmf(Gamma(shape, scale); D = nlags, drop_zero = true, shift = gt_shift)
         s .~ Normal.(gt, 0.002)
     end)
-    check_model(rk_shift; values = (:gt,), us = [points(rk_shift)[1]], uncompiled = ())
+    check_model(rk_shift; values = (:gt,), uncompiled = ())
     # A delay family chosen by integer data (`family_by`): one JAX module serves
     # every choice. EpiNow2's `delay_dist + 1` (0 LogNormal, 1 Gamma with rate),
     # including a negative LogNormal meanlog where the unselected Gamma branch
