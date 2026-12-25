@@ -735,26 +735,45 @@ function _laplace_point(m::BRM.BRMNLMEModel, L, subjects, θ, σ, ω, H)
     u, mapping
 end
 
+# The mode search covers all units at once. A subject at whose sampled effects its own
+# search finds no mode leaves the batch: its effects go to zero, as those of any
+# subject outside the batch are, and the search runs again, so the others keep the
+# values they have without it. `kept` marks the subjects the state holds. There is no
+# state when the failure is not one subject's or does not come from its sampled effects.
 function _laplace_state(m::BRM.BRMNLMEModel, integrated, subjects, θ, σ, ω, H)
     L = _laplace_problem(m, integrated)
-    u, mapping = _laplace_point(m, L, subjects, θ, σ, ω, H)
-    u === nothing && return L, nothing, mapping
-    state = BRM._brm_spl_mode!(L.p, u[L.p.population])
-    L, (state.finite ? state : nothing), mapping
+    kept = trues(length(subjects))
+    while true
+        u, mapping = _laplace_point(m, L, subjects[kept], θ, σ, ω,
+            H isa AbstractMatrix ? H[:, kept] : H[kept])
+        u === nothing && return L, nothing, mapping, kept
+        state = BRM._brm_spl_mode!(L.p, u[L.p.population])
+        state.finite && return L, state, mapping, kept
+        units = Set(L.owners[t] for t in findall(state.failed))
+        failed = kept .& [i in units for i in subjects]
+        any(failed) && failed != kept || return L, nothing, mapping, kept
+        kept = kept .& .!failed
+    end
 end
 
-_laplace_values(m, L, state, subjects) =
-    BRM._brm_spl_unit_values(L.p, state, L.owners, length(m.view.levels))[subjects]
+# The subjects' values: -Inf for each one the state does not hold.
+function _laplace_values(m, L, state, subjects, kept)
+    ℓ = fill(-Inf, length(subjects))
+    state === nothing || (ℓ[kept] .= BRM._brm_spl_unit_values(L.p, state, L.owners,
+        length(m.view.levels))[subjects[kept]])
+    ℓ
+end
 
 function NE.laplace_conditionals_and_gradients(m::BRM.BRMNLMEModel, integrated, subjects,
         θ, σ, ω, H)
-    L, state, _ = _in_support(() -> _laplace_state(m, integrated, subjects, θ, σ, ω, H))
+    L, state, _, kept = _in_support(() -> _laplace_state(m, integrated, subjects, θ, σ, ω, H))
     G = H isa AbstractMatrix ? zeros(Float64, size(H)) :
         [zeros(Float64, length(h)) for h in H]
-    state === nothing && return fill(-Inf, length(subjects)), G
-    ℓ = _laplace_values(m, L, state, subjects)
+    ℓ = _laplace_values(m, L, state, subjects, kept)
+    state === nothing && return ℓ, G
     _, g = _in_support(() -> BRM._brm_spl_value_and_gradient(L.p, state; prior=false))
     for (k, i) in enumerate(subjects)
+        kept[k] || continue
         fam, pos = _eta_entries(m, i)
         for (e, (f, q)) in enumerate(zip(fam, pos))
             f in L.key && continue
@@ -766,14 +785,14 @@ function NE.laplace_conditionals_and_gradients(m::BRM.BRMNLMEModel, integrated, 
 end
 
 function NE.laplace_conditional_moments(m::BRM.BRMNLMEModel, integrated, subjects, θ, σ, ω, H)
-    L, state, _ = _in_support(() -> _laplace_state(m, integrated, subjects, θ, σ, ω, H))
+    L, state, _, kept = _in_support(() -> _laplace_state(m, integrated, subjects, θ, σ, ω, H))
     M = H isa AbstractMatrix ? Matrix{Float64}(H) : [Vector{Float64}(h) for h in H]
-    state === nothing && return fill(-Inf, length(subjects)), M,
-        [Matrix{Float64}[] for _ in subjects]
-    ℓ = _laplace_values(m, L, state, subjects)
+    ℓ = _laplace_values(m, L, state, subjects, kept)
+    state === nothing && return ℓ, M, [Matrix{Float64}[] for _ in subjects]
     chol = _family_cholesky(m, ω)
     sets = Vector{Int}[]; owners = Tuple{Int,Int,UnitRange{Int}}[]
     for (k, i) in enumerate(subjects)
+        kept[k] || continue
         _, pos = _eta_entries(m, i)
         offset = 0
         for f in m.view.subject_families[i]
@@ -799,10 +818,13 @@ end
 
 function NE.laplace_conditionals_and_population_gradient(m::BRM.BRMNLMEModel, integrated,
         subjects, θ, σ, ω, H)
-    L, state, mapping = _in_support(() -> _laplace_state(m, integrated, subjects, θ, σ, ω, H))
-    state === nothing && return fill(-Inf, length(subjects)), fill(NaN, length(θ)),
+    L, state, mapping, kept = _in_support(
+        () -> _laplace_state(m, integrated, subjects, θ, σ, ω, H))
+    ℓ = _laplace_values(m, L, state, subjects, kept)
+    # The gradient is of the sum over the batch, which one infeasible subject leaves
+    # without a value.
+    (state === nothing || !all(kept)) && return ℓ, fill(NaN, length(θ)),
         fill(NaN, length(σ)), fill(NaN, length(ω))
-    ℓ = _laplace_values(m, L, state, subjects)
     chosen = falses(length(m.view.levels)); chosen[subjects] .= true
     _, g = _in_support() do
         BRM._brm_spl_value_and_gradient(L.p, state; prior=false, active=chosen[L.owners])
