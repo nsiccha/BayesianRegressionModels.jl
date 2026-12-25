@@ -44,6 +44,18 @@ end
     return RK_EXT._gmrf_vecchia_density(field, spatial, temporal, L, geometry)
 end
 
+# The FlatPPL set and the JSON value of one table. Integer cells are read as the
+# record `ReactiveKernels.flatppl_segments` makes of them.
+flatppl_column(x::Vector{Float64}) = ("cartpow(reals, $(length(x)))", x)
+flatppl_column(x::Vector{Int}) = ("cartpow(integers, $(length(x)))", x)
+flatppl_column(x::Vector{Bool}) = ("cartpow(booleans, $(length(x)))", x)
+function flatppl_column(x::Vector{Vector{Int}})
+    s = ReactiveKernels.flatppl_segments(x)
+    fields = [k => flatppl_column(getproperty(s, k)) for k in (:values, :starts, :ends, :cells)]
+    ("cartprod($(join(["$k = $domain" for (k, (domain, _)) in fields], ", ")))",
+        Dict(string(k) => value for (k, (_, value)) in fields))
+end
+
 function write_flatppl_field(directory, name, fx)
     fitted = [fx.support]
     src = ReactiveKernels.flatppl_source(flatppl_field_density,
@@ -51,7 +63,7 @@ function write_flatppl_field(directory, name, fx)
     # The arrays are data. FlatPPL fixes array sizes when it compiles, so the
     # program gives the footprint's sizes as numbers.
     tables = pairs(ReactiveKernelsFlatPPL.translate_input(fx.support.geometry))
-    arrays = [k => ReactiveKernelsPPL._flatppl_data(k, v) for (k, v) in tables if !(v isa Int)]
+    arrays = [k => flatppl_column(v) for (k, v) in tables if !(v isa Int)]
     data = Dict(string(k) => value for (k, (_, value)) in arrays)
     geometry = join([v isa Int ? "$k = $v" : "$k = bound.tables.$k" for (k, v) in tables], ", ")
     domain = "cartprod($(join(["$k = $d" for (k, (d, _)) in arrays], ", ")))"
