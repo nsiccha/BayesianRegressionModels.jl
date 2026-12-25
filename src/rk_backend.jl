@@ -2646,6 +2646,11 @@ function _rk_evidence_bound(bound, data::AbstractDict, response::Symbol,
         parameters::Set{Symbol}, assign_names::Set{Symbol})
     prefix = "RK backend"
     isnothing(bound) && return nothing
+    # A formula holds `Inf` as a name and `-Inf` as a call on it.
+    for endpoint in (-Inf, Inf)
+        _brm_open_endpoint(bound, endpoint) &&
+            return _rk_evidence_literal(endpoint, response, side)
+    end
     bound isa Number && return _rk_evidence_literal(
         Float64(bound), response, side)
     bound isa NamedColumn || error(
@@ -2666,19 +2671,20 @@ function _rk_evidence_literal(value::Float64, response::Symbol, side::String)
     prefix = "RK backend"
     isnan(value) && error(
         "$prefix: response `$response` $side bound is NaN")
-    # One-sided = omitted side: ±Inf normalizes to nothing (the thin layer
-    # accepts finite literals only, and the omission is semantics-preserving).
-    isinf(value) && return nothing
-    value
+    isfinite(value) && return value
+    # An infinite bound on its own side is an omitted side (the thin layer
+    # accepts finite literals only). The other infinity is no open side.
+    value == (side == "lower" ? -Inf : Inf) && return nothing
+    error("$prefix: response `$response` $side bound is `$value`, which leaves " *
+          "no values; write `nothing` for an open side")
 end
 
 function _rk_evidence_name_bound(name::Symbol, response::Symbol, side::String,
         consts::Dict{Symbol,Float64}, aliases::Dict{Symbol,Symbol},
         parameters::Set{Symbol}, assign_names::Set{Symbol})
     prefix = "RK backend"
-    # `Inf`/`NaN` arrive as names (Julia globals, not literals); resolve them
-    # before the use-ref walk so Inf omits and NaN fails with its own error.
-    name === :Inf && return _rk_evidence_literal(Inf, response, side)
+    # `NaN` arrives as a name (a Julia global, not a literal); resolve it before
+    # the use-ref walk so it fails with its own error.
     name === :NaN && return _rk_evidence_literal(NaN, response, side)
     kind, value = _rk_resolve_use_ref(name, consts, aliases, parameters,
         assign_names, "response `$response` $side bound")

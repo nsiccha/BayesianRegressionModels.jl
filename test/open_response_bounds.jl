@@ -1,7 +1,8 @@
 # An infinite bound leaves a response's side open, as `nothing` does and as in
 # `Distributions.truncated`: `truncated.(Normal.(mu, 1), 0.5, Inf)`. SBBRMI
 # refused it ("bound `Inf` must be backed by observed data"), and a `@plate` cell
-# with one did not transpile, while RKBRMI built both.
+# with one did not transpile. RKBRMI refused a literal lower `-Inf` in a formula and
+# dropped an impossible bound, a lower `Inf`: it fitted the law without it.
 #
 # Oracles: the Stan program of the same model written with `nothing`, and the
 # density of each model from Distributions alone, on compiled Stan and on RKBRMI.
@@ -24,6 +25,7 @@ const ORB = OpenResponseBounds
 
 const X = [-1.0, 0.0, 1.0, 2.0]
 const DATA = (; x=X, y=[0.6, 0.9, 0.7, 1.4], z=[0.6, 0.9, 1.4, 1.1], w=[0.7, 1.2, 0.8, 1.9],
+    v=[0.4, 1.1, 0.9, 1.7], r=[0.2, -0.4, 1.3, 2.2],
     lo=[0.5, -Inf, 0.5, -Inf], hi=[Inf, 1.5, Inf, 2.0], k=[1, 2, 1, 3], code=[1, 2, 2, 1])
 stan_program(model; data=DATA) = stan_code(SBBRMI(model(data); mod=ORB, total_groups=()))
 
@@ -122,11 +124,17 @@ end
 
 @stestset "a response open below has the density of its one bound" begin
     model = ORB.model(:(y .~ truncated.($LAW, -Inf, 2.0)), :(z .~ censored.($LAW, -Inf, 1.4)),
-        :(w .~ truncated.($LAW, lo, 2.0)))(DATA)
+        :(w .~ truncated.($LAW, lo, 2.0)),
+        # RKBRMI plans a Gamma response on another path than a Gaussian one.
+        :(v .~ truncated.(Gamma.(2.0, exp.(mu)), -Inf, 2.0)),
+        :(r .~ weighted.(truncated.($LAW, -Inf, Inf), fweights(k))))(DATA)
     density = oracle((i, d) -> logpdf(truncated(d, nothing, 2.0), DATA.y[i]) +
         logpdf(censored(d, nothing, 1.4), DATA.z[i]) +
-        logpdf(truncated(d, DATA.lo[i], 2.0), DATA.w[i]))
+        logpdf(truncated(d, DATA.lo[i], 2.0), DATA.w[i]) +
+        logpdf(truncated(Gamma(2.0, exp(mean(d))), nothing, 2.0), DATA.v[i]) +
+        DATA.k[i] * logpdf(d, DATA.r[i]))
     check_stan(model, "open-response-below", density)
+    check_rk(model, density)
 end
 
 @stestset "a cell's open sides have the density of its one bound" begin
@@ -146,7 +154,10 @@ end
         for law in (:($wrapper.($LAW, Inf, nothing)), :($wrapper.($LAW, nothing, -Inf)),
                 :($wrapper.($LAW; lower=Inf)), :($wrapper.($LAW; upper=-Inf)))
             @test_throws "sbimpl: bound" stan_program(ORB.model(:(y .~ $law)))
+            @test_throws "which leaves no values" RKBRMI(ORB.model(:(y .~ $law))(DATA))
         end
+        gamma = :($wrapper.(Gamma.(2.0, exp.(mu)), Inf, nothing))
+        @test_throws "response v lower bound" RKBRMI(ORB.model(:(v .~ $gamma))(DATA))
         @test_throws Exception stan_program(ORB.cell(
             :(y[i] ~ $wrapper(Normal(mu[i], 1.0); lower=Inf))))
     end
