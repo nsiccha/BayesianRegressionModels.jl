@@ -193,6 +193,57 @@ svi_collapsed_nlme() = brm_nlme_model(SVI_COLLAPSED_RK;
     @test exp.(history.values[n+1:2n, 1]) ≈ d.coupling.units[1].marginal_sd
 end
 
+# The covariance of the globals that a streaming window's prior holds, from its
+# gradient, and its log density at the mean.
+function svi_collapsed_prior(m, state)
+    t = first(BRM._brm_svi_checkout!(m; global_coordinates=nothing, previous=state)).target
+    t, q = BRM._brm_svi_initialize(t, state, state.q.family; start=nothing, inits=nothing,
+        global_scale=1.0, unit_scale=1.0)
+    D = length(q.μ)
+    term(g) = BRM._brm_svi_global_term(t.prior, t, g)
+    H = reduce(hcat, (last(term(q.μ .- δ)) .- last(term(q.μ .+ δ))) ./ 2
+        for δ in eachcol(Matrix{Float64}(I, D, D)))
+    (; t, q, covariance=inv(Symmetric((H + H') / 2)), value=first(term(q.μ)))
+end
+
+@stestset "a streaming window carries the joint factor of collapsed sparse globals" begin
+    m = svi_collapsed_nlme()
+    opt = (; SVI_COLLAPSED_OPT..., max_iterations=320, centering=nothing)
+    fit = brm_svi_fit(m; opt..., rng=Xoshiro(101), ndraws=20_000, sparse_globals=:collapsed)
+    d = fit.diagnostics
+    state = brm_svi_checkpoint(fit)
+    prior = svi_collapsed_prior(m, state)
+    # The next window's prior is the q the draws come from, correlations included.
+    C = cov(fit.draws[d.globals, :]; dims=2)
+    s = sqrt.(diag(prior.covariance))
+    @test sqrt.(diag(C)) ≈ s rtol = 0.03
+    drawn, carried = C ./ (s * s'), prior.covariance ./ (s * s')
+    @info "sparse globals' correlations" strongest=minimum(carried) error=maximum(abs, drawn - carried)
+    @test maximum(abs, drawn - carried) < 0.04
+    @test minimum(carried) < -0.3        # control: there is a correlation to carry
+    @test prior.value ≈ -(logdet(Symmetric(prior.covariance)) + length(d.globals) * log(2π)) / 2
+    # Through Serialization, and as a window's own state.
+    io = IOBuffer(); serialize(io, state); seekstart(io)
+    @test svi_collapsed_prior(m, deserialize(io)).covariance == prior.covariance
+
+    # A window goes on with the joint factor without being told, starts from it, and
+    # its curvature is the carried precision, whatever its units read.
+    none = brm_svi_fit(state, m; opt..., max_iterations=0, ndraws=20_000, rng=Xoshiro(3))
+    @test none.diagnostics.sparse_globals.mode === :collapsed
+    @test cov(none.draws[d.globals, :]; dims=2) ./ (s * s') ≈ carried atol = 0.04 * length(s)
+    @test brm_svi_checkpoint(none).q.joint.precision ≈ state.q.joint.precision
+    next = brm_svi_fit(state, m; opt..., max_iterations=64, ndraws=0, rng=Xoshiro(4))
+    sites = next.diagnostics.optimizer.run.sites
+    P = SparseMatrixCSC(size(sites.sum)..., sites.sum.colptr, sites.sum.rowval, sites.prior)
+    kept = state.q.joint.positions
+    @test issubset(kept, sites.base.globals)
+    @test inv(prior.covariance)[sites.base.globals, sites.base.globals] ≈ Matrix(P) rtol = 1e-6
+    @test next.diagnostics.sparse_globals.fallbacks == 0
+    @test all(exp.(next.diagnostics.q.ρ[kept]) .< 1.001 .* s[kept])
+    @test_throws "which streaming keeps" brm_svi_fit(state, m; opt..., max_iterations=1,
+        sparse_globals=:sites)
+end
+
 @stestset "collapsed sites under the default centering and coupling" begin
     m = svi_collapsed_nlme()
     ex = SVI_COLLAPSED_EXACT

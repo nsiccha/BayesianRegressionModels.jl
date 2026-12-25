@@ -107,13 +107,15 @@ end
 
 # What a data-only state records about its global factor beyond the factor
 # itself: the semantic key of each global and whether this binding's data
-# reached it. A streaming carry keeps a global reached once reached.
-function _brm_svi_global_record(m, q, globals, factors; previous=nothing)
+# reached it. A streaming carry keeps a global reached once reached. The joint factor
+# of collapsed `sites` comes with it (src/nlme_svi_collapsed.jl).
+function _brm_svi_global_record(m, q, globals, factors; previous=nothing, sites=nothing)
     informed = _brm_svi_informed(m, factors)[globals]
     previous === nothing || !hasproperty(previous, :informed) ||
         (informed .|= previous.informed)
+    joint = _brm_svi_joint_factor(sites, q)
     merge(_brm_svi_global_factor(q), (; keys=_brm_svi_coordinate_keys(m)[globals],
-        informed=Vector{Bool}(informed)))
+        informed=Vector{Bool}(informed)), joint === nothing ? (;) : (; joint))
 end
 
 # ── Sources: what a slice state, or a start, says about each coordinate ─────

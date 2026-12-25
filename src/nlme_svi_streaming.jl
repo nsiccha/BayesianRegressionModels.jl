@@ -53,6 +53,10 @@ include("nlme_svi_unit_streaming.jl")
 
 _brm_svi_global_factor(q) = deepcopy((; q.family, q.μ, q.ρ, q.Β))
 
+# The sites a fit's sparse globals ended with.
+_brm_svi_fit_sites(d) = hasproperty(d, :optimizer) && hasproperty(d.optimizer, :run) &&
+    hasproperty(d.optimizer.run, :sites) ? d.optimizer.run.sites : nothing
+
 function _brm_svi_source_id(rk)
     emitted = _rk_retained_program(rk)
     io = IOBuffer()
@@ -230,7 +234,7 @@ function brm_svi_checkpoint(fit)
     factors = _brm_svi_factors(m)
     BRMSVIState(3, deepcopy(state), _brm_svi_source_id(m.backend),
         copy(m.view.coordinates[d.globals]),
-        _brm_svi_global_record(m, d.q, d.globals, factors),
+        _brm_svi_global_record(m, d.q, d.globals, factors; sites=_brm_svi_fit_sites(d)),
         units, m.view.group,
         Tuple(keys(m.view.nested_groups)), m.view.shared_groups, fixed,
         m.view.unit_partition, layout, 0)
@@ -264,7 +268,8 @@ function _brm_svi_previous_ownership!(estimated, seeds, promoted, m, previous::B
 end
 
 function _brm_svi_carried_state(previous::BRMSVIState, t, q,
-        centering_maps=_brm_svi_centering_maps(t, q), projection=_brm_svi_field_projection(t,q))
+        centering_maps=_brm_svi_centering_maps(t, q), projection=_brm_svi_field_projection(t,q);
+        sites=nothing)
     m = t.m
     options = _brm_svi_separator_options(t)
     t.field_states === :units && (options = merge(options, (; field_states=:units)))
@@ -272,7 +277,7 @@ function _brm_svi_carried_state(previous::BRMSVIState, t, q,
     projection === nothing || (layout = merge(layout, (; field_projection=projection)))
     BRMSVIState(3, deepcopy(previous.preprocessing), previous.source_id,
         copy(previous.globals), _brm_svi_global_record(m, q, t.globals, t.ownership.factors;
-            previous=previous.q),
+            previous=previous.q, sites),
         _brm_svi_save_units!(deepcopy(previous.units), m, q, t.units;
             levels=_brm_svi_unit_levels(t), centering_maps), previous.group,
         previous.nested, previous.shared, copy(previous.fixed),
@@ -410,7 +415,7 @@ function _brm_svi_family(previous::BRMSVIState, family)
     family
 end
 
-struct _BRMSVIStreamingPrior{G,H,Q,P}
+struct _BRMSVIStreamingPrior{G,H,Q,P,J}
     global_factor::G
     geometry::H
     units::Q
@@ -422,6 +427,8 @@ struct _BRMSVIStreamingPrior{G,H,Q,P}
     # A coupled checkpoint's regression of each carried unit's coupled rows on its
     # coupled globals (`nothing` for a new unit or an uncoupled checkpoint).
     coupling::Vector{Union{Nothing,NamedTuple}}
+    # The joint factor of the globals it holds (`_brm_svi_joint_prior`), or `nothing`.
+    joint::J
 end
 
 function _brm_svi_initialize(t, previous::BRMSVIState, family;
@@ -456,7 +463,7 @@ function _brm_svi_initialize(t, previous::BRMSVIState, family;
     end
     prior = _BRMSVIStreamingPrior(_brm_svi_global_factor(q),
         _brm_svi_global_geometry(q), deepcopy((; q.M, q.Λ, q.U)), carried, t.prior, controls,
-        couplings)
+        couplings, _brm_svi_joint_prior(get(q0, :joint, nothing), q0))
     # Frozen preprocessing has matched the field geometry and channel labels,
     # and every carried block above has matched its coordinates. Their joint
     # Gaussian replaces the authored field prior, including its global states.
@@ -473,7 +480,13 @@ _brm_svi_carried_precision(h::_BRMSVIQRGeometry, x) = _brm_svi_global_precision(
 function _brm_svi_global_term(prior::_BRMSVIStreamingPrior, t, g)
     δ = g - prior.global_factor.μ
     h = prior.geometry
-    _svi_streaming_global(δ, _brm_svi_carried_precision(h, δ), _brm_svi_global_logdet(h))
+    precision_δ, logdet_cov = _brm_svi_carried_precision(h, δ), _brm_svi_global_logdet(h)
+    if prior.joint !== nothing
+        (; positions, precision, logdet_change) = prior.joint
+        precision_δ[positions] .= precision * δ[positions]
+        logdet_cov += logdet_change
+    end
+    _svi_streaming_global(δ, precision_δ, logdet_cov)
 end
 
 _brm_svi_carried_unit(δ, Λ, U) = _svi_streaming_dense(δ, Λ, U)
@@ -495,6 +508,9 @@ function _brm_svi_unit_prior!(gg, gz, prior::_BRMSVIStreamingPrior, t, i, g, z)
 end
 
 function _brm_svi_device_prior(t, prior::_BRMSVIStreamingPrior)
+    prior.joint === nothing || throw(ArgumentError("brm_svi_fit: the previous window's " *
+        "sparse globals have a joint factor (sparse_globals = :collapsed), which " *
+        "requires device=:cpu"))
     # A resumed optimizer may have moved away from its frozen prior.
     _brm_svi_require_device_geometry((; prior.global_factor..., prior.units.Λ), 0)
     h = prior.geometry
