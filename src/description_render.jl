@@ -1542,7 +1542,8 @@ sentences are followed by its own equations (`description.sections`). An
 incomplete description opens by naming how many parts have no description and
 their callables. Every prior row owns a model-scoped
 anchor; component references link to these targets by default. `prior_anchors`
-remain additional outbound links. Use `prefix` for repeated model instances.
+remain additional outbound links, in a last table column that is there only
+when at least one prior has one. Use `prefix` for repeated model instances.
 The page is written in the description's language (`texts=` of `brm_description`).
 """
 function brm_description_markdown(description::BRMDescription;prefix=nothing)
@@ -1571,14 +1572,17 @@ function brm_description_markdown(description::BRMDescription;prefix=nothing)
                 "priors $(targets[target]) and $(p.id) share the link target $target"))
             targets[target]=p.id
         end
+        # The outbound-link column is there only when some prior has a link.
+        linked=any(p->!isnothing(p.anchor),description.priors)
         println(io,"\n",text(:effective_priors),"\n\n| ",text(:logical_parameter_column)," | ",
-            text(:distribution_column)," | ",text(:prior_listing_column)," |\n| --- | --- | --- |")
+            text(:distribution_column)," |",linked ? " "*text(:prior_listing_column)*" |" : "",
+            "\n| --- | --- |",linked ? " --- |" : "")
         for (index,p) in enumerate(description.priors)
             label=text(:prior_prefix)*string(index)
             family=p.distribution isa BRMDescriptionComponent ? _brmd_family_caption(p.distribution) : text(:declared_prior)
             link=isnothing(p.anchor) ? "" : "["*text(:prior_listing_link)*"]("*replace(p.anchor," "=>"%20")*")"
             println(io,"| <span id=\"",brm_description_prior_anchor(p;prefix),"\"></span>",label," | ",
-                text(:prior_definition_reference;family,label)," | ",link," |")
+                text(:prior_definition_reference;family,label)," |",linked ? " "*link*" |" : "")
         end
         println(io,"\n",text(:prior_definitions))
         for (index,p) in enumerate(description.priors)

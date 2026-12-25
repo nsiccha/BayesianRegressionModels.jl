@@ -120,7 +120,7 @@ end
     @info "German texts exercised by the synthetic models" used=length(used) total=length(keys(EN.texts))
     hierarchical=brm_description_markdown(brm_description(TEXT_DESCRIPTORS.hierarchical;texts=DE))
     @test startswith(hierarchical,"Vollständige Modellbeschreibung.\n")
-    @test occursin("\nEffektive A-priori-Verteilungen:\n\n| Logischer Parameter | Verteilung und Träger | A-priori-Verzeichnis |",hierarchical)
+    @test occursin("\nEffektive A-priori-Verteilungen:\n\n| Logischer Parameter | Verteilung und Träger |\n| --- | --- |\n",hierarchical)
     @test occursin("\nNotation:\n",hierarchical) && occursin("\nAchse: ",hierarchical)
     @test occursin("**K1.** ",hierarchical)
     gaps=brm_description_markdown(brm_description(TEXT_DESCRIPTORS.horseshoe;texts=DE))
@@ -130,6 +130,30 @@ end
     @test occursin("\nAbdeckungslücken:\n\n- Keine wissenschaftliche Beschreibung für prior_allocation bei (:allocation, :mu)",gaps)
     @test any(p->occursin("\\operatorname{Exponential}_{\\mathrm{Rate}}",p) ||
         occursin("\\operatorname{Exponential}_{\\mathrm{Skala}}",p),pages)
+end
+
+# The outbound-link column of the prior table is there only when a prior has a
+# link (snag brm-description-9544b0c1).
+@testset "the prior-listing column needs an outbound link" begin
+    d=TEXT_DESCRIPTORS.hierarchical
+    # Header, separator and rows: the table ends before the prior definitions.
+    table(r)=filter(startswith("| "),split(first(split(brm_description_markdown(r),"\n**")),'\n'))
+    plain=brm_description(d)
+    @test length(plain.priors)>1 && all(p->isnothing(p.anchor),plain.priors)
+    rows=table(plain)
+    @test rows[1:2]==["| Logical parameter | Distribution and support |","| --- | --- |"]
+    @test length(rows)==2+length(plain.priors)
+    @test all(row->count('|',row)==3 && endswith(row," below |"),rows[3:end])
+    # One linked prior keeps the column, with an empty cell for the others.
+    anchors=Dict(first(plain.priors).id=>"#source")
+    rows=table(brm_description(d;prior_anchors=anchors))
+    @test rows[1:2]==["| Logical parameter | Distribution and support | Prior listing |","| --- | --- | --- |"]
+    @test length(rows)==2+length(plain.priors)
+    @test endswith(rows[3]," below | [prior listing](#source) |")
+    @test all(row->count('|',row)==4 && endswith(row," below |  |"),rows[4:end])
+    german=table(brm_description(d;prior_anchors=anchors,texts=DE))
+    @test german[1]=="| Logischer Parameter | Verteilung und Träger | A-priori-Verzeichnis |"
+    @test endswith(german[3]," | [Verzeichniseintrag](#source) |")
 end
 
 @testset "hooks write in the description's language" begin
