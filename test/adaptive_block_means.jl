@@ -142,8 +142,9 @@ walked(df) = @brm df begin
 end
 
 layout_names(rk) = String.(BRM._rk_layout_coordinate_names(rk))
-# The `k`-th population coefficient of `mu`; a single one has no index.
-coefficient(names, k) = findall(startswith("pop_mu.beta_pop"), names)[k]
+# The `k`-th population coefficient of `mu`; a lone intercept has its own name.
+coefficient(names, k) =
+    findall(n -> n == "mu_Intercept" || startswith(n, "pop_mu.beta_pop."), names)[k]
 
 # The `(group, coefficient)` margins whose mean is a coordinate of its own.
 split_margins(rows) = Set((r.group, r.margin.coefficient) for r in rows if r.level === :mean)
@@ -366,7 +367,7 @@ end
         effects = Dict(g => exp(y[only(b.log_scales)]) .* vec(y[b.effects])
                        for (g, b) in blocks)
         column(g) = getproperty(df, g)
-        beta = y[at(names, "pop_mu.beta_pop.1")]
+        beta = y[coefficient(names, 1)]
         if !(:b in parents)
             share = [count(==(l), df.b) for l in blocks[:b].ranef.levels] ./ length(df.y)
             beta += dot(share, effects[:b])
@@ -377,7 +378,7 @@ end
                 effects[g][findfirst(==(column(g)[row]), blocks[g].ranef.levels)]
             end
             if model === interaction    # the level's mean of `x` times its slope
-                total += mean(df.x[df.ab .== l]) * y[at(names, "pop_mu.beta_pop.2")]
+                total += mean(df.x[df.ab .== l]) * y[coefficient(names, 2)]
             end
             @test x[blocks[finer].effects[1, i]] ≈ total
         end
@@ -428,6 +429,19 @@ end
     @test z ≈ last(WarmupHMC.reparametrizer(adaptive_centering_problem(rk, target, AD))(x))
     # The default describes the wrapper without the split.
     @test isnothing(adaptive_centering_frame(rk).fixed)
+    # A level of `ab` inside the head level of `a` or `b` reads the weighted sum
+    # of that grouping's contrasts, any other one containing cell per grouping.
+    inside = adaptive_centering_frame(RKBRMI(interaction(df)); block_means=true)
+    @test Set(c.group for c in inside.cells if c.level === :mean) == Set((:a, :b))
+    for cell in inside.cells
+        cell.group === :ab || continue
+        parents = Dict(g => count(c -> inside.cells[c].group === g, cell.location.containers)
+                       for g in (:a, :b))
+        for (g, n) in ((:a, 4), (:b, 5))
+            weights = [r.weight for r in cell.location.sums if inside.cells[r.cell].group === g]
+            @test parents[g] == 1 ? isempty(weights) : weights ≈ fill(1 / (sqrt(n) - 1), n - 1)
+        end
+    end
 end
 
 @stestset "sampling returns model coordinates; other controls are refused" begin
@@ -473,4 +487,11 @@ end
         @test split_margins(adaptive_centering_controls(adaptive, sb)) == expected
         check_exact(target, adaptive, rng)
     end
+    # A grouping inside two split ones.
+    sb = SBBRMI(interaction(df); mod=@__MODULE__, total_groups=())
+    target = Base.invokelatest(StanBlocks.stan_instantiate, sb.model)
+    adaptive = adaptive_centering_problem(sb, target, AD)
+    @test split_margins(adaptive_centering_controls(adaptive, sb)) ==
+        Set([(:a, :Intercept), (:b, :Intercept)])
+    check_exact(target, adaptive_centering_problem(sb, target, AD; centeredness=0.6), rng)
 end
