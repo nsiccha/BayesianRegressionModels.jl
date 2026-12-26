@@ -57,6 +57,10 @@ instead of failing at run time.
   numbers the transport declares.
 - `brm_svi_checkpoint`'s documentation says which stored states continue in a later
   version: those of BRM 0.2.441 and later, and earlier ones with smooth terms.
+- Since 0.3.167, `brm_coordinate_transport` and `brm_nlme_joint_map` refuse two models
+  built separately from the same data ("build both backends from the same BRMI
+  instance"), because each model holds its own copy of the columns. Build the model once
+  and pass it to both backends: `RKBRMI(model)` and `SBBRMI(model)`.
 
 ## 0.3.170
 
