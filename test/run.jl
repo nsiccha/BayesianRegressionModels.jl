@@ -38,6 +38,14 @@ isempty(_RUN_FILES) && error("test/run.jl: name the test files to run")
 for file in _RUN_FILES
     isfile(file.path) || error("test/run.jl: no test file $(file.path)")
 end
+# Check just the requested files here. A new, unrelated file in a developer's
+# checkout must not stop a run. External paths (including runner fixtures)
+# have no entry in this directory's manifest.
+if !isdefined(@__MODULE__, :TestGroups)
+    include("groups.jl")
+end
+TestGroups.check_listed(TestGroups.manifest(),
+    (basename(f.path) for f in _RUN_FILES if samefile(dirname(f.path), @__DIR__)))
 
 # Filters choose `@stestset` blocks (`testset_filter.jl`). A file without one would
 # run whole and read as if only the named sets had run.

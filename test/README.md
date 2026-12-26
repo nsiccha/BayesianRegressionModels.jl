@@ -125,6 +125,64 @@ A warm `kb-julia-session` that loaded that commit and applied no source edit
 counts: its results stand for the commit, and a fresh-process rerun repeats
 them. After a source fix, rerun only the files the fix can affect.
 
+### Running groups on GitHub
+
+Choose only the affected files under `[groups]` in [groups.toml](groups.toml).
+The **Test a commit** workflow takes group names and individual filenames
+joined by `+`. Once the workflow is on the default branch and the KB supports
+file selection, for example, run
+
+```sh
+kb-ci-test cpp+adaptive_centering.jl+rk_fitted_state.jl
+```
+
+This runs every file in `cpp` and just the two other files named. Use the
+basename with `.jl`. A blank request, unknown name, repeated file (including
+overlap with a group), host test or helper stops the plan before model jobs
+start. A push alone supplies no selection. Only an explicit `all` requests
+the entire GitHub suite.
+
+For `all`, the planner leaves out a separate run of a script that a test
+with the same environment and thread count already includes in full.
+It recognizes top-level `include("file.jl")` and
+`include(joinpath(@__DIR__, "file.jl"))`. Conditional or partial includes
+leave the script in the plan. A named file or group always runs as requested.
+If several tests include the same script, each still runs its own include.
+
+Groups with the same environment and thread count share machines, aiming
+for about 150 minutes of tests per job. Each group runs its selected files
+in the listed order in a fresh Julia process. A failed process leaves the
+other groups running and makes the job fail at the end. GitHub runs at most
+ten jobs at a time and queues any further jobs. To inspect the jobs without
+submitting, run this from the repository root.
+
+```sh
+julia --project=@stdlib -e 'include("test/groups.jl")
+    foreach(println, TestGroups.plan(TestGroups.read_groups(), only(ARGS)))' \
+    cpp+adaptive_centering.jl+rk_fitted_state.jl
+```
+
+To check the list locally, run `julia --project=@stdlib test/groups_check.jl`.
+To run one group in a prepared environment, use e.g.
+`julia --project=test test/run_group.jl cpp`. Unset `BRM_TEST_FILTER` first.
+Check `[threads]` and `[environment]` for extra requirements. For JAX,
+set `RK_JAX_PYTHON` to the interpreter with the pinned JAX fork. GitHub sets up
+the requested tools and verifies the repaired Julia 1.10.12 image and
+loaded Enzyme libraries before model tests. Check the per-file summaries
+for broken or skipped checks before counting a result.
+
+When adding a Julia file to this directory, list it exactly once. The local
+`test/run.jl` checks the requested files before starting any of them. Put a
+standalone test in a group with the same requirements, or under `[host]`
+with the reason it needs a separate run. Put fixtures, workers and shared
+helpers under `[support]`. A run of `all` leaves the host list to be run
+separately. For a test that relies on an unloaded extension, use a group
+of its own. Only add a file to `[seconds]` after a successful whole-file
+run on GitHub with no filters or skips. The planner uses these times to
+balance jobs. For other files it estimates an allowance from source size.
+
+### Test environment and individual files
+
 The bootstrap also selects WarmupHMC's DocStringExtensions 0.10 source
 closure. OptimizationBase and OptimizationOptimJL come from the same pinned
 Optimization repository; the umbrella Optimization package is not developed.
