@@ -537,7 +537,7 @@ end
         # The replay is a model of its own rows: its coordinates hold the new
         # subjects' draws, so a draw of the fit has no density there. The
         # refusal names both lengths: four coordinates and one per subject.
-        @test_throws "unconstrained length 9 ≠ $(4 + length(rows))" density(
+        @test_throws "length 9 ≠ layout total $(4 + length(rows))" density(
             reprocess(rk, design; resample_groups=[:subject]), u)
     end
 end
@@ -746,21 +746,27 @@ end
         check_no_density(replay, u; response=:k)
         @test_throws "exceeds its trials" reprocess(rk, merge(design, (; k=[1, 13])))
     end
-    # A response whose levels the graph codes (`k = brm_prepared_indices(k_raw,
-    # …)`) is observed as a data-only definition of `k_raw`. ReactiveKernels
-    # binds it absent when the fit's lowering is rebound (snag
-    # `rkppl-derived-re-79a3a684`), but BRM lowers each binding afresh, and
-    # lowering a design that omits `k_raw` is RK todo `120ic2x`.
+    # Not yet: a response whose levels the graph codes (`k =
+    # brm_prepared_indices(k_raw, …)`). Planning the replay reads its values and
+    # refuses a design without them, by name (todo `1b50lkf`). Past that, BRM
+    # lowers each binding afresh, and lowering a design that omits `k_raw` is RK
+    # todo `120ic2x`. Any other error fails here.
     for (build, want) in ((RM.ordinal_cumulative, :eta), (RM.categorical_logit, :e2))
         rk = RKBRMI(build(LEVELED))
         u = point(rk)
         design = rows_of(LEVELED, 1:9)
-        @test_broken try
-            graph_value(reprocess(rk, without(design, :k)), want, u) ==
-                graph_value(reprocess(rk, design), want, u)
-        catch
-            false
+        expected = graph_value(reprocess(rk, design), want, u)
+        @test expected ≈ graph_value(rk, want, u)[1:9] atol=1e-12 rtol=1e-12
+        replayed = try
+            graph_value(reprocess(rk, without(design, :k)), want, u)
+        catch err
+            @test occursin("omits response `k`, which this model reads while planning",
+                sprint(showerror, err))
+            nothing
         end
+        @test_broken replayed !== nothing
+        # Once it replays, its values are the ones with the response.
+        replayed === nothing || @test replayed == expected
     end
 end
 
