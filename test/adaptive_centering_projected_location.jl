@@ -39,7 +39,7 @@ const BRM = BayesianRegressionModels
 const BS = StanBlocks.BridgeStan
 
 instantiate(model) = Base.invokelatest(StanBlocks.stan_instantiate, model.model)
-problem(model, p; kwargs...) = adaptive_centering_problem(model, p, AutoEnzyme(); kwargs...)
+problem(model, p; kwargs...) = adaptive_centering_problem(model, p, AutoEnzyme(); block_means=false, kwargs...)
 
 fd_gradient(f, q; h = 1e-5) = [begin
     p, m = copy(q), copy(q)

@@ -219,7 +219,7 @@ end
     # hide behind the otherwise-correct single-gradient assertion.
     @test isfinite(enzyme_gradient_stress(reparametrized, x))
 
-    wrapped = adaptive_centering_problem(sb, problem, backend)
+    wrapped = adaptive_centering_problem(sb, problem, backend; block_means=false)
     wrapped_ir = WarmupHMC.reparametrizer(wrapped)
     wrapped_state = wrapped_ir.pairs[1][2].args[1].state
     plain = LogDensityProblems.logdensity_and_gradient(problem, zeros(length(x)))
@@ -266,7 +266,7 @@ end
     @test isempty(block.cholesky_free)
 
     backend = AutoEnzyme()
-    wrapped = adaptive_centering_problem(sb, problem, backend)
+    wrapped = adaptive_centering_problem(sb, problem, backend; block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     state = ir.pairs[1][2].args[1].state
     controls = collect(range(0.2, 0.8, length=block.ranef.n_groups))
@@ -329,7 +329,7 @@ const MM_DF = (;
     @test block.target_c == 0.0
 
     backend = AutoEnzyme()
-    wrapped = adaptive_centering_problem(sb, problem, backend)
+    wrapped = adaptive_centering_problem(sb, problem, backend; block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     @test first.(ir.pairs) == vec(block.effects)
 
@@ -411,7 +411,7 @@ end
     # The public joint wrapper (previously: mixing error) orders ordinary
     # cells first, then HSGP cells.
     backend = AutoEnzyme()
-    wrapped = adaptive_centering_problem(sb, problem, backend)
+    wrapped = adaptive_centering_problem(sb, problem, backend; block_means=false)
     wir = WarmupHMC.reparametrizer(wrapped)
     ranef_pairs = vec(blocks[1].effects)
     @test length(wir.pairs) == length(ranef_pairs) + 6
@@ -509,7 +509,7 @@ end
     @test isempty(exp_quad.harmonics)
 
     backend = AutoEnzyme()
-    wrapped = adaptive_centering_problem(sb, problem, backend)
+    wrapped = adaptive_centering_problem(sb, problem, backend; block_means=false)
     wir = WarmupHMC.reparametrizer(wrapped)
     ranef_pairs = vec(blocks[1].effects)
     @test length(wir.pairs) ==
@@ -702,7 +702,7 @@ end
 # frame (`population = false`; their cells are checked in
 # `test/adaptive_population_centering.jl`).
 function check_ranef_wrapper(sb, problem, x, ordered)
-    wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); population=false)
+    wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, population=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     @test first.(ir.pairs) == reduce(vcat, [vec(b.effects) for b in ordered])
 
@@ -812,7 +812,7 @@ end
         sb, unc_names)
     @test length(hsgp_blocks) == 2
 
-    wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     @test first.(ir.pairs) ==
           vcat(vec(block.effects), (b.effects for b in hsgp_blocks)...)
@@ -915,7 +915,7 @@ end
     # Margin 2 leads on mean control (0.58 against 0.42), which would reorder a
     # sampled correlation's block.
     controls = vcat([isodd(g) ? [0.1, 0.9] : [0.9, 0.1] for g in 1:G]...)
-    wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); ranef_order=:learned,
+    wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, ranef_order=:learned,
                                          centeredness=controls)
     ir = WarmupHMC.reparametrizer(wrapped)
     @test ir isa AC_EXT.BRMOrderedCenteringReparametrization
@@ -1008,7 +1008,7 @@ end
     # The controls report lists every (level, term) cell.
     problem = StanBlocks.stan_instantiate(sb.model)
     rows = adaptive_centering_controls(adaptive_centering_problem(sb, problem,
-        AutoEnzyme()), sb)
+        AutoEnzyme(); block_means=false), sb)
     @test length(rows) == length(block.effects)
     @test all(r -> r.family === :ranef && r.binding === block.ranef.binding, rows)
 end
@@ -1046,7 +1046,7 @@ end
     normalizer = length(ncp_block.effects) * log(2pi) / 2
     for (sb, problem, c, twin, map, sign) in ((ncp_sb, ncp, 1.0, cp, perm, 1),
                                               (cp_sb, cp, 0.0, ncp, invperm(perm), -1))
-        wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); centeredness=c)
+        wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, centeredness=c)
         # Hierarchical centring: the non-centred emission's cells are centred on
         # their population coefficients, so its `c = 1` frame samples each
         # level's total `beta + b` and the centred twin reads `x - beta` there.
@@ -1107,9 +1107,9 @@ end
     x = 0.5 .* sin.(1:length(names))
     # Uniform controls keep the declared order, which is the per-pair wrapper.
     declared = WarmupHMC.reparametrizer(adaptive_centering_problem(sb, problem,
-        AutoEnzyme(); centeredness=0.4))
+        AutoEnzyme(); block_means=false, centeredness=0.4))
     learned = WarmupHMC.reparametrizer(adaptive_centering_problem(sb, problem,
-        AutoEnzyme(); ranef_order=:learned, centeredness=0.4))
+        AutoEnzyme(); block_means=false, ranef_order=:learned, centeredness=0.4))
     @test learned isa AC_EXT.BRMOrderedCenteringReparametrization
     @test only(learned.orders) == repeat([1, 2], 1, G)
     ljac_d, y_d = declared(x)
@@ -1118,7 +1118,7 @@ end
     @test y_l ≈ y_d atol=1e-12
     # Mixed controls reorder groups and the block.
     controls = vcat([isodd(g) ? [0.1, 0.9] : [0.95, 0.2] for g in 1:G]...)
-    wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); ranef_order=:learned,
+    wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, ranef_order=:learned,
                                          centeredness=controls)
     ir = WarmupHMC.reparametrizer(wrapped)
     @test only(ir.orders) == reduce(hcat, [isodd(g) ? [2, 1] : [1, 2] for g in 1:G])
@@ -1216,7 +1216,7 @@ function check_stratified_blocks(sb, problem)
     # plus the population coefficient it is centred on (hierarchical centring;
     # `g` is the only grouping, so every term with a population coefficient
     # takes one, which `check_ranef_wrapper` checks against the descriptor).
-    centred = adaptive_centering_problem(sb, problem, AutoEnzyme(); centeredness=1.0)
+    centred = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, centeredness=1.0)
     location_of = Dict(r.index => only(findall(==(r.location), names))
         for r in adaptive_centering_controls(centred, sb)
         if r.family === :ranef && r.location !== nothing)
@@ -1238,7 +1238,7 @@ end
     check_ranef_wrapper(sb, problem, x, blocks)
     # The controls report lists every (level, term) cell, stratum by stratum.
     rows = adaptive_centering_controls(adaptive_centering_problem(sb, problem,
-        AutoEnzyme()), sb)
+        AutoEnzyme(); block_means=false), sb)
     @test [r.level for r in rows] ==
           reduce(vcat, [repeat(b.ranef.levels; inner=b.ranef.n_terms) for b in blocks])
     @test all(r -> r.binding === only(unique(b.ranef.binding for b in blocks)), rows)
@@ -1250,7 +1250,7 @@ end
     names = StanBlocks.BridgeStan.param_unc_names(problem.model)
     x = 0.5 .* sin.(1:length(names))
     controls = vcat([isodd(c) ? [0.1, 0.5, 0.9] : [0.95, 0.2, 0.6] for c in 1:7]...)
-    wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); ranef_order=:learned,
+    wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, ranef_order=:learned,
                                          centeredness=controls)
     ir = WarmupHMC.reparametrizer(wrapped)
     @test ir isa AC_EXT.BRMOrderedCenteringReparametrization
@@ -1267,7 +1267,7 @@ end
 @testset "WarmupHMC adapts a stratified intercept online" begin
     sb = stratified_sb(last(first(STRATIFIED_VARIANTS)))
     online = adaptive_centering_problem(sb, StanBlocks.stan_instantiate(sb.model),
-                                        AutoEnzyme())
+                                        AutoEnzyme(); block_means=false)
     WarmupHMC.adaptive_warmup_mcmc(
         Xoshiro(0x20261025), online;
         n_draws=20, n_evaluations=120, stepsize_adaptation_limit=20,

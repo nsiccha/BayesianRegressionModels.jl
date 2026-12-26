@@ -139,7 +139,7 @@ end
 
     ranef = adaptive_centering_blocks(sb, unc_names)
     @test length(ranef) == 1
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     @test length(ir.pairs) == length(vec(only(ranef).effects)) + 16 + 9
     check_multiaxis_identities(problem, wrapped, x)
@@ -186,7 +186,7 @@ const MULTIAXIS_CP = Dict(
 
     points = [collect(range(-0.6, 0.7; length=length(ncp_names))),
               collect(range(0.8, -0.4; length=length(ncp_names)))]
-    wrapped = adaptive_centering_problem(ncp_sb, ncp, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(ncp_sb, ncp, DI.AutoEnzyme(); block_means=false)
     set_multiaxis_controls!(wrapped, ones(length(block.effects)))
     for x in points
         lp, gradient = LogDensityProblems.logdensity_and_gradient(wrapped, x)
@@ -236,7 +236,7 @@ end
             multiaxis_log_scale(sd, (rho, rho), block.omega2[basis, :]) atol=1e-12
     end
 
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false)
     @test length(WarmupHMC.reparametrizer(wrapped).pairs) == 18
     check_multiaxis_identities(problem, wrapped, x)
 end

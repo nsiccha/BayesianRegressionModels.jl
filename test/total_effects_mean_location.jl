@@ -107,7 +107,7 @@ end
 @testset "exact map: $name" for (name, m, _) in CASES
     n = length(m.coords.totals)
     for c in (0.0, 0.37, 1.0, collect(range(0.05, 0.95; length=n)))
-        rp = adaptive_centering_problem(m.sb, m.problem, AutoEnzyme(); centeredness=c)
+        rp = adaptive_centering_problem(m.sb, m.problem, AutoEnzyme(); block_means=false, centeredness=c)
         ir = WarmupHMC.reparametrizer(rp)
         @test ir isa EXT.BRMMeanTotalsCenteringReparametrization
         _, source = WarmupHMC._inverse_with_logabsdet_jacobian(ir, m.physical)
@@ -152,7 +152,7 @@ end
 @testset "window candidates are exact per cell: $name" for (name, m, _) in CASES
     n = length(m.coords.totals)
     c = collect(range(0.9, 0.1; length=n))
-    rp = adaptive_centering_problem(m.sb, m.problem, AutoEnzyme(); centeredness=c)
+    rp = adaptive_centering_problem(m.sb, m.problem, AutoEnzyme(); block_means=false, centeredness=c)
     ir = WarmupHMC.reparametrizer(rp)
     _, source = WarmupHMC._inverse_with_logabsdet_jacobian(ir, m.physical)
     _, g = LogDensityProblems.logdensity_and_gradient(rp, source)
@@ -161,7 +161,7 @@ end
     EXT._mean_totals_candidates!(Q, G, ir, source, g)
     # The candidate frame of cell `p` at `t`, built directly: every other cell
     # keeps its control, and the same physical point is mapped into it.
-    moved_rp = adaptive_centering_problem(m.sb, m.problem, AutoEnzyme(); centeredness=c)
+    moved_rp = adaptive_centering_problem(m.sb, m.problem, AutoEnzyme(); block_means=false, centeredness=c)
     moved_ir = WarmupHMC.reparametrizer(moved_rp)
     for p in (1, 2, J, n), i in (1, 4, 11)
         moved = copy(c)
@@ -190,7 +190,7 @@ end
     @test selected.indices == vec(m.coords.totals)
     # From the compiled frame (every control 1), the window rule's candidates
     # are the selector's: the same correlation, cell by cell.
-    rp = adaptive_centering_problem(m.sb, m.problem, AutoEnzyme(); centeredness=1.0)
+    rp = adaptive_centering_problem(m.sb, m.problem, AutoEnzyme(); block_means=false, centeredness=1.0)
     ir = WarmupHMC.reparametrizer(rp)
     Qs = [zeros(length(EXT._CENTERING_CANDIDATES), n) for _ in axes(draws, 1)]
     Gs = [zeros(size(first(Qs))) for _ in axes(draws, 1)]
@@ -206,7 +206,7 @@ end
 @testset "controls round trip and report" begin
     m = CASES[2][2]
     n = length(m.coords.totals)
-    rp = adaptive_centering_problem(m.sb, m.problem, AutoEnzyme(); centeredness=0.3)
+    rp = adaptive_centering_problem(m.sb, m.problem, AutoEnzyme(); block_means=false, centeredness=0.3)
     ir = WarmupHMC.reparametrizer(rp)
     @test WarmupHMC.reparam_controls(ir) == fill(0.3, n)
     snapshot = WarmupHMC.snapshot_reparametrization(ir)
@@ -219,13 +219,13 @@ end
     @test all(r -> r.c == 0.6 && r.target == 1.0, rows)
     # `:midpoint` moves random-effect cells only: totals keep the compiled start.
     midpoint = WarmupHMC.reparametrizer(adaptive_centering_problem(m.sb, m.problem,
-        AutoEnzyme(); centeredness=:midpoint))
+        AutoEnzyme(); block_means=false, centeredness=:midpoint))
     @test WarmupHMC.reparam_controls(midpoint) == midpoint.targets
 end
 
 @testset "online fit" begin
     m = CASES[1][2]
-    rp = adaptive_centering_problem(m.sb, m.problem, AutoEnzyme(); centeredness=0.0)
+    rp = adaptive_centering_problem(m.sb, m.problem, AutoEnzyme(); block_means=false, centeredness=0.0)
     _, init = WarmupHMC._inverse_with_logabsdet_jacobian(WarmupHMC.reparametrizer(rp), m.physical)
     fit = adaptive_warmup_mcmc(Xoshiro(27), rp; init, n_draws=1000, nonlinear_adapt=true,
         monitor_ess=false)
@@ -264,7 +264,7 @@ end
     totals = BRM._total_centering_columns(sb, names).indices
     n = length(joint.pairs) + length(totals)
     c = collect(range(0.15, 0.85; length=n))
-    rp = adaptive_centering_problem(sb, problem, AutoEnzyme(); centeredness=c, ranef_order=order)
+    rp = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, centeredness=c, ranef_order=order)
     ir = WarmupHMC.reparametrizer(rp)
     @test ir isa EXT.BRMTotalsBesideCenteringReparametrization
     @test ir.primary isa (order === :declared ? WarmupHMC.IndexedReparametrization :
@@ -277,7 +277,7 @@ end
     nranef = length(joint.pairs)
     @test all(r -> !isnothing(r.location), rows[1:nranef])
     @test all(r -> isnothing(r.location), rows[nranef+1:end])
-    midpoint = WarmupHMC.reparametrizer(adaptive_centering_problem(sb, problem, AutoEnzyme();
+    midpoint = WarmupHMC.reparametrizer(adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false,
         centeredness=:midpoint, ranef_order=order))
     @test WarmupHMC.reparam_controls(midpoint)[1:nranef] == fill(0.5, nranef)
     @test WarmupHMC.reparam_controls(midpoint)[nranef+1:end] == midpoint.totals.targets
@@ -301,7 +301,7 @@ end
     @test EXT._totals_beside_select!(ir, positions, gradients) isa Bool
     @test all(c -> c in EXT._CENTERING_CANDIDATES, WarmupHMC.reparam_controls(ir))
     if order === :declared
-        fresh = adaptive_centering_problem(sb, problem, AutoEnzyme(); centeredness=0.5)
+        fresh = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, centeredness=0.5)
         _, init = WarmupHMC._inverse_with_logabsdet_jacobian(WarmupHMC.reparametrizer(fresh), physical)
         fit = adaptive_warmup_mcmc(Xoshiro(31), fresh; init, n_draws=500, nonlinear_adapt=true,
             monitor_ess=false)

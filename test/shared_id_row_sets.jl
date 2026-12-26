@@ -562,7 +562,7 @@ end
     @test size(entry.effects) == (1, 5, 3)
     ac = only(adaptive_centering_blocks(sb, unc))
     @test (ac.ranef.n_terms, ac.ranef.n_groups) == (3, 5)
-    wrapped = adaptive_centering_problem(sb, stan, AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, stan, AutoEnzyme(); block_means=false)
     lp, g = LogDensityProblems.logdensity_and_gradient(stan, q)
     lpw, gw = LogDensityProblems.logdensity_and_gradient(wrapped, q)
     @test lpw ≈ lp atol=1e-10

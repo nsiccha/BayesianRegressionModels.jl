@@ -2,7 +2,7 @@ include("run.jl")
 record=deserialize(joinpath(OUTPUT,REQUEST,"transport-failure.jls"))
 out=joinpath(OUTPUT,REQUEST,"rejection-audit");mkpath(out)
 stan=make_stan(out)
-adaptive=adaptive_centering_problem(stan.sb,stan.density,ENZYME_BACKEND)
+adaptive=adaptive_centering_problem(stan.sb,stan.density,ENZYME_BACKEND; block_means=false)
 old_sources=[idx=>r.source for (idx,r) in record.old_ir.pairs]
 WarmupHMC.restore_reparam_sources!(adaptive,old_sources)
 point=WarmupHMC.DynamicHMC.evaluate_ℓ(adaptive,record.old_position[:,end])

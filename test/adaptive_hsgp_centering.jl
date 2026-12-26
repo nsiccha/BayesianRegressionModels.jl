@@ -518,7 +518,7 @@ end
     @test length.(getfield.(blocks, :effects)) == [3, 2]
 
     backend = DI.AutoEnzyme()
-    wrapped = adaptive_centering_problem(sb, problem, backend)
+    wrapped = adaptive_centering_problem(sb, problem, backend; block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     state = ir.pairs[1][2].args[1].state
     initial = zeros(length(unc_names))
@@ -553,7 +553,8 @@ end
     # after the same seed: about one run in four chooses 0 for every control.
     # That another candidate can win is therefore asked of twelve runs together.
     runs = map(1:12) do seed
-        online = adaptive_centering_problem(sb, problem, backend; centeredness=0.05)
+        online = adaptive_centering_problem(sb, problem, backend; block_means=false,
+            centeredness=0.05)
         started = [value.c for (_, value) in WarmupHMC.reparam_sources(online)]
         result = WarmupHMC.adaptive_warmup_mcmc(
             Xoshiro(seed), online;
@@ -594,7 +595,7 @@ include(joinpath(@__DIR__, "adaptive_scale_centering_checks.jl"))
     problem = StanBlocks.stan_instantiate(
         sb.model; path=joinpath(cache, "same_axis_two_hsgp.stan"),
     )
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     x = collect(range(-0.2, 0.25; length=LogDensityProblems.dimension(problem)))
     g = collect(range(0.6, -0.9; length=length(x)))

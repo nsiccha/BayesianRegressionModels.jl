@@ -53,7 +53,7 @@ function build(builder, backend)
 end
 
 wrap(model, problem, kw; extra...) =
-    adaptive_centering_problem(model, problem, AD; kw..., extra...)
+    adaptive_centering_problem(model, problem, AD; block_means=false, kw..., extra...)
 
 function finite_gradient(f, x; h=1e-6)
     map(eachindex(x)) do j
@@ -131,7 +131,7 @@ end
     # On RKBRMI `fields = true` stays the activation: without it the walk
     # passes through, whatever `cdar_coordinates` says.
     rk, problem, _ = shared_model(SHARED, :rk)
-    @test WarmupHMC.reparametrizer(adaptive_centering_problem(rk, problem, AD)) isa
+    @test WarmupHMC.reparametrizer(adaptive_centering_problem(rk, problem, AD; block_means=false)) isa
         WarmupHMC.IndexedReparametrization
 end
 

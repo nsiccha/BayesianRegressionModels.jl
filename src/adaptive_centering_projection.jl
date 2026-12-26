@@ -387,15 +387,24 @@ struct _AdaptiveProjector
     categorical::Any      # predictor -> Vector{_AdaptiveCategoricalColumns}
     rows::Dict{Symbol,Any}
     entries::Dict{Tuple{Symbol,Symbol},Any}
+    # As `context`, with the columns only `mm(...)` reads.
+    members::Base.RefValue{Any}
 end
 
 _AdaptiveProjector(brmi, walks, coordinate, categorical) =
     _AdaptiveProjector(brmi, Ref{Any}(nothing), walks, coordinate, categorical,
-                       Dict{Symbol,Any}(), Dict{Tuple{Symbol,Symbol},Any}())
+                       Dict{Symbol,Any}(), Dict{Tuple{Symbol,Symbol},Any}(),
+                       Ref{Any}(nothing))
 
 function _adaptive_projector_context(p::_AdaptiveProjector)
     isnothing(p.context[]) && (p.context[] = _brm_backend_context(p.brmi))
     p.context[]
+end
+
+function _adaptive_member_context(p::_AdaptiveProjector)
+    isnothing(p.members[]) &&
+        (p.members[] = _brm_backend_context(p.brmi; retain_mm_sources=true))
+    p.members[]
 end
 
 # Whether two row codings group the rows the same way: each level of one is
