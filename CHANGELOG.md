@@ -27,6 +27,10 @@ instead of failing at run time.
   held one array for several rows of a column, such as `x = fill(grid, n)`. Since
   0.3.167 a model copies each row, and the checkpoint was refused with "its bound data
   or frozen preprocessing (x)".
+- Fixed: `brm_cut_family(inputs, downstream, data, upstream, U)` could take 25 minutes
+  to compile when it was the first call of a Julia process that replays a fit. Julia
+  analysed the comparison with older spellings of a stored program again for every way
+  the spellings nest.
 - Code of `RKBRMI` that a package image holds, from the opt-in precompile
   workload or from a package's own, stays valid when StanBlocks loads and when
   a model defines `_rk_observation_source!`, `_rk_callable_source!` or
