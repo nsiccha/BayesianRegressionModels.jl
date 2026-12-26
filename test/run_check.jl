@@ -111,6 +111,9 @@ end
     @test occursin("ran orange", run.text) && occursin("ran leek", run.text)
     both = run_toys("fruit.jl:orange, apple")
     @test both.ok && occursin("ran apple", both.text) && occursin("ran orange", both.text)
+    # The filters may be longer than a file name may be (255 bytes on Linux).
+    long = run_toys(string("fruit.jl:", repeat("no such set,", 30), "orange"))
+    @test long.ok && !occursin("ran apple", long.text) && occursin("ran orange", long.text)
     # A filter that matches nothing in its file is an error of that file alone.
     none = run_toys("fruit.jl:pear", "vegetable.jl")
     @test !none.ok

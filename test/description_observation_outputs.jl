@@ -103,7 +103,8 @@ end
     r=brm_description(SBBRMI(m;mod=@__MODULE__,total_groups=()))
     @test r.complete
     md=brm_description_markdown(r)
-    @test occursin("A",md) && occursin("B",md)
+    # The coefficient's equation names its level; the prior record below names the reference level too.
+    @test occursin("=\\text{B}\\}",md)
     @test !occursin("levelsinds",md) && !occursin("pool =",md) && !occursin("Ptr{",md)
     contrast=only(filter(p->get(p.source,:predictor,nothing)===:tier,r.priors))
     @test contrast.source.level=="B" && contrast.source.reference=="A"

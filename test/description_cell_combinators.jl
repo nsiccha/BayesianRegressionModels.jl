@@ -194,8 +194,8 @@ macro toy_cell(law)
     end)
 end
 density(r) = only(filter(e -> startswith(e, "p(y)="), r.equations))
-function described_density(builder)
-    r = describe(builder)
+function described_density(builder, data=combinator_data)
+    r = describe(builder, data)
     @test r.complete && isempty(r.diagnostics)
     density(r)
 end
@@ -228,8 +228,12 @@ end
     truncated_both = described_density(@toy_cell(
         y[i] .~ truncated.(Normal.(loc[i], 0.3), 0.0, 5.0)))
     @test occursin("\\mathbf1\\{0.0\\le y\\le 5.0\\}", truncated_both)
-    @test truncated_both == described_density(@toy_cell(
-        y[i] ~ truncated(Normal(loc[i], 0.3); lower=0.0, upper=5.0)))
+    # A dotted cell law takes its bounds by position only, so the keyword
+    # spelling is a formula's.
+    @test truncated_both == described_density((@brm begin
+        mu ~ 1 + x
+        y .~ truncated.(Normal.(mu, 0.3); lower=0.0, upper=5.0)
+    end), (; x=[0.1, 0.2, 0.3], y=[0.4, 1.2, 0.6]))
 end
 
 @testset "a formula's positional `nothing` leaves its side open" begin
@@ -248,11 +252,11 @@ end
     shares = @brm begin
         sigma ~ Exponential(1)
         @plate for i in eachindex(total)
-            T::shares(total[i]) .~ truncated.(Normal.(loc[i], sigma), lower[i], nothing)
+            T::shares(total[i]) .~ truncated.(Normal.(loc[i], sigma), y_lower[i], nothing)
             y[i] .~ Normal.(T, 0.7)
         end
     end
-    r = describe(shares, (; loc=[[1.0, 1.5], [1.0]], lower=[[1.0, 2.0], [2.0]],
+    r = describe(shares, (; loc=[[1.0, 1.5], [1.0]], y_lower=[[1.0, 2.0], [2.0]],
         total=[8.0, 2.0], y=[[2.5, 5.5], [2.1]]))
     c = only(components(r, SB.truncated))
     @test covered(r, c)

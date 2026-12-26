@@ -566,7 +566,7 @@ ReactiveKernels.ad_gradient_and_hvp(h::NLMERaisingCellHVP, _directions, _base, _
 # once Enzyme takes the cell above.
 @stestset "a Laplace cell group moves to reverse over forward on the activity error alone" begin
     m = brm_nlme_model(RKBRMI(nlme_plate_pk(NLME_PLATE_DATA)); ad_backend=NLME_AD)
-    L = NLMEEXT._laplace_problem(m, collect(eachindex(m.view.families)))
+    L = NLMEEXT._new_laplace_problem(m, collect(eachindex(m.view.families)))
     group = first(L.p.cells)
     ad, c, u = group.ad, first(group.cells), copy(m.unit)
     BRM._brm_spl_cell_directions!(group.dirs, c.lpos, 1.0)

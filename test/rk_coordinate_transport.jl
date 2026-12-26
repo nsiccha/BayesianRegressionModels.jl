@@ -1380,9 +1380,9 @@ end
     # both read that as none.
     base = [10.0, 8.0, 12.0, 9.0]
     data = (; n=[11, 7, 12, 10], base, day_of_week=fill(1, 4), week_effect=1)
-    rk, problem = consumer_problem(PublicCoordinateTransport.weekly_shares_alone(data))
-    sb = SBBRMI(PublicCoordinateTransport.weekly_shares_alone(data);
-        mod=PublicCoordinateTransport, total_groups=())
+    brmi = PublicCoordinateTransport.weekly_shares_alone(data)
+    rk, problem = consumer_problem(brmi)
+    sb = SBBRMI(brmi; mod=PublicCoordinateTransport, total_groups=())
     stan = build_stan(sb, "coordinate-transport-weekly-shares-alone")
     @test BridgeStan.param_unc_names(stan.model) == [""]
     transport = brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))

@@ -5,11 +5,15 @@
 #
 # - overlapping calls on flat, plate and nested models equal serial calls bit
 #   for bit, and the pool prepared more than one evaluator;
+# - overlapping calls with integrated families (the sparse Laplace hooks) equal
+#   serial calls bit for bit: each takes its own Laplace problem from the set's
+#   pool, which serial calls leave at one;
 # - the pool prepares at most one evaluator per Julia thread, also when tasks
 #   holding one yield;
 # - `check_protocol(...; threads = true)` passes on a nested model;
-# - a `threads = true` SAEM fit is the same bit for bit in processes with 1, 4
-#   and N Julia threads (N from `BRM_NLME_THREADS_N`, default 8);
+# - a `threads = true` SAEM fit, of a plate model and of a nested model with a
+#   family integrated, is the same bit for bit in processes with 1, 4 and N
+#   Julia threads (N from `BRM_NLME_THREADS_N`, default 8);
 # - a `threads = true` fit agrees statistically with the lockstep fit
 #   (`threads = false`) across seeds. Bit identity between the two is not
 #   expected: BRM's batched and one-unit routes can differ in the last bits,
@@ -57,15 +61,29 @@ function threads_fit(m, seed; threads)
         kernel=WarmupHMCNUTS(; threads), options=THREADS_SAEM)
 end
 
-fit_bits(fit) = reinterpret(UInt64, vcat(fit.theta, fit.sigma, fit.omega, vec(fit.eta)))
+# The nested units integrated by the sparse Laplace, the subjects sampled.
+function threads_integrated_fit(m, seed)
+    s = brm_nlme_start(m)
+    saem(m, s.theta, s.sigma, s.omega; integrated=[2], η0=s.eta, rng=Xoshiro(seed),
+        kernel=WarmupHMCNUTS(; threads=true),
+        options=SAEMOptions(iterations=20, burnin=10, mcmc_burnin=2))
+end
+
+fit_bits(fit) = reinterpret(UInt64, vcat(fit.theta, fit.sigma, fit.omega,
+    fit.eta isa AbstractMatrix ? vec(fit.eta) : reduce(vcat, fit.eta)))
 
 # A child process of the testset "the same in processes with 1, 4 and N
-# threads": one seeded fit, reported as the hash of its exact bits.
+# threads": seeded fits, each reported as the hash of its exact bits.
 if get(ENV, "BRM_NLME_THREADS_FIT", "") == "1"
-    fit = threads_fit(threads_pk_model(), 2027; threads=true)
-    println("NLME_THREADS_FIT threads=", Threads.nthreads(), " hash=",
-        string(hash(fit_bits(fit)); base=16), " theta=", fit.theta,
-        " sigma=", fit.sigma, " omega=", fit.omega)
+    for (name, fit) in pairs((
+            plate=() -> threads_fit(threads_pk_model(), 2027; threads=true),
+            integrated=() -> threads_integrated_fit(
+                nested_nlme(nested_poisson, nested_panel(6; counts=true)), 2027)))
+        r = fit()
+        println("NLME_THREADS_FIT model=", name, " threads=", Threads.nthreads(), " hash=",
+            string(hash(fit_bits(r)); base=16), " theta=", r.theta,
+            " sigma=", r.sigma, " omega=", r.omega)
+    end
     exit(0)
 end
 
@@ -142,6 +160,71 @@ end
     end
 end
 
+const NLMEEXT = Base.get_extension(BRM, :BayesianRegressionModelsNLMEEstimationExt)
+
+# A call that overlaps the only problem's holder: the pool copies that problem
+# once the holder returns it. Returns the call's result.
+function overlapping_laplace_call(call, m, integrated)
+    held, release = Base.Event(), Base.Event()
+    holder = Threads.@spawn NLMEEXT._with_laplace(m, integrated) do _
+        notify(held)
+        wait(release)
+    end
+    wait(held)
+    overlapping = Threads.@spawn call()
+    pool = m.laplace[integrated]
+    grew = timedwait(() -> pool.count[] == 2, 120)
+    notify(release)
+    wait(holder)
+    @test grew === :ok
+    fetch(overlapping)
+end
+
+@stestset "overlapping calls with integrated families equal serial calls bit for bit" begin
+    rng = Xoshiro(17)
+    for (name, m) in pairs((normal=nested_nlme(nested_model, NESTED_DATA),
+            poisson=nested_nlme(nested_poisson, nested_panel(4; counts=true))))
+        s = brm_nlme_start(m)
+        points = map(1:2) do _
+            (s.theta .+ 0.1 .* randn(rng, length(s.theta)),
+                s.sigma .+ 0.1 .* randn(rng, length(s.sigma)),
+                s.omega .+ 0.1 .* randn(rng, length(s.omega)),
+                [h .+ 0.3 .* randn(rng, length(h)) for h in s.eta])
+        end
+        for integrated in ([1], [2], [1, 2])
+            gradients(p, i, η) = NE.laplace_conditionals_and_gradients(m, integrated, [i],
+                points[p][1:3]..., [η])
+            calls(p, i) = let η = points[p][4][i]
+                (gradients(p, i, η),
+                 NE.laplace_conditional_moments(m, integrated, [i], points[p][1:3]..., [η]),
+                 NE.laplace_conditionals_and_population_gradient(m, integrated, [i],
+                     points[p][1:3]..., [η]))
+            end
+            serial = Dict((p, i) => calls(p, i)
+                for p in eachindex(points) for i in 1:NE.nsubjects(m))
+            @test all(r -> all(isfinite, first(first(r))), values(serial))
+            pool = m.laplace[integrated]
+            @test pool.count[] == 1  # serial calls share one problem
+            @test isequal(overlapping_laplace_call(() -> calls(2, 1), m, integrated),
+                serial[(2, 1)])
+            # Two calls at different points meet while each holds its problem.
+            arrivals = Threads.Atomic{Int}(0)
+            pair = [Threads.@spawn(gradients(p, 1, OverlapEta(points[p][4][1], arrivals)))
+                for p in 1:2]
+            @test isequal(fetch.(pair), [first(serial[(p, 1)]) for p in 1:2])
+            jobs = shuffle!(rng, repeat(collect(keys(serial)), 20))
+            results = Vector{Any}(undef, length(jobs))
+            Threads.@threads :dynamic for k in eachindex(jobs)
+                results[k] = calls(jobs[k]...)
+            end
+            @test all(isequal(results[k], serial[jobs[k]]) for k in eachindex(jobs))
+            @test 1 < pool.count[] <= julia_threads()
+            @test length(pool.idle) == pool.count[]
+            @info "Laplace problems prepared" name integrated count=pool.count[]
+        end
+    end
+end
+
 # A task that yields while it holds an evaluator lets its thread start another
 # task, so holders can outnumber threads. Further tasks wait for an evaluator
 # rather than prepare one, and every task finishes. `maxthreadid` is not the
@@ -173,21 +256,30 @@ end
         subject_group=:subject, nested_groups=(unit=:obs_subject,))
     s = brm_nlme_start(m)
     @test check_protocol(m, s.theta, s.sigma, s.omega; threads=true)
+    # An NLMEEstimation that checks the integrated hook's concurrent calls runs
+    # them here too; an earlier one checks only the model's own density again.
+    for integrated in ([1], [2])
+        @test check_protocol(m, s.theta, s.sigma, s.omega; integrated, threads=true)
+    end
 end
 
 @stestset "a threads = true fit is the same in processes with 1, 4 and N threads" begin
     N = parse(Int, get(ENV, "BRM_NLME_THREADS_N", "8"))
-    reports = map((1, 4, N)) do k
+    # The children do not depend on each other, so they run side by side.
+    fits = asyncmap((1, 4, N)) do k
         cmd = `$(Base.julia_cmd()) --startup-file=no --threads=$k
             --project=$(Base.active_project()) $(@__FILE__)`
-        # The child reports a fit and exits before it runs any testsets.
+        # The child reports its fits and exits before it runs any testsets.
         out = read(addenv(cmd, "BRM_NLME_THREADS_FIT" => "1",
             "BRM_TEST_FILTER" => nothing), String)
-        line = only(filter(startswith("NLME_THREADS_FIT"), split(out, '\n')))
-        println(line)
-        @test occursin("threads=$k ", line)
-        match(r"hash=(\w+)", line).captures[1]
+        k => filter(startswith("NLME_THREADS_FIT"), split(out, '\n'))
     end
+    reports = map(fits) do (k, lines)
+        foreach(println, lines)
+        @test all(contains("threads=$k "), lines)
+        [match(r"model=(\w+) .*hash=(\w+)", line).captures for line in lines]
+    end
+    @test first.(first(reports)) == ["plate", "integrated"]
     @test allequal(reports)
 end
 

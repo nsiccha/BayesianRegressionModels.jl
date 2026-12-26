@@ -7,8 +7,9 @@
 # coordinates, so one draw and one seed give the same predictor and the same predictions.
 #
 # `fitted_state_programs/cell_lengths_0.3.160.jls` holds the fitted states and programs
-# as BRM 0.3.160 exported them, which refused these designs. Regenerate it by running
-# this file with --write-fixture in that version.
+# as commit 3af44953d exported them, which refused these designs. That commit calls
+# itself 0.3.160 and landed as 0.3.166. Regenerate the file by running this one with
+# --write-fixture there.
 using Test, Random, Serialization, Distributions, BayesianRegressionModels
 using ReactiveKernels, ReactiveKernelsPPL
 const BRM = BayesianRegressionModels

@@ -111,6 +111,9 @@ Base.@nospecializeinfer function reprocess(@nospecialize(rk::RKBRMI), @nospecial
         freeze_constants::Bool=true, @nospecialize(resample_groups=()),
         @nospecialize(resample_covariates=()), keep_observed::Bool=false, kwargs...)
     _rk_check_keywords(kwargs)
+    # The design binder's replay reads the design itself: it finds each input's
+    # column by identity (`_rk_design_column_of`) and keeps no replay.
+    new_data = _brm_owned_data(new_data)
     _rk_reprocess(rk, new_data; freeze_constants, resample_groups, resample_covariates,
         keep_observed, own_kernel=true)
 end
@@ -151,9 +154,10 @@ end
 
 # The next target of an SMC bridge. The bridge weighs each draw by this model's own
 # density, so unlike a prediction from the draws it may have its missing entries in
-# other rows, as when cumulative data are sorted by unit.
+# other rows, as when cumulative data are sorted by unit. Like `reprocess`, it
+# copies the columns it reads.
 Base.@nospecializeinfer _rk_bridge_replay(@nospecialize(rk::RKBRMI), @nospecialize(new_data)) =
-    _rk_reprocess(rk, new_data; freeze_constants=true, resample_groups=(),
+    _rk_reprocess(rk, _brm_owned_data(new_data); freeze_constants=true, resample_groups=(),
         resample_covariates=(), keep_observed=false, own_kernel=true, bridged=true)
 
 # Once per design. Neither this nor the helpers below specialize on the fit or
@@ -223,7 +227,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
         (!bridged || _rk_completion_rows(plan) == _rk_completion_rows(rk.plan))
     generated_design = if compatible
         fit = isnothing(rk.generated_design) ? rk : rk.generated_design.fit
-        (; fit, data=new_data)
+        (; fit, data=_brm_sealed_data(new_data))
     end
     replay = _rk_seed_coordinate_records!(RKBRMI(parent(rk), plan, rk.model; program,
         source=brm_source(rk), model_plan=rk.model_plan, generated_design,
@@ -765,6 +769,14 @@ function Base.getproperty(d::_BRMReplayData, key::Symbol)
     value
 end
 
+# A replay's entry point copies `data` before it builds this view, and the
+# backend computed `values`, so rebinding to the view copies nothing.
+_brm_owned_data(d::_BRMReplayData) =
+    _BRMReplayData(_brm_owned_data(getfield(d, :data)), getfield(d, :values))
+_brm_sealed_data(d::_BRMReplayData) =
+    _BRMReplayData(_brm_sealed_data(getfield(d, :data)), getfield(d, :values))
+_brm_rebind_pass(d::_BRMReplayData) = _brm_rebind_frame(d)
+
 # A constant's value for this replay, which the frame carries under the
 # constant's name wherever it is nested.
 function _brm_replay_constant(d::_BRMReplayData, key::Symbol)
@@ -1074,10 +1086,11 @@ _rk_statement_text(statement) = "statement: " * _rk_program_text(statement)
 
 _rk_unlocated(x) = x
 function _rk_unlocated(x::Expr)
-    args = Any[_rk_unlocated(a) for a in x.args]
+    unlocated = _brm_map_args(_rk_unlocated, x)
+    args = unlocated.args
     x.head === :macrocall && length(args) >= 2 && args[2] isa LineNumberNode &&
         (args[2] = LineNumberNode(0))
-    Expr(x.head, args...)
+    unlocated
 end
 
 # A statement stored with its macro calls' places (a fitted state exported
@@ -1218,9 +1231,11 @@ end
 # the plate's cell column from `emitted`, and the 0.2 -> 0.3 explicit-syntax
 # equivalences (`stan_add`/`stan_sub` kernels for `+`/`-`/`.+`/`.-`, and n-ary
 # `.+(a, b, c)` / `.*(a, b, c)` for left-nested `(a .+ b) .+ c` / `(a .* b) .* c`).
-function _rk_stored_program(program, emitted::_RKEmittedProgram)
+# `current` is `emitted`'s own text, for a caller that has printed it already.
+function _rk_stored_program(program, emitted::_RKEmittedProgram,
+        current::Vector{String}=_rk_program_statements(emitted))
     rewritten = _rk_cell_looped_observations(map(_rk_stored_statement, program), emitted)
-    _rk_stored_statement_order(_rk_stored_explicit_program(rewritten, emitted), emitted)
+    _rk_stored_statement_order(_rk_stored_explicit_program(rewritten, emitted, current), current)
 end
 
 # A program stored through 0.3.14 may state a name below its first read: an
@@ -1230,8 +1245,9 @@ end
 # statements in another order are the same model: they are read in this
 # program's order. The coordinates' order is compared on its own
 # (`_rk_fitted_replay_of`); moving a definition up to its reader keeps it.
-function _rk_stored_statement_order(stored::Vector{String}, emitted::_RKEmittedProgram)
-    current = String[_rk_statement_text(s) for s in emitted.main.args if !(s isa LineNumberNode)]
+# `program` is this program's text (`_rk_program_statements`).
+function _rk_stored_statement_order(stored::Vector{String}, program::Vector{String})
+    current = filter(startswith("statement: "), program)
     places = findall(startswith("statement: "), stored)
     statements = stored[places]
     (statements == current || sort(statements) != sort(current)) && return stored
@@ -1266,8 +1282,8 @@ function _rk_stan_kernel_op(line::AbstractString)
     nothing
 end
 
-function _rk_stored_explicit_program(stored::Vector{String}, emitted::_RKEmittedProgram)
-    current = _rk_program_statements(emitted)
+function _rk_stored_explicit_program(stored::Vector{String}, emitted::_RKEmittedProgram,
+        current::Vector{String}=_rk_program_statements(emitted))
     length(stored) >= length(current) && @view(stored[1:length(current)]) == current &&
         return stored
     # Strip BRM's exact 0.2 `stan_add`/`stan_sub` definitions that `emitted` no
@@ -1602,7 +1618,9 @@ function _rk_check_replay_program(fitted::Vector{String}, replay::Vector{String}
         "this model differently from this one ($(pkgversion(@__MODULE__))), so its " *
         "preprocessing cannot be frozen. " * difference *
         "Check that the new data keeps the fitted levels and column types. If it " *
-        "does, export the state again from the fit with this version (`brm_fitted_state`).")
+        "does, export the state again from the fit with this version (`brm_fitted_state`). " *
+        "If CHANGELOG.md asks to refit this model since the version that fitted it, refit " *
+        "it instead: the fit's draws are of another model.")
     error("$prefix: the new data changes the fitted RK program, so its " *
         "preprocessing cannot be frozen. " * difference *
         "Check that the new data keeps the fitted levels and column types, or " *

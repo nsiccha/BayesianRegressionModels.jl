@@ -58,7 +58,8 @@ struct _BRMRebindFrame{D} <: _BRMRebindPass
     rebuilt::_BRMRebuiltDeclarations
     calls::IdDict{_BRMComponentCall,_BRMComponentCall}
 end
-_brm_rebind_pass(df) = _BRMRebindFrame(df, _BRMRebuiltDeclarations(),
+_brm_rebind_pass(df) = _brm_rebind_frame(_brm_owned_data(df))
+_brm_rebind_frame(df) = _BRMRebindFrame(df, _BRMRebuiltDeclarations(),
     IdDict{_BRMComponentCall,_BRMComponentCall}())
 _brm_rebind_pass(pass::_BRMRebindPass) = pass
 _brm_df_has_column(frame::_BRMRebindFrame, key::Symbol) = _brm_df_has_column(frame.df, key)

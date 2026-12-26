@@ -5,7 +5,7 @@ import SpecialFunctions
 
 # A record member with its own reading-level group whose readings are scored
 # by a custom censored family, beside an ungrouped member observed by a
-# Normal (Bruno's `endpoint_group` joint PK/QT variant, snag
+# Normal (the shape of a downstream PKPD consumer's joint model, snag
 # rk-reading-group-f441f9b9). Members differ in structure, so each has a member
 # batch of its own. The grouped batch's per-cell latent `z` gives RKPPL a
 # data-only private column, the position of each member cell. No response

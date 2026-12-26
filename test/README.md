@@ -2119,6 +2119,21 @@ representation may specialize:
 julia --startup-file=no --project=test test/rk_planning_specialization.jl
 ```
 
+`precompile_workload.jl` builds the model of the opt-in precompile workload
+(`ext/rk_workload.jl`) at run time. The preference is off in this environment,
+so this is the only place where a change that breaks that model shows before an
+environment that switched the workload on fails to build its image.
+
+`rk_load_invalidation.jl` compiles the lowering of a model in a fresh process,
+loads LLVM.jl and JSON.jl and checks that the compiled code is still valid. A
+copy of part of a vector with an abstract element type makes it fail, and so
+does `x[2:end]` on a value of unknown type. It checks BayesianRegressionModels'
+own part always, and the whole lowering from ReactiveKernels 0.2.236 on. It
+then adds methods to the functions a model or BRM's StanBlocks extension
+extends (`_rk_observation_source!`, `_rk_callable_source!`, the `_loaded`
+functions of `src/stan_vocabulary.jl`), one at a time. A caller that does not
+go through `Base.invokelatest` makes it fail, naming the function.
+
 ## NLME estimators
 
 `nlme_connected.jl` checks explicit `unit_partition=:connected` with generic
@@ -2619,12 +2634,17 @@ take their own evaluators from the model's pool. On flat, plate and nested
 models, the protocol's one-unit values, η gradients and population gradients,
 called from every thread in shuffled order, equal serial calls to the last bit,
 and the pool prepares more than one evaluator, and at most one per Julia thread
-even when tasks holding one yield. `check_protocol(...; threads =
-true)` passes on a nested model. A seeded `WarmupHMCNUTS(threads = true)` SAEM fit
-of a 24-subject plate PK model gives the same bits in child processes with 1, 4
-and N threads (`BRM_NLME_THREADS_N`, default 8). Over six seeds its estimates
-agree with lockstep fits (`threads = false`) within twice the lockstep fits'
-spread, and both recover the simulated population values. Run it in the
+even when tasks holding one yield. On a Normal and a Poisson nested model, with
+each set of families integrated, overlapping calls of the three Laplace hooks
+equal serial calls to the last bit: serial calls share one Laplace problem, and
+two calls that meet inside their evaluations hold one each.
+`check_protocol(...; threads = true)` passes on a nested model. Seeded
+`WarmupHMCNUTS(threads = true)` SAEM fits of a 24-subject plate PK model, and of a
+Poisson nested model with its units integrated, give the same bits in child
+processes with 1, 4 and N threads (`BRM_NLME_THREADS_N`, default 8). Over six
+seeds the plate model's estimates agree with lockstep fits (`threads = false`)
+within twice the lockstep fits' spread, and both recover the simulated
+population values. Run it in the
 NLMEEstimation scratch environment below (NLMEEstimation 0.2.5 or later) with
 `--threads=4`; it refuses to run without threads.
 `research/nlme_threads/benchmark.jl` measures a round of one-unit calls and paired
@@ -3302,8 +3322,10 @@ RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk
 `family_by_exports.jl` checks data-selected scalar and vector priors and
 weighted Poisson/negative-binomial responses against independent densities.
 It runs JAX values and gradients, compiles and executes the C++ value entry,
-and emits its gradient entry. Set `RK_CPP_ENZYME_PLUGIN` to a matching static
-Enzyme plugin to compile and execute the unconstrained gradients too.
+and emits its gradient entry. Set `RK_CPP_ENZYME_PLUGIN` to a static Enzyme
+plugin for the same LLVM to compile and execute the unconstrained gradients too.
+The plugin built from libEnzyme `9e85705d` compiles all of them; the one from
+`f9225657` stops with "Mismatched activity" in two of the sets.
 `RK_CPP_CLANG` and `RK_CPP_OPT` select the matching LLVM tools. The test uses
 `boost_jll` for the loggamma and digamma headers by default. Set
 `RK_CPP_BOOST_INCLUDE` to use another Boost include directory.
@@ -4303,6 +4325,11 @@ with a finite density and a slope too large for `Float64`. In ordinary and
 sum cells, only the affected component backtracks. The test also checks the
 sequential fallback, conditional stationarity, marginal gradients and repeated
 evaluations.
+
+`rk_binary_link_tails.jl` checks RKBRMI's Bernoulli and Binomial densities and
+gradients under a cloglog link against log probabilities written out in log
+space, at predictors where the probability rounds to 1. Run it with
+`julia --project=test test/rk_binary_link_tails.jl`.
 
 `rk_fused_negation.jl` checks that RKBRMI writes a model value's unary negation
 as the fused broadcast `(-).(x)`: the printed program parses back to the one

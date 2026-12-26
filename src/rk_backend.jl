@@ -758,9 +758,11 @@ on that existing build.
 `parent(backend)` is that model after prior-address resolution.
 
 A backend constructs its program's definitions, lowers the model and binds its
-data once on first use. Every query reads that binding.
+data once on first use. Every query reads that binding. The data are the copy
+`brmi` holds (see [`@brm`](@ref)), so later changes to the table the model was
+built from reach no query, whether it was prepared before or after them.
 [`reprocess`](@ref) replays share the fit's translated program and bind only
-their own data.
+their own data, a copy of the columns they read from the new data.
 """
 struct RKBRMI{P<:BRMI,PL,M,S<:BRMI}
     parent::P
@@ -887,8 +889,10 @@ Use one problem per concurrent caller. See [`rk_sampler_query`](@ref)
 to inspect the preparation.
 
 `u0` is the packed point at which the gradient is prepared. Preparation runs
-the model once there, so it must be a point where the model evaluates; the
-returned density does not depend on it. The default is the prior medians,
+the model once there to set up the gradient's buffers. Choose a point where the
+model evaluates: where it throws, preparation warns and goes on, and the
+gradient allocates more on every call. The density and the gradient's values do
+not depend on `u0`. The default is the prior medians,
 `brm_start(backend, (;); base = :prior_median)`, except that a coordinate whose
 prior has no finite median keeps the zero point's value instead of being
 refused: the zero point, the earlier default, is not a point of every model (an

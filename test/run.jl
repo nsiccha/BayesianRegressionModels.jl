@@ -26,7 +26,10 @@
 #   example StanBlocks not loaded) after another file loads it, or when it
 #   measures its own process (load time, memory).
 const _RUN_FILES = map(copy(ARGS)) do arg
-    name, filters = isfile(arg) || !contains(arg, ':') ? (arg, "") : split(arg, ':'; limit=2)
+    # The first colon without a slash after it ends the name, so `C:\…` stays whole.
+    # `isfile` cannot decide this: it throws when the filters are longer than a file
+    # name may be.
+    name, filters = (split(arg, r":(?![\\/])"; limit=2)..., "")
     name = endswith(name, ".jl") ? name : string(name, ".jl")
     path = isfile(name) ? abspath(name) : joinpath(@__DIR__, basename(name))
     (; path, filters=String[f for f in strip.(split(filters, ',')) if !isempty(f)])

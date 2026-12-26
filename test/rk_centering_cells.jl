@@ -500,7 +500,11 @@ function check_charted_module(c, rk, rows, points, charts)
     data = rk_bound_data(rk, src)
     @test data == rk_bound_data(rk, plain)
     out = brm_jax_charted_run(src.text, plain.text, data, points, charts)
-    @test [cell["name"] for cell in out["CELLS"]] == String.(collect(keys(c.cells)))
+    # `CELLS` lists the cells in level, then packed order (ReactiveKernelsPPL's
+    # docs/src/jax-centering.md); `c.cells` promises one entry per latent, in no order.
+    names = [cell["name"] for cell in out["CELLS"]]
+    @test sort(names) == sort!(String.(collect(keys(c.cells))))
+    @test names == sort(names; by=name -> out["layout"][name]["start"])
     @test all(cell -> cell["level"] == 1 && cell["target"] == 0.0, out["CELLS"])
     @test out["DATA"][1] == out["DATA"][2]
     @test out["UNTRANSLATED"][1] == out["UNTRANSLATED"][2]
