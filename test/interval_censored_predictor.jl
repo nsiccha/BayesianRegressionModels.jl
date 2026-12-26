@@ -88,6 +88,17 @@ end
     @test_throws refused reprocess(sb, changed; resample_groups=[:subject])
     @test reprocess(sb, ICP_DF; resample_groups=[:subject]).data[upper_key] == sb.data[upper_key]
 
+    # Stan sees a tie in both cases. The first adds a censored row, the
+    # second preserves the fitted rows and limits.
+    conc = BigFloat.(ICP_DF.conc)
+    conc[1] = nextfloat(BigFloat(ICP_DF.lloq[1]))
+    rounded = merge(ICP_DF, (; conc))
+    @test_throws refused reprocess(sb, rounded)
+    @test reprocess(sb, rounded; freeze_constants=false).data[interval_index_key] == [1, 2, 4, 6]
+    lloq = BigFloat.(ICP_DF.lloq)
+    lloq[2] = prevfloat(lloq[2])
+    @test reprocess(sb, merge(ICP_DF, (; lloq))).data[interval_index_key] == [2, 4, 6]
+
     refit = reprocess(sb, changed; freeze_constants=false)
     @test refit.data[exact_key] == [1.4, 2.0]
     @test refit.data[lower_key] == [0.0, 0.0, 0.0, 0.0]

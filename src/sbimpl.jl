@@ -12811,13 +12811,19 @@ function _sb_replay_latent_columns(e::PreprocEntry, df)
     (_sb_censoring_limits(e.raw_ref, columns...),)
 end
 
-# Per row the upper limit of an `interval_censored(x; upper)` covariate at it
-# (`x == upper`), and `nothing` for a measured one.
+# A censored row holds its limit, a measured row holds nothing. Compare in
+# Float64 just as _sb_interval_censored_predictor_plan does when it sets Jinterval.
 function _sb_censoring_limits(sources, x, upper)
-    x isa AbstractVector && upper isa AbstractVector && length(x) == length(upper) || error(
+    _sb_real_vec(:interval_censored, sources[1], x)
+    _sb_real_vec(:interval_censored, sources[2], upper)
+    length(x) == length(upper) || error(
         "sbimpl: reprocess: `$(sources[1])` and `$(sources[2])` must be vectors of one length")
-    Any[coalesce(x[i] == upper[j], false) ? Float64(upper[j]) : nothing
-        for (i, j) in zip(eachindex(x), eachindex(upper))]
+    limits = Vector{Union{Nothing,Float64}}(nothing, length(x))
+    for (i, (value, bound)) in enumerate(zip(x, upper))
+        limit = Float64(bound)
+        Float64(value) == limit && (limits[i] = limit)
+    end
+    limits
 end
 
 # `ar(time; p=1)` AR(1) residual submodel. Routes to `_sb_ar1`, which owns the
