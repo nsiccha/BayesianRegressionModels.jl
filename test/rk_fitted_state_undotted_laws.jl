@@ -8,8 +8,10 @@
 #
 # `fitted_state_programs/undotted_laws_0.3.160.jls` holds complete exports of the
 # models below from BRM 0.3.160 (9e094c8f). Regenerate it by running this file on
-# that revision with `--write-fixture`. Oracles: the density of each model, written
-# out below, on other rows than the fit's, and the model with the dots.
+# that revision with `--write-fixture`. (It writes the file and then exits with 1,
+# because the test filter takes the option for a test set's name.) Oracles: the
+# density of each model, written out below, on other rows than the fit's, and the
+# model with the dots.
 #
 # A Stan fit has no stored form of its own. `stan_as_stored` builds one as BRM did
 # before the refusal, and its replays are compared with those of the dotted model.
