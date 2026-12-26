@@ -36,10 +36,10 @@ end
 queries(rk) = map(preset -> prepare_query(rk.model, rk_bound_plan(rk), preset), (:pointwise, :likelihood))
 function check_terms((pointwise, likelihood), u, means, y)
     terms = logpdf.(Normal.(means, 1), y)
-    values = Base.invokelatest(pointwise, u).y
+    values = pointwise(u).y
     @test size(values) == size(y)
     @test values ≈ terms
-    @test Base.invokelatest(likelihood, u) ≈ sum(terms)
+    @test likelihood(u) ≈ sum(terms)
 end
 
 # Comma-separated ranges see the enclosing scope.

@@ -45,9 +45,8 @@ end
 line_loglik(x, y; a=0.7, b=-0.4) = sum(logpdf.(Normal.(a .+ b .* x, 1.0), y))
 anchored(x, train) = (x .- mean(train)) ./ std(train)
 
-likelihood(rk) = Base.invokelatest(prepare_query, rk.model, rk_bound_plan(rk), :likelihood)
-evaluate(query, rk; a=0.7, b=-0.4) = Base.invokelatest(query,
-    Base.invokelatest(unconstrain, rk.model.layout, (; a, b)))
+likelihood(rk) = prepare_query(rk.model, rk_bound_plan(rk), :likelihood)
+evaluate(query, rk; a=0.7, b=-0.4) = query(unconstrain(rk.model.layout, (; a, b)))
 
 @stestset "RKBRMI: a change after building reaches no query" begin
     for build in (LINE, brm(LINE.source; mod=@__MODULE__))
