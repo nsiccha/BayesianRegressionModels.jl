@@ -14,6 +14,11 @@ instead of failing at run time.
 
 ## Unreleased
 
+- **Breaking** for Stan models whose ordinal location predictor contains a
+  bare text factor. With three levels, `eta ~ 0 + period + x` now fits two
+  contrasts for `period`. The thresholds supply the intercept. The model
+  loses one coefficient, so refit it before using draws with the new design.
+
 - `popcoefnames` and `effect` priors recognize columns computed from data
   in a model body. For example, `diet = copy(code)` gives `mo(diet)` the
   label `:mo_diet`, and a computed integer factor keeps its own contrast

@@ -151,6 +151,53 @@ end
         (:period_lvl_2, :period_lvl_3)
 end
 
+@testset "ordinal main effects keep the same contrasts on text and numbers" begin
+    for period in (DATA.g, string.(DATA.g))
+        data = (; x=DATA.x, period, y=repeat(1:3, 8))
+        ordinal = @brm data begin
+            eta ~ 0 + period + x
+            effect(eta, period) ~ Normal(0, 0.4)
+            y .~ Ordinal.(Cumulative(), ProbitLink(), eta)
+        end
+        sb = SBBRMI(ordinal; mod=@__MODULE__)
+        text = eltype(period) <: AbstractString
+        expected = text ? [:period_lvl_2, :period_lvl_3, :x] : [:x]
+        @test popcoefnames(ordinal, :eta) == expected
+        @test [c.label for c in sb.bindings[:pop_eta].design_columns] == expected
+        # Integer contrasts have their own carrier. Compare the levels and
+        # coordinates across the two spellings, including the reference.
+        names = text ? ["pop_eta_beta_pop.$i" for i in 1:3] : ["cat_eta_period_beta.$i" for i in 1:2]
+        q = brm_population_effect_coordinates(brm_descriptor(sb), :eta, names; coefficient=:period)
+        @test q.coding === :treatment && q.coordinates == [1, 2]
+        @test q.reference_level == period[1] && q.nonreference_levels == period[2:3]
+        rk = only(BRM._rk_regression(BRM._brm_rk_plan(ordinal)).predictors)
+        @test only(t.options.labels for t in rk.terms if t.kind === :factor) ==
+            (:period_lvl_2, :period_lvl_3)
+        @test rk.coefficient_order == expected
+    end
+    data = (; x=DATA.x, period=string.(DATA.g), y=repeat(1:3, 8))
+    product = @brm data begin
+        eta ~ 0 + period + x + x & period
+        y .~ Ordinal.(Cumulative(), ProbitLink(), eta)
+    end
+    labels = [:period_lvl_2, :period_lvl_3, :x, :int_x_x_period_lvl_2, :int_x_x_period_lvl_3]
+    @test popcoefnames(product, :eta) == labels
+    sb = SBBRMI(product; mod=@__MODULE__)
+    @test [c.label for c in sb.bindings[:pop_eta].design_columns] == labels
+    @test_throws "string grouping column" BRM._brm_rk_plan(product)
+
+    rows = (; period=data.period, y=DATA.y)
+    plain = @brm rows begin
+        eta ~ 0 + period
+        y .~ Normal.(eta, 1.0)
+    end
+    means = [:period_lvl_1, :period_lvl_2, :period_lvl_3]
+    @test popcoefnames(plain, :eta) == means
+    sb = SBBRMI(plain; mod=@__MODULE__)
+    @test [c.label for c in sb.bindings[:pop_eta].design_columns] == means
+    @test only(BRM._rk_regression(BRM._brm_rk_plan(plain)).predictors).coefficient_order == means
+end
+
 @testset "a prior for the product reaches every coefficient" begin
     for (formula, products) in (("0 + g & h", pairs_of(1:3, 1:2)),
                                 ("1 + g + h + g & h", pairs_of(2:3, 2:2)))

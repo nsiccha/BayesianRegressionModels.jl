@@ -6653,11 +6653,11 @@ function _sb_linear_predictor!(stmts, data, target::Symbol, rhs;
             extent isa Symbol ? extent : extent.args[2]
         end
         shared_design = _brm_population_design(
-            target, Tuple(pop_terms), data, obs_n; row_source,
+            target, Tuple(pop_terms), data, obs_n; row_source, implicit_intercept,
             population_columns=_sb_population_columns(data))
         if isnothing(shared_design)
             description_columns = _sb_population_records!(col_exprs, data, stmts, pop_terms;
-                obs_n, ran_terms, direct_terms, target,
+                implicit_intercept, obs_n, ran_terms, direct_terms, target,
                 group_block_lookup, term_overrides)
         else
             _sb_shared_population_cols!(col_exprs, data, shared_design;
@@ -6954,7 +6954,8 @@ formula (left-to-right) order:
 - single-`beta` wrapped terms (`mo`, `me`, `protect`,
   `log(x)`, `x^2`, …) — one column each, labelled by the emitted design key;
 - a bare string column — one indicator per fitted contrast or cell mean,
-  such as `:g_lvl_2`;
+  such as `:g_lvl_2`. An ordinal response's thresholds supply the intercept,
+  so `eta ~ 0 + g` uses K−1 contrasts when `eta` is its location predictor;
 - an interaction `a & b` — one label per column the formula allocates.
   With three text levels, `w ~ 1 + x + x & factor(g)` gives `:Intercept`,
   `:x`, `:int_x_x_g_lvl_2` and `:int_x_x_g_lvl_3`. Both
@@ -7042,7 +7043,7 @@ function _sb_coefficient_layout(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
     implicit_intercept = lhs in _brm_threshold_located_predictors(brmi)
     scratch = _sb_label_scratch(frozen_preproc)
     pop, _, direct = _sb_predictor_terms(rhs)
-    columns = _sb_population_records!(Any[], scratch, Any[], pop; naming=lhs)
+    columns = _sb_population_records!(Any[], scratch, Any[], pop; implicit_intercept, naming=lhs)
     coding = _sb_direct_coding(rhs, direct, implicit_intercept)
     cats = NamedTuple[]
     for (term, cellmeans) in zip(direct, coding)
@@ -7063,9 +7064,10 @@ _sb_categorical_block(lp, address, cellmeans, levels) =
 # No row count is needed to name an intercept. Other terms use the same
 # column builders as emission, including when a structured term such as mo
 # keeps the whole predictor out of the simple population design.
-function _sb_population_records!(cols, data, stmts, terms; naming=nothing, kwargs...)
+function _sb_population_records!(cols, data, stmts, terms;
+                                 implicit_intercept, naming=nothing, kwargs...)
     records = NamedTuple[]
-    flags = _brm_cellmeans_term_flags(Tuple(terms))
+    flags = _brm_cellmeans_term_flags(Tuple(terms); implicit_intercept)
     for (t, cellmeans) in zip(terms, flags)
         try
             if !isnothing(naming) && t isa Integer
