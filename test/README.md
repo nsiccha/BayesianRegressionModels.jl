@@ -2891,6 +2891,11 @@ To load the program of a delay in Python, FlatPPL's compiler (flatppl-rust) must
 commit `c33f095c` or later. In earlier versions the load time doubles with every
 function in a chain of calls that ends in `erfc`, and this program does not finish.
 
+`flatppl_family_by.jl` checks the mean and dispersion of a negative binomial
+in a response that selects a family by row. Set `BRM_FLATPPL_PYTHON` to check
+both programs' scores and gradients against Julia, including a Poisson row
+whose unused negative binomial arguments are invalid.
+
 `gmrf_laplace_start.jl` checks that the Laplace default start of a model-scope
 `gmrf` field equals its `brm_start(rk, (;); base=:prior_median)` medians, for
 declared laws, a known hyperparameter and a law reading a model-scope parameter.

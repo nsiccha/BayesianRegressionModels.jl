@@ -1,7 +1,7 @@
 module BayesianRegressionModelsReactiveKernelsFlatPPLExt
 
 # FlatPPL programs (`ReactiveKernels.flatppl_source`, `ReactiveKernelsPPL.flatppl_model`)
-# of a footprint `gmrf` field, an exact GP and the lognormal masses of `censored_pmf`.
+# of a footprint `gmrf` field, an exact GP, a lognormal delay and NB2 responses.
 # Their native code loops in place or throws, which a program cannot. Each gets a form
 # that FlatPPL alone reads, by a method of `translate_call`. A source registered with
 # `ReactiveKernels.register_source_provider!` would go to JAX and C++ too.
@@ -14,6 +14,18 @@ import ReactiveKernelsFlatPPL
 
 const BRM = BayesianRegressionModels
 const Prep = BRM.StatisticalPreparation
+
+# Reject an invalid mean or dispersion only when the row selects NB2.
+# In an unselected arm RK supplies 1, where this check and its derivative
+# are finite. A selected invalid argument must reach the score as NaN.
+ReactiveKernels.@kernel function _nb2_parameter_graph(x)
+    return BRM._valid_nb2_parameter(x) ? x : NaN
+end
+const _nb2_parameter_flat = ReactiveKernels.prepare(_nb2_parameter_graph)
+const _NB2Check = Union{typeof(BRM._rk_nb2_mu),typeof(BRM._rk_nb2_phi)}
+ReactiveKernelsFlatPPL.valid_in_arm(ctx, ::_NB2Check) = true
+ReactiveKernelsFlatPPL.translate_call(ctx, ::_NB2Check, args) =
+    ReactiveKernelsFlatPPL.call(ctx, _nb2_parameter_flat, args)
 
 # A footprint field. The native density is one in-place pass over
 # the footprint (`_brm_vecchia_logdensity`), which has no translation. A program

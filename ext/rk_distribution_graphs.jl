@@ -13,7 +13,8 @@ function Base.showerror(io::IO, err::_NegativeBinomial2Failure)
     print(io, "NegativeBinomial2: ", err.parameter, " must be finite and positive, got ", err.value)
 end
 
-ReactiveKernels.@traceable _valid_nb2_parameter(x) = isfinite(x) && x > zero(x)
+import BayesianRegressionModels: _valid_nb2_parameter, _rk_nb2_mu, _rk_nb2_phi
+
 function _rk_nb2_mu(mu)
     _valid_nb2_parameter(mu) || throw(_NegativeBinomial2Failure(:mu, mu))
     mu
