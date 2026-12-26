@@ -82,6 +82,10 @@ and 4 against 3. If the population and group terms use different references
 or a group lacks a level, inspect the weights in each cell's `location.terms`.
 They come from the fit on that group's rows.
 
+The separate RK chart returned by `rk_centering_cells` still skips a
+grouping with factor slopes. Check `skipped` before using its endpoints.
+The native cells and WarmupHMC wrapper support these slopes.
+
 Earlier versions could omit these contributions or use another level's
 coefficient. If the correction changes a location, WarmupHMC rejects the
 old controls before restoring a position. Resume or back-transform that

@@ -45,7 +45,8 @@ instead of failing at run time.
   **Breaking:** If this changes a location, resume an older WarmupHMC
   checkpoint with the original BRM version or start a fresh run. The new
   wrapper rejects incompatible saved controls. Completed model draws remain
-  valid.
+  valid. The separate `rk_centering_cells` chart still skips groupings
+  with factor slopes. Check its `skipped` rows for coverage.
 
 ## 0.3.170
 
