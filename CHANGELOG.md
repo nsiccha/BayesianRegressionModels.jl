@@ -46,6 +46,10 @@ instead of failing at run time.
   raises a `ValueError` when JAX checks the batched Gamma series. If
   `jax_requirements(source)` lists an older fork commit, replace it with
   `d9060efac` when installing the requirements.
+- **Breaking:** regenerate the C++ header, source and bindings together when
+  upgrading an existing export. ReactiveKernelsPPL 0.2.150 derives the fields
+  of the data entry from the Julia graph. The fields and their order can
+  change. Stored BRM fits keep their fitted values by name.
 - When a matrix computed at a trial point has no Cholesky factor, `RKBRMI`
   now rejects that point with log density `-Inf` and continues the fit, as in
   compiled Stan. Previously the fit stopped. This holds for the covariance of
@@ -88,8 +92,12 @@ instead of failing at run time.
   when the log density was right.
 - An SVI checkpoint is replaced in one step, so a process that stops while it
   writes leaves the last complete one.
-- `brm_predictive_draws` predicts all draws in one call. The draws for a given
-  `seed` are the same as before.
+- `brm_predictive_draws` predicts all draws in one call with the native Stan
+  operation. A supplied `:predict` operation still receives one vector and
+  one integer seed per draw. The draws for a given `seed` are the same as before.
+- The web app can again compile a model and show the default Pathfinder fit.
+  The compile step still requested a source file after the app switched to
+  building the library directly from Stan code.
 - In the web app, a click on an example reloads the tab that is open. It always
   went back to the first tab.
 

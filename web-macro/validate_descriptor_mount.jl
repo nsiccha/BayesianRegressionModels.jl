@@ -17,6 +17,7 @@ cd(mktempdir())
 using Test
 using DynamicObjects
 using HTMXObjects
+import StanBlocks
 
 include(joinpath(@__DIR__, "src", "descriptor_mount.jl"))
 using .DescriptorMount

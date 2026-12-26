@@ -325,7 +325,7 @@
         brmi             = merge(wrap,       (; brmi=:brmi))
         slic_model       = merge(brmi,       (; slic_model=:sbbrmi))
         stan_code        = merge(slic_model, (; stan_code=(:stan, :src)))
-        stan_compile     = merge(stan_code,  (; stan_compile=(; file=(:stan, :file), lib=(:stan, :lib))))
+        stan_compile     = merge(stan_code,  (; stan_compile=(; lib=(:stan, :lib))))
         stan_instantiate = merge(stan_compile, (; stan_instantiate=(; instance=(:stan, :instance), dim=(:stan, :dim), init=(:stan, :init))))
         stan_eval        = merge(stan_instantiate, (; stan_eval=(:stan, :log_density)))
         stan_shapes      = merge(stan_eval,  (; stan_shapes=(:stan, :param_shapes_df)))

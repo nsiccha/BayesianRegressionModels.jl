@@ -199,6 +199,17 @@ function brm_descriptor(plan_or_sb::Union{GenerativePlan,SBBRMI};
     _brm_descriptor(plan, stan, operations, titles, highlights)
 end
 
+# A supplied BRMOperation can keep origin=:stan while replacing its callable.
+# Batch draws only when we know the runner accepts one seed per column.
+_brm_stan_predict(d; kwargs...) = StanBlocks.stan_execute(d.stan, :predict; kwargs...)
+
+function _brm_predictive_matrices(predict::typeof(_brm_stan_predict), d, draws,
+                                  problem, seed, outputs)
+    seeds = seed:Base.checked_add(seed, size(draws, 1) - 1)
+    values = predict(d; problem, draws=permutedims(draws), seed=seeds)
+    [permutedims(getproperty(values, output.name)) for output in outputs]
+end
+
 function _brm_derive_operations(plan, stan, outputs, columns)
     ops = BRMOperation[]
     predictive = Symbol[o.name for o in outputs if o.role === :posterior_predictive]
@@ -207,10 +218,13 @@ function _brm_derive_operations(plan, stan, outputs, columns)
         # draw the program emits. `unpredictable` observations are already
         # excluded from `predictive`.
         so.name === :predict && isempty(predictive) && continue
+        run = if so.name === :predict
+            _brm_stan_predict
+        else
+            (d; kwargs...) -> StanBlocks.stan_execute(d.stan, so.name; kwargs...)
+        end
         push!(ops, BRMOperation(so.name, so.title, Tuple(so.inputs),
-                                Tuple(so.outputs), :stan,
-                                (d; kwargs...) -> StanBlocks.stan_execute(
-                                    d.stan, so.name; kwargs...)))
+                                Tuple(so.outputs), :stan, run))
     end
 
     if !isnothing(plan.builder)

@@ -1,11 +1,12 @@
 #!/usr/bin/env julia
 
 # Run after validate_model_view_export.jl, with the same output directory,
-# in an environment containing ReactiveKernels and ReactiveKernelsPPL.
+# with julia --project=test web-macro/validate_model_view_prepared_export.jl <output-dir>.
 # Preparation is explicit here; viewing/exporting the supplied objects does
 # not prepare, fit, or evaluate their helpers.
 using Test, BayesianRegressionModels, HTMXObjects
 using ReactiveKernels, ReactiveKernelsPPL
+import ReactiveKernelsDistributionKernels, StanBlocks
 
 module PreparedExportFixture
 using BayesianRegressionModels

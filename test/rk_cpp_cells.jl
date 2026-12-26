@@ -555,7 +555,7 @@ end
     good = point(dimension(rk))
     bad = copy(good)
     # An infinite squared length scale times a zero Gram scale is NaN.
-    bad[only(findall(occursin("rho"), names))] = 800.0
+    bad[only(findall(name -> occursin("rho", name), names))] = 800.0
     bad[only(findall(==("tau"), names))] = -800.0
     entry = cpp_entry(rk.model, plan; want = :sampler, name = :coherence_lp)
     if COMPILER === nothing
