@@ -268,7 +268,8 @@ function _rk_resolve_callable_sources(emitted::_RKEmittedProgram)
         provider_bindings = Pair{Symbol,Any}[]
         question = _rk_callable_question(provider_definitions, provider_bindings, entry,
             callable, signature)
-        result = _rk_callable_source!(question...)
+        # A model adds methods for its functions: see `_rk_emit_density_source!`.
+        result = Base.invokelatest(_rk_callable_source!, question...)
         if result === nothing
             isempty(provider_definitions) && isempty(provider_bindings) || error(
                 "RK source: unclaimed provider for `$entry` changed its source collections")

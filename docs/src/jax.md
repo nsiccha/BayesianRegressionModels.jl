@@ -103,14 +103,29 @@ be selected through `values`.
 
 ### Python packages
 
-`jax_requirements(source)` lists the packages the module needs, as `pip` takes
-them. A model that can report a numerical failure at a trial point needs a commit of
-a JAX fork, which is then the first entry. Such a module refuses to import on a
-released JAX and names that requirement. These models need it:
+`jax_requirements(source)` lists the Python packages to install. If a module
+can report a numerical failure at a trial point, the first entry names a JAX
+fork. The module refuses to import on a released JAX.
+
+**For checked responses with batched loops**, replace an older JAX fork entry
+with the following requirement.
+
+```text
+jax @ git+https://github.com/nsiccha/jax.git@d9060efacb6acdeebb650b6a57f6eb9b34c3f1e4
+```
+
+For example, a truncated `family_by` with Normal and Gamma responses evaluates
+a Gamma series whose rows can finish at different iterations. With `cd740566d`
+the module imports, but calling `log_density` raises a `ValueError` when JAX
+applies the argument checks around the batched loop.
+
+The following models need the fork.
 
 - a `BetaBinomial`, `Gumbel`, `Chi`, `Chisq`, `Rayleigh`, `InverseGamma`, `FDist` or
-  `BetaPrime` response with a sampled or computed scale, rate or shape;
-- `family_by` with a sampled or computed scale, rate or shape in one of its laws;
+  `BetaPrime` response with a sampled or computed scale, rate or shape
+  (ReactiveKernelsPPL 0.2.135 or later);
+- `family_by` with a sampled or computed scale, rate or shape in one of its laws
+  (ReactiveKernelsPPL 0.2.136 or later);
 - `MvNormal(mu, K)` with a covariance matrix `K`;
 - `hsgp(x; by=g, cor=multigroup(Omega, tau))`;
 - an ODE solved in the model.

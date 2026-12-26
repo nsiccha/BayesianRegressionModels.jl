@@ -61,7 +61,10 @@ using WarmupHMC
         end
     end
 
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    # Both maps: with the grouping's mean as its own coordinate, the default, an
+    # overflowing scale also reaches the intercept through that mean.
+    wrappers = [adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means)
+                for block_means in (true, false)]
     for name in ("noise", "b_p_subject_tau.1")
         @testset "overflowing $name" begin
             i = only(findall(==(name), names))
@@ -74,8 +77,10 @@ using WarmupHMC
                 @test length(grad) == dim && all(isnan, grad)
             end
             @test_throws BridgeStan.StanDomainError BridgeStan.log_density_gradient(problem.model, q)
-            @test LogDensityProblems.logdensity(wrapped, q) == -Inf
-            @test first(LogDensityProblems.logdensity_and_gradient(wrapped, q)) == -Inf
+            for wrapped in wrappers
+                @test LogDensityProblems.logdensity(wrapped, q) == -Inf
+                @test first(LogDensityProblems.logdensity_and_gradient(wrapped, q)) == -Inf
+            end
         end
     end
 end
@@ -117,10 +122,12 @@ end
     sb = SBBRMI(AR1_PANEL(ar1_panel()); mod=@__MODULE__)
     raw = StanBlocks.stan_instantiate(sb)
     # The per-innovation frame starts at the compiled coordinates, so the
-    # wrapper is the raw density at the same point; the level frame's rejections
-    # are checked in test/adaptive_cdar_level_policy.jl.
-    adaptive = adaptive_centering_problem(sb, raw, DI.AutoEnzyme();
+    # wrapper without the grouping means is the raw density at the same point; the
+    # level frame's rejections are checked in test/adaptive_cdar_level_policy.jl.
+    adaptive = adaptive_centering_problem(sb, raw, DI.AutoEnzyme(); block_means=false,
                                           cdar_coordinates=:innovations)
+    split = adaptive_centering_problem(sb, raw, DI.AutoEnzyme();
+                                       cdar_coordinates=:innovations)
     names = string.(BridgeStan.param_unc_names(raw.model))
     origin = zeros(length(names))
     original = LogDensityProblems.logdensity_and_gradient(raw, origin)
@@ -132,7 +139,7 @@ end
                           ("b_mu__country_country_tau.1", 710.0),
                           ("cdar_mu_quarter_sigma", 710.0))
         q = at(name, value)
-        for target in (raw, adaptive)
+        for target in (raw, adaptive, split)
             @test LogDensityProblems.logdensity(target, q) == -Inf
             value_, grad = LogDensityProblems.logdensity_and_gradient(target, q)
             @test value_ == -Inf && axes(grad) == axes(q)

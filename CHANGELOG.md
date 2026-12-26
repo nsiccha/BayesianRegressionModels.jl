@@ -14,6 +14,17 @@ instead of failing at run time.
 
 ## Unreleased
 
+- Code of `RKBRMI` that a package image holds, from the opt-in precompile
+  workload or from a package's own, stays valid when StanBlocks loads and when
+  a model defines `_rk_observation_source!`, `_rk_callable_source!` or
+  `_rk_submodel_rhs!` for its own families and functions. BRM asked these
+  functions directly, so Julia discarded the callers with each new method, the
+  largest compiled function among them. StanBlocks before 0.2.137 still
+  discards the same code for a reason of its own.
+- The table of effective priors that `brm_description_markdown` writes has its
+  third column, "Prior listing", only when `prior_anchors` gives at least one
+  prior a link. Without links the table has two columns. Before, the third
+  column was always there and could be empty in every row.
 - When RKBRMI refuses a fitted state because this version emits the model
   differently, the message now also says when to refit instead of exporting the
   state again. An RKBRMI fit from before 0.3.106 with
@@ -26,8 +37,15 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
-## 0.3.172
+## 0.3.174
 
+- **Breaking:** use [nsiccha/jax commit `d9060efac`](https://github.com/nsiccha/jax/commit/d9060efacb6acdeebb650b6a57f6eb9b34c3f1e4)
+  on `jax-v0.12.2-fleet-repairs` for exported models that check response
+  arguments and evaluate a batched loop. For example, a truncated `family_by`
+  with Normal and Gamma responses imports on `cd740566d`, but `log_density`
+  raises a `ValueError` when JAX checks the batched Gamma series. If
+  `jax_requirements(source)` lists an older fork commit, replace it with
+  `d9060efac` when installing the requirements.
 - When a matrix computed at a trial point has no Cholesky factor, `RKBRMI`
   now rejects that point with log density `-Inf` and continues the fit, as in
   compiled Stan. Previously the fit stopped. This holds for the covariance of
@@ -36,21 +54,19 @@ instead of failing at run time.
   `multigroup((x, y), lambda; method=...)`. If the covariance depends only on
   known values, a failed factorization still raises an error. The change
   preserves the program identities used by stored fits and SVI checkpoints.
-- With ReactiveKernelsPPL 0.2.135 or later, `RKBRMI` also rejects a trial point at
-  which a sampled or computed scale, rate or shape underflows to zero or is `NaN`,
-  for the responses `BetaBinomial`, `Gumbel`, `Chi`, `Chisq`, `Rayleigh`,
-  `InverseGamma`, `FDist` and `BetaPrime` and for the laws of a `family_by`. It ended
-  the fit with a `DomainError`. A negative value still raises, and so does an invalid
-  value from the data.
-- **Breaking:** the JAX module of a model answers `-inf` at such a point if the model
-  has `BetaBinomial` or another response of the entry above, a `family_by` with a
-  sampled or computed scale, rate or shape, or `cor=multigroup(Omega, tau)`. It raised
-  an error, which ended the run. Such a module now needs a commit of a JAX fork, as
-  one with `MvNormal(mu, K)` or an ODE did already, and refuses to import on a
-  released JAX. `jax_requirements(source)` lists what to install. To stay on a
+- `RKBRMI` now rejects a trial point when a sampled or computed scale, rate
+  or shape underflows to zero or is `NaN`. Previously a `DomainError` ended
+  the fit. ReactiveKernelsPPL 0.2.135 added this check for direct
+  `BetaBinomial`, `Gumbel`, `Chi`, `Chisq`, `Rayleigh`, `InverseGamma`, `FDist`
+  and `BetaPrime` responses. Version 0.2.136 extended it to the laws of a
+  `family_by`. A finite negative value or invalid data still raise an error.
+- **Breaking:** JAX modules for these checked responses and for
+  `cor=multigroup(Omega, tau)` now return `-inf` at a failed trial point.
+  They require the JAX fork above and refuse to import on a released JAX,
+  as modules with `MvNormal(mu, K)` or an ODE already did. To stay on a
   released JAX, export with `jax_source(...; runtime_checks = :debug_check)`, which
-  needs ReactiveKernelsPPL 0.2.152. Such a module does not reject the point: its
-  density there can be `NaN`, infinite or a finite wrong number. Regressions with a
+  needs ReactiveKernelsPPL 0.2.152. Such a module does not reject the point.
+  Its density can be `NaN`, infinite or a finite wrong number. Regressions with a
   `Normal`, `Poisson`, `NegativeBinomial2`, `Bernoulli`, `Gamma` or `LogNormal`
   response still run on a released JAX. `jax_source` still refuses a model with an
   exact `gp(x)` or with `multigroup((x, y), lambda; method=:inducing)`.
@@ -76,6 +92,38 @@ instead of failing at run time.
   `seed` are the same as before.
 - In the web app, a click on an example reloads the tab that is open. It always
   went back to the first tab.
+
+## 0.3.173
+
+- **Breaking:** `adaptive_centering_problem` samples the mean of each grouping's
+  effects apart from the population coefficient it trades off with, on RKBRMI and
+  SBBRMI. In `mu ~ 1 + (1 | a) + (1 | b)` a constant moves freely between the
+  intercept and either grouping's effects, which no centring of a level removes.
+  The sampler now moves in the intercept plus the groupings' weighted means, those
+  means and the contrasts between levels; the same holds for a slope, on a
+  covariate or a factor, and for a grouping beside another one compiled as
+  sum-to-zero contrasts. The model, its priors and returned draws do not change.
+  What changes is the sampler's own coordinates:
+  - A position you pass as a sampler's `init` is read in those coordinates, and they
+    now differ from the model's at the default controls too. Map a model point, such
+    as one of `brm_start`, first: `last(WarmupHMC.InverseFunctions.inverse(
+    WarmupHMC.reparametrizer(adaptive))(start))`. Unmapped, the chain starts at
+    another point of the same model; its draws are valid.
+  - The wrapper's `reparametrizer` is a WarmupHMC `ComposedReparametrization` around
+    the cells, and `adaptive_centering_controls` rows of such a block have
+    `level = :mean` or `(:contrast, level)`.
+  - Controls or warm-up checkpoints recorded before are refused. Pass
+    `block_means = false` for the previous coordinates, for example to resume such a
+    checkpoint.
+- `adaptive_centering_frame(...; block_means = true)` describes that map as plain
+  data. Its default, and `adaptive_centering_cells`, keep describing the wrapper
+  under `block_means = false`.
+
+## 0.3.172
+
+- In model description equations, `orthogonal_to` now keeps its literal
+  underscore. Keyword names such as `domain` and `k` use the same upright
+  type as function names.
 
 ## 0.3.171
 
@@ -108,6 +156,10 @@ instead of failing at run time.
   numbers the transport declares.
 - `brm_svi_checkpoint`'s documentation says which stored states continue in a later
   version: those of BRM 0.2.441 and later, and earlier ones with smooth terms.
+- Since 0.3.167, `brm_coordinate_transport` and `brm_nlme_joint_map` refuse two models
+  built separately from the same data ("build both backends from the same BRMI
+  instance"), because each model holds its own copy of the columns. Build the model once
+  and pass it to both backends: `RKBRMI(model)` and `SBBRMI(model)`.
 
 ## 0.3.170
 

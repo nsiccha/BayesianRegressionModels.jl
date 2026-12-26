@@ -126,7 +126,7 @@ end))(data); mod = @__MODULE__, total_groups = ())
 const P_NESTED = instantiate(NESTED)
 
 @testset "nested (1 | band) + (1 | g): nested cells keep their model point" begin
-    rp = adaptive_centering_problem(NESTED, P_NESTED, AutoEnzyme(); centeredness = 0.7)
+    rp = adaptive_centering_problem(NESTED, P_NESTED, AutoEnzyme(); block_means=false, centeredness = 0.7)
     groups = ranef_groups(rp, NESTED)
     @test length(groups) == length(WarmupHMC.reparametrizer(rp).pairs)
     q = 0.8 .* randn(Xoshiro(3), LogDensityProblems.dimension(rp))
@@ -142,7 +142,7 @@ end
         sigma ~ Exponential(1)
         ranef(:, p) ~ TDist(4)
     end))(data); mod = @__MODULE__, total_groups = ())
-    rp = adaptive_centering_problem(tblock, instantiate(tblock), AutoEnzyme();
+    rp = adaptive_centering_problem(tblock, instantiate(tblock), AutoEnzyme(); block_means=false,
                                     centeredness = 0.7)
     @test AC_EXT._centering_state(WarmupHMC.reparametrizer(rp)) isa
           AC_EXT.BRMJointAdaptiveCenteringState
@@ -162,7 +162,7 @@ end
     levels = repeat(["c", "a", "b"]; inner=16)
     sb = SBBRMI(icm((; t, g = levels, y = sin.(t ./ 2) .+ 0.3 .* randn(Xoshiro(5), 48)));
                 mod=@__MODULE__)
-    rp = adaptive_centering_problem(sb, instantiate(sb), AutoEnzyme(); centeredness = 0.7)
+    rp = adaptive_centering_problem(sb, instantiate(sb), AutoEnzyme(); block_means=false, centeredness = 0.7)
     ir = WarmupHMC.reparametrizer(rp)
     state = AC_EXT._centering_state(ir)
     @test state isa AC_EXT.BRMJointAdaptiveCenteringState
@@ -178,7 +178,7 @@ end
 end
 
 @testset "WarmupHMC's find_reparametrization! keeps the pool's and the active point's model points" begin
-    rp = adaptive_centering_problem(NESTED, P_NESTED, AutoEnzyme(); centeredness = 1.0)
+    rp = adaptive_centering_problem(NESTED, P_NESTED, AutoEnzyme(); block_means=false, centeredness = 1.0)
     ir = WarmupHMC.reparametrizer(rp)
     groups = ranef_groups(rp, NESTED)
     d = LogDensityProblems.dimension(rp)

@@ -204,7 +204,7 @@ end
 _brmd_connective_operand_math(c,a) = _brmd_predicate(a) && a.callable in (|,&) ?
     "\\left("*_brmd_proposition_math(c,a)*"\\right)" : _brmd_proposition_math(c,a)
 _brmd_call_math(f, args, kwargs, c) = _brmd_identifier(_brmd_callable_name(f)) *
-    "\\left(" * join((args..., (string(k) * "=" * brm_description_math(c,v)
+    "\\left(" * join((args..., (_brmd_identifier(k) * "=" * brm_description_math(c,v)
          for (k,v) in _brmd_written_keywords(kwargs))...), ", ") * "\\right)"
 # `broadcast=true` records a dotted call, `whole_array=true` one of the whole
 # array and `entrywise=true` the product `.*` of two arrays; none is a keyword
@@ -1599,7 +1599,8 @@ notation entries and explicit coverage diagnostics. Each described part's
 sentences are followed by its own equations (`description.sections`). An
 incomplete description opens by naming how many parts have no description and
 their callables. Every prior row owns a model-scoped
-anchor; component references link to these targets by default. `prior_anchors`
+anchor; component references link to these targets by default. The table has
+a last column for outbound links only when a prior has one. `prior_anchors`
 remain additional outbound links. Use `prefix` for repeated model instances.
 The page is written in the description's language and with its number of digits
 (`texts=` and `digits=` of `brm_description`), and says so once when it rounds
@@ -1638,14 +1639,17 @@ function brm_description_markdown(description::BRMDescription;prefix=nothing,hea
                 "priors $(targets[target]) and $(p.id) share the link target $target"))
             targets[target]=p.id
         end
+        # The outbound-link column is there only when some prior has a link.
+        linked=any(p->!isnothing(p.anchor),description.priors)
         println(io,"\n",text(:effective_priors),"\n\n| ",text(:logical_parameter_column)," | ",
-            text(:distribution_column)," | ",text(:prior_listing_column)," |\n| --- | --- | --- |")
+            text(:distribution_column)," |",linked ? " "*text(:prior_listing_column)*" |" : "",
+            "\n| --- | --- |",linked ? " --- |" : "")
         for (index,p) in enumerate(description.priors)
             label=text(:prior_prefix)*string(index)
             family=p.distribution isa BRMDescriptionComponent ? _brmd_family_caption(p.distribution) : text(:declared_prior)
             link=isnothing(p.anchor) ? "" : "["*text(:prior_listing_link)*"]("*replace(p.anchor," "=>"%20")*")"
             println(io,"| <span id=\"",brm_description_prior_anchor(p;prefix),"\"></span>",label," | ",
-                text(:prior_definition_reference;family,label)," | ",link," |")
+                text(:prior_definition_reference;family,label)," |",linked ? " "*link*" |" : "")
         end
         println(io,"\n",text(:prior_definitions))
         for (index,p) in enumerate(description.priors)

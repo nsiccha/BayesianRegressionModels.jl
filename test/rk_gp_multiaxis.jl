@@ -106,7 +106,7 @@ multiaxis_gp_reader(f,x;scale=1.) = scale .* f .+ x
         end
         backend,problem = consumer_problem(builder(merge(data,(;known_scales=known))))
         @test LogDensityProblems.dimension(problem) == 3
-        # A known covariance used the sampled helper through 0.3.171. Check
+        # Older programs used the sampled helper for known covariances. Check
         # the program directly since an exact GP cannot replay on new rows.
         emitted = BRM._rk_retained_program(backend)
         current = BRM._rk_program_statements(emitted)

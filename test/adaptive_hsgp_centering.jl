@@ -518,7 +518,7 @@ end
     @test length.(getfield.(blocks, :effects)) == [3, 2]
 
     backend = DI.AutoEnzyme()
-    wrapped = adaptive_centering_problem(sb, problem, backend)
+    wrapped = adaptive_centering_problem(sb, problem, backend; block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     state = ir.pairs[1][2].args[1].state
     initial = zeros(length(unc_names))
@@ -547,7 +547,7 @@ end
     end for i in eachindex(position)]
     @test wrapped_gradient ≈ finite_difference atol=3e-5 rtol=3e-5
 
-    online = adaptive_centering_problem(sb, problem, backend)
+    online = adaptive_centering_problem(sb, problem, backend; block_means=false)
     # One Pathfinder path, as before WarmupHMC 0.3.42: its default of four
     # paths changes this seeded 120-evaluation run, after which every control
     # stayed at 0.
@@ -586,7 +586,7 @@ include(joinpath(@__DIR__, "adaptive_scale_centering_checks.jl"))
     problem = StanBlocks.stan_instantiate(
         sb.model; path=joinpath(cache, "same_axis_two_hsgp.stan"),
     )
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     x = collect(range(-0.2, 0.25; length=LogDensityProblems.dimension(problem)))
     g = collect(range(0.6, -0.9; length=length(x)))

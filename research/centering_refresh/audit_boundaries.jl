@@ -3,7 +3,7 @@ include("run.jl")
 function audit_boundaries(arm)
     out=joinpath(OUTPUT,arm,"boundary-audit"); mkpath(out)
     stan=make_stan(out)
-    adaptive=adaptive_centering_problem(stan.sb,stan.density,ENZYME_BACKEND)
+    adaptive=adaptive_centering_problem(stan.sb,stan.density,ENZYME_BACKEND; block_means=false)
     dir=joinpath(OUTPUT,arm,"checkpoints")
     previous=deserialize(joinpath(dir,"cp_init.jls"))
     files=sort(filter(n->occursin(r"^cp_window_\d+\.jls$",n),readdir(dir));

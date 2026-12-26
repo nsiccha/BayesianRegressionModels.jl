@@ -270,7 +270,7 @@ end
     for tag in keys(MODELS)
         (; sb, problem, names) = built(tag)
         block = only(BRM._adaptive_hsgp_level_centering_blocks(sb, names))
-        adaptive = adaptive_centering_problem(sb, problem, AutoEnzyme())
+        adaptive = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false)
         ir = adaptive.reparametrizer
         state = AC_EXT._centering_state(ir)
         level = state.level
@@ -324,7 +324,7 @@ end
 
 @testset "learned order keeps the level cells' triangular map" begin
     (; sb, problem, names) = built(:joint)
-    adaptive = adaptive_centering_problem(sb, problem, AutoEnzyme(); ranef_order=:learned)
+    adaptive = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, ranef_order=:learned)
     ir = adaptive.reparametrizer
     @test ir isa AC_EXT.BRMOrderedCenteringReparametrization
     n = length(WarmupHMC.reparam_controls(ir))
@@ -336,7 +336,7 @@ end
     src = last(WarmupHMC._inverse_with_logabsdet_jacobian(ir, mapped))
     @test src ≈ x rtol=1e-10 atol=1e-12
     # The level cells map as in the per-pair wrapper.
-    perpair = adaptive_centering_problem(sb, problem, AutoEnzyme())
+    perpair = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false)
     with_controls!(perpair, WarmupHMC.reparam_controls(ir))
     block = only(BRM._adaptive_hsgp_level_centering_blocks(sb, names))
     @test mapped[vec(block.effects)] ≈ last(perpair.reparametrizer(x))[vec(block.effects)] rtol=1e-12
@@ -344,7 +344,7 @@ end
 
 @testset "controls report one :hsgp row per level cell" begin
     (; sb, problem, names) = built(:joint)
-    adaptive = adaptive_centering_problem(sb, problem, AutoEnzyme())
+    adaptive = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false)
     rows = adaptive_centering_controls(adaptive, sb)
     state = AC_EXT._centering_state(adaptive.reparametrizer)
     block = only(state.level.blocks)
@@ -359,7 +359,7 @@ end
 
 @testset "the reported shape warms up through adaptive_warmup_mcmc" begin
     (; sb, problem, names) = built(:icm_sd)
-    adaptive = adaptive_centering_problem(sb, problem, AutoEnzyme())
+    adaptive = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false)
     result = WarmupHMC.adaptive_warmup_mcmc(Xoshiro(0x20261028), adaptive;
         n_draws=40, n_evaluations=400, stepsize_adaptation_limit=40,
         max_tree_depth=7, progress=nothing, monitor_ess=false)
@@ -386,7 +386,7 @@ include(joinpath(@__DIR__, "adaptive_scale_centering_checks.jl"))
 
 @testset "level cells read ScaleCentered sources at their own scale" begin
     (; sb, problem, names) = built(:icm_sd)
-    adaptive = adaptive_centering_problem(sb, problem, AutoEnzyme())
+    adaptive = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false)
     ir = adaptive.reparametrizer
     state = AC_EXT._centering_state(ir)
     offset = state.n_ranef + state.n_r2d2 + state.n_hsgp

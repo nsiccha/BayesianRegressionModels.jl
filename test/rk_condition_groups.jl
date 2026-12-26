@@ -131,7 +131,7 @@ end
 end
 
 @testset "RK and SBBRMI draw the same conditional at one fitted draw" begin
-    sb = SBBRMI(model(train); mod=@__MODULE__, total_groups=())
+    sb = SBBRMI(parent(rk); mod=@__MODULE__, total_groups=())
     replay = reprocess(sb, future; condition_groups=(site=:prev_total,), resample_groups=[:batch])
     n = 4000
     mktempdir() do dir

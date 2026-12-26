@@ -2128,7 +2128,11 @@ environment that switched the workload on fails to build its image.
 loads LLVM.jl and JSON.jl and checks that the compiled code is still valid. A
 copy of part of a vector with an abstract element type makes it fail, and so
 does `x[2:end]` on a value of unknown type. It checks BayesianRegressionModels'
-own part always, and the whole lowering from ReactiveKernels 0.2.236 on.
+own part always, and the whole lowering from ReactiveKernels 0.2.236 on. It
+then adds methods to the functions a model or BRM's StanBlocks extension
+extends (`_rk_observation_source!`, `_rk_callable_source!`, the `_loaded`
+functions of `src/stan_vocabulary.jl`), one at a time. A caller that does not
+go through `Base.invokelatest` makes it fail, naming the function.
 
 ## NLME estimators
 
@@ -3266,10 +3270,13 @@ to zero, which ReactiveKernelsPPL rejects in the same way.
 `nlme_svi_authored_factors.jl` need a Python with our JAX fork.** Their modules
 report a missing factor or a scale of zero, which no JAX release supports. With a
 released JAX (`pip install "jax[cpu]"`) they refuse to import, so the test fails and
-is not skipped. `jax_requirements(source)` lists what to install, with the commit
-of the fork first. A module exported with `runtime_checks = :debug_check` runs on a
-released JAX; `rk_multigroup_hsgp_graph.jl` checks that one asks for no fork and has
-the native density.
+is not skipped. For `family_by_exports.jl`, use
+[nsiccha/jax at `d9060efac`](../docs/src/jax.md#python-packages) even if
+`jax_requirements(source)` lists an older commit. With `cd740566d` the truncated
+Normal/Gamma module imports but fails at `log_density` on the batched Gamma series.
+A module exported with `runtime_checks = :debug_check` runs on a
+released JAX. `rk_multigroup_hsgp_graph.jl` checks that this export requests
+no fork and has the native density.
 
 These focused scripts use RK's public `recipe_inventory` and
 `rk_cholesky_lower` APIs. Run them
