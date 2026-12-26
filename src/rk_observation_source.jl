@@ -155,11 +155,16 @@ function _rk_weighted_observation_entry!(defs, arguments, bindings, taken,
         weight::_BRMPreparedRef, entry)
     weighted_entry = _rk_ast_fresh_name(string(entry, "_weighted"), taken)
     ports = [Symbol(:argument_, i) for i in eachindex(arguments)]
-    push!(defs, :(ReactiveKernels.@kernel $weighted_entry(value, weight, $(ports...)) = begin
-        density = $entry(value, $(ports...))
-        weighted_density = weight * density
-        return weighted_density
-    end))
+    doc = @_rk_definition_doc """
+        Log density of one observation times its `weight`.
+
+        `$entry` gives the log density at `value`, whose parameters are the other arguments."""
+    push!(defs, _rk_documented_definition(
+        :(ReactiveKernels.@kernel $weighted_entry(value, weight, $(ports...)) = begin
+            density = $entry(value, $(ports...))
+            weighted_density = weight * density
+            return weighted_density
+        end), doc))
     pushfirst!(arguments, _rk_value_expr!(bindings, weight, taken))
     weighted_entry
 end

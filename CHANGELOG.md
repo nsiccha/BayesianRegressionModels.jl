@@ -20,7 +20,9 @@ instead of failing at run time.
   as it does for one axis.
 - Fixed: the members of a keyed collection (`name[record.key] ~ component(record)`) keep
   the docstring of their component in the emitted program and in `jax_source`. The
-  model and its stored fits are unchanged.
+  densities BRM writes for a censored delay and for a `weighted` observation of a
+  family with its own density now have one too. The models and their stored fits are
+  unchanged.
 - Fixed: `brm_svi_resume` continues a checkpoint of BRM 0.3.166 or earlier whose table
   held one array for several rows of a column, such as `x = fill(grid, n)`. Since
   0.3.167 a model copies each row, and the checkpoint was refused with "its bound data
