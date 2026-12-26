@@ -1,0 +1,862 @@
+# A full run must be requested explicitly. Narrow requests may mix groups and files.
+[selection]
+files = true
+require_explicit_all = true
+
+# Each group gets a fresh Julia process, even when several share a machine.
+[groups]
+runner = [
+    "groups_check.jl", "run_check.jl", "testset_filter_check.jl",
+]
+lazy-dependencies = [
+    "lazy_dependencies.jl",
+]
+summary-loading = [
+    "summary_loading.jl",
+]
+laplace-start-imports = [
+    "laplace_start_imports.jl",
+]
+revise-ar1 = [
+    "revise_ar1.jl",
+]
+rk-reporting = [
+    "rk_reporting.jl",
+]
+precompile = [
+    "rk_precompile_workload.jl", "rk_load_invalidation.jl", "precompile_workload.jl",
+]
+extensions = [
+    "fitting_dependency_diagnostics.jl", "stanblocks_boundary.jl", "sb_external_extensions.jl",
+]
+cpp = [
+    "rk_cpp_cells.jl", "rk_cpp_data.jl", "rk_rw_data.jl", "rk_binary_link_tails.jl",
+]
+js = [
+    "hsgp_basis_js.jl", "hsgp_options.jl", "hsgp_at.jl",
+]
+plots = [
+    "scatter_display.jl", "plotting_diagnostics.jl",
+]
+svi-threads = [
+    "nlme_svi_threads.jl",
+]
+svi-resume = [
+    "nlme_svi_weighted_resume.jl", "nlme_svi_owned.jl", "nlme_svi_collapsed.jl",
+]
+nlme-threads = [
+    "nlme_threads.jl",
+]
+adaptive-threads = [
+    "adaptive_centering_threads.jl",
+]
+rk-threads = [
+    "rk_enzyme_threads.jl",
+]
+concurrency = [
+    "rk_construction_concurrency.jl", "sbimpl_cache_concurrency.jl",
+    "sbimpl_generation_concurrency.jl", "sb_hook_reprocess.jl",
+]
+smc-parallel = [
+    "smc_laplace.jl", "smc_worker_forwarding.jl",
+]
+smc-tuning = [
+    "smc_tuning_frozen.jl", "smc_tuning.jl", "smc_tuning_lifecycle.jl",
+]
+adaptive-cells = [
+    "adaptive_centering_cells.jl",
+]
+adaptive-levels = [
+    "adaptive_cdar_level_policy.jl", "adaptive_cdar_level_metadata.jl",
+    "adaptive_cdar_frame_metadata.jl",
+]
+svi = [
+    "nlme_svi.jl",
+]
+transport = [
+    "rk_coordinate_transport.jl",
+]
+jax-inference = [
+    "rk_jax_inference.jl",
+]
+jax-svi-fields = [
+    "nlme_svi_field_units.jl",
+]
+jax-svi = [
+    "nlme_svi_authored_factors.jl", "nlme_svi_device_kernels.jl", "nlme_svi_device_slopes.jl",
+]
+jax-ordinal = [
+    "ordinal_explicit_range.jl", "ordinal_group_thresholds.jl", "ordinal_interval_evidence.jl",
+]
+jax-models = [
+    "rk_jax_models.jl", "rk_jax_member_inputs.jl",
+]
+jax-delays = [
+    "rk_jax_delays.jl", "rk_jax_inputs.jl",
+]
+jax-centering = [
+    "rk_centering_cells.jl", "adaptive_centering_scales.jl",
+]
+jax-members = [
+    "rk_member_centering.jl", "rk_collection_dirichlet.jl", "rk_jax_cell_dirichlet.jl",
+]
+jax-hsgp = [
+    "hsgp_cpp_source.jl", "rk_hsgp_at_jax.jl", "rk_multigroup_hsgp_graph.jl",
+    "rk_periodic_hsgp_graph.jl", "rk_space_periodic_hsgp_jax.jl",
+]
+jax-docs = [
+    "docs_ou_backends.jl", "docs_wastewater_backends.jl",
+]
+jax = [
+    "rk_jax.jl", "jax_module_driver_pytree.jl", "rk_jax_reproduce_driver.jl",
+]
+estimation = [
+    "nlme_estimation_ext.jl",
+]
+known-blocks = [
+    "nlme_partly_known_blocks.jl", "nlme_known_blocks_fit.jl",
+]
+estimators-1 = [
+    "nlme_completion_axes_fit.jl", "nlme_connected_fit.jl", "nlme_crossed_fit.jl",
+]
+estimators-2 = [
+    "nlme_fit.jl", "nlme_grouped_hsgp_fit.jl", "nlme_integrated.jl",
+]
+estimators-3 = [
+    "nlme_laplace_capability.jl", "nlme_lower_shares.jl", "nlme_nested.jl",
+]
+estimators-4 = [
+    "nlme_offaxis_observations_fit.jl", "nlme_shares_units_fit.jl", "nlme_start.jl",
+]
+estimators-5 = [
+    "nlme_two_stage.jl", "nlme_units_panel_fit.jl", "rk_cdar_fit.jl",
+]
+adaptive-means = [
+    "adaptive_block_means.jl",
+]
+adaptive-cdar = [
+    "adaptive_cdar_centering.jl", "adaptive_cdar_composition.jl",
+    "adaptive_cdar_composition_gradient.jl", "adaptive_cdar_coordinates.jl",
+    "adaptive_cdar_fixed_frame.jl", "adaptive_cdar_fixed_protocol.jl",
+]
+adaptive-1 = [
+    "adaptive_centering.jl", "adaptive_centering_blockwise_gradient.jl",
+    "adaptive_centering_blockwise_widths.jl", "adaptive_centering_bounds.jl",
+    "adaptive_centering_bridgestan.jl", "adaptive_centering_generated.jl",
+    "adaptive_centering_learned_order.jl",
+]
+adaptive-2 = [
+    "adaptive_centering_location.jl", "adaptive_centering_projected_location.jl",
+    "adaptive_centering_public_api.jl", "adaptive_centering_scale_centering.jl",
+    "adaptive_centering_total_location.jl", "adaptive_centering_warmuphmc.jl",
+    "adaptive_centering_window_transport.jl",
+]
+adaptive-other-1 = [
+    "adaptive_bounded_scales.jl", "adaptive_car_centering.jl", "adaptive_case_costs.jl",
+    "adaptive_hsgp_centering.jl", "adaptive_hsgp_level_centering.jl",
+    "adaptive_hsgp_scale_floor.jl", "adaptive_multiaxis_hsgp_centering.jl",
+    "adaptive_periodic_hsgp_centering.jl",
+]
+adaptive-other-2 = [
+    "adaptive_population_centering.jl", "adaptive_r2d2_mm.jl", "adaptive_softplus.jl",
+]
+rk-state-1 = [
+    "rk_artifact.jl", "rk_fitted_state.jl", "rk_fitted_state_collection_groups.jl",
+    "rk_fitted_state_collections.jl", "rk_fitted_state_explicit_declaration.jl",
+    "rk_fitted_state_grouped_hsgp.jl", "rk_fitted_state_smooth_terms.jl",
+    "rk_fitted_state_versions.jl", "rk_law_car_checkpoints.jl", "rk_law_cell_carries.jl",
+    "rk_law_cell_checkpoints.jl", "rk_law_checkpoints.jl",
+]
+rk-state-2 = [
+    "rk_law_generated.jl", "rk_law_overlay.jl", "rk_law_stratified_checkpoints.jl",
+    "rk_reprocess.jl", "rk_reprocess_rows.jl", "rk_smooth_checkpoints.jl",
+]
+rk-population = [
+    "rk_held_out.jl", "rk_new_population.jl", "rk_prior_draws.jl", "rk_reporting_parity.jl",
+    "rk_resample_binder.jl", "rk_same_world.jl",
+]
+rk-group-1 = [
+    "rk_adaptive_centering.jl", "rk_adaptive_hsgp_centering.jl", "rk_cdar.jl",
+    "rk_cell_latent_stan_spellings.jl", "rk_cell_latents.jl", "rk_cell_response_lengths.jl",
+    "rk_derived_hsgp_centering.jl", "rk_dual_hsgp.jl", "rk_grouped_anisotropic_hsgp.jl",
+]
+rk-group-2 = [
+    "rk_grouped_bounded_response.jl", "rk_grouped_observation_arguments.jl",
+    "rk_hsgp_domains.jl", "rk_hsgp_options.jl", "rk_membership_rows.jl",
+    "rk_modeled_hsgp_axes.jl", "rk_multigroup_replay.jl",
+]
+rk-kernel = [
+    "rk_kernel_observation_families.jl", "rk_kernel_values.jl",
+    "rk_kernel_weighted_observations.jl",
+]
+rk-laws-1 = [
+    "rk_bounded_effect_priors.jl", "rk_chi_priors.jl", "rk_component_prior_inputs.jl",
+    "rk_data_law_arguments.jl", "rk_data_shape_reuse.jl", "rk_distribution_graphs.jl",
+    "rk_distribution_statistics.jl", "rk_interaction_priors.jl", "rk_mixed_population_priors.jl",
+    "rk_mixture_membership.jl", "rk_mixture_weights.jl",
+]
+rk-laws-2 = [
+    "rk_observation_events.jl", "rk_observation_source_arity.jl",
+    "rk_observation_source_names.jl", "rk_observed_callable_law.jl", "rk_observed_graph_law.jl",
+    "rk_observed_response_terms.jl", "rk_prior_regimes.jl", "rk_prior_spellings.jl",
+    "rk_r2d2_priors.jl", "rk_restricted_prior_regimes.jl", "rk_shape_scale_mixtures.jl",
+]
+rk-laws-3 = [
+    "rk_stan_priors.jl", "rk_studentt_scale_priors.jl", "rk_term_prior_scalars.jl",
+    "rk_value_weighted_observations.jl", "rk_walk_prior_bounds.jl",
+]
+rk-1 = [
+    "rk_activity_roles.jl", "rk_addprop.jl", "rk_ast.jl", "rk_batched_cell_flatten.jl",
+    "rk_batched_field_cells.jl", "rk_beta_values.jl", "rk_bounded_runtime.jl",
+    "rk_bounded_source.jl", "rk_callable_names.jl", "rk_callable_source.jl",
+]
+rk-2 = [
+    "rk_callable_source_arity.jl", "rk_callable_terms.jl", "rk_captured_source.jl",
+    "rk_categorical_levels.jl", "rk_collection_resample.jl", "rk_completed_covariate_axes.jl",
+    "rk_completed_transform_terms.jl", "rk_completed_vector_terms.jl",
+    "rk_computed_predictor.jl", "rk_condition_groups.jl", "rk_consumer.jl",
+]
+rk-3 = [
+    "rk_cut.jl", "rk_data_expression_scalars.jl", "rk_declared_consumer_axes.jl",
+    "rk_definition_order.jl", "rk_descriptor.jl", "rk_design_binder.jl",
+    "rk_draw_tree_matrices.jl", "rk_emitted_names.jl", "rk_emitter.jl", "rk_factor_gather.jl",
+    "rk_field_offset.jl", "rk_fused_negation.jl",
+]
+rk-4 = [
+    "rk_gaussian.jl", "rk_gp_covariance.jl", "rk_gp_multiaxis.jl", "rk_graph_source.jl",
+    "rk_growing_tables.jl", "rk_incell_censored.jl", "rk_incell_censored_counts.jl",
+    "rk_infinite_censoring_bounds.jl", "rk_inline_response_location.jl",
+    "rk_interval_open_below.jl", "rk_interval_tails.jl", "rk_joined_resample.jl",
+]
+rk-5 = [
+    "rk_leveled.jl", "rk_marginal_ranef.jl", "rk_matrix_offset.jl", "rk_mi_bound_types.jl",
+    "rk_mi_forecast.jl", "rk_mi_roles.jl", "rk_missing_value_predictors.jl",
+    "rk_model_offset.jl", "rk_modeled_random_slopes.jl", "rk_modeled_transform_predictors.jl",
+    "rk_monotonic_consumer.jl", "rk_nested_column_calls.jl",
+]
+rk-parity = ["rk_parity.jl"]
+rk-6 = [
+    "rk_nonfinite_gradient_recovery.jl", "rk_offset_reductions.jl",
+    "rk_plain.jl", "rk_planning_specialization.jl", "rk_plate_computed_reads.jl",
+    "rk_plate_invariant_output.jl",
+]
+rk-7 = [
+    "rk_plate_outputs.jl", "rk_predictive.jl", "rk_preparation_point.jl",
+    "rk_prepared_data_source.jl", "rk_producer_plate_locality.jl",
+    "rk_program_identity_locations.jl", "rk_range_colon_reads.jl", "rk_reader_bound_cache.jl",
+    "rk_rebuild_types.jl", "rk_retained_transport.jl", "rk_robust_edges.jl",
+    "rk_scalar_plate_locality.jl",
+]
+rk-8 = [
+    "rk_single_level_factor.jl", "rk_source_composition.jl", "rk_source_text.jl",
+    "rk_sparse_data_matrix_gradient.jl", "rk_statistical_first_call.jl",
+    "rk_statistical_library.jl", "rk_statistical_source.jl", "rk_structured_consumer.jl",
+    "rk_student_t_scalar_data.jl", "rk_submodel_values.jl", "rk_unread_assignments.jl",
+    "rk_value_arithmetic.jl",
+]
+rk-9 = [
+    "rk_values.jl", "rk_vector_extent.jl", "rk_wildcard_ownership.jl",
+]
+svi-laplace = [
+    "nlme_svi_laplace.jl", "nlme_svi_laplace_carry.jl", "nlme_svi_laplace_collection_fit.jl",
+    "nlme_svi_laplace_collections.jl", "nlme_svi_laplace_identity.jl",
+    "nlme_svi_laplace_optimizer.jl", "nlme_svi_laplace_plan.jl", "nlme_svi_laplace_prior.jl",
+    "nlme_svi_laplace_streaming.jl",
+]
+svi-unit = [
+    "nlme_svi_cell_latent_partition.jl", "nlme_svi_cell_units.jl",
+    "nlme_svi_cell_units_native.jl", "nlme_svi_field_covariance.jl", "nlme_svi_field_rows.jl",
+    "nlme_svi_owned_scaling.jl", "nlme_svi_owned_structured.jl", "nlme_svi_separator_native.jl",
+    "nlme_svi_separators.jl", "nlme_svi_streaming.jl", "nlme_svi_unit_curvature.jl",
+    "nlme_svi_units.jl",
+]
+svi-fit-1 = [
+    "nlme_svi_atomic_partition.jl", "nlme_svi_centering.jl", "nlme_svi_centering_algebra.jl",
+    "nlme_svi_combine.jl", "nlme_svi_coupling_events.jl", "nlme_svi_coupling_gradient.jl",
+    "nlme_svi_coupling_rare_kind.jl", "nlme_svi_default_centering.jl",
+]
+svi-fit-2 = [
+    "nlme_svi_device_state.jl", "nlme_svi_footprint.jl", "nlme_svi_geometry.jl",
+    "nlme_svi_heavy_tails.jl", "nlme_svi_linear_coupling.jl", "nlme_svi_optimizer.jl",
+    "nlme_svi_ownership_algebra.jl", "nlme_svi_rank_step.jl", "nlme_svi_regroup_algebra.jl",
+]
+svi-fit-3 = [
+    "nlme_svi_reoptimize.jl", "nlme_svi_reoptimize_step.jl", "nlme_svi_running.jl",
+    "nlme_svi_sampling.jl", "nlme_svi_sd_bound.jl", "nlme_svi_series_law.jl",
+    "nlme_svi_settling.jl", "nlme_svi_sparse_globals.jl", "nlme_svi_stationarity.jl",
+]
+svi-fit-4 = [
+    "nlme_svi_stationarity_fit.jl", "nlme_svi_trend.jl", "nlme_svi_weighted_iteration.jl",
+    "nlme_svi_workspace.jl",
+]
+nlme-1 = [
+    "nlme_binding_cell_groups.jl", "nlme_car_separator.jl", "nlme_cell_latents.jl",
+    "nlme_completion_axes.jl", "nlme_completion_laws.jl", "nlme_component_blocks.jl",
+    "nlme_conditional.jl", "nlme_connected.jl", "nlme_crossed.jl",
+]
+nlme-2 = [
+    "nlme_grouped_hsgp.jl", "nlme_joint_start.jl", "nlme_laplace.jl", "nlme_laplace_coloring.jl",
+    "nlme_laplace_history.jl", "nlme_laplace_matrixfree.jl",
+    "nlme_laplace_matrixfree_algebra.jl", "nlme_laplace_matrixfree_subset.jl",
+    "nlme_laplace_sparse.jl", "nlme_laplace_sums.jl",
+]
+nlme-3 = [
+    "nlme_laplace_values.jl", "nlme_monotonic_cell.jl", "nlme_offaxis_observations.jl",
+    "nlme_partition.jl", "nlme_shares_units.jl", "nlme_units_panel.jl", "nlme_view.jl",
+]
+gmrf-stan = [
+    "gmrf_stan.jl", "gmrf_stan_cells.jl", "gmrf_stan_numerical.jl", "gmrf_stan_plate.jl",
+    "gmrf_stan_plate_correlation.jl", "gmrf_stan_plate_outputs.jl", "gmrf_stan_plate_runtime.jl",
+    "gmrf_stan_plate_shadow.jl", "gmrf_stan_rng.jl", "gmrf_stan_runtime.jl",
+]
+gmrf-rk = [
+    "gmrf_rk_density.jl", "gmrf_rk_density_cells.jl", "gmrf_rk_numerical.jl",
+    "gmrf_rk_plate_cells.jl", "gmrf_rk_preparation.jl", "gmrf_rk_submodel_cells.jl",
+    "gmrf_rk_transport.jl",
+]
+gmrf-1 = [
+    "gmrf_conditional_operator.jl", "gmrf_covariance.jl", "gmrf_description.jl",
+    "gmrf_laplace.jl", "gmrf_laplace_start.jl", "gmrf_multiresolution.jl",
+    "gmrf_multiresolution_backends.jl", "gmrf_operator_scaling.jl", "gmrf_plate_ownership.jl",
+    "gmrf_plate_preparation.jl", "gmrf_plate_priors.jl", "gmrf_plate_replay.jl",
+]
+gmrf-2 = [
+    "gmrf_precision.jl", "gmrf_precision_enzyme.jl", "gmrf_precision_workspace.jl",
+    "gmrf_preconditioner.jl", "gmrf_preparation.jl", "gmrf_small_length.jl",
+    "gmrf_small_length_backends.jl", "gmrf_small_length_runtime.jl", "gmrf_spatial.jl",
+    "gmrf_vecchia.jl", "gmrf_vecchia_local.jl", "gmrf_vecchia_predict.jl",
+]
+gmrf-3 = [
+    "gmrf_vecchia_rk.jl", "gmrf_vecchia_rk_predict.jl", "gmrf_vecchia_stan.jl",
+    "gmrf_vecchia_svi.jl",
+]
+smc-window = [
+    "smc_window.jl", "smc_window_identity.jl", "smc_window_pilot.jl", "smc_window_scaling.jl",
+    "smc_window_selective.jl", "smc_window_selective_api.jl",
+]
+smc = [
+    "smc.jl", "smc_adaptive.jl", "smc_compare.jl", "smc_correlated.jl",
+    "smc_generated_law_recovery.jl", "smc_hierarchy_spread.jl", "smc_laplace_matrixfree.jl",
+    "smc_nonfinite.jl", "smc_rescore.jl",
+]
+filter = [
+    "filter.jl", "filter_calibration.jl", "filter_smc.jl", "filter_smc_oracle.jl",
+    "filter_smc_scaling.jl",
+]
+laplace-1 = [
+    "laplace_cell_hvp_width.jl", "laplace_cell_routes.jl", "laplace_continuation.jl",
+    "laplace_declared_gaussian.jl", "laplace_domain_errors.jl", "laplace_factors.jl",
+    "laplace_gradient_nonfinite.jl", "laplace_integration.jl", "laplace_ladder.jl",
+    "laplace_mode.jl", "laplace_mode_floor.jl", "laplace_mode_overflow.jl",
+]
+laplace-2 = [
+    "laplace_plan.jl", "laplace_plan_reuse.jl", "laplace_shared_prefix.jl", "laplace_start.jl",
+    "laplace_width.jl",
+]
+component-1 = [
+    "component_argument_lengths.jl", "component_cell_returns.jl", "component_cell_vectors.jl",
+    "component_collection_groups.jl", "component_collection_named_returns.jl",
+    "component_collection_observations.jl", "component_collection_subject_gather.jl",
+    "component_collections.jl", "component_direct_rows.jl", "component_formula_starts.jl",
+]
+component-2 = [
+    "component_keyed_readings.jl", "component_length_scale_floor.jl",
+    "component_member_categorical.jl", "component_member_grouped_hsgp.jl",
+    "component_member_grouped_hsgp_scales.jl", "component_member_linked_parentblock.jl",
+    "component_member_population.jl", "component_member_ranef.jl",
+    "component_member_ranef_observed.jl", "component_member_reading_group.jl",
+    "component_member_readings.jl", "component_missing_responses.jl",
+]
+component-3 = [
+    "component_observe_removed.jl", "component_open_bounds.jl", "component_plain_hsgp.jl",
+    "component_prior_inputs.jl", "component_prior_scalar_fields.jl",
+    "component_reassigned_inputs.jl", "component_record_observations.jl",
+    "component_settings.jl", "component_start_descriptors.jl", "component_start_values.jl",
+]
+plate-1 = [
+    "plate_capture_dependencies.jl", "plate_completed_values.jl", "plate_derived_inputs.jl",
+    "plate_derived_matrix_products.jl", "plate_direct_outputs.jl", "plate_empty_axis.jl",
+    "plate_for.jl", "plate_gathered_predictor.jl", "plate_grouped_outputs.jl",
+    "plate_grouped_response.jl", "plate_grouping.jl", "plate_index_into.jl",
+]
+plate-2 = [
+    "plate_level_axis_keywords.jl", "plate_matrix_data.jl", "plate_matrix_rows.jl",
+    "plate_mvnormal_observation.jl", "plate_nested_grouping.jl",
+    "plate_one_source_two_bindings.jl", "plate_output_helpers.jl",
+    "plate_output_matrix_products.jl", "plate_output_reads.jl", "plate_output_reductions.jl",
+    "plate_partial_cells.jl", "plate_ragged_omitted_response.jl",
+]
+plate-3 = [
+    "plate_scan.jl", "plate_selected_collection.jl", "plate_selected_outputs.jl",
+    "plate_stress.jl", "plate_subset_response_sums.jl", "plate_vector_capture.jl",
+    "plate_vector_parameters.jl",
+]
+description-1 = [
+    "description.jl", "description_acceptance.jl", "description_allocations.jl",
+    "description_array_joint.jl", "description_beta_binomial.jl", "description_bindings.jl",
+    "description_cell_combinators.jl", "description_cell_functions.jl",
+    "description_comparisons.jl", "description_concatenation.jl", "description_coupling.jl",
+    "description_data_bindings.jl",
+]
+description-2 = [
+    "description_dotted_calls.jl", "description_fresh_covariates.jl",
+    "description_higher_order.jl", "description_known_values.jl", "description_layout.jl",
+    "description_limits.jl", "description_link_callables.jl", "description_membership.jl",
+    "description_observation_outputs.jl", "description_plate_cells.jl",
+    "description_products.jl", "description_record_members.jl",
+]
+description-3 = [
+    "description_records.jl", "description_terms.jl", "description_tex.jl",
+    "description_texts.jl", "description_totals.jl", "descriptor.jl",
+    "descriptor_component_parts.jl", "descriptor_submodels.jl", "descriptor_trace_reuse.jl",
+]
+description-4 = [
+    "readable_model_text.jl",
+]
+documentation-1 = [
+    "api_docstrings.jl", "authored_documentation.jl", "authored_documentation_binding.jl",
+    "authored_documentation_printing.jl", "authored_documentation_rk_source.jl",
+    "authored_documentation_rkppl.jl", "backend_comparisons.jl", "changelog.jl",
+    "docs_model_pages.jl", "epidist_docs_page.jl", "model_view_documentation.jl",
+    "new_groups_docs_page.jl",
+]
+documentation-2 = [
+    "renewal_docs_page.jl", "space_time_fields_docs_page.jl", "structure_first.jl",
+    "variational_inference_docs_page.jl",
+]
+stan-1 = [
+    "sb_hook_data_ownership.jl", "sb_hook_unequal_columns.jl", "sb_logit_calls.jl",
+    "sb_rebind_guard.jl", "sbbrmi_bernoulli.jl", "sbbrmi_cv_stan_code.jl",
+    "sbbrmi_cv_stan_data.jl", "sbbrmi_display.jl", "sbbrmi_integer_predictor.jl",
+    "sbbrmi_logit_probability.jl", "sbbrmi_parent_accessor.jl",
+    "stanblocks_generic_composition.jl",
+]
+stan-2 = [
+    "stanblocks_generic_observation_priors.jl", "stanblocks_natural_emission.jl",
+    "stanblocks_reexports.jl", "stanblocks_term_prior_semantics.jl",
+]
+kernel = [
+    "kernel_capture.jl", "kernel_censored_cell.jl", "kernel_closure_dots.jl",
+    "kernel_event_axis_lp.jl", "kernel_julia_cells.jl", "kernel_linked_lp.jl",
+    "kernel_ode_cell.jl", "kernel_population_lp.jl", "kernel_ragged_broadcast.jl",
+    "kernel_ragged_reprocess_snag.jl", "kernel_term.jl",
+]
+population-1 = [
+    "condition_groups.jl", "conditional_levels.jl", "covariate_resampling.jl",
+    "covariate_resampling_collections.jl", "covariate_resampling_masks.jl",
+    "covariate_resampling_runtime.jl", "downstream_group_block_term.jl", "fixed_ranef_scales.jl",
+    "flat_population_prior.jl", "grouped_hsgp_cost.jl", "grouped_hsgp_transport_readers.jl",
+    "hierarchical_prior_bounds.jl",
+]
+population-2 = [
+    "hierarchical_simplex.jl", "hsgp_group_projection.jl", "level_correlation.jl",
+    "level_correlation_hyper.jl", "level_correlation_multigroup.jl",
+    "level_correlation_multigroup_coordinates.jl", "level_table_groupings.jl",
+    "marginal_ranef.jl",
+]
+population-3 = [
+    "mi_group_totals.jl", "mm_ranef_priors.jl", "population_draws_generated.jl",
+    "population_grouped_hsgp.jl", "predict_new_levels.jl", "ranef_components.jl",
+    "ranef_cv_centered.jl",
+]
+population-4 = [
+    "ranef_draws.jl", "ranef_effect_priors.jl", "ranef_grouping_addresses.jl",
+    "ranef_interaction.jl", "ranef_joint_gather.jl", "ranef_margin_levels.jl",
+    "ranef_repeated_blocks.jl", "ranef_student_t.jl", "ranef_zerocorr.jl",
+]
+population-5 = [
+    "replay_ranef_block_levels.jl", "reprocess_single_level_factor.jl",
+    "resample_effect_prior_labels.jl", "resample_frozen_population.jl",
+    "resample_grouped_hsgp.jl", "resample_groups.jl", "s2z_population_coordinates.jl",
+    "slopes_per_level.jl", "stratified_ranef_priors.jl", "string_ranef.jl",
+    "total_effects_group_predictors.jl", "total_effects_population_coordinates.jl",
+]
+population-6 = [
+    "transport_resample_target.jl",
+]
+total-effects = [
+    "total_effects.jl", "total_effects_integration.jl", "total_effects_kernel_route.jl",
+    "total_effects_mean_location.jl", "total_effects_offset.jl", "total_effects_selection.jl",
+    "total_effects_warmuphmc.jl",
+]
+draws-1 = [
+    "centered_same_subject_redraw.jl", "completed_predictor_products.jl",
+    "conditional_effects.jl", "draw_tree_coordinates.jl", "draw_trees.jl", "hyper_predictors.jl",
+    "interval_censored_predictor.jl", "linear_predictor_entries.jl", "matrix_predictor.jl",
+    "mcmc_prediction.jl",
+]
+draws-2 = [
+    "model_view.jl", "model_view_edge_cases.jl", "model_view_rk.jl", "output_predictors.jl",
+    "posterior_diagnostics.jl", "prediction_trace_reuse.jl", "prior_predictive.jl",
+    "probe_prediction_modes.jl", "ragged_draw_trees.jl", "s2z_per_predictor_rho.jl",
+    "summarize_draws.jl",
+]
+draws-3 = [
+    "term_draws.jl", "truncated_low_mass_draws.jl",
+]
+hsgp-1 = [
+    "cumulated_hsgp.jl", "gp_hsgp_periodic.jl", "gp_hsgp_priors.jl", "gp_hsgp_terms.jl",
+    "hsgp_boundary_check.jl", "hsgp_constant_axis.jl", "hsgp_distinct_axis.jl",
+    "hsgp_empty_axis_gather.jl", "hsgp_hyper_prior_support.jl", "hsgp_intercept_projection.jl",
+    "hsgp_matern.jl",
+]
+hsgp-2 = [
+    "hsgp_runtime_kernel.jl", "hsgp_scoring_frames.jl", "hsgp_shared_term_label.jl",
+    "hsgp_space_periodic.jl", "periodic_hsgp_shared_axis.jl", "smooth_distributional.jl",
+    "spline_basis_signs.jl", "spline_sb_parity.jl", "wren_hsgp.jl",
+]
+time-series-1 = [
+    "ar1_forecast.jl", "ar1_normal.jl", "ar1_normal_cost.jl", "ar1_normal_laplace.jl",
+    "ar_term.jl", "cdar_laplace_coordinates.jl", "cdar_term.jl", "censored_delays.jl",
+    "censored_pmf_extremes.jl", "dar_term.jl", "infinite_censoring_bounds.jl",
+    "omitted_censored_response.jl",
+]
+time-series-2 = [
+    "rw_second_order.jl", "rw_term.jl", "walk_forecast.jl",
+]
+matrix-1 = [
+    "cell_matrix_functions.jl", "derived_ragged_carrythrough.jl",
+    "effect_prior_vector_arguments.jl", "formula_matrix_products.jl",
+    "historical_inventory_matrix.jl", "matrix_call_products.jl", "matrix_keyword_products.jl",
+    "matrix_operand_products.jl", "matrix_parameters.jl", "matrix_start_values.jl",
+    "matrix_vector_assignment.jl", "mvnormal_vector_parameters.jl",
+]
+matrix-2 = [
+    "ragged_factor_preparation.jl", "ragged_omitted_response.jl", "ragged_partition.jl",
+    "ragged_plate_descriptor_source.jl", "ragged_rowwise_arguments.jl",
+    "scalar_array_expressions.jl", "scan_vector_steps.jl", "vector_literals.jl",
+    "vector_parameters.jl",
+]
+priors-1 = [
+    "bounded_lognormal_moments.jl", "callable_priors.jl", "effect_prior_data_fields.jl",
+    "effect_priors.jl", "generated_prior_transport.jl", "horseshoe_priors.jl",
+    "horseshoe_shared_scale.jl", "integrated_prior_data_fields.jl",
+    "interaction_effect_priors.jl",
+]
+priors-2 = [
+    "member_margin_sd_priors.jl", "prior_constants_replay.jl", "prior_entrywise.jl",
+    "prior_expression_keywords.jl", "prior_only_coordinates.jl", "r2d2_constant_columns.jl",
+    "r2d2_constant_priors.jl", "r2d2_generic_priors.jl", "r2d2_joint_priors.jl",
+    "r2d2_priors.jl", "restricted_prior.jl", "s2z_scale_prior_bounds.jl",
+]
+priors-3 = [
+    "sd_prior_input_names.jl", "simplex_priors.jl", "term_prior_bounds.jl",
+    "term_prior_semantics.jl", "term_priors.jl", "truncated_priors.jl", "von_mises_prior.jl",
+]
+s2z = [
+    "s2z_emission.jl", "s2z_kernel.jl", "s2z_mixed_terms.jl", "s2z_omitted_response.jl",
+    "s2z_selector.jl", "s2z_warmuphmc.jl",
+]
+formula-1 = [
+    "car_term.jl", "cell_latent_dirichlet.jl", "cell_latent_total_shares.jl",
+    "cell_unread_shares.jl", "cellmeans_term.jl", "derived_term_parameters.jl",
+    "explicit_syntax_tool.jl", "formula_offset.jl", "formula_products.jl",
+    "formula_reductions.jl",
+]
+formula-2 = [
+    "formula_security.jl", "formula_term_names.jl", "julia_generator_scope.jl",
+    "julia_syntax_explicit.jl", "julia_syntax_refusals.jl", "julia_syntax_shared_laws.jl",
+    "known_term_parameters.jl", "offset_only_axes.jl", "preparation_assignments.jl",
+    "scalar_product_expressions.jl", "scan_deterministic.jl",
+]
+formula-3 = [
+    "start_terms.jl", "syntax_harvest_tool.jl", "t2_terms.jl", "unbound_formula_names.jl",
+    "weighted_omitted_and_cell_weights.jl",
+]
+families-1 = [
+    "affine_distributions.jl", "composition_family.jl", "coordinates_axis_order.jl",
+    "exported_families.jl", "family_by.jl", "family_by_start.jl", "family_surfaces.jl",
+    "heterogeneous_mixtures.jl", "inverse_gaussian_family.jl", "logit_link_guard.jl",
+    "mixture_evidence.jl",
+]
+families-2 = [
+    "mixture_membership.jl", "mixture_responses.jl", "mixture_weights.jl",
+    "model_family_composition.jl", "normal_cdf_location_scale.jl", "omitted_custom_family.jl",
+    "ordinal_forecast.jl", "ordinal_links.jl", "rkbrmi_logit_probability.jl",
+    "string_categorical_coordinates.jl", "total_coordinates_generated.jl",
+    "zero_element_coordinates.jl",
+]
+data-1 = [
+    "constant_only_missing_column.jl", "held_out_rows.jl", "lkj_data_inputs.jl",
+    "mi_intercept_only.jl", "mi_lower_totals.jl", "missing_covariates.jl",
+    "missing_joint_covariates.jl", "omitted_coarsened_response.jl",
+    "omitted_discrete_response.jl", "omitted_interval_response.jl",
+]
+data-2 = [
+    "omitted_plate_observations.jl", "owned_data.jl", "quantile_data_constants.jl",
+    "shared_id_row_sets.jl", "two_sbbrmi_fits.jl",
+]
+seal = [
+    "seal_brm.jl", "seal_density_dependence.jl", "seal_density_fit.jl", "seal_ipm.jl",
+    "seal_joint_support.jl",
+]
+start-1 = [
+    "fixed_hyperparameters.jl", "preparation_program.jl", "preparation_replay.jl",
+    "runtime_numeric_settings.jl", "shared_preparation.jl", "start_effects_scaling.jl",
+]
+start-2 = [
+    "start_values.jl",
+]
+models-1 = [
+    "backend_agreement.jl", "backend_plan.jl", "backend_source.jl", "builder_without_eval.jl",
+    "car_scaled_icar.jl", "categorical_concise.jl", "cdc_ww_inference.jl",
+    "closure_arguments.jl", "column_type_size.jl", "correlated_outcomes.jl",
+    "cross_margin_aggregate.jl",
+]
+models-2 = [
+    "declared_length_refit.jl", "dependency_floors_test.jl", "derived_columns.jl",
+    "dirichlet_multinomial.jl", "dose_axis_operation_gather.jl", "dotted_operators.jl",
+    "dotted_value_calls.jl", "exported_link_functions.jl", "factor_interactions.jl",
+]
+models-3 = [
+    "factor_reference_values.jl", "field_access.jl", "fitted_constants.jl", "forward_reads.jl",
+    "generated_names.jl", "generative_plan.jl", "glm_fusion.jl", "hidden_markov.jl",
+    "historical_inventory_translate.jl", "hurdle_poisson.jl", "hypot.jl", "image_programs.jl",
+]
+models-4 = [
+    "indexed_transforms.jl", "lhs_broadcast.jl", "likelihood_weights.jl", "merge_models.jl",
+    "mo_freeze_reprocess.jl", "mo_shared_column.jl", "model_comprehensions.jl",
+    "model_scope_dense_solve.jl", "model_scope_scan.jl", "multi_membership.jl",
+    "noncentered_completion_transport.jl", "online_centering.jl",
+]
+models-5 = [
+    "powerscale.jl", "probe_v2_lp_arg.jl", "prune_responses.jl", "renewal_kernel_spike.jl",
+    "repeated_names.jl", "runtime_constants.jl", "scoped_components.jl", "shadowed_call_head.jl",
+    "shared_declarations.jl",
+]
+models-6 = [
+    "shared_latent_fields.jl", "single_margin_blocks.jl", "split_models.jl",
+    "stan_rejection_scale_overflow.jl", "standard_default.jl", "stratified_reprocess.jl",
+    "streaming_oracles_check.jl", "streaming_preprocessing.jl", "submodel_scalar_keywords.jl",
+    "totals_call_site.jl", "transform_constants.jl", "transport_generated_blocks.jl",
+]
+models-7 = [
+    "transport_rebuilt_plan.jl", "von_mises.jl", "wastewater_model.jl",
+]
+
+# Groups without an entry use the ordinary model environment and one thread.
+[environment]
+runner = "stdlib"
+plots = "plots"
+nlme-threads = "estimators"
+jax-inference = "inference"
+jax-svi-fields = "jax"
+jax-svi = "jax"
+jax-ordinal = "jax"
+jax-models = "jax"
+jax-delays = "jax"
+jax-centering = "jax"
+jax-members = "jax"
+jax-hsgp = "jax"
+jax-docs = "jax"
+jax = "jax"
+estimation = "estimators"
+known-blocks = "estimators"
+estimators-1 = "estimators"
+estimators-2 = "estimators"
+estimators-3 = "estimators"
+estimators-4 = "estimators"
+estimators-5 = "estimators"
+
+[threads]
+svi-threads = 4
+svi-resume = 2
+nlme-threads = 4
+adaptive-threads = 4
+rk-threads = 4
+concurrency = 4
+smc-parallel = 2
+jax-svi-fields = 2
+
+# Whole-file seconds from GitHub Actions on Julia 1.10.12, rounded to 0.1 s.
+# Only scheduling hints. Omit filtered, interrupted and failed runs.
+[seconds]
+"adaptive_block_means.jl" = 2512.7
+"adaptive_bounded_scales.jl" = 449.7
+"adaptive_car_centering.jl" = 319.7
+"adaptive_cdar_centering.jl" = 427.1
+"adaptive_cdar_composition.jl" = 662.1
+"adaptive_cdar_composition_gradient.jl" = 62.1
+"adaptive_cdar_coordinates.jl" = 8.2
+"adaptive_cdar_fixed_frame.jl" = 5.6
+"adaptive_cdar_fixed_protocol.jl" = 6.2
+"adaptive_cdar_frame_metadata.jl" = 189.8
+"adaptive_cdar_level_metadata.jl" = 41.5
+"adaptive_cdar_level_policy.jl" = 2245
+"adaptive_centering_blockwise_gradient.jl" = 389.8
+"adaptive_centering_bounds.jl" = 80.6
+"adaptive_centering_bridgestan.jl" = 2534.1
+"adaptive_centering_cells.jl" = 4986.7
+"adaptive_centering_generated.jl" = 707.1
+"adaptive_centering_learned_order.jl" = 849.7
+"adaptive_centering_location.jl" = 272.2
+"adaptive_centering_projected_location.jl" = 128.8
+"adaptive_centering_public_api.jl" = 221.6
+"adaptive_centering_scale_centering.jl" = 64.4
+"adaptive_centering_threads.jl" = 1329.3
+"adaptive_centering_total_location.jl" = 174.3
+"adaptive_centering_window_transport.jl" = 182.4
+"adaptive_hsgp_level_centering.jl" = 560.5
+"adaptive_multiaxis_hsgp_centering.jl" = 244.7
+"adaptive_population_centering.jl" = 1652.7
+"api_docstrings.jl" = 5.2
+"ar1_normal.jl" = 549.2
+"backend_plan.jl" = 51.3
+"categorical_concise.jl" = 60.5
+"censored_delays.jl" = 938.6
+"changelog.jl" = 0.4
+"component_cell_vectors.jl" = 777.7
+"derived_columns.jl" = 2238
+"descriptor.jl" = 443.8
+"descriptor_trace_reuse.jl" = 12.1
+"dose_axis_operation_gather.jl" = 302.5
+"effect_priors.jl" = 370.6
+"factor_reference_values.jl" = 160.4
+"fitted_constants.jl" = 740.2
+"gmrf_rk_transport.jl" = 564.1
+"horseshoe_priors.jl" = 11.5
+"horseshoe_shared_scale.jl" = 121.4
+"hsgp_cpp_source.jl" = 209.3
+"hsgp_matern.jl" = 845.6
+"jax_module_driver_pytree.jl" = 16.2
+"julia_generator_scope.jl" = 56
+"julia_syntax_refusals.jl" = 268.7
+"member_margin_sd_priors.jl" = 1098.8
+"mi_group_totals.jl" = 957.7
+"mi_intercept_only.jl" = 479.5
+"missing_covariates.jl" = 300.7
+"nlme_car_separator.jl" = 1340.7
+"nlme_component_blocks.jl" = 477
+"nlme_joint_start.jl" = 198.8
+"nlme_partition.jl" = 557.4
+"nlme_partly_known_blocks.jl" = 2143.8
+"nlme_svi.jl" = 3147.8
+"nlme_svi_optimizer.jl" = 1995.9
+"nlme_svi_sparse_globals.jl" = 1037
+"nlme_view.jl" = 2391.6
+"online_centering.jl" = 246
+"ordinal_group_thresholds.jl" = 1280.4
+"ordinal_interval_evidence.jl" = 706.4
+"owned_data.jl" = 304.7
+"powerscale.jl" = 160.8
+"precompile_workload.jl" = 61.2
+"preparation_assignments.jl" = 31.4
+"prior_predictive.jl" = 319
+"r2d2_constant_columns.jl" = 94.5
+"r2d2_generic_priors.jl" = 9.9
+"r2d2_joint_priors.jl" = 68.3
+"r2d2_priors.jl" = 66.6
+"repeated_names.jl" = 65.3
+"rk_adaptive_centering.jl" = 624.8
+"rk_adaptive_hsgp_centering.jl" = 290.9
+"rk_artifact.jl" = 38
+"rk_cdar.jl" = 1216.3
+"rk_cell_response_lengths.jl" = 54.9
+"rk_cpp_cells.jl" = 862.2
+"rk_cpp_data.jl" = 360
+"rk_data_expression_scalars.jl" = 1111.1
+"rk_descriptor.jl" = 251
+"rk_design_binder.jl" = 219.3
+"rk_emitter.jl" = 214.8
+"rk_fitted_state.jl" = 967.7
+"rk_fitted_state_grouped_hsgp.jl" = 65.1
+"rk_fitted_state_smooth_terms.jl" = 256.2
+"rk_fitted_state_versions.jl" = 85.2
+"rk_held_out.jl" = 47.5
+"rk_jax_delays.jl" = 1219.5
+"rk_jax_member_inputs.jl" = 160.6
+"rk_kernel_values.jl" = 1107.8
+"rk_law_overlay.jl" = 2386
+"rk_marginal_ranef.jl" = 929.8
+"rk_member_centering.jl" = 1386.4
+"rk_modeled_hsgp_axes.jl" = 655.8
+"rk_precompile_workload.jl" = 381.1
+"rk_prior_draws.jl" = 400
+"rk_reporting_parity.jl" = 478.1
+"rk_reprocess.jl" = 780.8
+"rk_reprocess_rows.jl" = 229.9
+"rk_same_world.jl" = 196
+"rk_shape_scale_mixtures.jl" = 1517.9
+"rk_statistical_source.jl" = 531.7
+"rk_term_prior_scalars.jl" = 225.6
+"run_check.jl" = 17.5
+"s2z_mixed_terms.jl" = 1327.8
+"s2z_population_coordinates.jl" = 202.1
+"s2z_warmuphmc.jl" = 492.5
+"scoped_components.jl" = 1925.7
+"shared_id_row_sets.jl" = 1839.2
+"smc.jl" = 1102.5
+"smc_compare.jl" = 95.4
+"smc_laplace.jl" = 943.9
+"smc_tuning_frozen.jl" = 67.2
+"smc_tuning_lifecycle.jl" = 2032
+"smc_window_identity.jl" = 673.3
+"stan_rejection_scale_overflow.jl" = 169
+"start_values.jl" = 1119.9
+"term_draws.jl" = 185.3
+"testset_filter_check.jl" = 3.7
+"total_coordinates_generated.jl" = 168.3
+"total_effects_group_predictors.jl" = 201.5
+"total_effects_mean_location.jl" = 581.4
+"total_effects_population_coordinates.jl" = 8.5
+"total_effects_selection.jl" = 381.1
+
+# Run these separately on a suitable host.
+[host]
+"needs LLVMEnzyme for clang and opt" = [
+    "family_by_exports.jl", "rk_hsgp_cpp.jl", "rk_rw_cpp.jl",
+]
+"requires the extra ODE solver environment" = [
+    "rk_kernel_ode_cell.jl", "rk_ode_solve_failure.jl",
+]
+"requires an external reference file and a direct script invocation" = [
+    "stanblocks_preservation_corpus.jl",
+]
+"measurements for a fixed machine" = [
+    "benchmark_emission_breadth.jl", "benchmark_emission_latency.jl",
+    "nlme_connected_preparation.jl",
+]
+"manual probes and Stan parity data collection" = [
+    "probe_addprop_family.jl", "probe_kwarg_seam.jl", "sb_sweep_b2.jl", "sb_sweep_core.jl",
+    "sb_sweep_pilot.jl", "sb_sweep_probes.jl", "sb_sweep_s.jl",
+]
+
+# Not standalone tests. Fixtures, shared assertions, child processes and the runner.
+[support]
+files = [
+    "adaptive_scale_centering_checks.jl", "concurrent_builds.jl",
+    "covariate_resampling_fixtures.jl", "cpp_boost.jl", "dependency_floors.jl",
+    "docs_page_support.jl", "filter_checkpoint_process.jl", "filter_models.jl",
+    "filter_smc_fixture.jl", "filter_smc_process.jl", "fitted_state_version_models.jl",
+    "fitting_packages.jl", "gmrf_laplace_oracles.jl", "gmrf_multiresolution_checks.jl",
+    "gmrf_multiresolution_reads.jl", "gmrf_plate_models.jl", "gmrf_rk_cell_models.jl",
+    "gmrf_small_length_oracle.jl", "gmrf_stan_oracle.jl", "groups.jl",
+    "heterogeneous_mixture_laws.jl", "jax_module_driver.jl", "mixture_stan_values.jl",
+    "model_view_plain_text_checks.jl", "nlme_completion_fixture.jl", "nlme_connected_fixture.jl",
+    "nlme_crossed_fixture.jl", "nlme_fixtures.jl", "nlme_grouped_hsgp_fixture.jl",
+    "nlme_offaxis_fixture.jl", "nlme_panel_fixture.jl", "nlme_shares_fixture.jl",
+    "nlme_svi_centering_curve_reference.jl", "nlme_svi_combine_fixture.jl",
+    "nlme_svi_events_fixture.jl", "nlme_svi_fixture.jl",
+    "nlme_svi_laplace_collection_fixture.jl", "nlme_svi_laplace_oracle.jl",
+    "nlme_svi_laplace_streaming_fixture.jl", "nlme_svi_laplace_streaming_process.jl",
+    "nlme_svi_optimizer_process.jl", "nlme_svi_owned_fixture.jl", "nlme_svi_owned_process.jl",
+    "nlme_svi_producer_audit.jl", "nlme_svi_rare_kind_fixture.jl", "nlme_svi_ridge_fixture.jl",
+    "nlme_svi_streaming_fixture.jl", "nlme_svi_streaming_process.jl", "nlme_unit_checks.jl",
+    "online_centering_fixture.jl", "rk_append_worker.jl", "rk_bounded_fixtures.jl",
+    "rk_cdar_fixture.jl", "rk_constrained_scalars.jl", "rk_consumer_support.jl",
+    "rk_cpp_fixture.jl", "rk_density.jl", "rk_fitted_image_checks.jl", "rk_jax_parity.jl",
+    "rk_law_cell_fixture.jl", "rk_program_text.jl", "rk_replay_support.jl",
+    "rk_smooth_replay_models.jl", "rk_source_roundtrip.jl", "rk_structured_fixture.jl",
+    "rkppl_delay_models.jl", "run.jl", "run_group.jl", "sb_sweep_common.jl",
+    "sb_sweep_s_models.jl", "setup_env.jl", "smc_adaptive_checkpoint_process.jl",
+    "smc_checkpoint_process.jl", "smc_generated_law_process.jl",
+    "smc_laplace_checkpoint_process.jl", "smc_laplace_fixture.jl",
+    "smc_tuning_checkpoint_process.jl", "smc_tuning_fixture.jl",
+    "smc_tuning_lifecycle_fixture.jl", "smc_tuning_lifecycle_process.jl",
+    "smc_window_fixture.jl", "smc_window_process.jl", "smc_window_selective_fixture.jl",
+    "smc_window_selective_process.jl", "spline_parity_models.jl", "stan_pushforward.jl",
+    "streaming_oracles.jl", "svi_arithmetic_imports.jl", "svi_arithmetic_support.jl",
+    "svi_device_fields.jl", "svi_device_reader.jl", "svi_field_centering_oracle.jl",
+    "svi_field_fixture.jl", "svi_scaled_units.jl", "testset_filter.jl",
+    "threaded_gradient_stress.jl", "wren_hsgp_fixture.jl",
+]
