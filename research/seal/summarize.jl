@@ -54,7 +54,7 @@ function summarize_seal(checkpoints; results=joinpath(@__DIR__, "rejected-result
         "Run their reproduction from commit dd5f2ca8; do not interpret them with the new support coordinates.")
     problem = StanBlocks.stan_instantiate(sb)
     # Same target and centering structure as test/seal_density_fit.jl.
-    target = adaptive_centering_problem(sb, problem, AutoEnzyme())
+    target = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false)
     descriptor = brm_descriptor(sb; name=:seal)
     names = constrained_names(problem)
     counts = grey_seal_brm_fixture().obs_aerial_count

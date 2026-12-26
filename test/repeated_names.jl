@@ -14,6 +14,7 @@ using Test, BayesianRegressionModels, Distributions
 using ReactiveKernels, ReactiveKernelsPPL, Enzyme, LogDensityProblems
 using DifferentiationInterface: AutoEnzyme
 import StanBlocks
+include(joinpath(@__DIR__, "rk_density.jl"))
 
 const rows = (; y=[0.3, -0.2, 0.5, 0.1], yp=[1.2, 0.7, 2.1, 1.4],
     x=[0.1, 0.4, -0.2, 0.7], w=[0.5, 0.2, 0.9, 0.3], g=[1, 1, 2, 2], lab=[1, 2])
@@ -237,8 +238,7 @@ end
 
 # `name = f(data)` followed by `name ~ Law` gives the model that has the value
 # as a data column: the same coordinates and density on both backends.
-logdensity(backend) = LogDensityProblems.logdensity(
-    rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), [0.3, -0.4])
+logdensity(backend) = rk_density(backend, [0.3, -0.4])
 stan_model(model) = last(split(StanBlocks.stan_code(SBBRMI(model; mod=@__MODULE__)), "\nmodel {"))
 @testset "observing a value computed from data: $label" for (label, value, computed, given) in [
     ("a column", d -> log.(d.yp), quote

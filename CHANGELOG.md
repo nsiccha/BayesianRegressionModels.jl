@@ -37,16 +37,85 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
-## 0.3.171
+## 0.3.174
 
 - Adaptive centering now projects each factor slope onto the correct fitted
   level on both backends. A slope could miss its population coefficient or
   read another level's coefficient, especially after changing the reference.
   **Breaking:** If this changes a location, resume an older WarmupHMC
   checkpoint with the original BRM version or start a fresh run. The new
-  wrapper rejects incompatible saved controls. Completed model draws remain
-  valid. The separate `rk_centering_cells` chart still skips groupings
+  wrapper rejects incompatible saved controls. Both settings of `block_means`
+  use the correction. Completed model draws remain valid.
+  The separate `rk_centering_cells` chart still skips groupings
   with factor slopes. Check its `skipped` rows for coverage.
+
+## 0.3.173
+
+- **Breaking:** `adaptive_centering_problem` samples the mean of each grouping's
+  effects apart from the population coefficient it trades off with, on RKBRMI and
+  SBBRMI. In `mu ~ 1 + (1 | a) + (1 | b)` a constant moves freely between the
+  intercept and either grouping's effects, which no centring of a level removes.
+  The sampler now moves in the intercept plus the groupings' weighted means, those
+  means and the contrasts between levels; the same holds for a slope, on a
+  covariate or a factor, and for a grouping beside another one compiled as
+  sum-to-zero contrasts. The model, its priors and returned draws do not change.
+  What changes is the sampler's own coordinates:
+  - A position you pass as a sampler's `init` is read in those coordinates, and they
+    now differ from the model's at the default controls too. Map a model point, such
+    as one of `brm_start`, first: `last(WarmupHMC.InverseFunctions.inverse(
+    WarmupHMC.reparametrizer(adaptive))(start))`. Unmapped, the chain starts at
+    another point of the same model; its draws are valid.
+  - The wrapper's `reparametrizer` is a WarmupHMC `ComposedReparametrization` around
+    the cells, and `adaptive_centering_controls` rows of such a block have
+    `level = :mean` or `(:contrast, level)`.
+  - Controls or warm-up checkpoints recorded before are refused. Pass
+    `block_means = false` for the previous coordinates, for example to resume such a
+    checkpoint.
+- `adaptive_centering_frame(...; block_means = true)` describes that map as plain
+  data. Its default, and `adaptive_centering_cells`, keep describing the wrapper
+  under `block_means = false`.
+
+## 0.3.172
+
+- In model description equations, `orthogonal_to` now keeps its literal
+  underscore. Keyword names such as `domain` and `k` use the same upright
+  type as function names.
+
+## 0.3.171
+
+- Fixed: `reprocess` to a design without the response, and `rk_prior_draws`, work for a
+  `@plate` cell that reads no data column besides its response, such as
+  `y[i] ~ Normal(2.0 * a[i], 0.5)` over `eachindex(a)`. Both stopped with "`new_data`
+  omits response `y`, which this model also reads as `y_cell_input_y`". The fitted
+  program is unchanged, so stored fits and checkpoints continue. A cell that reads the
+  response's values still needs the response.
+- Fixed: an SMC or SVI checkpoint could be refused, for SMC with "binding has changed",
+  when two equal data columns were one array in one session and two arrays in the other.
+  0.3.167 copies each column, so it refused every SMC checkpoint of an earlier fit whose
+  table held one array under two names. Equal columns now read alike. A model with two
+  separate equal arrays gets a new identity by this. What an older version stored for it
+  continues: checkpoints, tuning schedules (`SMCOptions(; tuning)`) and stopped tuning
+  runs (`resume`). `brm_smc_compare` takes a fit restored from an older checkpoint
+  beside a new one.
+  - A data or window update continues from the stored fit or the stored carry. If you
+    build either again with this version, a tuning run or schedule from an older version
+    does not match it and has to start again.
+  - `brm_laplace_problem` targets have their own identity. It reads equal columns alike
+    already and does not change.
+- Fixed: `rk_logdensity_problem(rk; ad_backend = nothing)` returns a problem that
+  offers the log density alone, and `LogDensityProblems.capabilities` now says so
+  (order 0). It reported a gradient, so a caller that asked first was told to
+  request one that raises an `ArgumentError`. Preparing no gradient is much
+  cheaper for a check at a fixed point. The docstring describes the option.
+- The counts `brm_check_coordinate_transport` returns (`factors`, `simplexes`,
+  `centered`, `completions`, `fields`) are the comparisons it made. They were the
+  numbers the transport declares.
+- `brm_svi_checkpoint`'s documentation says which stored states continue in a later
+  version: those of BRM 0.2.441 and later, and earlier ones with smooth terms.
+- Since 0.3.167, `brm_coordinate_transport` and `brm_nlme_joint_map` refuse two models
+  built separately from the same data ("build both backends from the same BRMI
+  instance"), because each model holds its own copy of the columns. Build the model once
+  and pass it to both backends: `RKBRMI(model)` and `SBBRMI(model)`.
 
 ## 0.3.170
 

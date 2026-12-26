@@ -300,7 +300,7 @@ end
     @test length(only(blocks).effects) == 4
 
     backend = DI.AutoEnzyme()
-    wrapped = adaptive_centering_problem(sb, problem, backend;
+    wrapped = adaptive_centering_problem(sb, problem, backend; block_means=false,
                                          cdar_coordinates=:innovations)
     ir = WarmupHMC.reparametrizer(wrapped)
     state = ir.pairs[1][2].args[1].state
@@ -336,7 +336,7 @@ end
     end for i in eachindex(position)]
     @test wrapped_gradient ≈ finite_difference atol=3e-5 rtol=3e-5
 
-    online = adaptive_centering_problem(sb, problem, backend;
+    online = adaptive_centering_problem(sb, problem, backend; block_means=false,
                                         cdar_coordinates=:innovations)
     result = WarmupHMC.adaptive_warmup_mcmc(
         Xoshiro(0x20260917), online;
@@ -391,7 +391,7 @@ end
     n_ranef = 2 * 2
     n_walk = 2 * 2
 
-    wrapped = adaptive_centering_problem(CDAR_AC_MIXED_SB, problem, DI.AutoEnzyme();
+    wrapped = adaptive_centering_problem(CDAR_AC_MIXED_SB, problem, DI.AutoEnzyme(); block_means=false,
                                          cdar_coordinates=:innovations)
     ir = WarmupHMC.reparametrizer(wrapped)
     state = ir.pairs[1][2].args[1].state
@@ -439,7 +439,7 @@ end
     @test [r.c for r in rows] ≈ controls
 
     # Learned order: the walk cells keep their per-cell maps inside it.
-    learned = adaptive_centering_problem(CDAR_AC_MIXED_SB, problem, DI.AutoEnzyme();
+    learned = adaptive_centering_problem(CDAR_AC_MIXED_SB, problem, DI.AutoEnzyme(); block_means=false,
                                          ranef_order=:learned,
                                          cdar_coordinates=:innovations)
     lir = WarmupHMC.reparametrizer(learned)
@@ -469,7 +469,7 @@ end
           vcat(fill(:ranef, n_ranef), fill(:cdar, n_walk))
 
     # It samples.
-    online = adaptive_centering_problem(CDAR_AC_MIXED_SB, problem, DI.AutoEnzyme();
+    online = adaptive_centering_problem(CDAR_AC_MIXED_SB, problem, DI.AutoEnzyme(); block_means=false,
                                         cdar_coordinates=:innovations)
     result = WarmupHMC.adaptive_warmup_mcmc(
         Xoshiro(0x20261028), online;
@@ -496,7 +496,7 @@ include(joinpath(@__DIR__, "adaptive_scale_centering_checks.jl"))
     problem = StanBlocks.stan_instantiate(
         sb.model; path=joinpath(cache, "cdar_walk.stan"),
     )
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme();
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false,
                                          cdar_coordinates=:innovations)
     ir = WarmupHMC.reparametrizer(wrapped)
     x = 0.3 .* randn(Xoshiro(21), LogDensityProblems.dimension(problem))

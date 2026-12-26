@@ -22,6 +22,7 @@ include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "nlme_fixtures.jl"))
 using LogDensityProblems, LinearAlgebra, Random, StanBlocks
 include(joinpath(@__DIR__, "rk_source_roundtrip.jl"))
+include(joinpath(@__DIR__, "rk_density.jl"))
 include(joinpath(@__DIR__, "nlme_unit_checks.jl"))
 
 const BS = StanBlocks.BridgeStan
@@ -92,8 +93,6 @@ end
 
 # A frozen replay keeps the walk's fitted grid and path: each row reads the
 # walk at its own district and year (snag `reveal-one-more-b3409c1d`).
-walk_density(rk, u) = LogDensityProblems.logdensity(
-    rk_logdensity_problem(rk; ad_backend=NLME_AD), u)
 function walk_mu(rk, u)
     bound = rk_bound_data(rk)
     query = ReactiveKernels.prepare(rk.model.spec; have=(:unconstrained, keys(bound)...),
@@ -118,8 +117,8 @@ walk_rows(df, idx) = map(v -> v isa AbstractVector ? v[idx] : v, df)
         update, fresh = reprocess(rk, changed), RKBRMI(model(changed))
         @test BRM._rk_bound_coordinate_names(update) == names
         for u in us
-            @test walk_density(same, u) == walk_density(rk, u)
-            @test walk_density(update, u) ≈ walk_density(fresh, u) rtol=1e-13
+            @test rk_density(same, u) == rk_density(rk, u)
+            @test rk_density(update, u) ≈ rk_density(fresh, u) rtol=1e-13
         end
         # Rows reordered, repeated and left out (`k6` and year 4 have none):
         # each reads the fitted walk at its own cell.
@@ -152,7 +151,7 @@ end
     free, replay = RKBRMI(walk_model(changed), state), reprocess(rk, changed)
     @test BRM._rk_layout_coordinate_names(free) == state.coordinates
     u = collect(range(-0.43, 0.51; length=length(state.coordinates)))
-    @test walk_density(free, u) == walk_density(replay, u)
+    @test rk_density(free, u) == rk_density(replay, u)
     idx = [5, 1, 1, 12, 3]
     sub = RKBRMI(walk_model(walk_rows(changed, idx)), state)
     @test walk_mu(sub, u) ≈ walk_mu(rk, u)[idx] atol=1e-13 rtol=1e-13

@@ -29,7 +29,7 @@ const strings = @brm begin
     y .~ Normal.(mu, sigma)
 end
 
-# The map and checkpoint reader need only the dimension of the RK target.
+# The map and checkpoint reader need only the dimension of the target.
 struct Coordinates
     n::Int
 end
@@ -69,7 +69,7 @@ function check_checkpoint(model, target, names; changed=true, order=:declared)
     cells = adaptive_centering_cells(model, names).cells
     controls = collect(range(0.1, 0.9; length=length(cells)))
     wrap(c) = adaptive_centering_problem(model, target, nothing;
-        unc_names=names, centeredness=c, ranef_order=order)
+        unc_names=names, centeredness=c, ranef_order=order, block_means=false)
     a, b = wrap(controls), wrap(0.0)
     rows = adaptive_centering_controls(a, model; unc_names=names)
     frame = adaptive_centering_frame(model, names; centeredness=controls)
@@ -174,10 +174,15 @@ function check_rk_chart()
           [location(cells[i], x) for i in chart.design[key].rows]
 end
 
-function check_missing_levels()
+function without_four_in_a1()
     h = copy(data.h)
     h[(data.a .== "a1") .& (h .== 4)] .= 2
-    df = merge(data, (; h))
+    merge(data, (; h))
+end
+
+function check_missing_levels()
+    df = without_four_in_a1()
+    h = df.h
     rk = RKBRMI(@brm df begin
         mu ~ 1 + factor(h) + (1 + factor(h; ref=3) | a)
         sigma ~ Exponential(1.0)
@@ -217,6 +222,72 @@ function check_unchanged()
     end
 end
 
+function check_split_checkpoint(model, names, h, fourth; changed)
+    target = Coordinates(length(names))
+    plan = adaptive_centering_frame(model, names; block_means=true)
+    split = only(plan.fixed.means)
+    @test length(split.shifts) == 3
+    # The coefficient for 4 enters once per group with observations at 4.
+    # Check the per-level fit, then reflect it in head-first order. The
+    # shifted slope's mean cell is centered on zero.
+    plain = adaptive_centering_cells(model, names).cells
+    ids = split.effects[3, :]
+    levels = [only(c for c in plain if c.effect == i) for i in ids]
+    cells = [only(c for c in plan.cells if c.effect == i) for i in ids]
+    v = Float64[4 in h[data.a .== c.level] for c in levels]
+    x = zeros(length(names))
+    x[fourth] = 1.0
+    @test [location(c, x) for c in levels] ≈ v atol=1e-12
+    r = sqrt(length(v))
+    expected = [0.0; v[2:end] .- (sum(v) / r - first(v)) / (r - 1)]
+    @test [location(c, x) for c in cells] ≈ expected atol=1e-12
+
+    for order in (:declared, :learned)
+        wrap(c) = adaptive_centering_problem(model, target, nothing; unc_names=names,
+            centeredness=c, ranef_order=order)
+        src, dst = wrap(0.7), wrap(0.0)
+        rows = adaptive_centering_controls(src, model; unc_names=names)
+        @test [(r.index, r.level) for r in rows] == [(c.effect, c.level) for c in plan.cells]
+        a, b = WH.reparametrizer(src), WH.reparametrizer(dst)
+        saved, start = WH.reparam_controls(a), WH.reparam_controls(b)
+        stage = order == :declared ? saved.indexed : only(saved.indexed.stages)
+        q = randn(Xoshiro(2), length(names)) .* 0.2
+        payload(s) = (; dimension=length(names), reparam_sources=s)
+        # A checkpoint from before both changes stores a bare vector.
+        # Even when the correction cancels in the split, turning the split
+        # off cannot recover the old per-level coordinates.
+        unsplit(c) = adaptive_centering_problem(model, target, nothing; unc_names=names,
+            centeredness=c, ranef_order=order, block_means=false)
+        legacy = WH.reparam_controls(WH.reparametrizer(unsplit(0.7))).values
+        advice = "original BRM version or start a fresh run"
+        for problem in (dst, unsplit(0.0))
+            ir = WH.reparametrizer(problem)
+            before = WH.reparam_controls(ir)
+            @test_throws advice WH.restore_reparam_controls!(ir, legacy)
+            @test_throws advice WH.back_transform(payload(legacy), problem, q)
+            @test WH.reparam_controls(ir) == before
+        end
+        @test_throws "Only if the factor-slope locations are unchanged" begin
+            WH.restore_reparam_controls!(b, legacy)
+        end
+        if changed
+            @test stage.factor_slopes == :brm_factor_slopes_v1
+            indexed = order == :declared ? stage.values :
+                merge(saved.indexed, (; stages=(stage.values,)))
+            old = merge(saved, (; indexed))
+            @test_throws "factor-slope" WH.restore_reparam_controls!(b, old)
+            @test_throws "factor-slope" WH.back_transform(payload(old), dst, q)
+            @test WH.reparam_controls(b) == start
+        else
+            # The correction cancels identically in all contrasts.
+            @test stage isa AbstractVector
+        end
+        @test WH.back_transform(payload(saved), dst, q) ≈ last(a(q))
+        WH.restore_reparam_controls!(b, saved)
+        @test last(a(q)) ≈ last(b(q))
+    end
+end
+
 function check_stan()
     sb = SBBRMI(releveled(data); mod=@__MODULE__)
     target = Base.invokelatest(StanBlocks.stan_instantiate, sb.model)
@@ -227,7 +298,13 @@ function check_stan()
     for order in (:declared, :learned)
         check_checkpoint(sb, target, names; order)
     end
-    a = adaptive_centering_problem(sb, target, nothing; centeredness=1.0)
+    check_split_checkpoint(sb, names, data.h, 3; changed=false)
+    # One group loses a level. The overall fitted levels and compiled
+    # parameter layout are unchanged, so the same names apply.
+    df = without_four_in_a1()
+    sb_missing = SBBRMI(releveled(df); mod=@__MODULE__)
+    check_split_checkpoint(sb_missing, names, df.h, 3; changed=true)
+    a = adaptive_centering_problem(sb, target, nothing; centeredness=1.0, block_means=false)
     q = 0.3 .* randn(Xoshiro(25), length(names))
     _, point = WH.reparametrizer(a)(q)
     lp, gradient = BS.log_density_gradient(target.model, point)
@@ -242,7 +319,19 @@ function check_stan()
     end
 end
 
+function check_means()
+    for (df, missing_level) in ((data, false), (without_four_in_a1(), true))
+        rk = RKBRMI(numeric_levels(df))
+        names = layout(rk)
+        fourth = only(findall(==("mu_h.2"), names))
+        check_split_checkpoint(rk, names, df.h, fourth; changed=missing_level)
+    end
+end
+
 @testset "Adaptive factor slopes" begin
+    @stestset "Grouping means and checkpoint compatibility" begin
+        check_means()
+    end
     @stestset "Factor slopes on the fitted levels" begin
         check_fitted_levels()
     end

@@ -6,7 +6,7 @@
 # later), and a padded record's lengths as a tuple with `None` for a number
 # field. Such columns differ in shape, so `np.shape` of the whole tuple raises
 # `ValueError: ... inhomogeneous shape` (BRM snag `jax-module-drive-2c1ee23a`,
-# hit by Bruno's `web-pkpd/test/brm_jax_status.jl`). The driver records each
+# hit by a downstream consumer's own JAX check). The driver records each
 # array's shape in the value's own structure and evaluates the functions. A
 # `StaticInt` (RK's shape-setting `int`, a pytree node with no children) is a
 # leaf of shape `[]`, not its value.
@@ -120,6 +120,92 @@ end
             @test p["grad_args"]["ok"]
             p["grad_args"]["ok"] && @test p["grad_args"]["value"] ≈ ref.grad rtol = 1e-12
             @test p["constrain_eager"] ≈ u
+        end
+    end
+end
+
+@testset "jax_module_driver: a form no caller names is not evaluated" begin
+    # A name the driver does not know is refused before Python starts.
+    @test_throws "no form \"log_density\"" brm_jax_run(PYTREE_MODULE, [(; n=12)], [[]];
+        forms=("log_density",))
+    if brm_jax_require_python()
+        u = [0.1, -0.2, 0.3]
+        # `constrain` cannot run in this module, and nothing here asks for it.
+        broken = replace(PYTREE_MODULE, "    return u\n" => "    raise RuntimeError('unread')\n")
+        @test broken != PYTREE_MODULE
+        run = brm_jax_run(broken, [(; n=12)], [[u]]; forms=BRM_JAX_DENSITY_FORMS)
+        p = only(only(run.datasets)["points"])
+        ref = pytree_reference(12, u)
+        @test Set(keys(p["log_density"])) == Set(("eager", "jit"))
+        @test all(v -> isapprox(v, ref.density; rtol = 1e-12), values(p["log_density"]))
+        @test p["grad"] ≈ ref.grad rtol = 1e-12
+        @test all(f -> isempty(p[f]), ("log_prior", "log_likelihood", "log_jacobian"))
+        @test isdisjoint(keys(p), ("grad_eager", "grad_args", "constrain_eager", "constrain_jit"))
+        # Without `jax.jit` only at the points named.
+        some = only(brm_jax_run(PYTREE_MODULE, [(; n=12)], [[u, 2u, 3u]]; eager_points=(1, 3)).datasets)["points"]
+        for (k, p) in enumerate(some)
+            @test haskey(p["log_density"], "eager") == haskey(p, "grad_eager") ==
+                haskey(p, "constrain_eager") == (k != 2)
+            @test p["log_density"]["jit"] ≈ pytree_reference(12, k .* u).density rtol = 1e-12
+        end
+        # Asked for everything, the same module fails.
+        @test_throws "unread" brm_jax_run(broken, [(; n=12)], [[u]])
+    end
+end
+
+# One group of effects `z` with the log scale `u[0]`, without cells and with one.
+const PLAIN_MODULE = raw"""
+import jax.numpy as jnp
+DATA = ["y"]
+PARAMETERS = {"z": {"start": 1, "stop": 3, "dims": (2,)}}
+UNTRANSLATED = {}
+
+def prepare_data(y):
+    return dict(y=y)
+
+def log_density(u, y):
+    return -0.5 * jnp.sum(u ** 2) - 0.5 * jnp.sum((y - u[1:] * jnp.exp(u[0])) ** 2)
+"""
+const CHARTED_MODULE = PLAIN_MODULE * raw"""
+CELLS = ({"name": "z", "level": 1, "target": 0.0},)
+_plain = log_density
+
+def endpoints(q, chart, y):
+    return {"z": {"location": 0.0, "log_scale": q[0]}}
+
+def to_model(q, chart, y):
+    return q.at[1:].set(q[1:] * jnp.exp(-chart["z"] * q[0]))
+
+def from_model(u, chart, y):
+    return u.at[1:].set(u[1:] * jnp.exp(chart["z"] * u[0]))
+
+def log_density(q, chart, y):
+    return _plain(to_model(q, chart, y), y) - jnp.sum(jnp.broadcast_to(chart["z"], (2,)) * q[0])
+"""
+
+@testset "jax_module_driver: a module with cells" begin
+    if brm_jax_require_python()
+        y = [0.4, -0.2]
+        points = [[0.3, 0.5, -1.0], [-0.7, 0.1, 0.2]]
+        charts = [Dict("z" => 1.0), Dict("z" => [0.25, 0.75])]
+        out = brm_jax_charted_run(CHARTED_MODULE, PLAIN_MODULE, (; y), points, charts)
+        @test only(out["CELLS"])["name"] == "z"
+        @test out["layout"]["z"] == Dict("start" => 1, "stop" => 3, "dims" => [2])
+        for (i, (u, r)) in enumerate(zip(points, out["points"]))
+            density = -sum(abs2, u) / 2 - sum(abs2, y .- u[2:3] .* exp(u[1])) / 2
+            @test r["plain"] ≈ density rtol = 1e-12
+            @test r["at_target"] ≈ density rtol = 1e-12
+            @test r["endpoints"]["z"]["log_scale"] == u[1]
+            for (j, (chart, cr)) in enumerate(zip(charts, r["charts"]))
+                @test cr["q"] ≈ [u[1]; u[2:3] .* exp.(chart["z"] .* u[1])] rtol = 1e-12
+                @test cr["to_model"] ≈ u rtol = 1e-12
+                @test cr["roundtrip"] ≈ cr["q"] rtol = 1e-12
+                @test cr["jit"] ≈ density - sum(chart["z"] .* [1, 1]) * u[1] rtol = 1e-12
+                @test cr["ad_directional"] ≈ cr["directional"] rtol = 1e-7
+                # Without `jax.jit` once: the first point, the last chart.
+                @test haskey(cr, "eager") == ((i, j) == (1, 2))
+                haskey(cr, "eager") && @test cr["eager"] ≈ cr["jit"] rtol = 1e-12
+            end
         end
     end
 end

@@ -185,11 +185,11 @@ end
     loc(x, y, b, k, g) = x[position(names, population[only(margins[b.ranef.binding]).coefficient])]
     rng = Xoshiro(3)
     for controls in (zeros(24), ones(24), rand(rng, 24))
-        adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=controls)
+        adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls)
         check_exact(rk, adaptive, blocks, controls, loc)
     end
     # `c = 1` is the level total: the source coordinate is `beta + tau * z`.
-    adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=1.0)
+    adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=1.0)
     x = randn(Xoshiro(4), length(names))
     _, y = WarmupHMC.reparametrizer(adaptive)(copy(x))
     for b in blocks, g in 1:12
@@ -204,7 +204,7 @@ end
     @test [r.name for r in rows] == [names[r.index] for r in rows]
     # The default start is the emitted (non-centred) frame.
     @test all(r -> r.c == 0.0, adaptive_centering_controls(
-        adaptive_centering_problem(rk, problem, AD), rk))
+        adaptive_centering_problem(rk, problem, AD; block_means=false), rk))
 end
 
 @stestset "correlated block: Cholesky coordinates and the triangular map" begin
@@ -225,10 +225,10 @@ end
     problem = rk_logdensity_problem(rk; ad_backend=AD)
     loc(x, y, b, k, g) = x[locations[b].coefficient[k]]
     for controls in (ones(24), rand(Xoshiro(6), 24))
-        adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=controls)
+        adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls)
         check_exact(rk, adaptive, blocks, controls, loc)
     end
-    learned = adaptive_centering_problem(rk, problem, AD; ranef_order=:learned)
+    learned = adaptive_centering_problem(rk, problem, AD; block_means=false, ranef_order=:learned)
     rows = adaptive_centering_controls(learned, rk)
     @test length(rows) == 24 && all(r -> r.rank in (1, 2), rows)
 end
@@ -259,7 +259,7 @@ end
         x[intercept] + exp(x[only(band.log_scales)]) * y[band.effects[1, parent]]
     end
     for controls in (ones(16), rand(Xoshiro(8), 16))
-        adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=controls)
+        adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls)
         rows = adaptive_centering_controls(adaptive, rk)
         @test [r.group for r in rows] == vcat(fill(:band, 4), fill(:unit, 12))
         @test all(occursin(String(band.ranef.binding) * ".z.", r.location)
@@ -287,13 +287,13 @@ end
     # By default the walk passes through: every walk coordinate is outside the
     # rewritten set.
     controls = rand(Xoshiro(10), 12)
-    adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=controls)
+    adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls)
     @test all(r -> r.family === :ranef, adaptive_centering_controls(adaptive, rk))
     check_exact(rk, adaptive, blocks, controls, loc)
     # `fields = true`: the walk's innovations are cells after the block's, in
     # the per-innovation frame (test/adaptive_cdar_level_policy.jl checks the
     # default level frame).
-    adaptive = adaptive_centering_problem(rk, problem, AD; fields=true,
+    adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false, fields=true,
                                           cdar_coordinates=:innovations)
     rows = adaptive_centering_controls(adaptive, rk)
     @test [r.family for r in rows] == vcat(fill(:ranef, 12), fill(:cdar, 60))
@@ -301,7 +301,7 @@ end
     # With the walk's cells at the compiled frame (`c = 0`), the block's cells
     # map exactly as without the walk; the walk's own map is checked below.
     controls = vcat(rand(Xoshiro(10), 12), zeros(60))
-    check_exact(rk, adaptive_centering_problem(rk, problem, AD; centeredness=controls,
+    check_exact(rk, adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls,
                                                fields=true, cdar_coordinates=:innovations),
                 blocks, controls, loc)
 end
@@ -324,7 +324,7 @@ function check_scalar_cells(rk, cells; seeds=(31, 32))
     n, d = length(cells), length(layout_names(rk))
     for seed in seeds
         controls = rand(Xoshiro(seed), n)
-        adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=controls,
+        adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls,
                                               fields=true, cdar_coordinates=:innovations)
         @test length(adaptive_centering_controls(adaptive, rk)) == n
         x = 0.3 .* randn(Xoshiro(seed + 100), d)
@@ -392,7 +392,7 @@ car_data() = (; area=["a", "b", "c", "d", "e", "f", "g", "a", "e"],
         check_scalar_cells(rk, cells)
         # Without `fields`, a model with only a field has nothing to adapt.
         @test_throws r"no random-effect block" adaptive_centering_problem(rk,
-            rk_logdensity_problem(rk; ad_backend=AD), AD)
+            rk_logdensity_problem(rk; ad_backend=AD), AD; block_means=false)
     end
 end
 
@@ -422,9 +422,12 @@ end
     @test length(cells) == 8
     check_scalar_cells(rk, cells)
     rows = adaptive_centering_controls(adaptive_centering_problem(rk,
-        rk_logdensity_problem(rk; ad_backend=AD), AD; fields=true), rk)
+        rk_logdensity_problem(rk; ad_backend=AD), AD; block_means=false, fields=true), rk)
     @test [r.term for r in rows] == vcat(fill(1, S), 2)
     @test last(rows).level == "g"
+    # The plain-data rows carry each cell's scale shift.
+    @test [c.scale.log_scale_shift for c in adaptive_centering_cells(rk; fields=true).cells
+           if c.family === :car] ≈ vcat(log.(inv_scale[area_of]) ./ 2, 0.0)
 end
 
 @stestset "a cdar walk alone: innovation scales are the walk's marginal spread" begin
@@ -461,7 +464,7 @@ function check_compiled_frame(rk, underflow; value=-750.0, generic=true, off_fra
                               finite_gradient=true)
     names = layout_names(rk)
     problem = rk_logdensity_problem(rk; ad_backend=AD)
-    adaptive = adaptive_centering_problem(rk, problem, AD)
+    adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false)
     x = 0.3 .* randn(Xoshiro(11), length(names))
     x[underflow] .= value
     @test exp(value) < floatmin(Float64)
@@ -483,7 +486,7 @@ function check_compiled_frame(rk, underflow; value=-750.0, generic=true, off_fra
     # Off the compiled frame the scale's log is its coordinate, so the cell map
     # stays finite: `c = 1/2` multiplies by `exp(-value / 2)`.
     off_frame || return
-    half = adaptive_centering_problem(rk, problem, AD; centeredness=0.5)
+    half = adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=0.5)
     ljac, y = WarmupHMC.reparametrizer(half)(copy(x))
     @test isfinite(ljac) && all(isfinite, y)
 end
@@ -567,13 +570,13 @@ end
     loc(x, y, b, k, g) = x[locations[b].coefficient[k]]
     factor = constrained_factor(rk)
     for controls in (zeros(24), ones(24), rand(Xoshiro(14), 24))
-        adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=controls)
+        adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls)
         check_exact(rk, adaptive, [b], controls, loc; factor)
     end
-    rows = adaptive_centering_controls(adaptive_centering_problem(rk, problem, AD), rk)
+    rows = adaptive_centering_controls(adaptive_centering_problem(rk, problem, AD; block_means=false), rk)
     @test length(rows) == 24 && all(r -> r.family === :ranef && r.c == 0.0, rows)
     # The learned order builds over the Student-t block too.
-    learned = adaptive_centering_problem(rk, problem, AD; ranef_order=:learned)
+    learned = adaptive_centering_problem(rk, problem, AD; block_means=false, ranef_order=:learned)
     @test length(adaptive_centering_controls(learned, rk)) == 24
     # A scalar Student-t block.
     scalar = @brm df begin
@@ -589,7 +592,7 @@ end
     problem = rk_logdensity_problem(rk; ad_backend=AD)
     loc1(x, y, b, k, g) = x[locations[b].coefficient[k]]
     controls = rand(Xoshiro(15), 12)
-    check_exact(rk, adaptive_centering_problem(rk, problem, AD; centeredness=controls),
+    check_exact(rk, adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls),
                 [b], controls, loc1; factor=constrained_factor(rk))
 end
 
@@ -628,7 +631,7 @@ end
         loc(x, y, b, k, g) = x[locations[b].coefficient[k]]
         factor = constrained_factor(rk; known, known_cor)
         for controls in (ones(24), rand(Xoshiro(17), 24))
-            adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=controls)
+            adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls)
             check_exact(rk, adaptive, [b], controls, loc; factor)
         end
     end
@@ -657,7 +660,7 @@ end
     loc(x, y, b, k, g) = x[locations[b].coefficient[k]]
     factor = constrained_factor(rk)
     for controls in (ones(24), rand(Xoshiro(19), 24))
-        adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=controls)
+        adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls)
         check_exact(rk, adaptive, blocks, controls, loc; factor)
     end
 end
@@ -692,7 +695,7 @@ end
     @test all(b -> all(!iszero, locations[b].coefficient), blocks)
     factor = constrained_factor(rk; stratum=b -> findfirst(x -> x === b, blocks))
     for controls in (ones(24), rand(Xoshiro(21), 24))
-        adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=controls)
+        adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls)
         check_exact(rk, adaptive, blocks, controls, loc; factor)
     end
 end
@@ -725,7 +728,7 @@ end
     problem = rk_logdensity_problem(rk; ad_backend=AD)
     loc(x, y, b, k, g) = x[intercept] + sum(x[locations[b].factors[1, g]]; init=0.0)
     for controls in (ones(12), rand(Xoshiro(23), 12))
-        adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=controls)
+        adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls)
         check_exact(rk, adaptive, [b], controls, loc)
         rows = adaptive_centering_controls(adaptive, rk)
         @test all(r -> occursin(names[intercept], r.location), rows)
@@ -747,9 +750,9 @@ end
     target = brm_laplace_problem(rk; ad_backend=AD, integrate=(:unit,))
     names = String.(target.names)
     @test names == layout_names(rk)[target.population]
-    @test_throws ArgumentError adaptive_centering_problem(rk, target, AD; unc_names=reverse(names))
-    @test_throws ArgumentError adaptive_centering_problem(RKBRMI(model), target, AD)
-    outer = adaptive_centering_problem(rk, target, AD; unc_names=Tuple(target.names))
+    @test_throws ArgumentError adaptive_centering_problem(rk, target, AD; block_means=false, unc_names=reverse(names))
+    @test_throws ArgumentError adaptive_centering_problem(RKBRMI(model), target, AD; block_means=false)
+    outer = adaptive_centering_problem(rk, target, AD; block_means=false, unc_names=Tuple(target.names))
     rows = adaptive_centering_controls(outer, rk)
     @test_throws ArgumentError adaptive_centering_controls(outer, rk; unc_names=layout_names(rk))
     @test length(rows) == 4
@@ -768,7 +771,7 @@ end
         -dot(c, logscale), y
     end
     for c in (zeros(4), [0.2, 0.4, 0.6, 0.8], ones(4))
-        adaptive = adaptive_centering_problem(rk, target, AD; centeredness=c)
+        adaptive = adaptive_centering_problem(rk, target, AD; block_means=false, centeredness=c)
         jac, y = expected(x, c)
         actual_jac, actual_y = WarmupHMC.reparametrizer(adaptive)(copy(x))
         @test actual_jac ≈ jac atol=1e-12
@@ -796,7 +799,7 @@ end
     # Integrating the common location leaves the same four scale-dependent
     # cells, with no outer coefficient to add at the centred endpoint.
     reduced = brm_laplace_problem(rk; ad_backend=AD, integrate=(:unit, :coefficients))
-    scaled = adaptive_centering_problem(rk, reduced, AD; centeredness=1)
+    scaled = adaptive_centering_problem(rk, reduced, AD; block_means=false, centeredness=1)
     retained = adaptive_centering_controls(scaled, rk)
     @test [r.name for r in retained] == names[indices]
     @test all(r -> isnothing(r.location), retained)
@@ -834,7 +837,7 @@ end
         problem = rk_logdensity_problem(rk; ad_backend=AD)
         loc(x, y, b, k, g) = 0.0
         controls = rand(Xoshiro(26 + K), 12K)
-        check_exact(rk, adaptive_centering_problem(rk, problem, AD; centeredness=controls),
+        check_exact(rk, adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls),
                     [b], controls, loc; factor=constrained_factor(rk))
     end
 end
@@ -902,12 +905,12 @@ end
         loc(x, y, b, k, g) = locations[b].coefficient[k] == 0 ? 0.0 :
             x[locations[b].coefficient[k]]
         for controls in (ones(24), rand(Xoshiro(28), 24))
-            adaptive = adaptive_centering_problem(rk, problem, AD; centeredness=controls)
+            adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=controls)
             check_exact(rk, adaptive, [b], controls, loc; factor=r2d2_factor(rk))
         end
         # `:midpoint` leaves R2D2 cells at the compiled frame, as on SBBRMI.
         rows = adaptive_centering_controls(
-            adaptive_centering_problem(rk, problem, AD; centeredness=:midpoint), rk)
+            adaptive_centering_problem(rk, problem, AD; block_means=false, centeredness=:midpoint), rk)
         @test all(r -> r.c == 0.0, rows)
     end
 end
@@ -921,7 +924,7 @@ end
     rk = RKBRMI(none)
     @test isempty(adaptive_centering_blocks(rk))
     @test_throws r"no random-effect block" adaptive_centering_problem(rk,
-        rk_logdensity_problem(rk; ad_backend=AD), AD)
+        rk_logdensity_problem(rk; ad_backend=AD), AD; block_means=false)
     # Correlated levels share one factor across levels: refused on both backends.
     data = (; t=collect(range(0.0, 10.0; length=36)), g=repeat(1:4, 9),
               y=randn(Xoshiro(24), 36))

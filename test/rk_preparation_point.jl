@@ -4,17 +4,21 @@
 # Preparing an RK gradient runs the model once at a packed point. A model that
 # cannot be evaluated at the zero point (here a rate law defined only from 2
 # upward; an ODE unstable at unit rates in the report) used to fail inside
-# `rk_logdensity_problem` before any caller point was evaluated. BRM now
+# `rk_logdensity_problem` before any caller point was evaluated. Since
+# ReactiveKernels 0.1.250 such a preparation warns and reuses fewer buffers. BRM
 # prepares at the prior medians, keeping zero where a prior has no finite
 # median. Checks:
 # - the zero point is not a point of the model (positive control), and an
-#   explicit `u0 = zeros` still fails, so `u0` is honoured;
+#   explicit `u0 = zeros` warns, so `u0` is honoured; the density and gradient
+#   prepared there are those prepared at the default point, which warns of nothing;
 # - the default point is `brm_start(rk, (;); base = :prior_median)`, and the
 #   density there equals an independent oracle, with central-difference
 #   gradients;
 # - two preparation points give identical densities and gradients;
 # - a prior without a median keeps its zero-point value, top level and in a
 #   component, where `brm_start(...; base = :prior_median)` refuses;
+# - `ad_backend = nothing` prepares the same density without a gradient, reports
+#   order 0, and refuses to give a gradient;
 # - BRM's own preparations: the NLME pointwise sampler and both cut forms.
 # Public synthetic models only.
 #
@@ -99,9 +103,27 @@ end
 const RK = RKBRMI(PrepModels.guarded(DATA))
 const N = length(value_names(RK))
 
+# Prepare at the zero point, where the model throws: RK says so and continues.
+prepare_at_zero(rk) = @test_logs((:warn, r"the program threw there"), match_mode=:any,
+    rk_logdensity_problem(rk; ad_backend=AD, u0=zeros(length(value_names(rk)))))
+# Prepare at the default point, where it evaluates: nothing to warn of.
+prepare_at_default(rk) = @test_logs(min_level=Base.CoreLogging.Warn,
+    rk_logdensity_problem(rk; ad_backend=AD))
+
+function check_zero_point(rk, problem)
+    n = length(value_names(rk))
+    @test_throws "guarded_rate" LogDensityProblems.logdensity(problem, zeros(n))
+    at_zero = prepare_at_zero(rk)
+    u = BRM._rk_preparation_point(rk) .+ range(-0.1, 0.1; length=n)
+    value, gradient = LogDensityProblems.logdensity_and_gradient(at_zero, u)
+    expected, expected_gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
+    @test value ≈ expected rtol=1e-12
+    @test gradient ≈ expected_gradient rtol=1e-12
+end
+
 @stestset "the zero point is not a point of the guarded model" begin
     @test N == 2
-    @test_throws "guarded_rate" rk_logdensity_problem(RK; ad_backend=AD, u0=zeros(N))
+    check_zero_point(RK, prepare_at_default(RK))
 end
 
 @stestset "the default preparation point is the prior medians" begin
@@ -135,11 +157,25 @@ end
     @test values.sigma ≈ median(Exponential(1))
     @test values.b == zero_values.b
     @test values.shifted.a == zero_values.shifted.a
-    problem = rk_logdensity_problem(rk; ad_backend=AD)
+    problem = prepare_at_default(rk)
     value, gradient = LogDensityProblems.logdensity_and_gradient(problem, point)
     @test isfinite(value) && all(isfinite, gradient)
-    @test_throws "guarded_rate" rk_logdensity_problem(rk; ad_backend=AD,
-        u0=zeros(length(point)))
+    check_zero_point(rk, problem)
+end
+
+@stestset "a density prepared without a gradient reports none" begin
+    order(problem) = LogDensityProblems.capabilities(problem)
+    with_gradient = rk_logdensity_problem(RK; ad_backend=AD)
+    alone = rk_logdensity_problem(RK; ad_backend=nothing)
+    @test order(with_gradient) == LogDensityProblems.LogDensityOrder{1}()
+    @test order(alone) == LogDensityProblems.LogDensityOrder{0}()
+    @test LogDensityProblems.dimension(alone) == N
+    u = BRM._rk_preparation_point(RK) .+ [0.1, -0.2]
+    @test LogDensityProblems.logdensity(alone, u) ==
+        LogDensityProblems.logdensity(with_gradient, u)
+    @test_throws ArgumentError LogDensityProblems.logdensity_and_gradient(alone, u)
+    @test_throws ArgumentError ReactiveKernelsPPL.sampler_value_and_gradient!(
+        alone, zeros(N), u)
 end
 
 @stestset "the NLME pointwise sampler prepares at the preparation point" begin

@@ -214,8 +214,9 @@ end
 end
 
 @stestset "shared grid: fitted spatial prior agrees with Stan" begin
-    fit = check_rk_source_roundtrip(RKBRMI(own_scale(TRAIN)))
-    sb = SBBRMI(own_scale(TRAIN); mod=@__MODULE__)
+    brmi = own_scale(TRAIN)
+    fit = check_rk_source_roundtrip(RKBRMI(brmi))
+    sb = SBBRMI(brmi; mod=@__MODULE__)
     stan = StanBlocks.stan_instantiate(sb;
         path=joinpath(tempdir(), "brm-rk-shared-grid-prior.stan"))
     transport = brm_coordinate_transport(fit,sb,BridgeStan.param_unc_names(stan.model))

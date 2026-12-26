@@ -204,7 +204,7 @@ end
 _brmd_connective_operand_math(c,a) = _brmd_predicate(a) && a.callable in (|,&) ?
     "\\left("*_brmd_proposition_math(c,a)*"\\right)" : _brmd_proposition_math(c,a)
 _brmd_call_math(f, args, kwargs, c) = _brmd_identifier(_brmd_callable_name(f)) *
-    "\\left(" * join((args..., (string(k) * "=" * brm_description_math(c,v)
+    "\\left(" * join((args..., (_brmd_identifier(k) * "=" * brm_description_math(c,v)
          for (k,v) in _brmd_written_keywords(kwargs))...), ", ") * "\\right)"
 # `broadcast=true` records a dotted call, `whole_array=true` one of the whole
 # array and `entrywise=true` the product `.*` of two arrays; none is a keyword
