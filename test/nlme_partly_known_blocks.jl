@@ -439,7 +439,8 @@ end
             exact_marginal([point.mu.Intercept, point.mu.x], point.sigma, cov)
         end
         focei = brm_nlme_fit(m, NE.focei; options=NE.FOCEOptions(; maxeval=2000))
-        saem = brm_nlme_fit(m, NE.saem; rng=Xoshiro(9))
+        saem = brm_nlme_fit(m, NE.saem; rng=Xoshiro(9),
+            options=NE.SAEMOptions(; iterations=10_000))
         pf = focei.estimates.point
         ps = saem.estimates.point
         println("known correlation, known=", known, ": FOCE(I) sd ", pf.p.sd, " marginal ", exact(pf),
@@ -449,16 +450,16 @@ end
         sampled == 1 && @test pf.p.sd[1] ≈ TRUE_SD[1] rtol = 1e-10
         @test abs(pf.p.sd[2] - TRUE_SD[2]) < 0.15
         # SAEM moves these scales by its numerical M-step alone, so it is noisier than
-        # on a family whose Ω has a closed-form update: over seeds 1, 2, 3 and 9 at
-        # the default options, known_correlation ended 0.10 to 0.97 below the maximum.
-        @test exact(ps) > exact(pf) - 1.0
+        # on a family whose Ω has a closed-form update. It nears the maximum with its
+        # iterations: over seeds 1 to 12, known_correlation ends at most 0.23 below it
+        # after 10,000, in 3 s; over seeds 1, 2, 3 and 9, 0.97 after the default 300.
+        @test exact(ps) > exact(pf) - 0.4
     end
 end
 
 # The Stan twin takes the same reading: a known scale is data on both sides.
 @stestset "brm_nlme_joint_start: a checked full Stan start" begin
-    dir = joinpath(tempdir(), "brm-nlme-partly-known")
-    mkpath(dir)
+    dir = mktempdir()
     for (label, model, Ω, sd_index) in (("held_first", held_first, [1.0 0.25; 0.25 0.09], 2),
             ("held_second", held_second, [0.36 0.15; 0.15 1.0], 1),
             ("known_correlation", known_correlation, Matrix{Float64}(I, 2, 2), nothing))
@@ -535,9 +536,10 @@ end
     sd = vec(std(reference; dims=2))
     units = [i for (i, n) in enumerate(names) if m.view.role[i] === :subject_effect]
     globals = setdiff(eachindex(names), units)
-    for (label, kwargs) in (("uncentred", (;)), ("learned centering",
-            (; centering=LearnedCentering())))
-        fit = brm_svi_fit(m; batch_size=8, rng=Xoshiro(3), ndraws=4000, threads=1, kwargs...)
+    # Without the keyword `brm_svi_fit` learns the centering, so the plain
+    # factorization is asked for by name.
+    for (label, centering) in (("uncentred", nothing), ("learned centering", LearnedCentering()))
+        fit = brm_svi_fit(m; batch_size=8, rng=Xoshiro(3), ndraws=4000, threads=1, centering)
         @test fit.diagnostics.converged
         mean_error = abs.(vec(mean(fit.draws; dims=2)) .- vec(mean(reference; dims=2))) ./ sd
         sd_ratio = vec(std(fit.draws; dims=2)) ./ sd
@@ -551,7 +553,7 @@ end
         @test median(mean_error[units]) < 0.3
         @test 0.7 < median(sd_ratio[units]) < 1.25
         @test maximum(mean_error[globals]) < 1.0
-        if haskey(kwargs, :centering)
+        if centering !== nothing
             # The partly known block is centred like an estimated one; the known
             # shared block stays out, by name.
             report = fit.diagnostics.centering

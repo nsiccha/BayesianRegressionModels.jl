@@ -1,5 +1,5 @@
 # Shared constrained-draw flattener for JAX parity and inference checks
-# (`research/jax/reproduce.jl`, `test/rk_jax_inference.jl`, `test/rk_jax_models.jl`).
+# (`research/jax/reproduce.jl`, `test/rk_jax_inference.jl`, `test/rk_jax_parity.jl`).
 # Names follow the emitted JAX module's scope path (`ReactiveKernelsPPL.constrain`
 # nests by scope, joined with `.`), with linear column-major `[i]` indices on
 # array leaves.

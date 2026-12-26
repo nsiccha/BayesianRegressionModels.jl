@@ -510,8 +510,7 @@ end
     replay_sb, replay_rk = reprocess(sb, future), reprocess(rk, future)
     @test brm_source(replay_sb) === brm_source(replay_rk) === model
     problem = rk_logdensity_problem(replay_rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
-    stan = StanBlocks.stan_instantiate(replay_sb;
-        path=joinpath(tempdir(), "brm-rk-consumer", "component-fitted.stan"))
+    stan = build_stan(replay_sb, "component-fitted")
     mapping = [pair.rk => pair.stan for pair in
         brm_coordinate_transport(replay_rk, replay_sb, BridgeStan.param_unc_names(stan.model)).pairs]
     for point in (zeros(rk.model.layout.total), fill(0.3, rk.model.layout.total))
@@ -519,14 +518,13 @@ end
     end
     refit = reprocess(rk, future; freeze_constants=false)
     fresh = RKBRMI(builder(future))
-    value(backend, u) = LogDensityProblems.logdensity(
-        rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
     point = fill(0.2, rk.model.layout.total)
-    @test value(refit, point) ≈ value(fresh, point)
-    @test !isapprox(value(replay_rk, point), value(fresh, point))
+    fresh_value, replay_value = rk_density(fresh, point), rk_density(replay_rk, point)
+    @test rk_density(refit, point) ≈ fresh_value
+    @test !isapprox(replay_value, fresh_value)
     state = brm_fitted_state(rk)
     data_free = RKBRMI(builder(future), state)
-    @test value(data_free, point) ≈ value(replay_rk, point)
+    @test rk_density(data_free, point) ≈ replay_value
 end
 
 @stestset "component output has an aligned row frame for formula offsets" begin

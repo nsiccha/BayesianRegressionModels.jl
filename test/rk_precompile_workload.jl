@@ -19,6 +19,7 @@
 
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, StanBlocks, Pkg, TOML
+include(joinpath(@__DIR__, "testset_filter.jl"))
 const BRM = BayesianRegressionModels
 
 const MODELS_SOURCE = """
@@ -235,7 +236,7 @@ const UUIDS = Dict("RKImageModels" => "5a1c7e2b-6d3f-4b8a-9c41-2e7f0d6b3a11",
     "RKImageIndirect" => "5a1c7e2b-6d3f-4b8a-9c41-2e7f0d6b3a14")
 dep(name) = name => string(Base.identify_package(name).uuid)
 
-@testset "a cell's names are read without eval" begin
+@stestset "a cell's names are read without eval" begin
     scope = Module(:CellScope)
     @test BRM._rk_kernel_binding(scope, :sum) === sum
     @test BRM._rk_kernel_binding(scope, GlobalRef(Base, :sum)) === sum
@@ -269,9 +270,19 @@ mktempdir() do root
     @test ok
     # What the consumer's backend computes where the environment declares
     # every package it uses.
+    function declared_concentrations()
+        ok, log = run_julia(env, """
+            using RKImageConsumer
+            const C = RKImageConsumer
+            println("CONCENTRATIONS=", repr(C.concentrations(C.fit(:provided))))
+            """)
+        ok || println(log)
+        @test ok
+        match(r"CONCENTRATIONS=(.*)", log)
+    end
     declared = nothing
 
-    @testset "an RK program translated while an image is generated" begin
+    @stestset "an RK program translated while an image is generated" begin
         for package in ("RKImageConsumer", "RKImageIndirect")
             ok, log = run_julia(env, "using Pkg; Pkg.precompile(\"$package\")")
             ok || println(log)
@@ -303,7 +314,7 @@ mktempdir() do root
         declared = match(r"CONCENTRATIONS=(.*)", log)
     end
 
-    @testset "a library's RKBRMI built for an application that declares only the library" begin
+    @stestset "a library's RKBRMI built for an application that declares only the library" begin
         # The application reaches BRM, ReactiveKernels and ReactiveKernelsPPL
         # only through the consumer, and its load path has no other
         # environment that could declare them.
@@ -325,11 +336,13 @@ mktempdir() do root
         ok || println(log)
         @test ok
         built = match(r"CONCENTRATIONS=(.*)", log)
+        # The set above has it already, unless only this one was chosen.
+        isnothing(declared) && (declared = declared_concentrations())
         @test built !== nothing && declared !== nothing &&
             only(built.captures) == only(declared.captures)
     end
 
-    @testset "a whole RKBRMI built while an image is generated" begin
+    @stestset "a whole RKBRMI built while an image is generated" begin
         ok, log = run_julia(env, "using Pkg; Pkg.precompile(\"RKImageWorkload\")")
         ok || println(log)
         @test ok

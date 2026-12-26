@@ -10,13 +10,11 @@ const DATA = (;
     t=[1, 1, 2, 2, 3], t2=[1, 2, 2, 3, 3], world=ones(Int, 5),
     g=["a", "b", "a", "b", "a"], x=[-1.0, 2.0, 1.0, 4.0, 6.0],
     C=[1.0 0.4; 0.4 2.0], y=[0.1, 0.2, -0.3, 0.4, 0.1])
+# Correlated group coefficients beside a correlated walk are in
+# adaptive_cdar_level_policy.jl.
 const BUILDERS = (
     @brm(DATA, begin
         mu ~ 0 + cdar(t; by=g, cor=C)
-        y .~ Normal.(mu, 1)
-    end),
-    @brm(DATA, begin
-        mu ~ 1 + x + (1 + x | g) + cdar(t; by=g, cor=C)
         y .~ Normal.(mu, 1)
     end),
     @brm(DATA, begin

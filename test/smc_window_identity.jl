@@ -61,6 +61,133 @@ end
     @test E.streaming_identity(shared) != E.streaming_identity(independent)
 end
 
+@testset "A binding's identity reads equal columns alike, one array or two" begin
+    B = BayesianRegressionModels
+    v = [0.1, 0.4, -0.2, 0.3]
+    line = @brm begin
+        mu ~ 1 + x + z
+        y .~ Normal.(mu, 1.0)
+    end
+    columns(x, z) = (; x, z, g=["a", "a", "b", "b"], y=[0.2, 0.1, 0.5, -0.3])
+    build(x, z) = RKBRMI(line(columns(x, z)))
+    # Through BRM 0.3.166 a model held the caller's arrays, so one array under two names
+    # was one in the binding. A model now copies each column (0.3.167). Columns BRM
+    # supplies itself are not copied, which gives the binding of before.
+    held(builder, x, z) = RKBRMI(builder(
+        B._brm_owned_columns(Dict{Symbol,Any}(pairs(columns(x, z))))))
+    shared, apart = held(line, v, v), build(v, v)
+    # Positive control: one array in the one binding, two in the other, and the older
+    # formula tells them apart.
+    data = B._rk_identity_data(shared)
+    @test data.x === data.z
+    data = B._rk_identity_data(apart)
+    @test data.x == data.z && data.x !== data.z
+    old(rk, tag="t") = B._brm_rk_binding_identity(rk, tag; by_value=false)
+    @test old(shared) != old(apart)
+    for identity in (E.binding_identity, rk -> B._brm_rk_binding_identity(rk, "brm-svi-v1"))
+        @test identity(shared) == identity(apart)
+        @test identity(shared) != identity(build(v, reverse(v)))
+    end
+    # A Laplace target has its own identity, which always read them alike.
+    laplace(rk) = E.binding_identity(brm_laplace_problem(rk;
+        ad_backend=AutoEnzyme(; mode=Enzyme.Reverse), structured=false))
+    grouped = @brm begin
+        mu ~ 1 + x + z + (1 | g)
+        y .~ Normal.(mu, 1.0)
+    end
+    one, two = held(grouped, v, v), RKBRMI(grouped(columns(v, v)))
+    @test old(one) != old(two)
+    @test laplace(one) == laplace(two) != laplace(RKBRMI(grouped(columns(v, reverse(v)))))
+    # One array, and columns that differ, keep the identity they always had.
+    for rk in (shared, build(v, reverse(v)))
+        @test B._brm_rk_binding_identity(rk, "t") == old(rk)
+    end
+    # Equal arrays of another type, shape or sign of zero stay apart.
+    written(x) = (io = IOBuffer(); B._brm_serialize_values(io, x); take!(io))
+    for other in (Float32.(v), reshape(v, 2, 2), Any[v...], [v; 0.0], [v[1:3]; 0.4])
+        @test written((v, other)) != written((v, v))
+    end
+    @test written(([0.0], [-0.0])) != written(([0.0], [0.0]))
+    # Rows of a ragged column, one array or several.
+    @test written([v, v]) == written([v, copy(v)]) != written([v, reverse(v)])
+    # A checkpoint that holds the older formula's identity still names its model.
+    saved = old(apart, E.SMC_BINDING_TAG)
+    @test saved != E.binding_identity(apart)
+    @test E.is_binding(apart, saved)
+    # So does one a version through 0.3.166 stored for one array under both names.
+    saved = old(shared, E.SMC_BINDING_TAG)
+    @test saved != old(apart, E.SMC_BINDING_TAG)
+    @test E.is_binding(apart, saved)
+    @test_throws "binding has changed" E.check_identity(build(v, reverse(v)), saved, "binding")
+end
+
+# What an older version stored: the same targets under the older formula's names.
+@testset "Fits, schedules and stopped tuning runs under an older name continue" begin
+    B, PPL = BayesianRegressionModels, ReactiveKernelsPPL
+    old(rk) = B._brm_rk_binding_identity(rk, E.SMC_BINDING_TAG; by_value=false)
+    # Two separate equal columns, which the older formula tells from one.
+    declared(v, y) = @brm (; x=copy(v), z=copy(v), y) begin
+        mu ~ 0 + x + z
+        effect(mu, :) ~ Normal(0, 1)
+        y .~ Normal.(mu, 1.0)
+    end
+    v, y = [0.1, 0.4, -0.2, 0.3], [0.2, 0.1, 0.5, -0.3]
+    rk = RKBRMI(declared(v, y))
+    ad_backend = AutoEnzyme(; mode=Enzyme.Reverse)
+    options = SMCOptions(; moves=1, max_tree_depth=3)
+    controls = (; init=zeros(2), temperatures=(0.0, 1.0), pilot=:adaptive, pilot_steps=8,
+        max_reflections=0, recording_target=16, pilot_evaluations=32, options)
+    # A run the older version stopped, on disk and in memory, and the schedule it becomes.
+    function continued(target, args...; previous=(;), kwargs...)
+        mktempdir() do checkpoint_dir
+            stopped = PPL.tune_smc(target; rng=Xoshiro(1), controls..., previous...,
+                checkpoint_dir, callback=(_, boundary) -> boundary === :init)
+            @test stopped isa SMCTuningPartial
+            schedule = brm_smc_tune(args...; rng=Xoshiro(2), controls..., kwargs...,
+                resume=stopped)
+            @test W.equal(schedule, brm_smc_tune(args...; rng=Xoshiro(3), controls...,
+                kwargs..., checkpoint_dir, resume=true))
+            @test schedule.target.binding_id == target.signature.binding_id
+            schedule
+        end
+    end
+    tuned(schedule) = SMCOptions(; moves=1, max_tree_depth=3, tuning=schedule)
+
+    @test old(rk) != E.binding_identity(rk)
+    schedule = continued(E.prepare(rk, ad_backend, old(rk), old(rk)), rk)
+    before = brm_smc_fit(rk; rng=Xoshiro(4), particles=32, options=tuned(schedule))
+    @test before.model_id == before.binding_id == old(rk)
+    before = brm_smc_resume(rk, W.roundtrip(brm_smc_checkpoint(before)))
+    now = brm_smc_fit(rk; rng=Xoshiro(5), particles=32, options)
+    @test now.binding_id == E.binding_identity(rk)
+    @test length(brm_smc_compare(before, now).runs) == 2
+    @test length(brm_smc_compare(now, before).runs) == 2
+    # Other data stay refused, by the comparison and by the stopped run.
+    other = RKBRMI(declared(v, reverse(y)))
+    @test_throws "different model, data" brm_smc_compare(before,
+        brm_smc_fit(other; rng=Xoshiro(6), particles=32, options))
+    @test_throws "different bridge" brm_smc_fit(other; particles=32, options=tuned(schedule))
+
+    # An update of that fit, whose previous posterior has the older name too.
+    data = (; x=[v; 0.2], z=[v; 0.2], y=[y; 0.4])
+    next = E.smc_update_model(rk, data)
+    @test old(next) != E.binding_identity(next)
+    schedule = continued(E.prepare(next, ad_backend, old(rk), old(next)), before, data;
+        previous=(; previous=E.prepare(rk, ad_backend, old(rk), old(rk))))
+    updated = brm_smc_update(before, data; options=tuned(schedule))
+    @test (updated.binding_id, updated.previous_id) == (old(next), old(rk))
+    @test length(brm_smc_compare(updated, brm_smc_update(now, data; options)).runs) == 2
+    @test_throws "previous posterior" brm_smc_compare(updated,
+        brm_smc_fit(next; rng=Xoshiro(7), particles=32, options))
+
+    # A new window under the carried posterior.
+    carried, window = brm_smc_carry(before), declared([0.5, -0.1], [0.3, 0.2])
+    schedule = continued(last(E.prepare_window(carried, window, ad_backend;
+        saved_id=old(RKBRMI(window, carried.preprocessing)))), carried, window)
+    @test brm_smc_update(carried, window; rng=Xoshiro(8), particles=32,
+        options=tuned(schedule)).binding_id == schedule.target.binding_id
+end
+
 # Rebuilds of one model around an anonymous callable: each evaluation of the
 # same source has another generated name.
 window_shift = nothing
