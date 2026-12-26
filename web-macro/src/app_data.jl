@@ -87,11 +87,12 @@
             @struct generated = begin
                 n     = 50
                 unc   = 0.1 .* randn(Xoshiro(44), dim, n)
-                names = BridgeStan.param_names(instance; include_tp=true, include_gq=true)
+                constrained = StanBlocks.stan_constrain_draws(instance, unc; seed=45)
+                names = constrained.names
                 # `value` is the constrained-draws matrix (m × n where m
                 # includes p+tp+gq); access via `generated.value` from
                 # outside.
-                value = constrain_draws(unc, instance; rng_seed=45)
+                value = permutedims(constrained.values)
                 dfs   = dfs_from_constrained(value, names)
                 df         = dfs.long
                 wide_df    = dfs.wide
@@ -119,6 +120,8 @@
                     n_indices = [count(==(p), base_names) for p in uniq_base],
                 )
             end
+            # The names of the entries of an unconstrained draw, in their order.
+            unc_names = StanBlocks.stan_unc_names(sbbrmi.model; order=:values)
             # Ground-truth overlays for plot scatter/vrule layers. `df` uses
             # constrained-with-TP/GQ parameter names (matches
             # `generated.df`'s long-format layout); `unc_df` uses the
@@ -131,7 +134,7 @@
                     DataFrame(; param=params, index, truth=collect(truth_col))
                 end
                 unc_df = begin
-                    (; params, index) = split_param_names(BridgeStan.param_unc_names(fit.instance))
+                    (; params, index) = split_param_names(unc_names)
                     DataFrame(; param=params, index, truth=fit.truth_unc)
                 end
             end
@@ -235,9 +238,8 @@
                 # raw sampler output) — constrained/TP/GQ adds lots of derived
                 # noise (y_gen, y_likelihood) that drowns out the actual
                 # parameter posterior. Keep prior-predictive plots on the full
-                # constrained set; fit plots use `param_unc_names` here.
-                unc_names = BridgeStan.param_unc_names(__parent__.fit.instance)
-                dfs       = dfs_from_constrained(value, unc_names)
+                # constrained set; fit plots use the unconstrained names here.
+                dfs       = dfs_from_constrained(value, __parent__.unc_names)
                 long_df    = dfs.long
                 wide_df    = dfs.wide
                 summary_df = dfs.summary
@@ -246,18 +248,16 @@
                 # `log_odds`). The base long_df above intentionally excludes
                 # TPs/GQs to keep the generic plot tabset focused on raw
                 # parameters.
-                constrained_full = constrain_draws(value, __parent__.fit.instance; rng_seed=46)
+                constrained_full = StanBlocks.stan_constrain_draws(__parent__.fit.instance, value; seed=46)
                 full_long_df = dfs_from_constrained(
-                    constrained_full,
-                    BridgeStan.param_names(__parent__.fit.instance; include_tp=true, include_gq=true),
-                ).long
+                    permutedims(constrained_full.values), constrained_full.names).long
 
                 @struct warmup = begin
                     # Parallel set for the warmup+MCMC path. The IP cache is
                     # warmed by `fetchindex!` in `compute_steps`; `@memo!`
                     # hits it here.
                     draws = (@memo! __parent__.__parent__.warmup_fit(__parent__.__parent__.fit.instance, __parent__.__parent__.init)).posterior_position
-                    dfs   = dfs_from_constrained(draws, __parent__.unc_names)
+                    dfs   = dfs_from_constrained(draws, __parent__.__parent__.unc_names)
                     long_df    = dfs.long
                     wide_df    = dfs.wide
                     summary_df = dfs.summary
@@ -265,11 +265,9 @@
                         w = @memo! __parent__.__parent__.warmup_fit(__parent__.__parent__.fit.instance, __parent__.__parent__.init)
                         (; w.n_divergent_samples, ess=w.ess)
                     end
-                    constrained_full = constrain_draws(draws, __parent__.__parent__.fit.instance; rng_seed=47)
+                    constrained_full = StanBlocks.stan_constrain_draws(__parent__.__parent__.fit.instance, draws; seed=47)
                     full_long_df = dfs_from_constrained(
-                        constrained_full,
-                        BridgeStan.param_names(__parent__.__parent__.fit.instance; include_tp=true, include_gq=true),
-                    ).long
+                        permutedims(constrained_full.values), constrained_full.names).long
                 end
             end
         end

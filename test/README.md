@@ -3312,6 +3312,30 @@ and every native Enzyme gradient coordinate with an independent oracle and
 generated Stan. It also checks printed-source replay, duplicate-location
 jitter, known per-axis scales, and two readers sharing a named latent draw.
 
+`rk_rejected_factorization.jl` checks a trial point at which a computed matrix
+has no Cholesky factor: an exact `gp(x)` covariance, the coherence of
+`multigroup(Omega, tau)` and the inducing-point kernels of
+`multigroup((x, y), lambda; method=:inducing)`. The density is `-Inf`, the gradient
+`NaN`, and the next point has the values it had before. A `gp(x)` of known scales
+that has no factor still raises. A fitted state saved before the program named the
+failure still opens, and its identity is unchanged.
+`rk_multigroup_hsgp_graph.jl` checks the same point in the JAX module and
+`rk_cpp_cells.jl` the status of the compiled C++ sampler. The file also checks a
+`BetaBinomial`, a `Gumbel` and a `family_by` response whose scale or shape underflows
+to zero, which ReactiveKernelsPPL rejects in the same way.
+
+**The JAX parts of `rk_multigroup_hsgp_graph.jl`, `family_by_exports.jl` and
+`nlme_svi_authored_factors.jl` need a Python with our JAX fork.** Their modules
+report a missing factor or a scale of zero, which no JAX release supports. With a
+released JAX (`pip install "jax[cpu]"`) they refuse to import, so the test fails and
+is not skipped. For `family_by_exports.jl`, use
+[nsiccha/jax at `d9060efac`](../docs/src/jax.md#python-packages) even if
+`jax_requirements(source)` lists an older commit. With `cd740566d` the truncated
+Normal/Gamma module imports but fails at `log_density` on the batched Gamma series.
+A module exported with `runtime_checks = :debug_check` runs on a
+released JAX. `rk_multigroup_hsgp_graph.jl` checks that this export requests
+no fork and has the native density.
+
 These focused scripts use RK's public `recipe_inventory` and
 `rk_cholesky_lower` APIs. Run them
 in an environment carrying RK `db4f16aa0f3d768e376269429ec613691c743b13`
@@ -3348,6 +3372,9 @@ python -m venv <jaxenv> && <jaxenv>/bin/pip install "jax[cpu]"
 RK_JAX_PYTHON=<jaxenv>/bin/python julia --project=test test/rk_jax.jl
 ```
 
+A module that can report a numerical failure at a trial point needs our JAX fork.
+See `rk_multigroup_hsgp_graph.jl` above.
+
 `rk_jax_models.jl` is the model-level parity suite, and `rk_jax_delays.jl` is its
 part for delay distributions, which takes over half of the suite's compute. Run
 that part when `src/censored_delays.jl`, or ReactiveKernels' JAX lowering or
@@ -3380,16 +3407,19 @@ RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk
 `family_by_exports.jl` checks data-selected scalar and vector priors and
 weighted Poisson/negative-binomial responses against independent densities.
 It runs JAX values and gradients, compiles and executes the C++ value entry,
-and emits its gradient entry. Set `RK_CPP_ENZYME_PLUGIN` to a static Enzyme
-plugin for the same LLVM to compile and execute the unconstrained gradients too.
-The plugin built from libEnzyme `9e85705d` compiles all of them; the one from
-`f9225657` stops with "Mismatched activity" in two of the sets.
-`RK_CPP_CLANG` and `RK_CPP_OPT` select the matching LLVM tools. The test uses
+and emits its gradient entry. **The compiled C++ gradient is checked only with
+`RK_CPP_ENZYME_PLUGIN` set.** Without it the checks are marked as skipped.
+Use `LLVMEnzyme-21-9e85705d.so` with `clang++-21` and `opt-21`. The plugin from
+`f9225657` stops with "Mismatched activity" in two sets. The variables
+`RK_CPP_ENZYME_CLANG` and `RK_CPP_ENZYME_OPT` select other matching tools.
+The truncated responses include a tight upper bound (`hi = 0.5`) where the
+compiled gradient used to have the wrong sign. The test uses
 `boost_jll` for the loggamma and digamma headers by default. Set
 `RK_CPP_BOOST_INCLUDE` to use another Boost include directory.
 Each export is reused with changed codes, bounds and lengths, including empty
 vectors. It uses the same JAX environment
-variables and requires a `c++` compiler.
+variables, with a Python that has our JAX fork (see `rk_multigroup_hsgp_graph.jl`
+above), and requires a `c++` compiler.
 
 A prepared value is a JAX pytree, not always one array: ReactiveKernels passes
 an array of tuples or records as the tuple of its columns, which can differ in
@@ -4386,7 +4416,8 @@ evaluations.
 
 `rk_binary_link_tails.jl` checks RKBRMI's Bernoulli and Binomial densities and
 gradients under a cloglog link against log probabilities written out in log
-space, at predictors where the probability rounds to 1. Run it with
+space, at predictors where the probability rounds to 1. It also checks C++
+source generation for both sampler densities. Run it with
 `julia --project=test test/rk_binary_link_tails.jl`.
 
 `rk_fused_negation.jl` checks that RKBRMI writes a model value's unary negation

@@ -54,6 +54,62 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.174
+
+- **Breaking:** use [nsiccha/jax commit `d9060efac`](https://github.com/nsiccha/jax/commit/d9060efacb6acdeebb650b6a57f6eb9b34c3f1e4)
+  on `jax-v0.12.2-fleet-repairs` for exported models that check response
+  arguments and evaluate a batched loop. For example, a truncated `family_by`
+  with Normal and Gamma responses imports on `cd740566d`, but `log_density`
+  raises a `ValueError` when JAX checks the batched Gamma series. If
+  `jax_requirements(source)` lists an older fork commit, replace it with
+  `d9060efac` when installing the requirements.
+- When a matrix computed at a trial point has no Cholesky factor, `RKBRMI`
+  now rejects that point with log density `-Inf` and continues the fit, as in
+  compiled Stan. Previously the fit stopped. This holds for the covariance of
+  an exact `gp(x)`, for the level correlation of
+  `hsgp(x; by=g, cor=multigroup(Omega, tau))`, and for the kernels of
+  `multigroup((x, y), lambda; method=...)`. If the covariance depends only on
+  known values, a failed factorization still raises an error. The change
+  preserves the program identities used by stored fits and SVI checkpoints.
+- `RKBRMI` now rejects a trial point when a sampled or computed scale, rate
+  or shape underflows to zero or is `NaN`. Previously a `DomainError` ended
+  the fit. ReactiveKernelsPPL 0.2.135 added this check for direct
+  `BetaBinomial`, `Gumbel`, `Chi`, `Chisq`, `Rayleigh`, `InverseGamma`, `FDist`
+  and `BetaPrime` responses. Version 0.2.136 extended it to the laws of a
+  `family_by`. A finite negative value or invalid data still raise an error.
+- **Breaking:** JAX modules for these checked responses and for
+  `cor=multigroup(Omega, tau)` now return `-inf` at a failed trial point.
+  They require the JAX fork above and refuse to import on a released JAX,
+  as modules with `MvNormal(mu, K)` or an ODE already did. To stay on a
+  released JAX, export with `jax_source(...; runtime_checks = :debug_check)`, which
+  needs ReactiveKernelsPPL 0.2.152. Such a module does not reject the point.
+  Its density can be `NaN`, infinite or a finite wrong number. Regressions with a
+  `Normal`, `Poisson`, `NegativeBinomial2`, `Bernoulli`, `Gamma` or `LogNormal`
+  response still run on a released JAX. `jax_source` still refuses a model with an
+  exact `gp(x)` or with `multigroup((x, y), lambda; method=:inducing)`.
+- **Breaking:** `gp_chol_latent(K, z)` throws a
+  `ReactiveKernels.FactorizationFailure` for a `K` without a factor. It was an
+  `ArgumentError`, and its message no longer names the pivot.
+- **Breaking:** Treebars is an ordinary dependency, no longer a weak one. It is not
+  in Julia's registry, so an environment that adds PowerScaling by URL for BRM must
+  add Treebars in the same call.
+- **Breaking:** higher version floors: ReactiveKernels 0.2.308, Treebars 0.1.18,
+  ReactiveKernelsDistributionKernels 0.1.47, WarmupHMC 0.3.59, AlgebraOfVega
+  0.2.210, StanBlocks 0.2.133 and HTMXObjects 0.1.337. StanBlocks now needs
+  MutatingFunctions. Environments with StanBlocks and without ReactiveKernelsPPL
+  must add MutatingFunctions by URL.
+- C++ export works again for `Bernoulli` and `Binomial` responses with a direct
+  `cloglog(p) ~ ...` link. It stopped at `_LOG_HALF_EPS` in 0.3.156.
+- The compiled C++ gradient of a truncated `family_by` response is corrected.
+  With a tight upper bound it could have the wrong sign on Normal rows even
+  when the log density was right.
+- An SVI checkpoint is replaced in one step, so a process that stops while it
+  writes leaves the last complete one.
+- `brm_predictive_draws` predicts all draws in one call. The draws for a given
+  `seed` are the same as before.
+- In the web app, a click on an example reloads the tab that is open. It always
+  went back to the first tab.
+
 ## 0.3.173
 
 - **Breaking:** `adaptive_centering_problem` samples the mean of each grouping's

@@ -244,8 +244,8 @@ rk-7 = [
     "rk_plate_outputs.jl", "rk_predictive.jl", "rk_preparation_point.jl",
     "rk_prepared_data_source.jl", "rk_producer_plate_locality.jl",
     "rk_program_identity_locations.jl", "rk_range_colon_reads.jl", "rk_reader_bound_cache.jl",
-    "rk_rebuild_types.jl", "rk_retained_transport.jl", "rk_robust_edges.jl",
-    "rk_scalar_plate_locality.jl",
+    "rk_rebuild_types.jl", "rk_rejected_factorization.jl", "rk_retained_transport.jl",
+    "rk_robust_edges.jl", "rk_scalar_plate_locality.jl",
 ]
 rk-8 = [
     "rk_single_level_factor.jl", "rk_source_composition.jl", "rk_source_text.jl",

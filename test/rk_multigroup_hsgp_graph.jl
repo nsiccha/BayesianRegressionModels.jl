@@ -52,3 +52,46 @@ end
     check_multigroup_jax(isotropic, [multigroup_data(2, 3, 8), multigroup_data(3, 5, 12)])
     check_multigroup_jax(anisotropic, [multigroup_data(3, 2, 15)])
 end
+
+# Where the coherence has no factor, `log_density` is -inf, as the native sampler's
+# -Inf (test/rk_rejected_factorization.jl), and the next call is evaluated as before.
+@testset "multigroup HSGP JAX density at a point without a Cholesky factor" begin
+    rk = RKBRMI(isotropic(multigroup_data(3, 3, 8)))
+    names = string.(coordinate_names(rk.model.layout))
+    good = [0.37sin(i) for i in eachindex(names)]
+    bad = copy(good)
+    # An infinite squared length scale times a zero Gram scale is NaN.
+    bad[only(findall(occursin("rho"), names))] = 800.0
+    bad[only(findall(==("tau"), names))] = -800.0
+    problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+    @test LogDensityProblems.logdensity(problem, bad) == -Inf
+    src = jax_source(rk.model, rk_bound_plan(rk))
+    if brm_jax_require_python()
+        run = brm_jax_run(src, [brm_jax_inputs(rk, src)], [[bad, good]];
+            forms=("log_density.eager", "log_density.jit"))
+        rejected, accepted = only(run.datasets)["points"]
+        expected = LogDensityProblems.logdensity(problem, good)
+        for form in ("eager", "jit")
+            @test rejected["log_density"][form] == -Inf
+            @test accepted["log_density"][form] ≈ expected atol=1e-11
+        end
+    end
+end
+
+# With its checks only on request, the same model's module needs no fork of JAX.
+@testset "multigroup HSGP JAX module for a released JAX" begin
+    rk = RKBRMI(isotropic(multigroup_data(3, 3, 8)))
+    u = [0.37sin(i) for i in 1:rk.model.layout.total]
+    src = jax_source(rk.model, rk_bound_plan(rk); runtime_checks=:debug_check)
+    @test "jax" in jax_requirements(src)
+    @test !occursin("has_error", src.text)
+    @test !("jax" in jax_requirements(jax_source(rk.model, rk_bound_plan(rk))))
+    if brm_jax_require_python()
+        run = brm_jax_run(src, [brm_jax_inputs(rk, src)], [[u]];
+            forms=("log_density.eager", "log_density.jit"))
+        density = only(only(run.datasets)["points"])["log_density"]
+        expected = LogDensityProblems.logdensity(rk_logdensity_problem(rk; ad_backend=nothing), u)
+        @test density["eager"] ≈ expected atol=1e-11
+        @test density["jit"] ≈ expected atol=1e-11
+    end
+end

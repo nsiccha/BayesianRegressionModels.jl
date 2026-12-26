@@ -115,7 +115,7 @@ jobs:
                          "SelectedInversion", "KLU", "RecipesBase", "PrecompileTools"]
               push!(pinned, PackageSpec(path=checkout(name, get(docenv, name, testenv[name]))))
             end
-            for name in ["DocumenterVitepress", "NodeJS"]
+            for name in ["DocsFits", "DocumenterVitepress", "NodeJS"]
               push!(pinned, PackageSpec(path=checkout(name, docsources[name])))
             end
             rk = checkout("ReactiveKernels", testenv["ReactiveKernels"])
