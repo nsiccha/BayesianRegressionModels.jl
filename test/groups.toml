@@ -32,6 +32,9 @@ extensions = [
 cpp = [
     "rk_cpp_cells.jl", "rk_cpp_data.jl", "rk_rw_data.jl", "rk_binary_link_tails.jl",
 ]
+flatppl = [
+    "flatppl_forms.jl", "flatppl_family_by.jl", "gmrf_vecchia_flatppl.jl",
+]
 js = [
     "hsgp_basis_js.jl", "hsgp_options.jl", "hsgp_at.jl",
 ]
