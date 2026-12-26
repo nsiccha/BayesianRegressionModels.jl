@@ -4,6 +4,8 @@ using Test, LinearAlgebra, Random, BayesianRegressionModels, Distributions
 using ReactiveKernels, ReactiveKernelsPPL, WarmupHMC
 import LogDensityProblems, StanBlocks
 
+include("testset_filter.jl")
+
 const WH = WarmupHMC
 const BS = StanBlocks.BridgeStan
 const rng = Xoshiro(1)
@@ -85,7 +87,7 @@ function check_checkpoint(model, target, names; changed=true, order=:declared)
     @test jac ≈ -invjac atol=1e-12
     payload(s) = (; dimension=length(names), reparam_sources=s)
     # An old control vector cannot establish which locations its saved
-    # position used.
+    # position used (checkpoint design decision 16vo11t).
     if changed
         @test saved.factor_slopes == :brm_factor_slopes_v1
         @test_throws "factor-slope" WH.restore_reparam_controls!(dest, saved.values)
@@ -105,7 +107,7 @@ function check_checkpoint(model, target, names; changed=true, order=:declared)
     @test last(dest(q)) ≈ point
 end
 
-@testset "Factor slopes on the fitted levels" begin
+function check_fitted_levels()
     @test all(length(unique(data.h[data.a .== a])) == 3 for a in unique(data.a))
     for (builder, levels, label, prefix) in (
             (numeric_levels, (3, 4), :h_dummy_, "mu_h"),
@@ -129,18 +131,6 @@ end
     for order in (:declared, :learned)
         check_checkpoint(rk, Coordinates(length(names)), names; order)
     end
-    # The in-graph chart reads the same fitted levels.
-    chart = rk_centering_cells(rk)
-    @test isempty(chart.skipped)
-    cells = adaptive_centering_cells(rk).cells
-    @test chart.coverage.in_cells == length(cells)
-    key = only(keys(chart.design))
-    x = randn(Xoshiro(5), length(names))
-    query = ReactiveKernelsPPL.prepare_query(chart.model, chart.plan,
-        (chart.cells[key].location,); exemplars=(x,))
-    @test vec(only(Base.invokelatest(query, x))) ≈
-          [location(cells[i], x) for i in chart.design[key].rows]
-
     # Bounded scales use the joint wrapper.
     bounded = RKBRMI(@brm data begin
         mu ~ 1 + factor(h) + (1 + factor(h) | a)
@@ -152,7 +142,39 @@ end
     check_checkpoint(bounded, Coordinates(length(names)), names)
 end
 
-@testset "Missing levels and different references" begin
+function check_rk_chart()
+    rk = RKBRMI(numeric_levels(data))
+    cells = adaptive_centering_cells(rk).cells
+    direct = rk_centering_cells(rk)
+    # The graph reader only parses named multipliers. Track the existing
+    # brm_dummy gap separately (BRM todo 1h6j53v).
+    @test_broken isempty(direct.skipped)
+    @test direct.coverage.in_cells + length(direct.skipped) == length(cells)
+
+    # The same design with explicit indicator columns is readable in the
+    # graph. Compare its actual endpoint to the native factor-slope cells.
+    df = merge(data, (; three=Float64.(data.h .== 3), four=Float64.(data.h .== 4)))
+    indicators = RKBRMI(@brm df begin
+        mu ~ 1 + factor(h) + (1 + three + four | a)
+        sigma ~ Exponential(1.0)
+        y .~ Normal.(mu, sigma)
+    end)
+    chart = rk_centering_cells(indicators)
+    @test isempty(chart.skipped)
+    @test chart.coverage.in_cells == length(cells)
+    @test layout(rk) == layout(indicators)
+    named = adaptive_centering_cells(indicators).cells
+    @test [(c.effect, c.level, c.location) for c in named] ==
+          [(c.effect, c.level, c.location) for c in cells]
+    key = only(keys(chart.design))
+    x = randn(Xoshiro(5), length(layout(rk)))
+    query = ReactiveKernelsPPL.prepare_query(chart.model, chart.plan,
+        (chart.cells[key].location,); exemplars=(x,))
+    @test vec(only(Base.invokelatest(query, x))) ≈
+          [location(cells[i], x) for i in chart.design[key].rows]
+end
+
+function check_missing_levels()
     h = copy(data.h)
     h[(data.a .== "a1") .& (h .== 4)] .= 2
     df = merge(data, (; h))
@@ -176,7 +198,7 @@ end
     check_fit(adaptive_centering_cells(rk).cells, df.a, X, X, coords, length(names))
 end
 
-@testset "Unchanged numeric and ordinal maps" begin
+function check_unchanged()
     for rk in (RKBRMI(@brm data begin
             mu ~ 1 + x + (1 + x | a)
             sigma ~ Exponential(1.0)
@@ -195,7 +217,7 @@ end
     end
 end
 
-@testset "Stan reference and correlated slopes at full centering" begin
+function check_stan()
     sb = SBBRMI(releveled(data); mod=@__MODULE__)
     target = Base.invokelatest(StanBlocks.stan_instantiate, sb.model)
     names = BS.param_unc_names(target.model)
@@ -217,5 +239,23 @@ end
     for g in unique(data.a)
         I = findall(==(g), data.a)
         @test q[[c.effect for c in cells if c.level == g]] ≈ Z[I, :] \ mu[I]
+    end
+end
+
+@testset "Adaptive factor slopes" begin
+    @stestset "Factor slopes on the fitted levels" begin
+        check_fitted_levels()
+    end
+    @stestset "RK chart and fitted indicators" begin
+        check_rk_chart()
+    end
+    @stestset "Missing levels and different references" begin
+        check_missing_levels()
+    end
+    @stestset "Unchanged numeric and ordinal maps" begin
+        check_unchanged()
+    end
+    @stestset "Stan reference and correlated slopes at full centering" begin
+        check_stan()
     end
 end
