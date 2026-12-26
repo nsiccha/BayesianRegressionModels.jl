@@ -1,8 +1,11 @@
 # A shared column's ordinal may name another level on RK. Test the actual
 # projections and checkpoint boundaries independently of the column readers.
+include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, LinearAlgebra, Random, BayesianRegressionModels, Distributions
 using ReactiveKernels, ReactiveKernelsPPL, WarmupHMC
-import LogDensityProblems, StanBlocks
+using DifferentiationInterface: AutoEnzyme
+using Serialization: deserialize
+import Enzyme, LogDensityProblems, StanBlocks
 
 include("testset_filter.jl")
 
@@ -328,9 +331,58 @@ function check_means()
     end
 end
 
+function check_r2d2_checkpoint()
+    rk = RKBRMI(@brm data begin
+        mu ~ 1 + factor(h) + (1 + factor(h) | a)
+        sigma ~ Exponential(1.0)
+        sd(:, a) ~ r2d2(reference_scale=sigma)
+        y .~ Normal.(mu, sigma)
+    end)
+    block = only(adaptive_centering_blocks(rk))
+    @test block isa R2D2AdaptiveCenteringBlock
+    @test block.ranef.n_terms == 3
+    @test any(s -> !isempty(s.simplex), block.scales)
+    names = layout(rk)
+    check_checkpoint(rk, Coordinates(length(names)), names)
+end
+
+function check_resume()
+    # Missing level 4 in a1 leaves a contrast after the default mean split.
+    rk = RKBRMI(numeric_levels(without_four_in_a1()))
+    ad = AutoEnzyme(; mode=Enzyme.Reverse)
+    target = rk_logdensity_problem(rk; ad_backend=ad)
+    wrap() = adaptive_centering_problem(rk, target, ad)
+    mktempdir() do dir
+        settings = (; n_evaluations=150, stepsize_adaptation_limit=20, max_tree_depth=7,
+                    progress=nothing, monitor_ess=false, checkpoint_dir=dir)
+        online = wrap()
+        fit = WH.adaptive_warmup_mcmc(Xoshiro(0xfe1c24fa), online; n_draws=20, settings...)
+        @test all(isfinite, fit.posterior_position)
+        saved = deserialize(joinpath(dir, "cp_latest.jls")).reparam_sources
+        @test saved.indexed.factor_slopes == :brm_factor_slopes_v1
+        @test isequal(saved, WH.reparam_controls(WH.reparametrizer(online)))
+
+        resumed = wrap()
+        refit = WH.adaptive_warmup_mcmc(Xoshiro(1), resumed; n_draws=30, resume=true,
+                                        settings...)
+        @test size(refit.posterior_position, 2) >= 30
+        @test all(isfinite, refit.posterior_position)
+        controls = WH.reparam_controls(WH.reparametrizer(resumed)).indexed
+        @test controls.factor_slopes == :brm_factor_slopes_v1
+        rows = adaptive_centering_controls(resumed, rk)
+        @test [r.c for r in rows] == [last(c).c for c in controls.values]
+    end
+end
+
 @testset "Adaptive factor slopes" begin
     @stestset "Grouping means and checkpoint compatibility" begin
         check_means()
+    end
+    @stestset "R2D2 factor-slope checkpoint compatibility" begin
+        check_r2d2_checkpoint()
+    end
+    @stestset "RK warmup and resume with a missing level" begin
+        check_resume()
     end
     @stestset "Factor slopes on the fitted levels" begin
         check_fitted_levels()
