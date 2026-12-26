@@ -1,6 +1,7 @@
 # Whole-array assignments over completed predictors. Run with
 # julia --project=test test/rk_completed_vector_terms.jl [filter ...]
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+include(joinpath(@__DIR__, "rk_graph_value.jl"))
 using Statistics: mean, std
 
 module VectorTerms
@@ -78,13 +79,6 @@ const TRAIN = (; lx=[-0.4,0.6,0.3,missing,0.7,-0.1], y=[0.1,0.2,0.5,0.9,0.3,0.4]
 const JOIN = (; TRAIN..., w=[0.3,0.9,1.4,0.8,1.9,0.6])
 const FIVE = (; JOIN..., y=TRAIN.y[1:5], pos=[4,6,6,2,5])
 
-function graph_value(rk, want, u=zeros(rk.model.layout.total))
-    bound = rk_bound_data(rk)
-    query = ReactiveKernels.prepare(rk.model.spec;
-        have=(:unconstrained, keys(bound)...), want=(want,), bound)
-    value = Base.invokelatest(query, u)
-    value isa Tuple ? only(value) : value
-end
 known(v) = Float64.(collect(skipmissing(v)))
 scaled(x, fit) = (x .- mean(fit)) ./ std(fit)
 prefix(d) = known(cumsum(d.lx))

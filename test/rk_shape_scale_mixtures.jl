@@ -51,10 +51,14 @@ renamed(label, data::NamedTuple) = (; (renamed(label, k) => v for (k, v) in pair
 renamed_coordinate(label, name) = replace(string(name),
     r"^(b_|)(a|k|m|s|w)(?=$|[._])" => SubstitutionString("\\1\\2_$label"))
 
-joint_builder(cases) = Core.eval(@__MODULE__,
-    :(@brm begin $((s for c in cases for s in renamed(c.label, c.statements).args)...) end))
-joint_model(cases, datas=map(c -> c.data, cases)) = Base.invokelatest(joint_builder(cases),
-    merge((renamed(c.label, data) for (c, data) in zip(cases, datas))...))
+joint_data(cases, datas) = merge((renamed(c.label, data) for (c, data) in zip(cases, datas))...)
+function joint_model(cases)
+    source = Expr(:block, (s for c in cases for s in renamed(c.label, c.statements).args)...)
+    builder = brm(source; mod=@__MODULE__)
+    data = joint_data(cases, map(c -> c.data, cases))
+    @test Set(brm_columns(builder)) == Set(keys(data))
+    builder(data)
+end
 
 # The coordinates of `case` in the joint model, and its log density of data `d` at `u`.
 case_reader(case, names, u) = name -> u[coordinate(names, renamed_coordinate(case.label, name))]
@@ -147,8 +151,7 @@ function check_mixture_cases(group, cases)
     # The k-th rebinding gives every case its k-th further data, or its last.
     for k in 1:maximum(c -> length(c.rebind), cases)
         datas = map(c -> isempty(c.rebind) ? c.data : c.rebind[min(k, end)], cases)
-        rebound = reprocess(backend,
-            merge((renamed(c.label, data) for (c, data) in zip(cases, datas))...))
+        rebound = reprocess(backend, joint_data(cases, datas))
         @test rebound.model === backend.model
         rebound_problem = rk_logdensity_problem(rebound;
             ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))

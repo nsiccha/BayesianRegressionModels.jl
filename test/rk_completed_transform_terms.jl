@@ -5,6 +5,7 @@
 # imputed value. Synthetic data.
 # Run: julia --project=test test/rk_completed_transform_terms.jl [filter ...]
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+include(joinpath(@__DIR__, "rk_graph_value.jl"))
 using Statistics: mean, std
 using LinearAlgebra: dot
 
@@ -128,15 +129,6 @@ const TRAIN = (; lx=[-0.4, missing, 0.3, 0.2, 0.7, -0.1], z=[0.6, 1.1, 0.9, 1.7,
     r=[3, 2, 1, 4, 6, 5], y=[0.1, 0.2, 0.5, 0.9, 0.3, 0.4])
 const NEW = (; TRAIN..., lx=[0.9, missing, -1.3, 0.2, 0.1, 0.5], z=[1.6, 0.1, 0.8, 0.7, 2.2, 0.3])
 
-# An authored value of `rk`'s graph on its own bound data, at the origin, where
-# a standard normal covariate's missing entries are 0.
-function graph_value(rk, want)
-    bound = rk_bound_data(rk)
-    query = ReactiveKernels.prepare(rk.model.spec;
-        have=(:unconstrained, keys(bound)...), want=(want,), bound)
-    value = Base.invokelatest(query, zeros(rk.model.layout.total))
-    value isa Tuple ? only(value) : value
-end
 at(names, name) = coordinate(names, Symbol(name))
 population(names, u, K) = [u[at(names, "pop_mu.beta_pop.$k")] for k in 1:K]
 anchored(values, fit) = (values .- mean(fit)) ./ std(fit)

@@ -6,6 +6,7 @@
 # data column", snag `bind-standardize-f5277b98`). Synthetic data.
 # Run: julia --project=test test/rk_observed_response_terms.jl [filter ...]
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+include(joinpath(@__DIR__, "rk_graph_value.jl"))
 using Statistics: mean, std
 
 module ObservedResponseTerms
@@ -123,14 +124,6 @@ const COPIED = (; TRAIN..., rawc=copy(TRAIN.raw), kc=copy(TRAIN.k),
     w=[0.2, missing, 0.5, -0.3, missing, 0.9])
 const NEW = (; TRAIN..., raw=[1.6, 0.1, 0.8, 0.7, 2.2, 0.3])
 
-# An authored value of `rk`'s graph on its own bound data, at the origin.
-function graph_value(rk, want)
-    bound = rk_bound_data(rk)
-    query = ReactiveKernels.prepare(rk.model.spec;
-        have=(:unconstrained, keys(bound)...), want=(want,), bound)
-    value = Base.invokelatest(query, zeros(rk.model.layout.total))
-    value isa Tuple ? only(value) : value
-end
 # The log density of `rk` at an unconstrained point, without a gradient.
 density(rk) = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), :sampler)
 at(names, name) = coordinate(names, Symbol(name))
