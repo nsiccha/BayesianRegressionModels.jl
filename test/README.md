@@ -108,6 +108,12 @@ out, so a stopped run still shows which files had ended. The packages that every
 chosen file imports before its first test load ahead of the first file, whose
 time then holds its own tests only. `run_check.jl` checks the runner on toy files.
 
+All modules in one file share its count of matching `@stestset` blocks and
+its list of failures. A failed set in a nested module makes the file fail
+even if later sets pass. Each attempt starts with a fresh count and list.
+Use the matching `testset_filter.jl` with the runner. A file that declares
+selectable sets and sends no report fails.
+
 To run one part of a file, name its `@stestset` blocks after a colon.
 `"rk_fitted_state:a design binds,smooth"` runs that file's sets whose names
 contain either text. The comma-separated names in `BRM_TEST_FILTER` add to

@@ -46,6 +46,33 @@ const TOYS = Dict(
         using Test, ToyShared
         @test isempty(ARGS)
         """,
+    "nested.jl" => """
+        module Inner
+        using Test
+        include($(repr(joinpath(@__DIR__, "testset_filter.jl"))))
+        @stestset "bad" begin @test false end
+        @stestset "good" begin println("ran good"); @test true end
+        end
+        """,
+    "siblings.jl" => """
+        module First
+        using Test
+        include($(repr(joinpath(@__DIR__, "testset_filter.jl"))))
+        @stestset "first" begin @test false end
+        end
+        module Second
+        using Test
+        include($(repr(joinpath(@__DIR__, "testset_filter.jl"))))
+        @stestset "second" begin println("ran second"); @test true end
+        end
+        """,
+    # A stale helper that does not register with the runner.
+    "testset_filter.jl" => "const _stestset_count = Ref(0)",
+    "unreported.jl" => """
+        module Stale
+        include("testset_filter.jl")
+        end
+        """,
     # Checks that a package is absent, and imports it afterwards.
     "absent.jl" => """
         using Test
@@ -69,7 +96,8 @@ function run_toys(files...; filter="", failfast=false)
         command = addenv(`$(Base.julia_cmd()) --startup-file=no $(joinpath(@__DIR__, "run.jl")) $args`,
             "JULIA_LOAD_PATH" => join([dir, "@stdlib"], Sys.iswindows() ? ';' : ':'),
             "BRM_TEST_FILTER" => filter, "JULIA_TEST_FAILFAST" => failfast)
-        ok = success(pipeline(command; stdout=out, stderr=out))
+        process = run(pipeline(ignorestatus(command); stdout=out, stderr=out))
+        ok = success(process)
         text = String(take!(out))
         output = split(text, '\n')
         scopes = String[]
@@ -86,7 +114,8 @@ function run_toys(files...; filter="", failfast=false)
         lines = [replace(line, r"^TEST_FILE (\w+) \S*/(\w+)\.jl( \d+\.\d s)?$" =>
                 s"\1 \2") => endswith(line, " s")
             for line in output if startswith(line, "TEST_FILE ") && !startswith(line, "TEST_FILE scope ")]
-        (; ok, text, scopes, states=first.(lines), timed=first.(Base.filter(last, lines)))
+        (; ok, code=process.exitcode, text, scopes, states=first.(lines),
+            timed=first.(Base.filter(last, lines)))
     end
 end
 
@@ -195,4 +224,34 @@ end
     env = run_toys("early.jl", "bruised.jl"; filter="plum")
     @test !env.ok && env.timed == ["failed early", "failed bruised"]
     @test env.scopes == ["bruised.jl partial"]
+end
+
+@testset "nested modules report to their file, once per attempt" begin
+    whole = run_toys("nested.jl")
+    @test whole.code == 1 && whole.timed == ["failed nested"]
+    @test occursin("failed sets: \"bad\"", whole.text) && occursin("ran good", whole.text)
+    @test whole.scopes == ["nested.jl full"]
+    twice = run_toys("nested.jl:bad", "nested.jl:good")
+    @test twice.code == 1 && twice.timed == ["failed nested", "passed nested"]
+    @test twice.scopes == ["nested.jl partial", "nested.jl partial"]
+    selected = run_toys("nested.jl:good")
+    @test selected.code == 0 && selected.timed == ["passed nested"]
+    @test selected.scopes == ["nested.jl partial"]
+    miss = run_toys("nested.jl:absent")
+    @test miss.code == 1 && miss.timed == ["failed nested"]
+    @test miss.scopes == ["nested.jl partial"]
+    skipped = run_toys("nested.jl"; filter="absent")
+    @test skipped.code == 1 && last(skipped.states) == "skipped nested"
+    @test isempty(skipped.timed) && isempty(skipped.scopes)
+    mixed = run_toys("nested.jl", "plain.jl"; filter="absent")
+    @test mixed.code == 0 && mixed.timed == ["passed plain"]
+    @test "skipped nested" in mixed.states
+    siblings = run_toys("siblings.jl")
+    @test siblings.code == 1 && siblings.timed == ["failed siblings"]
+    @test occursin("failed sets: \"first\"", siblings.text) && occursin("ran second", siblings.text)
+    second = run_toys("siblings.jl"; filter="second")
+    @test second.code == 0 && second.scopes == ["siblings.jl partial"]
+    stale = run_toys("unreported.jl")
+    @test stale.code == 1 && stale.timed == ["failed unreported"]
+    @test occursin("no testset report", stale.text)
 end

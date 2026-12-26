@@ -31,9 +31,8 @@
 #   so it is a string literal, or one that holds a loop's label: `"blocks: $label"`.
 # - Of nested `@stestset`s a filter has to match the outer name too. For cases that
 #   can be chosen one by one, make each a top-level set and build its model inside.
-# - Standalone-script use only: the file is `include`d once per process. It
-#   defines `const _STESTSET_FILTERS`, so a second `include` in one process
-#   warns on the redefinition (and re-registers the `atexit` hook).
+# - Include this helper once per module. Under test/run.jl every module in
+#   the same file reports its matches and failures to the same counters.
 
 function _stestset_env_filters()
     raw = get(ENV, "BRM_TEST_FILTER", "")
@@ -43,14 +42,14 @@ end
 
 const _STESTSET_FILTERS = vcat(String.(ARGS), _stestset_env_filters())
 
-const _stestset_count = Ref(0)
-const _stestset_failed = String[]
+const _stestset_report = isdefined(Main, :_RUN_FILES) ?
+    Main._register_testsets(_STESTSET_FILTERS) : (; count=Ref(0), failed=String[])
 
 # Called where a set's exception was caught.
 function _stestset_failure(name, err)
-    push!(_stestset_failed, name)
+    push!(_stestset_report.failed, name)
     isdefined(Main, :_RUN_FILES) && err isa Test.TestSetException && !Test.FAIL_FAST[] &&
-        length(_stestset_failed) < 3 || rethrow()
+        length(_stestset_report.failed) < 3 || rethrow()
     nothing
 end
 
@@ -60,7 +59,7 @@ _stestset_selected(name::AbstractString) =
 macro stestset(name, rest...)
     esc(quote
         if _stestset_selected($name)
-            _stestset_count[] += 1
+            _stestset_report.count[] += 1
             try
                 @testset $name $(rest...)
             catch err
@@ -78,7 +77,7 @@ if !isempty(_STESTSET_FILTERS)
         "a filter matching nothing exits 1.",
     )
     isdefined(Main, :_RUN_FILES) || atexit() do
-        if _stestset_count[] == 0
+        if _stestset_report.count[] == 0
             @error "test filter matched zero testsets — check the filter spelling" filters =
                 _STESTSET_FILTERS
             exit(1)
