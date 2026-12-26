@@ -5,9 +5,8 @@ on:
   workflow_dispatch:
     inputs:
       groups:
-        description: 'Names from test/groups.toml joined by +, or all'
+        description: 'Groups and .jl files joined by +, or explicitly all'
         required: true
-        default: all
 permissions:
   contents: read
 
@@ -25,7 +24,7 @@ jobs:
           version: '1.10.12'
       - id: plan
         env:
-          REQUEST: ${{ github.event_name == 'push' && 'all' || inputs.groups }}
+          REQUEST: ${{ inputs.groups }}
         run: |
           julia --startup-file=no --project=@stdlib -e '
             include("test/groups.jl")
@@ -43,7 +42,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       BRM_PROFILE: ${{ matrix.profile }}
-      TEST_GROUP: ${{ matrix.group }}
+      TEST_BATCHES: ${{ matrix.batches }}
       TEST_THREADS: ${{ matrix.threads }}
       BRM_JAX_REQUIRE: '1'
       JULIA_LOAD_PATH: '@:@stdlib'
@@ -114,9 +113,16 @@ jobs:
       - name: Run the selected files
         shell: bash
         run: |
+          jl=(julia --startup-file=no --threads="$TEST_THREADS")
           if [[ "$BRM_PROFILE" == stdlib ]]; then
-            julia --startup-file=no --project=@stdlib test/run_group.jl "$TEST_GROUP"
+            jl+=(--project=@stdlib)
           else
-            julia -J "$BRM_SYSIMAGE" --startup-file=no --project="$RUNNER_TEMP/models" \
-              --threads="$TEST_THREADS" -L .github/ci/check-enzyme.jl test/run_group.jl "$TEST_GROUP"
+            jl+=(-J "$BRM_SYSIMAGE" --project="$RUNNER_TEMP/models" -L .github/ci/check-enzyme.jl)
           fi
+          read -ra batches <<< "$TEST_BATCHES"
+          (( ${#batches[@]} > 0 ))
+          status=0
+          for batch in "${batches[@]}"; do
+            "${jl[@]}" test/run_group.jl "$batch" || status=1
+          done
+          exit "$status"

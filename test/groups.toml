@@ -1,4 +1,9 @@
-# Each group runs in its own Julia process. File order is significant.
+# A full run must be requested explicitly. Narrow requests may mix groups and files.
+[selection]
+files = true
+require_explicit_all = true
+
+# Each group gets a fresh Julia process, even when several share a machine.
 [groups]
 runner = [
     "groups_check.jl", "run_check.jl", "testset_filter_check.jl",
@@ -226,8 +231,9 @@ rk-5 = [
     "rk_model_offset.jl", "rk_modeled_random_slopes.jl", "rk_modeled_transform_predictors.jl",
     "rk_monotonic_consumer.jl", "rk_nested_column_calls.jl",
 ]
+rk-parity = ["rk_parity.jl"]
 rk-6 = [
-    "rk_nonfinite_gradient_recovery.jl", "rk_offset_reductions.jl", "rk_parity.jl",
+    "rk_nonfinite_gradient_recovery.jl", "rk_offset_reductions.jl",
     "rk_plain.jl", "rk_planning_specialization.jl", "rk_plate_computed_reads.jl",
     "rk_plate_invariant_output.jl",
 ]
@@ -658,6 +664,82 @@ rk-threads = 4
 concurrency = 4
 smc-parallel = 2
 jax-svi-fields = 2
+
+# Whole-file seconds from GitHub Actions on Julia 1.10.12, rounded to 0.1 s.
+# Only scheduling hints. Omit filtered, interrupted and failed runs.
+[seconds]
+"adaptive_cdar_composition.jl" = 662.1
+"adaptive_cdar_level_policy.jl" = 1530.2
+"adaptive_centering_cells.jl" = 3456.6
+"api_docstrings.jl" = 1.8
+"ar1_normal.jl" = 549.2
+"censored_delays.jl" = 938.6
+"component_cell_vectors.jl" = 777.7
+"derived_columns.jl" = 2238
+"dose_axis_operation_gather.jl" = 302.5
+"gmrf_rk_transport.jl" = 564.1
+"horseshoe_shared_scale.jl" = 121.4
+"hsgp_cpp_source.jl" = 209.3
+"jax_module_driver_pytree.jl" = 16.2
+"julia_generator_scope.jl" = 56
+"julia_syntax_refusals.jl" = 268.7
+"mi_group_totals.jl" = 957.7
+"nlme_component_blocks.jl" = 477
+"nlme_joint_start.jl" = 198.8
+"nlme_partition.jl" = 557.4
+"nlme_partly_known_blocks.jl" = 2143.8
+"nlme_svi.jl" = 3147.8
+"nlme_svi_optimizer.jl" = 1995.9
+"nlme_svi_sparse_globals.jl" = 1037
+"nlme_view.jl" = 2391.6
+"ordinal_group_thresholds.jl" = 1280.4
+"ordinal_interval_evidence.jl" = 706.4
+"owned_data.jl" = 304.7
+"precompile_workload.jl" = 61.2
+"preparation_assignments.jl" = 31.4
+"prior_predictive.jl" = 319
+"repeated_names.jl" = 65.3
+"rk_artifact.jl" = 38
+"rk_cdar.jl" = 1216.3
+"rk_cell_response_lengths.jl" = 54.9
+"rk_cpp_cells.jl" = 862.2
+"rk_cpp_data.jl" = 360
+"rk_data_expression_scalars.jl" = 1111.1
+"rk_design_binder.jl" = 219.3
+"rk_emitter.jl" = 214.8
+"rk_fitted_state.jl" = 967.7
+"rk_fitted_state_grouped_hsgp.jl" = 65.1
+"rk_fitted_state_smooth_terms.jl" = 256.2
+"rk_fitted_state_versions.jl" = 85.2
+"rk_held_out.jl" = 47.5
+"rk_jax_delays.jl" = 1219.5
+"rk_jax_member_inputs.jl" = 160.6
+"rk_kernel_values.jl" = 1107.8
+"rk_law_overlay.jl" = 2386
+"rk_marginal_ranef.jl" = 929.8
+"rk_member_centering.jl" = 1386.4
+"rk_modeled_hsgp_axes.jl" = 655.8
+"rk_precompile_workload.jl" = 381.1
+"rk_prior_draws.jl" = 400
+"rk_reporting_parity.jl" = 478.1
+"rk_reprocess.jl" = 780.8
+"rk_reprocess_rows.jl" = 229.9
+"rk_same_world.jl" = 196
+"rk_shape_scale_mixtures.jl" = 1517.9
+"rk_statistical_source.jl" = 531.7
+"rk_term_prior_scalars.jl" = 225.6
+"run_check.jl" = 17.5
+"s2z_population_coordinates.jl" = 202.1
+"scoped_components.jl" = 1925.7
+"shared_id_row_sets.jl" = 1585
+"smc.jl" = 1102.5
+"smc_compare.jl" = 95.4
+"smc_laplace.jl" = 943.9
+"smc_tuning_frozen.jl" = 67.2
+"smc_tuning_lifecycle.jl" = 2032
+"smc_window_identity.jl" = 673.3
+"term_draws.jl" = 185.3
+"testset_filter_check.jl" = 3.7
 
 # Run these separately on a suitable host.
 [host]

@@ -127,13 +127,34 @@ them. After a source fix, rerun only the files the fix can affect.
 
 ### Running groups on GitHub
 
-Find the affected files under `[groups]` in [groups.toml](groups.toml). Once the
-workflow is on the default branch, `kb-ci-test cpp+jax-models` requests those
-two groups for the current commit.
-Without an argument it requests every GitHub group. The **Test a commit**
-workflow takes the same names joined by `+`, or `all`. A group runs whole
-files in order in one Julia process. Each group gets a fresh machine.
-Unknown or repeated names stop the plan before any model job starts.
+Choose only the affected files under `[groups]` in [groups.toml](groups.toml).
+The **Test a commit** workflow takes group names and individual filenames
+joined by `+`. Once the workflow is on the default branch and the KB supports
+file selection, for example, run
+
+```sh
+kb-ci-test cpp+adaptive_centering.jl+rk_fitted_state.jl
+```
+
+This runs every file in `cpp` and just the two other files named. Use the
+basename with `.jl`. A blank request, unknown name, repeated file (including
+overlap with a group), host test or helper stops the plan before model jobs
+start. A push alone supplies no selection. Only an explicit `all` requests
+the entire GitHub suite.
+
+Groups with the same environment and thread count share machines, aiming
+for about 150 minutes of tests per job. Each group runs its selected files
+in the listed order in a fresh Julia process. A failed process leaves the
+other groups running and makes the job fail at the end. A narrow request
+uses at most ten jobs. A full run queues any further jobs behind the first
+ten. To inspect the jobs without submitting, run this from the repository
+root.
+
+```sh
+julia --project=@stdlib -e 'include("test/groups.jl")
+    foreach(println, TestGroups.plan(TestGroups.read_groups(), only(ARGS)))' \
+    cpp+adaptive_centering.jl+rk_fitted_state.jl
+```
 
 To check the list locally, run `julia --project=@stdlib test/groups_check.jl`.
 To run one group in a prepared environment, use e.g.
@@ -144,12 +165,15 @@ the requested tools and verifies the repaired Julia 1.10.12 image and
 loaded Enzyme libraries before model tests. Check the per-file summaries
 for broken or skipped checks before counting a result.
 
-When adding a Julia file to this directory, list it exactly once. Put a
+When adding a Julia file to this directory, list it exactly once. The local
+`test/run.jl` checks the requested files before starting any of them. Put a
 standalone test in a group with the same requirements, or under `[host]`
 with the reason it needs a separate run. Put fixtures, workers and shared
 helpers under `[support]`. A run of `all` leaves the host list to be run
 separately. For a test that relies on an unloaded extension, use a group
-of its own.
+of its own. Only add a file to `[seconds]` after a successful whole-file
+run on GitHub with no filters or skips. The planner uses these times to
+balance jobs. For other files it estimates an allowance from source size.
 
 ### Test environment and individual files
 
