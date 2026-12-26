@@ -74,6 +74,20 @@ language. An HSGP cell's log scale need not be rebuilt from its row:
 [`adaptive_centering_log_scale`](@ref) computes it from them, natively or in the
 source ReactiveKernels' `jax_source` and `cpp_source` emit.
 
+For a factor slope, the projection uses the fitted levels and reference of
+the random-effect term. For example, suppose `h` takes values 2, 3 and 4.
+With `1 + factor(h; ref=3) + (1 + factor(h; ref=3) | a)`, a group containing
+all three levels has two slope locations, the population contrasts for 2
+and 4 against 3. If the population and group terms use different references
+or a group lacks a level, inspect the weights in each cell's `location.terms`.
+They come from the fit on that group's rows.
+
+Earlier versions could omit these contributions or use another level's
+coefficient. If the correction changes a location, WarmupHMC rejects the
+old controls before restoring a position. Resume or back-transform that
+checkpoint with the original BRM version, or start a fresh run. Unchanged
+locations need no migration. Draws already in model coordinates remain valid.
+
 The wrapper exposes a grid from zero
 to one per supported cell. A position loss measures scale variation in
 candidate frames; a gradient loss measures position–gradient dependence.

@@ -2923,7 +2923,12 @@ struct _AdaptiveRanefLocations <: AbstractVector{Int}
     # The zero-start walk cells each level reads, `(walk block, step, weight)`,
     # at their model values (the cells' effect `sigma * z`).
     walks::Union{Nothing,Matrix{Vector{Tuple{Any,Int,Float64}}}}
+    # Older checkpoints indexed these projections by the shared column label.
+    # Only a difference in the resulting location changes sampler coordinates.
+    factor_slopes_changed::Bool
 end
+_AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks) =
+    _AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks, false)
 _AdaptiveRanefLocations(coefficient, factors, containers) = _AdaptiveRanefLocations(
     coefficient, factors, containers,
     isnothing(factors) ? nothing : map(f -> ones(length(f)), factors),
@@ -2944,14 +2949,30 @@ function _adaptive_ranef_locations(model, blocks, unc_names;
     index = _adaptive_group_index(d.plan, blocks)
     rows = _adaptive_group_rows(index, blocks)
     nested = _adaptive_nested_bindings(index, margins)
-    projector = _AdaptiveProjector(d.plan.parent, walks,
+    projector = _AdaptiveProjector(_adaptive_column_name, d.plan.parent, walks,
         (predictor, label) -> _adaptive_population_coordinate(d, predictor, label,
                                                               unc_names),
         predictor -> _adaptive_categorical_columns(d, predictor, unc_names))
-    for block in blocks
-        out[block] = _adaptive_block_locations(block, blocks, margins, rows, nested,
-            projector, (predictor, coefficient) ->
-                _adaptive_population_coordinate(d, predictor, coefficient, unc_names))
+    _adaptive_scope_locations!(out, blocks, margins, rows, nested, projector)
+end
+
+# An ordinal and a level value can differ without changing any coordinates,
+# e.g. if the predictor has no population columns to project. Compare the
+# actual entries, using the cached fits, before marking a checkpoint.
+function _adaptive_scope_locations!(out, blocks, margins, rows, nested, projector)
+    locate(b, previous) = _adaptive_block_locations(b, blocks, margins, rows, nested,
+                                                    projector, projector.coordinate, previous)
+    for b in blocks
+        out[b] = locate(b, false)
+    end
+    any(e -> !isnothing(e) && e.previous !== e.projected, values(projector.entries)) ||
+        return out
+    for b in blocks
+        loc, old = out[b], locate(b, true)
+        loc.factors == old.factors && loc.factor_weights == old.factor_weights &&
+            loc.factor_scales == old.factor_scales && loc.walks == old.walks && continue
+        out[b] = _AdaptiveRanefLocations(loc.coefficient, loc.factors, loc.containers,
+            loc.factor_weights, loc.factor_scales, loc.walks, true)
     end
     out
 end
@@ -2960,7 +2981,7 @@ end
 # (`coefficient(predictor, label)`), its projected entries and its containing
 # cells; see the comment above `_AdaptiveRanefLocations`.
 function _adaptive_block_locations(block, blocks, margins, rows, nested, projector,
-                                   coefficient_of)
+                                   coefficient_of, previous)
     K = block.ranef.n_terms
     G = block.ranef.n_groups
     binding = block.ranef.binding
@@ -2982,7 +3003,7 @@ function _adaptive_block_locations(block, blocks, margins, rows, nested, project
             locs[k] = coefficient_of(predictor, coefficient)
             isnothing(outer) && continue
             projected = _adaptive_projected_term(projector, predictor,
-                block.ranef.group, coefficient, rows[binding], G)
+                block.ranef.group, coefficient, rows[binding], G, previous)
             has_projected = !isnothing(projected) &&
                 (any(!isempty, projected[1]) || any(!isempty, projected[2]))
             isempty(outer) && !has_projected && continue

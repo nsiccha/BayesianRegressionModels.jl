@@ -477,6 +477,12 @@ declared parameter, and the documented `popcoefnames` scan needs no filtering.
 It builds no backend; run it with `julia --startup-file=no --project=.
 test/linear_predictor_entries.jl`.
 
+`adaptive_factor_slopes.jl` compares factor-slope locations on RK and Stan
+with independent within-group fits, including shifted and string levels,
+different reference levels, missing levels and a model without an intercept.
+It checks the control order, inverse and checkpoint compatibility for both
+declared and learned order, and full centering against compiled Stan predictions.
+
 `rk_adaptive_centering.jl` checks `adaptive_centering_problem(rk, problem,
 backend)` on RKBRMI random effects: the blocks name the RK layout's draws, scales
 and correlation-factor coordinates; each cell is located on its population

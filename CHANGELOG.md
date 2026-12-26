@@ -37,6 +37,16 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.171
+
+- Adaptive centering now projects each factor slope onto the correct fitted
+  level on both backends. A slope could miss its population coefficient or
+  read another level's coefficient, especially after changing the reference.
+  **Breaking:** If this changes a location, resume an older WarmupHMC
+  checkpoint with the original BRM version or start a fresh run. The new
+  wrapper rejects incompatible saved controls. Completed model draws remain
+  valid.
+
 ## 0.3.170
 
 - **Breaking:** `x * z` of two columns in a formula means `x + z + x & z`, as in R

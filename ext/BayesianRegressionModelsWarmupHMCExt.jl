@@ -44,6 +44,7 @@ mutable struct BRMAdaptiveCenteringState{N} <: _BRMRanefCenteringState{N}
     extended::Bool
     pair_offset::Vector{Float64}
     location_cells::Vector{Int}
+    factor_slopes_changed::Bool
 end
 
 # Pairs are block-major, then group-major, then term-major. `pair_mixing[p]`
@@ -97,7 +98,9 @@ function _ranef_pair_layout(blocks, locations=nothing, originals=blocks)
      # cells) and a location reads the population cell's source before it is
      # written.
      containers[end] || any(!iszero, pair_offset) || !isempty(location_cells),
-     pair_offset, location_cells)
+     pair_offset, location_cells,
+     !isnothing(locations) && any(l -> l isa BRM._AdaptiveRanefLocations &&
+                                       l.factor_slopes_changed, locations))
 end
 
 # `location_cells[j]` is the pair of the population cell (`:pop` block,
@@ -524,6 +527,7 @@ mutable struct BRMR2D2AdaptiveCenteringState{N} <: _BRMRanefCenteringState{N}
     extended::Bool
     pair_offset::Vector{Float64}
     location_cells::Vector{Int}
+    factor_slopes_changed::Bool
 end
 
 BRMR2D2AdaptiveCenteringState(blocks, locations=nothing) =
@@ -2765,12 +2769,11 @@ WarmupHMC.InverseFunctions.inverse(ir::BRMOrderedCenteringReparametrization) =
         ir.starts, ir.groups, ir.block_orders, ir.positions, ir.rows, ir.kinds,
         -ir.direction)
 
-WarmupHMC.reparam_controls(ir::BRMOrderedCenteringReparametrization) =
+_cell_controls(ir::BRMOrderedCenteringReparametrization) =
     vcat(ir.state.ranef.sources, ir.state.hsgp.sources, ir.state.level.sources,
          ir.state.scalar.sources, ir.state.car.sources, ir.state.cdar.sources)
 
-function WarmupHMC.restore_reparam_controls!(ir::BRMOrderedCenteringReparametrization,
-                                             controls)
+function _set_cell_controls!(ir::BRMOrderedCenteringReparametrization, controls)
     s = ir.state
     sources = (s.ranef.sources, s.hsgp.sources, s.level.sources, s.scalar.sources,
                s.car.sources, s.cdar.sources)
@@ -2817,17 +2820,17 @@ const _CENTERING_CANDIDATES = range(0.0, 1.0; length=11)
 function _ordered_select!(ir::BRMOrderedCenteringReparametrization, positions,
                           gradients)
     size(positions, 2) > 2 || return false
-    old = WarmupHMC.reparam_controls(ir)
+    old = _cell_controls(ir)
     new = _window_select(old, positions, gradients,
         (Q, G, x, g) -> _frame_candidates!(Q, G, _ordered_frame(ir, x, g)))
     new == old && return false
-    WarmupHMC.restore_reparam_controls!(ir, new)
+    _set_cell_controls!(ir, new)
     true
 end
 
 function _ordered_centering_problem(ir, problem, ad_backend, centeredness)
-    controls = _initial_controls(centeredness, length(WarmupHMC.reparam_controls(ir)))
-    isnothing(controls) || WarmupHMC.restore_reparam_controls!(ir, controls)
+    controls = _initial_controls(centeredness, length(_cell_controls(ir)))
+    isnothing(controls) || _set_cell_controls!(ir, controls)
     plan = WarmupHMC.WindowSelectionPlan(_ordered_select!; synchronize! = _derive_orders!)
     WarmupHMC.ReparametrizedProblem(ir, problem, ad_backend; scoring_plan=plan)
 end
@@ -2866,7 +2869,7 @@ _primary_state(ir::WarmupHMC.IndexedReparametrization) = _centering_state(ir)
 _primary_state(ir::BRMOrderedCenteringReparametrization) = ir.state
 _primary_controls(ir::WarmupHMC.IndexedReparametrization) =
     [Float64(last(p).source.c) for p in ir.pairs]
-_primary_controls(ir::BRMOrderedCenteringReparametrization) = WarmupHMC.reparam_controls(ir)
+_primary_controls(ir::BRMOrderedCenteringReparametrization) = _cell_controls(ir)
 _primary_targets(ir::WarmupHMC.IndexedReparametrization) =
     [Float64(last(p).target.c) for p in ir.pairs]
 _primary_targets(ir::BRMOrderedCenteringReparametrization) = ir.targets
@@ -2878,7 +2881,7 @@ function _restore_primary!(ir::WarmupHMC.IndexedReparametrization, controls)
     _sync_sources!(_centering_state(ir), ir)
 end
 _restore_primary!(ir::BRMOrderedCenteringReparametrization, controls) =
-    WarmupHMC.restore_reparam_controls!(ir, controls)
+    _set_cell_controls!(ir, controls)
 
 _primary_synchronize!(ir::WarmupHMC.IndexedReparametrization) =
     _sync_sources!(_centering_state(ir), ir)
@@ -2899,13 +2902,12 @@ end
 _primary_select!(ir::BRMOrderedCenteringReparametrization, positions, gradients) =
     _ordered_select!(ir, positions, gradients)
 
-function WarmupHMC.reparam_controls(ir::BRMTotalsBesideCenteringReparametrization)
+function _cell_controls(ir::BRMTotalsBesideCenteringReparametrization)
     p = _primary_controls(ir.primary)
     vcat(p[1:ir.split], WarmupHMC.reparam_controls(ir.totals), p[ir.split+1:end])
 end
 
-function WarmupHMC.restore_reparam_controls!(ir::BRMTotalsBesideCenteringReparametrization,
-                                             controls)
+function _set_cell_controls!(ir::BRMTotalsBesideCenteringReparametrization, controls)
     np, nt = length(_primary_controls(ir.primary)), length(ir.totals.state.sources)
     controls isa AbstractVector && length(controls) == np + nt || throw(ArgumentError(
         "BRM centering controls must be one value per adaptive cell ($(np + nt)), in " *
@@ -2950,9 +2952,9 @@ function _totals_beside_centering_problem(model, problem, ad_backend, names, cen
     # Random-effect pairs lead both the joint order and this wrapper's, so
     # `:midpoint` moves exactly them; totals keep their compiled start.
     controls = _initial_controls(
-        _start_controls(centeredness, state, WarmupHMC.reparam_controls(ir)),
-        length(WarmupHMC.reparam_controls(ir)))
-    isnothing(controls) || WarmupHMC.restore_reparam_controls!(ir, controls)
+        _start_controls(centeredness, state, _cell_controls(ir)),
+        length(_cell_controls(ir)))
+    isnothing(controls) || _set_cell_controls!(ir, controls)
     WarmupHMC.ReparametrizedProblem(ir, problem, ad_backend;
         scoring_plan=WarmupHMC.WindowSelectionPlan(_totals_beside_select!;
             synchronize! = _totals_beside_synchronize!))
@@ -3801,7 +3803,7 @@ function _cells_centering_problem(problem, ad_backend, ordinary, r2d2_blocks,
             r2d2_blocks, scalar_cells, car_blocks; locations, level_blocks, cdar_blocks,
             population_blocks)
         return _ordered_centering_problem(ir, problem, ad_backend,
-            _start_controls(centeredness, ir.state, WarmupHMC.reparam_controls(ir)))
+            _start_controls(centeredness, ir.state, _cell_controls(ir)))
     end
     # Population cells are derived-scale cells: like R2D2 cells, they live in
     # the joint wrapper.
@@ -4015,6 +4017,50 @@ function BRM.adaptive_centering_problem(model::BRM.RKBRMI, problem, ad_backend;
         population_blocks)
 end
 
+# Checkpoint controls are distinct from the numerical values that initialize
+# and adapt the cells. WarmupHMC loads indexed controls on a private snapshot,
+# also inside ordered stages and compositions. Keep its pair and chain checks.
+const _RanefLocation = Union{BRMAdaptiveCenteringArgument{:location},
+                             BRMR2D2AdaptiveCenteringArgument{:location},
+                             BRMJointAdaptiveCenteringArgument{:location}}
+const _RanefReader = Union{_RanefLocation,_CDARMarginalAccessor{<:_RanefLocation}}
+const _RanefCell = WarmupHMC.Reparametrization{T,S,A} where {T,S,A<:Tuple{_RanefReader,Any}}
+const _RanefMap = WarmupHMC.IndexedReparametrization{<:AbstractVector{<:Pair{Int,<:_RanefCell}}}
+const _WindowMap = Union{BRMOrderedCenteringReparametrization,
+                         BRMTotalsBesideCenteringReparametrization}
+
+_factor_slopes_changed(s::_BRMRanefCenteringState) = s.factor_slopes_changed
+_factor_slopes_changed(s::BRMJointAdaptiveCenteringState) = _factor_slopes_changed(s.ranef)
+_factor_slopes_changed(ir::_RanefMap) = !isempty(ir.pairs) &&
+    _factor_slopes_changed(_accessor_state(last(first(ir.pairs)).args[1]))
+_factor_slopes_changed(ir::BRMOrderedCenteringReparametrization) = _factor_slopes_changed(ir.state)
+_factor_slopes_changed(ir::BRMTotalsBesideCenteringReparametrization) =
+    _factor_slopes_changed(ir.primary)
+
+const _FACTOR_SLOPES = :brm_factor_slopes_v1
+_checkpoint_controls(ir, values) = _factor_slopes_changed(ir) ?
+    (; factor_slopes=_FACTOR_SLOPES, values) : values
+
+function _checked_controls(ir, controls)
+    changed = _factor_slopes_changed(ir)
+    tagged = controls isa NamedTuple && keys(controls) == (:factor_slopes, :values) &&
+             controls.factor_slopes === _FACTOR_SLOPES
+    changed == tagged || throw(ArgumentError(
+        "BRM factor-slope locations differ from the checkpoint. Resume with the " *
+        "original BRM version or start a fresh run. Supply initial values via centeredness."))
+    tagged ? controls.values : controls
+end
+
+WarmupHMC.reparam_controls(ir::_RanefMap) = _checkpoint_controls(ir,
+    invoke(WarmupHMC.reparam_controls, Tuple{WarmupHMC.IndexedReparametrization}, ir))
+WarmupHMC._load_reparam_controls!(ir::_RanefMap, controls) =
+    invoke(WarmupHMC._load_reparam_controls!, Tuple{WarmupHMC.IndexedReparametrization,Any},
+           ir, _checked_controls(ir, controls))
+
+WarmupHMC.reparam_controls(ir::_WindowMap) = _checkpoint_controls(ir, _cell_controls(ir))
+WarmupHMC.restore_reparam_controls!(ir::_WindowMap, controls) =
+    _set_cell_controls!(ir, _checked_controls(ir, controls))
+
 # ---- Controls report --------------------------------------------------------
 
 _centering_state(ir::WarmupHMC.IndexedReparametrization) =
@@ -4036,12 +4082,12 @@ _centering_orders(ir::BRMTotalsBesideCenteringReparametrization) =
 _centering_values(ir::WarmupHMC.IndexedReparametrization) =
     ([last(p).source.c for p in ir.pairs], [last(p).target.c for p in ir.pairs])
 _centering_values(ir::BRMOrderedCenteringReparametrization) =
-    (WarmupHMC.reparam_controls(ir), ir.targets)
+    (_cell_controls(ir), ir.targets)
 _centering_values(ir::BRMMeanTotalsCenteringReparametrization) =
     (WarmupHMC.reparam_controls(ir), ir.targets)
 function _centering_values(ir::BRMTotalsBesideCenteringReparametrization)
     t = _primary_targets(ir.primary)
-    (WarmupHMC.reparam_controls(ir), vcat(t[1:ir.split], ir.totals.targets, t[ir.split+1:end]))
+    (_cell_controls(ir), vcat(t[1:ir.split], ir.totals.targets, t[ir.split+1:end]))
 end
 
 _control_row(cell, index, names, family; binding=nothing, group=nothing,

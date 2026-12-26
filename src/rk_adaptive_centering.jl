@@ -607,14 +607,14 @@ function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks)
     rows = _rk_adaptive_group_rows(index, blocks)
     nested = _adaptive_nested_bindings(index, margins)
     coefficient(predictor, label) = get(population, (predictor, label), 0)
-    projector = _AdaptiveProjector(rk.parent, walks, coefficient,
+    projector = _AdaptiveProjector(_rk_adaptive_column_name, rk.parent, walks, coefficient,
         predictor -> _rk_adaptive_categorical_columns(rk, predictor, pos, transforms; records))
-    for block in blocks
-        out[block] = _adaptive_block_locations(block, blocks, margins, rows, nested,
-                                               projector, coefficient)
-    end
-    out
+    _adaptive_scope_locations!(out, blocks, margins, rows, nested, projector)
 end
+
+_rk_adaptive_column_name(column) = _brm_population_column_is_categorical(column) ?
+    Symbol(column.effect_block, :_dummy_, string(_brm_population_level_value(column))) :
+    column.label
 
 # Every categorical population term of `predictor` as the projected locations
 # read it (`_adaptive_categorical_columns` on SBBRMI): each row's level code
