@@ -67,7 +67,7 @@ rev = "d6c162053b3ec281d38359648142c1bbc2ac09f7"
 
 [sources.HTMXObjects]
 url = "https://github.com/nsiccha/HTMXObjects.jl.git"
-rev = "9fc67f67230ce46e9e77a5ef6e0fc3ddc60e1c41"
+rev = "ea6b9f65b7ca8b558e4bd5dd79ce6a2477755bff"
 
 [sources.MutatingFunctions]
 url = "https://github.com/nsiccha/MutatingFunctions.jl.git"
