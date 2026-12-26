@@ -3318,8 +3318,10 @@ RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk
 `family_by_exports.jl` checks data-selected scalar and vector priors and
 weighted Poisson/negative-binomial responses against independent densities.
 It runs JAX values and gradients, compiles and executes the C++ value entry,
-and emits its gradient entry. Set `RK_CPP_ENZYME_PLUGIN` to a matching static
-Enzyme plugin to compile and execute the unconstrained gradients too.
+and emits its gradient entry. Set `RK_CPP_ENZYME_PLUGIN` to a static Enzyme
+plugin for the same LLVM to compile and execute the unconstrained gradients too.
+The plugin built from libEnzyme `9e85705d` compiles all of them; the one from
+`f9225657` stops with "Mismatched activity" in two of the sets.
 `RK_CPP_CLANG` and `RK_CPP_OPT` select the matching LLVM tools. The test uses
 `boost_jll` for the loggamma and digamma headers by default. Set
 `RK_CPP_BOOST_INCLUDE` to use another Boost include directory.
