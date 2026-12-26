@@ -68,7 +68,10 @@ end
         y .~ Normal.(mu, 1.0)
     end
     failure = try
-        backend, problem = consumer_problem(model)
+        # consumer_problem compares densities at several points. This fixed
+        # covariance has no factor at any of them.
+        backend = RKBRMI(model)
+        problem = rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
         LogDensityProblems.logdensity(problem, zeros(length(coordinate_names(backend.model.layout))))
     catch err
         err
