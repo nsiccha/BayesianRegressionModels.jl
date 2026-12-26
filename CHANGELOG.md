@@ -37,6 +37,12 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.172
+
+- In model description equations, `orthogonal_to` now keeps its literal
+  underscore. Keyword names such as `domain` and `k` use the same upright
+  type as function names.
+
 ## 0.3.171
 
 - Fixed: `reprocess` to a design without the response, and `rk_prior_draws`, work for a
