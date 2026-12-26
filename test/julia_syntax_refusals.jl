@@ -378,9 +378,6 @@ through_julia(n) = stan_only_floor(n) + 0.0
     @test SBBRMI(wrapped; mod=@__MODULE__) isa SBBRMI
 end
 
-# `coarsened(law; upper)` is a law like any other wrapper: a range per row is
-# one law per row, and Julia's broadcast passes the keyword whole, so the
-# per-row upper end is its second argument.
 # Julia's `MixtureModel` takes a vector of components and one number per
 # component as its weights; weights that differ by entry are each entry's list.
 @testset "mixture weights that differ by entry are each entry's list" begin
@@ -447,6 +444,9 @@ end
     end)) === nothing
 end
 
+# `coarsened(law; upper)` is a law like any other wrapper: a range per row is
+# one law per row, and Julia's broadcast passes the keyword whole, so the
+# per-row upper end is its second argument.
 @testset "a coarsened range per row is refused with its per-entry statement" begin
     levels(v) = categorical(v; levels=0:4, ordered=true)
     d = (; x=collect(range(-1.1, 1.3; length=6)), y_min=levels([0, 1, 2, 2, 3, 1]),

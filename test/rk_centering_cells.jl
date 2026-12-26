@@ -16,6 +16,9 @@
 #
 #     julia --project=test test/rk_centering_cells.jl [testset filter...]
 #
+# Each model of a family has a set of its own, which builds it: "derived-scale
+# blocks" runs all block models, "derived-scale blocks: r2d2joint" that one.
+#
 # The Python checks need `RK_JAX_PYTHON` (test/jax_module_driver.jl).
 using Test
 include(joinpath(@__DIR__, "jax_module_driver.jl"))
@@ -45,22 +48,22 @@ end
 # smooths. Its projection onto a random slope is not generally weight one.
 function scalar_intercept_models(data)
     (
-        intercept=RKBRMI(@brm data begin
+        intercept=() -> RKBRMI(@brm data begin
             sigma ~ restricted(Normal(0, 1); lower=0.0)
             mu ~ 1 + (1 | g)
             y .~ Normal.(mu, sigma)
         end),
-        slope=RKBRMI(@brm data begin
+        slope=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1)
             mu ~ 1 + (0 + x | g)
             y .~ Normal.(mu, sigma)
         end),
-        factor=RKBRMI(@brm data begin
+        factor=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1)
             mu ~ 1 + factor(h) + (1 | g)
             y .~ Normal.(mu, sigma)
         end),
-        renamed=RKBRMI(@brm data begin
+        renamed=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1)
             eta ~ 1 + (1 | g)
             mu = eta
@@ -163,34 +166,34 @@ function walk_centering_models()
         W=[max(0.0, 1 - abs((w - 1) * 3 / 4 - (k - 1))) for w in week, k in 1:4])
     binary = merge(data, (; y=Int.(data.y .> 0)))
     (
-        walk=RKBRMI(@brm(data, begin
+        walk=() -> RKBRMI(@brm(data, begin
             mu ~ 1 + rw(week)
             sd(:, rw(week)) ~ Normal(0, 0.5)
             y .~ Poisson.(exp.(mu))
         end)),
-        order2=RKBRMI(@brm(data, begin
+        order2=() -> RKBRMI(@brm(data, begin
             mu ~ 1 + rw(week; order=2)
             y .~ Poisson.(exp.(mu))
         end)),
-        mixed=RKBRMI(@brm(data, begin
+        mixed=() -> RKBRMI(@brm(data, begin
             eta ~ 1 + (1 | g)
             sd(eta, g) ~ truncated(Normal(0, 0.5); lower=1e-4)
             log_R ~ 0 + rw(knot)
             mu = eta + W * log_R
             y .~ Poisson.(exp.(mu))
         end)),
-        lower=RKBRMI(@brm(binary, begin
+        lower=() -> RKBRMI(@brm(binary, begin
             eta ~ 1 + (1 | g)
             effect(eta, Intercept) ~ Normal(0, 1)
             sd(eta, g) ~ truncated(Normal(0, 0.5); lower=1e-4)
             y .~ BernoulliLogit.(eta)
         end)),
-        interval=RKBRMI(@brm(data, begin
+        interval=() -> RKBRMI(@brm(data, begin
             eta ~ 1 + (1 | g)
             sd(eta, g) ~ Uniform(0.1, 0.8)
             y .~ Poisson.(exp.(eta))
         end)),
-        upper=RKBRMI(@brm(data, begin
+        upper=() -> RKBRMI(@brm(data, begin
             eta ~ 1 + (1 | g)
             sd(eta, g) ~ truncated(Normal(0, 0.5); lower=0.0, upper=0.8)
             y .~ Poisson.(exp.(eta))
@@ -280,8 +283,9 @@ end
     # the endpoints, evaluated natively, are the rows' map
     names = Tuple(unique!(Symbol[v for cell in values(c.cells)
         for v in (cell.location, cell.log_scale) if v isa Symbol]))
-    for x in centering_points(rk, rows)
-        q = ReactiveKernelsPPL.prepare_query(c.model, c.plan, names; exemplars=(x,))
+    points = centering_points(rk, rows)
+    q = ReactiveKernelsPPL.prepare_query(c.model, c.plan, names; exemplars=(points[1],))
+    for x in points
         # the query returns the values in `names`' order
         vals = Base.invokelatest(q, x)
         value(v) = v isa Symbol ? vals[findfirst(==(v), names)] : v
@@ -446,138 +450,105 @@ end
           jax_source(none.model, rk_bound_plan(none)).text
 end
 
-@stestset "scalar population intercepts and their level projections" begin
-    for G in (1, 6)
-        rng = Xoshiro(1)
-        n = 10G
-        data = (; y=randn(rng, n), x=collect(range(-1.0, 1.0; length=n)),
-            g=repeat(1:G, 10), h=repeat(["a", "b"], n ÷ 2))
-        for (label, rk) in pairs(scalar_intercept_models(data))
-            rows = adaptive_centering_cells(rk)
-            before = rkppl_source(rk)
-            identity_before = BRM._brm_rk_binding_identity(rk, "scalar-test")
-            c = rk_centering_cells(rk)
-            @test c.cells !== nothing
-            @test isempty(c.skipped)
-            @test length(only(values(c.design)).rows) == G
-            @test rkppl_source(rk) == before
-            @test BRM._brm_rk_binding_identity(rk, "scalar-test") == identity_before
-            @test ReactiveKernelsPPL.coordinate_names(c.model.layout) ==
-                ReactiveKernelsPPL.coordinate_names(rk.model.layout)
-            cell = only(values(c.cells))
-            for x in centering_points(rk, rows)
-                names = Tuple(v for v in (cell.location, cell.log_scale) if v isa Symbol)
-                q = ReactiveKernelsPPL.prepare_query(c.model, c.plan, names; exemplars=(x,))
-                vals = Base.invokelatest(q, x)
-                value(v) = v isa Symbol ? vals[findfirst(==(v), names)] : v
-                check_endpoints(c, rows, x, _ -> (value(cell.location), value(cell.log_scale)))
-                if label in (:intercept, :renamed)
-                    intercept = label === :renamed ? "eta_Intercept" : "mu_Intercept"
-                    i = findfirst(==(intercept), String.(BRM._rk_layout_coordinate_names(rk)))
-                    @test vec(value(cell.location)) ≈ fill(x[i], G)
-                end
-            end
+function check_scalar_intercept(label, rk, G)
+    rows = adaptive_centering_cells(rk)
+    before = rkppl_source(rk)
+    identity_before = BRM._brm_rk_binding_identity(rk, "scalar-test")
+    c = rk_centering_cells(rk)
+    @test c.cells !== nothing
+    @test isempty(c.skipped)
+    @test length(only(values(c.design)).rows) == G
+    @test rkppl_source(rk) == before
+    @test BRM._brm_rk_binding_identity(rk, "scalar-test") == identity_before
+    @test ReactiveKernelsPPL.coordinate_names(c.model.layout) ==
+        ReactiveKernelsPPL.coordinate_names(rk.model.layout)
+    cell = only(values(c.cells))
+    names = Tuple(v for v in (cell.location, cell.log_scale) if v isa Symbol)
+    points = centering_points(rk, rows)
+    q = ReactiveKernelsPPL.prepare_query(c.model, c.plan, names; exemplars=(points[1],))
+    for x in points
+        vals = Base.invokelatest(q, x)
+        value(v) = v isa Symbol ? vals[findfirst(==(v), names)] : v
+        check_endpoints(c, rows, x, _ -> (value(cell.location), value(cell.log_scale)))
+        if label in (:intercept, :renamed)
+            intercept = label === :renamed ? "eta_Intercept" : "mu_Intercept"
+            i = findfirst(==(intercept), String.(BRM._rk_layout_coordinate_names(rk)))
+            @test vec(value(cell.location)) ≈ fill(x[i], G)
         end
+    end
+end
+
+@stestset "scalar population intercepts and their level projections" begin
+    @testset "$label, $G levels" for G in (1, 6),
+            (label, build) in pairs(scalar_intercept_models((; y=randn(Xoshiro(1), 10G),
+                x=collect(range(-1.0, 1.0; length=10G)), g=repeat(1:G, 10),
+                h=repeat(["a", "b"], 5G))))
+        check_scalar_intercept(label, build(), G)
     end
 end
 
 # ---- the Python/JAX module ----------------------------------------------------
 
-const _BRM_JAX_CHARTED_DRIVER = raw"""
-import importlib.util, json, math, sys
-import numpy as np
-import jax
-def load(path, name):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-m = load(sys.argv[1], "charted")
-p = load(sys.argv[2], "plain")
-jax.config.update("jax_enable_x64", True)
-import jax.numpy as jnp
-exec(open(sys.argv[3]).read())  # DATA, POINTS, CHARTS
-
-def enc(x):
-    if isinstance(x, dict):
-        return {str(k): enc(v) for k, v in x.items()}
-    if isinstance(x, (list, tuple)):
-        return [enc(v) for v in x]
-    a = np.asarray(x)
-    flat = [(v if math.isfinite(v) else repr(v)) for v in a.astype(np.float64).flatten(order="F").tolist()]
-    return {"shape": list(a.shape), "data": flat, "dtype": str(a.dtype)}
-
-def untranslated(u):
-    pairs = u.items() if isinstance(u, dict) else ((x, "") for x in u)
-    return sorted(str(k) for k, _ in pairs)
-
-pm = m.prepare_data(**DATA)
-pp = p.prepare_data(**DATA)
-layout = m.parameters(pm) if hasattr(m, "parameters") else m.PARAMETERS
-target = {c["name"]: float(c["target"]) for c in m.CELLS}
-density = jax.jit(lambda q, c: m.log_density(q, c, **pm))
-grad = jax.jit(jax.grad(lambda q, c: m.log_density(q, c, **pm)))
-out = {"CELLS": [dict(c) for c in m.CELLS],
-       "layout": {c["name"]: {"start": int(layout[c["name"]]["start"]),
-                              "stop": int(layout[c["name"]]["stop"]),
-                              "dims": [int(d) for d in layout[c["name"]]["dims"]]}
-                  for c in m.CELLS},
-       "DATA": [list(m.DATA), list(p.DATA)],
-       "UNTRANSLATED": [untranslated(getattr(m, "UNTRANSLATED", {})),
-                        untranslated(getattr(p, "UNTRANSLATED", {}))],
-       "points": []}
-for u in POINTS:
-    u = jnp.asarray(u, dtype=jnp.float64)
-    r = {"plain": float(p.log_density(u, **pp)),
-         "at_target": float(m.log_density(u, target, **pm)),
-         "endpoints": enc(m.endpoints(u, target, **pm)), "charts": []}
-    for chart in CHARTS:
-        c = {k: jnp.asarray(v, dtype=jnp.float64) for k, v in chart.items()}
-        q = m.from_model(u, c, **pm)
-        back = m.to_model(q, c, **pm)
-        # A centred HSGP weight can be as small as exp(-150). An absolute
-        # step there would take the model coordinate far outside the prior.
-        direction = jnp.cos(jnp.arange(q.size, dtype=q.dtype) + 1) * jnp.minimum(1., jnp.abs(q))
-        directional = (density(q + 1e-5 * direction, c) - density(q - 1e-5 * direction, c)) / 2e-5
-        r["charts"].append({"q": enc(q), "to_model": enc(back),
-            "roundtrip": enc(m.from_model(back, c, **pm)),
-            "log_density": float(m.log_density(q, c, **pm)),
-            "jit": float(density(q, c)), "grad": enc(grad(q, c)),
-            "directional": float(directional), "ad_directional": float(jnp.dot(grad(q, c), direction)),
-            "endpoints": enc(m.endpoints(q, c, **pm))})
-    out["points"].append(r)
-print("BRM_JAX_RESULT " + json.dumps(out))
-"""
-
-_py_chart(v::Real) = _py(Float64(v))
-_py_chart(v::AbstractArray) = _py(Float64.(v))
-
-function brm_jax_charted_run(charted, plain, data, points, charts)
-    dir = haskey(ENV, "BRM_JAX_WORKDIR") ?
-        mktempdir(mkpath(ENV["BRM_JAX_WORKDIR"]); cleanup=false) : mktempdir()
-    paths = map(("charted.py" => charted, "plain.py" => plain)) do (file, src)
-        path = joinpath(dir, file)
-        write(path, src)
-        path
+# The module with cells beside the one without, at model points and charts: the same
+# inputs and untranslated steps, the cells and their packed blocks, and at each chart
+# the rows' endpoints, the maps' round trip, the density with the chart's log-Jacobian
+# `Σ (t − c) · s` over the cells' elements, and its gradient along one direction.
+function check_charted_module(c, rk, rows, points, charts)
+    src = jax_source(c.model, c.plan; cells=c.cells)
+    plain = jax_source(rk.model, rk_bound_plan(rk))
+    # `prepare_data` takes the plain module's inputs: `rk_bound_data(rk, src)`
+    data = rk_bound_data(rk, src)
+    @test data == rk_bound_data(rk, plain)
+    out = brm_jax_charted_run(src.text, plain.text, data, points, charts)
+    # `CELLS` lists the cells in level, then packed order (ReactiveKernelsPPL's
+    # docs/src/jax-centering.md); `c.cells` promises one entry per latent, in no order.
+    names = [cell["name"] for cell in out["CELLS"]]
+    @test sort(names) == sort!(String.(collect(keys(c.cells))))
+    @test names == sort(names; by=name -> out["layout"][name]["start"])
+    @test all(cell -> cell["level"] == 1 && cell["target"] == 0.0, out["CELLS"])
+    @test out["DATA"][1] == out["DATA"][2]
+    @test out["UNTRANSLATED"][1] == out["UNTRANSLATED"][2]
+    # the cells' packed blocks are their latents' (charted_module's protocol)
+    for (key, d) in pairs(c.design)
+        entry = out["layout"][String(key)]
+        @test entry["stop"] - entry["start"] == length(d.rows)
     end
-    inputs = joinpath(dir, "inputs.py")
-    write(inputs, "DATA = {" * join(("$(repr(String(k))): $(_py(v))" for (k, v) in pairs(data)), ", ") * "}\n" *
-        "POINTS = [" * join(("[" * join(map(_py, u), ", ") * "]" for u in points), ", ") * "]\n" *
-        "CHARTS = [" * join(("{" * join(("$(repr(String(k))): $(_py_chart(v))" for (k, v) in chart), ", ") * "}"
-                              for chart in charts), ", ") * "]\n")
-    driver = joinpath(dir, "driver.py")
-    write(driver, _BRM_JAX_CHARTED_DRIVER)
-    errors = joinpath(dir, "stderr.txt")
-    output = try
-        read(pipeline(`$BRM_JAX_PYTHON $driver $(paths[1]) $(paths[2]) $inputs`; stderr=errors), String)
-    catch e
-        e isa ProcessFailedException || rethrow()
-        error("the charted module failed in Python (files in ", dir, "):\n",
-            join(last(readlines(errors), 40), "\n"))
+    for (x, r) in zip(points, out["points"])
+        # at the chart equal to the cells' targets: the plain module's density
+        @test r["at_target"] ≈ r["plain"] rtol=1e-12
+        endpoints(e, key) = (e[String(key)]["location"], e[String(key)]["log_scale"])
+        # the endpoints at the model point `x` are the rows' map
+        check_endpoints(c, rows, x, key -> endpoints(r["endpoints"], key))
+        for (chart, cr) in zip(charts, r["charts"])
+            @test cr["to_model"] ≈ x rtol=1e-12 atol=1e-12
+            @test cr["roundtrip"] ≈ cr["q"] rtol=1e-12 atol=1e-12
+            # one model point, one set of endpoints whatever the chart
+            for key in keys(c.cells), (at_chart, at_target) in
+                    zip(endpoints(cr["endpoints"], key), endpoints(r["endpoints"], key))
+                @test flat(at_chart, 1) ≈ flat(at_target, 1) rtol=1e-12 atol=1e-12
+            end
+            jac = sum(keys(c.cells)) do key
+                n = length(c.design[key].rows)
+                s = flat(last(endpoints(r["endpoints"], key)), n)
+                sum((c.cells[key].target .- flat(chart[String(key)], n)) .* s)
+            end
+            @test cr["jit"] ≈ r["plain"] + jac rtol=1e-10
+            haskey(cr, "eager") && @test cr["eager"] ≈ cr["jit"] rtol=1e-12
+            @test all(isfinite, cr["grad"])
+            @test cr["ad_directional"] ≈ cr["directional"] rtol=1e-6 atol=1e-6
+        end
     end
-    line = only(l for l in split(output, '\n') if startswith(l, "BRM_JAX_RESULT "))
-    raw = JSON.parse(line[length("BRM_JAX_RESULT ")+1:end])
-    merge(raw, Dict("points" => [Dict(k => _jax_decode(v) for (k, v) in r) for r in raw["points"]]))
+    out
+end
+
+# Charts 0, 1 and one whose entries all differ, over latents of the shapes `shape`.
+# As arrays the three share one compilation. `numbers = true` gives 0 and 1 as one
+# number per cell, which JAX compiles apart; one model of a family does that.
+function block_charts(shape; numbers=false)
+    constant(v) = Dict(String(k) => numbers ? v : fill(v, dims) for (k, dims) in pairs(shape))
+    [constant(0.0), constant(1.0),
+     Dict(String(k) => reshape(collect(range(0.1, 0.9; length=prod(dims))), dims)
+          for (k, dims) in pairs(shape))]
 end
 
 @stestset "the charted Python/JAX module" begin
@@ -585,52 +556,11 @@ end
         rk = RKBRMI(centering_model(centering_data()))
         rows = adaptive_centering_cells(rk)
         c = rk_centering_cells(rk)
-        src = jax_source(c.model, c.plan; cells=c.cells)
-        plain = jax_source(rk.model, rk_bound_plan(rk))
-        # `prepare_data` takes the plain module's inputs: `rk_bound_data(rk, src)`
-        data = rk_bound_data(rk, src)
-        @test data == rk_bound_data(rk, plain)
-        points = centering_points(rk, rows)
         rng = Xoshiro(17)
         charts = [Dict(String(k) => 0.6 for k in keys(c.cells)),
                   Dict(String(k) => rand(rng, (k === Symbol("b_g.z") ? (8, 1) : (4,))...)
                        for k in keys(c.cells))]
-        out = brm_jax_charted_run(src.text, plain.text, data, points, charts)
-        @test [cell["name"] for cell in out["CELLS"]] == String.(collect(keys(c.cells)))
-        @test all(cell -> cell["level"] == 1 && cell["target"] == 0.0, out["CELLS"])
-        @test out["DATA"][1] == out["DATA"][2]
-        @test out["UNTRANSLATED"][1] == out["UNTRANSLATED"][2]
-        for (u, r) in zip(points, out["points"])
-            # at the chart equal to the cells' targets: the plain module's density
-            @test r["at_target"] ≈ r["plain"] rtol=1e-12
-            # the endpoints at the model point `u` are the rows' map
-            check_endpoints(c, rows, u, key -> (r["endpoints"][String(key)]["location"],
-                                                r["endpoints"][String(key)]["log_scale"]))
-            for (chart, cr) in zip(charts, r["charts"])
-                @test cr["to_model"] ≈ u rtol=1e-12 atol=1e-12
-                @test cr["roundtrip"] ≈ cr["q"] rtol=1e-12 atol=1e-12
-                # one model point, one set of endpoints whatever the chart
-                for key in keys(c.cells), field in ("location", "log_scale")
-                    @test flat(cr["endpoints"][String(key)][field], 1) ≈
-                          flat(r["endpoints"][String(key)][field], 1) rtol=1e-12 atol=1e-12
-                end
-                # the chart's log-Jacobian: Σ (t − c) · s over each cell's elements
-                jac = sum(keys(c.cells)) do key
-                    n = length(c.design[key].rows)
-                    s = flat(r["endpoints"][String(key)]["log_scale"], n)
-                    cc = flat(chart[String(key)], n)
-                    sum((c.cells[key].target .- cc) .* s)
-                end
-                @test cr["log_density"] ≈ r["plain"] + jac rtol=1e-10
-                @test cr["jit"] ≈ cr["log_density"] rtol=1e-12
-                @test all(isfinite, cr["grad"])
-            end
-        end
-        # the cells' packed blocks are their latents' (charted_module's protocol)
-        for (key, d) in pairs(c.design)
-            entry = out["layout"][String(key)]
-            @test entry["stop"] - entry["start"] == length(d.rows)
-        end
+        check_charted_module(c, rk, rows, centering_points(rk, rows), charts)
     end
 end
 
@@ -678,49 +608,27 @@ end
         x[g .== 1] .= 0.0 # a random-slope level with no design information
         data = (; y=randn(rng, n), x, g, h=repeat(["a", "b"], n ÷ 2))
         models = scalar_intercept_models(data)
-        for rk in (models.intercept, models.slope)
+        for build in (models.intercept, models.slope)
+            rk = build()
             rows = adaptive_centering_cells(rk)
             c = rk_centering_cells(rk)
             @test c.cells !== nothing && isempty(c.skipped)
-            src = jax_source(c.model, c.plan; cells=c.cells)
-            plain = jax_source(rk.model, rk_bound_plan(rk))
-            inputs = rk_bound_data(rk, src)
-            @test inputs == rk_bound_data(rk, plain)
-            points = centering_points(rk, rows)[1:2]
             key = only(keys(c.cells))
-            charts = [Dict(String(key) => 0.0), Dict(String(key) => 1.0),
-                Dict(String(key) => reshape(collect(range(0.1, 0.9; length=G)), G, 1))]
-            out = brm_jax_charted_run(src.text, plain.text, inputs, points, charts)
-            @test [cell["name"] for cell in out["CELLS"]] == [String(key)]
+            out = check_charted_module(c, rk, rows, centering_points(rk, rows)[1:2],
+                block_charts(Dict(key => (G, 1)); numbers=true))
             @test all(isempty, out["UNTRANSLATED"])
-            for (u, r) in zip(points, out["points"])
-                @test r["at_target"] ≈ r["plain"] rtol=1e-12
-                check_endpoints(c, rows, u, _ ->
-                    (r["endpoints"][String(key)]["location"],
-                     r["endpoints"][String(key)]["log_scale"]))
-                for (chart, cr) in zip(charts, r["charts"])
-                    @test cr["to_model"] ≈ u rtol=1e-12 atol=1e-12
-                    @test cr["roundtrip"] ≈ cr["q"] rtol=1e-12 atol=1e-12
-                    ls = flat(r["endpoints"][String(key)]["log_scale"], G)
-                    jac = -sum(flat(chart[String(key)], G) .* ls)
-                    @test cr["log_density"] ≈ r["plain"] + jac rtol=1e-10
-                    @test cr["jit"] ≈ cr["log_density"] rtol=1e-12
-                    @test all(isfinite, cr["grad"])
-                end
-            end
         end
     end
 end
 
-@stestset "walk innovations and bounded scales have shared endpoints" begin
-    python = brm_jax_require_python()
-    @testset "$label" for (label, rk) in pairs(walk_centering_models())
+for (label, build) in pairs(walk_centering_models())
+    @stestset "walk innovations and bounded scales have shared endpoints: $label" begin
+        rk = build()
         rows = adaptive_centering_cells(rk)
         before = rkppl_source(rk)
         identity_before = BRM._brm_rk_binding_identity(rk, "walk-test")
         c = rk_centering_cells(rk)
         @test c.cells !== nothing
-        c.cells === nothing && continue
         @test isempty(c.skipped)
         @test rkppl_source(rk) == before
         @test BRM._brm_rk_binding_identity(rk, "walk-test") == identity_before
@@ -751,35 +659,15 @@ end
             changed[[r.effect for r in rows.cells]] .+= 0.7
             @test Base.invokelatest(query, changed) == vals
         end
-        python || continue
-        src = jax_source(c.model, c.plan; cells=c.cells)
-        plain = jax_source(rk.model, rk_bound_plan(rk))
-        @test rk_bound_data(rk, src) == rk_bound_data(rk, plain)
-        charts = [Dict(String(k) => control for k in keys(c.cells)) for control in (0.0, 0.4, 1.0)]
-        out = brm_jax_charted_run(src.text, plain.text, rk_bound_data(rk, src), points, charts)
-        # Walk positions already arrive through rk_bound_data in the plain
-        # export. Adding cells must introduce no untranslated preparation.
-        @test out["UNTRANSLATED"][1] == out["UNTRANSLATED"][2]
-        for (x, result) in zip(points, out["points"])
-            @test result["at_target"] ≈ result["plain"] rtol=1e-12
-            check_endpoints(c, rows, x, key -> (result["endpoints"][String(key)]["location"],
-                                                result["endpoints"][String(key)]["log_scale"]))
-            for (chart, mapped) in zip(charts, result["charts"])
-                @test mapped["to_model"] ≈ x rtol=1e-12 atol=1e-12
-                @test mapped["roundtrip"] ≈ mapped["q"] rtol=1e-12 atol=1e-12
-                jac = sum(keys(c.cells)) do key
-                    n = length(c.design[key].rows)
-                    -chart[String(key)] * sum(flat(result["endpoints"][String(key)]["log_scale"], n))
-                end
-                @test mapped["log_density"] ≈ result["plain"] + jac rtol=1e-10
-                @test mapped["jit"] ≈ mapped["log_density"] rtol=1e-12
-                @test all(isfinite, mapped["grad"])
-                @test mapped["ad_directional"] ≈ mapped["directional"] rtol=1e-6 atol=1e-6
-            end
+        if brm_jax_require_python()
+            # Walk positions already arrive through rk_bound_data in the plain
+            # export. Adding cells must introduce no untranslated preparation.
+            charts = [Dict(String(k) => control for k in keys(c.cells)) for control in (0.0, 0.4, 1.0)]
+            out = check_charted_module(c, rk, rows, points, charts)
             # A zero log-scale stand-in is an identity map for the walk.
             # The actual scale makes the centered and noncentered points differ.
-            if label in (:walk, :order2)
-                @test !isapprox(last(result["charts"])["q"], x; atol=1e-8, rtol=1e-8)
+            label in (:walk, :order2) && for (x, r) in zip(points, out["points"])
+                @test !isapprox(last(r["charts"])["q"], x; atol=1e-8, rtol=1e-8)
             end
         end
     end
@@ -922,13 +810,13 @@ function block_centering_models(data)
     # `M` is a numeric matrix column: its design states its width as `size(X, 2)`.
     matrix_data = merge(data, (; M=hcat(data.x, data.t)))
     (
-        shared=RKBRMI(@brm data begin
+        shared=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + (1 | p | g)
             b ~ 1 + factor(h) + (1 | p | g)
             y .~ Normal.(a + b, sigma)
         end),
-        three=RKBRMI(@brm data begin
+        three=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + (1 | p | g)
             b ~ 1 + x + (1 | p | g)
@@ -936,25 +824,25 @@ function block_centering_models(data)
             cor(:, p) ~ LKJCholesky(3, 2)
             y .~ Normal.(a + b + c, sigma)
         end),
-        zero=RKBRMI(@brm data begin
+        zero=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 0 + (1 + x | g)
             y .~ Normal.(mu, sigma)
         end),
-        student=RKBRMI(@brm data begin
+        student=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + (1 | p | g)
             b ~ 1 + (1 | p | g)
             ranef(:, p) ~ TDist(4.0)
             y .~ Normal.(a + b, sigma)
         end),
-        student1=RKBRMI(@brm data begin
+        student1=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + x + (1 | g)
             ranef(:, g) ~ TDist(4.0)
             y .~ Normal.(mu, sigma)
         end),
-        r2d2=RKBRMI(@brm data begin
+        r2d2=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + (1 | p | g)
             b ~ 1 + (1 | p | g)
@@ -963,7 +851,7 @@ function block_centering_models(data)
         end),
         # The two predictors share X but the budget gives each slope a
         # different prior scale. The rows use both slopes and the contrasts.
-        r2d2joint=RKBRMI(@brm data begin
+        r2d2joint=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + t + factor(h) + (1 | p | g)
             b ~ 1 + x + t + factor(h) + (1 | p | g)
@@ -972,7 +860,7 @@ function block_centering_models(data)
             y .~ Normal.(a + b, sigma)
         end),
         # Without :contrasts, the factor still contributes its level shares.
-        r2d2population=RKBRMI(@brm data begin
+        r2d2population=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + factor(h) + (1 | p | g)
             b ~ 1 + x + (1 | p | g)
@@ -981,20 +869,20 @@ function block_centering_models(data)
         end),
         # The budget over a matrix column's coefficients: the design's width
         # comes from the layout.
-        r2d2matrix=RKBRMI(@brm matrix_data begin
+        r2d2matrix=() -> RKBRMI(@brm matrix_data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + M + (1 | p | g)
             b ~ 1 + x + (1 | p | g)
             sd(:, p) ~ r2d2(reference_scale=sigma, include=:population)
             y .~ Normal.(a + b, sigma)
         end),
-        r2d2slopes=RKBRMI(@brm data begin
+        r2d2slopes=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + x + (1 + x | g)
             sd(:, g) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
             y .~ Normal.(mu, sigma)
         end),
-        known=RKBRMI(@brm data begin
+        known=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + (1 | p | g)
             b ~ 1 + (1 | p | g)
@@ -1002,12 +890,12 @@ function block_centering_models(data)
             cor(:, p) = [1 0.3; 0.3 1]
             y .~ Normal.(a + b, sigma)
         end),
-        slopes=RKBRMI(@brm data begin
+        slopes=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + x + factor(h) + (1 + x | g)
             y .~ Normal.(mu, sigma)
         end),
-        split=RKBRMI(@brm data begin
+        split=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + x + factor(h) + (1 + x || g)
             ranef(:, g) ~ TDist(4.0)
@@ -1016,7 +904,7 @@ function block_centering_models(data)
         # `a` and `b` share the design `1 + x`, so their coefficients are one
         # joint block's coefficients × predictors matrix and each reads its
         # column (decision `1pj2p5j`); `c` keeps a component of its own.
-        joint=RKBRMI(@brm data begin
+        joint=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + (1 | p | g)
             b ~ 1 + x + (1 | p | g)
@@ -1024,7 +912,7 @@ function block_centering_models(data)
             y .~ Normal.(a + b + c, sigma)
         end),
         # Two predictors on one design, each with a one-term block of its own.
-        joint1=RKBRMI(@brm data begin
+        joint1=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + (1 | g)
             b ~ 1 + x + (1 | g)
@@ -1083,15 +971,22 @@ end
 rows_match(c, rows) = all(r === nothing || rows.cells[r].effect == i
     for d in values(c.design) for (r, i) in zip(d.rows, d.effects))
 
-@stestset "design rows index the inventory read with the same population keyword" begin
-    data = centering_data(; seed=21)
-    rk = RKBRMI(@brm data begin
+# One term beside slopes under a whole-predictor budget, built once for two sets.
+const _WHOLE_BUDGET = Ref{Any}(nothing)
+function whole_budget_model()
+    data = centering_data(; seed=22)
+    _WHOLE_BUDGET[] === nothing && (_WHOLE_BUDGET[] = RKBRMI(@brm data begin
         sigma ~ Exponential(1.0)
         mu ~ 1 + x + t + (1 | g)
         effect(mu, Intercept) ~ Normal(0, 2)
         effect(mu, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
         y .~ Normal.(mu, sigma)
-    end)
+    end))
+    _WHOLE_BUDGET[]
+end
+
+@stestset "design rows index the inventory read with the same population keyword" begin
+    rk = whole_budget_model()
     inventory(population) =
         adaptive_centering_cells(rk; cdar_coordinates=:innovations, population)
     slopes = [r.effect for r in inventory(true).cells if r.family === :pop]
@@ -1194,17 +1089,10 @@ end
 
 function population_cell_models(data)
     (
-        # One term beside slopes under a whole-predictor budget.
-        whole=(RKBRMI(@brm data begin
-            sigma ~ Exponential(1.0)
-            mu ~ 1 + x + t + (1 | g)
-            effect(mu, Intercept) ~ Normal(0, 2)
-            effect(mu, :) ~ r2d2(R2=Beta(1, 1), alpha=0.5)
-            y .~ Normal.(mu, sigma)
-        end), Dict("pop_mu.beta_pop.1" => (0.0, log(2.0)))),
+        whole=(whole_budget_model, Dict("pop_mu.beta_pop.1" => (0.0, log(2.0)))),
         # Correlated terms, each with a feature of its own, and a constant prior
         # location in the latent.
-        correlated=(RKBRMI(@brm data begin
+        correlated=(() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + x + t + (1 + x | p | g)
             effect(mu, Intercept) ~ Normal(0.5, 2)
@@ -1212,7 +1100,7 @@ function population_cell_models(data)
             y .~ Normal.(mu, sigma)
         end), Dict("pop_mu.beta_pop.1" => (0.5, log(2.0)))),
         # Contrasts are a latent of their own beside the design's coefficients.
-        contrasts=(RKBRMI(@brm data begin
+        contrasts=(() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + x + t + factor(h) + (1 | p | g)
             b ~ 1 + x + (1 | p | g)
@@ -1224,7 +1112,7 @@ function population_cell_models(data)
         end), Dict("pop_a.beta_pop.1" => (0.0, log(2.0)),
                    "pop_b.beta_pop.1" => (0.0, log(2.0)))),
         # Standardized Horseshoe draws, compiled non-centred, and no groups.
-        horseshoe=(RKBRMI(@brm data begin
+        horseshoe=(() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + x + t
             effect(mu, x) ~ Horseshoe()
@@ -1234,15 +1122,14 @@ function population_cell_models(data)
     )
 end
 
-@stestset "population = true charts the coefficients with a sampled prior scale" begin
-    for (label, (rk, constants)) in pairs(population_cell_models(centering_data(; seed=22)))
-        @testset "$label" begin
-            c = check_population_cells(rk; constants)
-            label === :correlated && check_population_cells(rk; constants, cross_terms=true)
-            for (key, d) in pairs(c.design)
-                d.family === :pop &&
-                    @test c.cells[key].target == (label === :horseshoe ? 0.0 : 1.0)
-            end
+for (label, (build, constants)) in pairs(population_cell_models(centering_data(; seed=22)))
+    @stestset "population = true charts the coefficients with a sampled prior scale: $label" begin
+        rk = build()
+        c = check_population_cells(rk; constants)
+        label === :correlated && check_population_cells(rk; constants, cross_terms=true)
+        for (key, d) in pairs(c.design)
+            d.family === :pop &&
+                @test c.cells[key].target == (label === :horseshoe ? 0.0 : 1.0)
         end
     end
 end
@@ -1328,167 +1215,142 @@ end
     end
 end
 
-function check_block_centering_models(models)
-    python = brm_jax_require_python()
-    @testset "$label" for (label, rk) in pairs(models)
-        # The bridge charts the rows without population cells, which the
-        # native wrapper adds for the R2D2 coefficients below.
-        rows = adaptive_centering_cells(rk; population=false)
-        label in (:r2d2joint, :r2d2population, :r2d2matrix) &&
-            @test any(r -> r.family === :pop, adaptive_centering_cells(rk).cells)
-        before = rkppl_source(rk)
-        identity_before = BRM._brm_rk_binding_identity(rk, "block-test")
-        c = rk_centering_cells(rk)
-        @test c.cells !== nothing
-        c.cells === nothing && continue
-        @test isempty(c.skipped)
-        foreach(s -> @info("skipped", s), c.skipped)
-        @test rkppl_source(rk) == before
-        @test BRM._brm_rk_binding_identity(rk, "block-test") == identity_before
-        @test sort!(reduce(vcat, [d.rows for d in values(c.design)])) == 1:length(rows.cells)
-        @test ReactiveKernelsPPL.coordinate_names(c.model.layout) ==
-              ReactiveKernelsPPL.coordinate_names(rk.model.layout)
-        shape = Dict{Symbol,Tuple{Int,Int}}()
-        for (key, d) in pairs(c.design)
-            b = rows.blocks[rows.cells[first(d.rows)].block]
-            shape[key] = (b.n_levels, b.n_terms)
-            @test d.family === :ranef && d.n_terms == b.n_terms && length(d.columns) == b.n_terms
-            @test get(c.cells[key], :coupled, false) == false
-            @test (d.mixing !== nothing) == !isempty(b.mixing)
-            @test (d.correlation !== nothing) == !isempty(b.correlation.free)
-            # the latent's packed order: levels within each term
-            @test [rows.cells[r].effect for r in d.rows] ==
-                  sort([r.effect for r in rows.cells if r.block == b.block])
-        end
-        terms = sort!([last(v) for v in values(shape)])
-        # The joint models read a shared design's joint block, the form whose
-        # coefficients the bridge reads column by column.
-        label in (:joint, :joint1) && @test occursin("brm_joint_population_effects(", before)
-        label in (:joint, :three) && @test terms == [3]
-        label === :joint1 && @test sum(terms) == 2
-        label in (:shared, :student, :r2d2, :r2d2slopes, :known, :slopes) && @test terms == [2]
-        if label in (:r2d2joint, :r2d2population, :r2d2matrix)
-            @test terms == [2]
-            # Both predictors' terms at each of centering_data's 8 levels of g.
-            @test length(rows.cells) == 2 * 8
-            @test !occursin("brm_joint_population_effects(", before)
-            @test all(r -> r.location.coefficient != 0, rows.cells)
-            label === :r2d2matrix && @test occursin(r"size\(\w+, 2\)", before)
-            @test all(r -> !isempty(r.location.terms), rows.cells)
-            if label === :r2d2joint
-                # Each predictor projects x and t, plus its own factor levels.
-                cells = adaptive_centering_cells(rk).cells
-                for p in (:a, :b)
-                    projected = Set(t.coordinate for r in rows.cells for t in r.location.terms
-                                    if r.margin.predictor === p)
-                    budgeted = Set(c.effect for c in cells if c.family === :pop && c.binding === p)
-                    @test length(budgeted) == 4
-                    @test projected == budgeted
-                end
-            end
-        end
-        label in (:student1,) && @test terms == [1]
-        label === :split && @test terms == [1, 1]
-        label === :zero && @test only(values(c.cells)).location == 0.0
-        if label in (:assigned, :linked, :unmatched)
-            @test !haskey(rk.plan.columns, :w)
-            @test length(c.cells) == 2
-            d = only(d for d in values(c.design) if :w in d.columns)
-            @test d.columns == (label === :linked ? (:w,) : (nothing, :w))
-            for i in d.rows
-                row = rows.cells[i]
-                @test isempty(row.location.terms)
-                @test iszero(row.location.coefficient) == (label === :unmatched && row.term == 2)
-            end
-        end
-        label in (:slopes, :split) && @test all(d -> d.grouping === :g, values(c.design))
-        names = Tuple(unique!(Symbol[v for cell in values(c.cells)
-            for v in (cell.location, cell.log_scale) if v isa Symbol]))
-        points = centering_points(rk, rows)[1:2]
-        if label in (:three, :zero, :student, :known, :r2d2, :split, :joined, :joined_r2d2)
-            check_cross_terms(rk, rows, c, points)
-        end
-        query = ReactiveKernelsPPL.prepare_query(c.model, c.plan, names; exemplars=(points[1],))
-        for x in points
-            vals = Base.invokelatest(query, x)
-            value(v) = v isa Symbol ? (length(names) == 1 ? vals : vals[findfirst(==(v), names)]) : v
-            check_endpoints(c, rows, x, key -> (value(c.cells[key].location),
-                                                value(c.cells[key].log_scale)))
-            # The endpoints read shared parameters only: changing the blocks'
-            # effects changes none of them, as Target requires.
-            changed = copy(x)
-            changed[[r.effect for r in rows.cells]] .+= 0.7
-            @test Base.invokelatest(query, changed) == vals
-            # A correlated or Student-t block's log scales are levels × terms.
-            for (key, d) in pairs(c.design)
-                (last(shape[key]) > 1 || d.mixing !== nothing) &&
-                    @test size(value(c.cells[key].log_scale)) == shape[key]
-            end
-        end
-        python || continue
-        src = jax_source(c.model, c.plan; cells=c.cells)
-        plain = jax_source(rk.model, rk_bound_plan(rk))
-        inputs = rk_bound_data(rk, src)
-        @test inputs == rk_bound_data(rk, plain)
-        charts = [Dict(String(k) => 0.0 for k in keys(c.cells)),
-                  Dict(String(k) => 1.0 for k in keys(c.cells)),
-                  Dict(String(k) => reshape(collect(range(0.1, 0.9; length=prod(shape[k]))),
-                                           shape[k]...) for k in keys(c.cells))]
-        out = brm_jax_charted_run(src.text, plain.text, inputs, points, charts)
-        @test out["UNTRANSLATED"][1] == out["UNTRANSLATED"][2]
-        for (x, r) in zip(points, out["points"])
-            @test r["at_target"] ≈ r["plain"] rtol=1e-12
-            check_endpoints(c, rows, x, key -> (r["endpoints"][String(key)]["location"],
-                                                r["endpoints"][String(key)]["log_scale"]))
-            for (chart, cr) in zip(charts, r["charts"])
-                @test cr["to_model"] ≈ x rtol=1e-12 atol=1e-12
-                @test cr["roundtrip"] ≈ cr["q"] rtol=1e-12 atol=1e-12
-                jac = sum(keys(c.cells)) do key
-                    n = prod(shape[key])
-                    -sum(flat(chart[String(key)], n) .*
-                         flat(r["endpoints"][String(key)]["log_scale"], n))
-                end
-                @test cr["log_density"] ≈ r["plain"] + jac rtol=1e-10
-                @test cr["jit"] ≈ cr["log_density"] rtol=1e-12
-                @test all(isfinite, cr["grad"])
-                @test cr["ad_directional"] ≈ cr["directional"] rtol=1e-6 atol=1e-6
+# Returns the rows and the charted model for a caller that checks more of them.
+function check_block_centering(label, rk)
+    # The bridge charts the rows without population cells, which the
+    # native wrapper adds for the R2D2 coefficients below.
+    rows = adaptive_centering_cells(rk; population=false)
+    label in (:r2d2joint, :r2d2population, :r2d2matrix) &&
+        @test any(r -> r.family === :pop, adaptive_centering_cells(rk).cells)
+    before = rkppl_source(rk)
+    identity_before = BRM._brm_rk_binding_identity(rk, "block-test")
+    c = rk_centering_cells(rk)
+    @test c.cells !== nothing
+    @test isempty(c.skipped)
+    foreach(s -> @info("skipped", s), c.skipped)
+    @test rkppl_source(rk) == before
+    @test BRM._brm_rk_binding_identity(rk, "block-test") == identity_before
+    @test sort!(reduce(vcat, [d.rows for d in values(c.design)])) == 1:length(rows.cells)
+    @test ReactiveKernelsPPL.coordinate_names(c.model.layout) ==
+          ReactiveKernelsPPL.coordinate_names(rk.model.layout)
+    shape = Dict{Symbol,Tuple{Int,Int}}()
+    for (key, d) in pairs(c.design)
+        b = rows.blocks[rows.cells[first(d.rows)].block]
+        shape[key] = (b.n_levels, b.n_terms)
+        @test d.family === :ranef && d.n_terms == b.n_terms && length(d.columns) == b.n_terms
+        @test get(c.cells[key], :coupled, false) == false
+        @test (d.mixing !== nothing) == !isempty(b.mixing)
+        @test (d.correlation !== nothing) == !isempty(b.correlation.free)
+        # the latent's packed order: levels within each term
+        @test [rows.cells[r].effect for r in d.rows] ==
+              sort([r.effect for r in rows.cells if r.block == b.block])
+    end
+    terms = sort!([last(v) for v in values(shape)])
+    # The joint models read a shared design's joint block, the form whose
+    # coefficients the bridge reads column by column.
+    label in (:joint, :joint1) && @test occursin("brm_joint_population_effects(", before)
+    label in (:joint, :three) && @test terms == [3]
+    label === :joint1 && @test sum(terms) == 2
+    label in (:shared, :student, :r2d2, :r2d2slopes, :known, :slopes) && @test terms == [2]
+    if label in (:r2d2joint, :r2d2population, :r2d2matrix)
+        @test terms == [2]
+        # Both predictors' terms at each of centering_data's 8 levels of g.
+        @test length(rows.cells) == 2 * 8
+        @test !occursin("brm_joint_population_effects(", before)
+        @test all(r -> r.location.coefficient != 0, rows.cells)
+        label === :r2d2matrix && @test occursin(r"size\(\w+, 2\)", before)
+        @test all(r -> !isempty(r.location.terms), rows.cells)
+        if label === :r2d2joint
+            # Each predictor projects x and t, plus its own factor levels.
+            cells = adaptive_centering_cells(rk).cells
+            for p in (:a, :b)
+                projected = Set(t.coordinate for r in rows.cells for t in r.location.terms
+                                if r.margin.predictor === p)
+                budgeted = Set(c.effect for c in cells if c.family === :pop && c.binding === p)
+                @test length(budgeted) == 4
+                @test projected == budgeted
             end
         end
     end
+    label in (:student1,) && @test terms == [1]
+    label === :split && @test terms == [1, 1]
+    label === :zero && @test only(values(c.cells)).location == 0.0
+    if label in (:assigned, :linked, :unmatched)
+        @test !haskey(rk.plan.columns, :w)
+        @test length(c.cells) == 2
+        d = only(d for d in values(c.design) if :w in d.columns)
+        @test d.columns == (label === :linked ? (:w,) : (nothing, :w))
+        for i in d.rows
+            row = rows.cells[i]
+            @test isempty(row.location.terms)
+            @test iszero(row.location.coefficient) == (label === :unmatched && row.term == 2)
+        end
+    end
+    label in (:slopes, :split) && @test all(d -> d.grouping === :g, values(c.design))
+    names = Tuple(unique!(Symbol[v for cell in values(c.cells)
+        for v in (cell.location, cell.log_scale) if v isa Symbol]))
+    points = centering_points(rk, rows)[1:2]
+    if label in (:three, :zero, :student, :known, :r2d2, :split, :joined, :joined_r2d2)
+        check_cross_terms(rk, rows, c, points)
+    end
+    query = ReactiveKernelsPPL.prepare_query(c.model, c.plan, names; exemplars=(points[1],))
+    for x in points
+        vals = Base.invokelatest(query, x)
+        value(v) = v isa Symbol ? (length(names) == 1 ? vals : vals[findfirst(==(v), names)]) : v
+        check_endpoints(c, rows, x, key -> (value(c.cells[key].location),
+                                            value(c.cells[key].log_scale)))
+        # The endpoints read shared parameters only: changing the blocks'
+        # effects changes none of them, as Target requires.
+        changed = copy(x)
+        changed[[r.effect for r in rows.cells]] .+= 0.7
+        @test Base.invokelatest(query, changed) == vals
+        # A correlated or Student-t block's log scales are levels × terms.
+        for (key, d) in pairs(c.design)
+            (last(shape[key]) > 1 || d.mixing !== nothing) &&
+                @test size(value(c.cells[key].log_scale)) == shape[key]
+        end
+    end
+    # `three` gives its charts 0 and 1 as numbers, the others as arrays.
+    brm_jax_require_python() &&
+        check_charted_module(c, rk, rows, points, block_charts(shape; numbers=label === :three))
+    (; rows, c)
 end
 
-@stestset "random slopes on model values" begin
-    data = centering_data(; seed=11)
-    check_block_centering_models((;
+function model_value_slopes(data)
+    (
         # A slope can multiply another block's output. Its location must
         # still read only the matching population coefficient, even beside
         # other population terms. Exercise both ways of naming that output.
-        assigned=RKBRMI(@brm data begin
+        assigned=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + t + (1 | source | g)
             w = exp.(a)
             mu ~ 1 + x + w + factor(h) + (1 + w | response | g)
             y .~ Normal.(mu, sigma)
         end),
-        linked=RKBRMI(@brm data begin
+        linked=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             log(w) ~ 1 + t + (1 | source | g)
             mu ~ 0 + w + (0 + w | response | g)
             y .~ Normal.(mu, sigma)
         end),
         # Only the intercept has a population coefficient.
-        unmatched=RKBRMI(@brm data begin
+        unmatched=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             a ~ 1 + t + (1 | source | g)
             w = exp.(a)
             mu ~ 1 + (1 + w | response | g)
             y .~ Normal.(mu, sigma)
         end),
-    ))
+    )
 end
 
-@stestset "correlated, Student-t and derived-scale blocks" begin
-    check_block_centering_models(block_centering_models(centering_data(; seed=11)))
+for (family, models) in ("random slopes on model values" => model_value_slopes,
+                         "correlated, Student-t and derived-scale blocks" => block_centering_models),
+        (label, build) in pairs(models(centering_data(; seed=11)))
+    @stestset "$family: $label" begin
+        check_block_centering(label, build())
+    end
 end
 
 # One `|p|` block over predictors on different row sets, each reading its
@@ -1510,7 +1372,7 @@ end
 
 function joined_centering_models(data)
     (
-        joined=RKBRMI(@brm data begin
+        joined=() -> RKBRMI(@brm data begin
             sb ~ Exponential(1.0)
             sc ~ Exponential(1.0)
             a ~ 1 + xa + (1 | p | a_g)
@@ -1521,14 +1383,14 @@ function joined_centering_models(data)
             yb .~ Normal.(b, sb)
             yc .~ Normal.(c, sc)
         end),
-        joined_slopes=RKBRMI(@brm data begin
+        joined_slopes=() -> RKBRMI(@brm data begin
             sb ~ Exponential(1.0)
             a ~ 1 + xa + (1 + xa | p | a_g)
             b ~ 1 + xb + (1 | p | b_g)
             ya .~ BernoulliLogit.(a)
             yb .~ Normal.(b, sb)
         end),
-        joined_student=RKBRMI(@brm data begin
+        joined_student=() -> RKBRMI(@brm data begin
             sb ~ Exponential(1.0)
             a ~ 1 + xa + (1 | p | a_g)
             b ~ 1 + xb + (1 | p | b_g)
@@ -1536,7 +1398,7 @@ function joined_centering_models(data)
             ya .~ BernoulliLogit.(a)
             yb .~ Normal.(b, sb)
         end),
-        joined_r2d2=RKBRMI(@brm data begin
+        joined_r2d2=() -> RKBRMI(@brm data begin
             sb ~ Exponential(1.0)
             sc ~ Exponential(1.0)
             a ~ 1 + xa + (1 | p | a_g)
@@ -1552,16 +1414,10 @@ function joined_centering_models(data)
     )
 end
 
-@stestset "a shared block over predictors on different row sets" begin
-    data = joined_centering_data()
-    models = joined_centering_models(data)
-    for (label, rk) in pairs(models)
-        # The rows the bridge charts: without the population cells the native
-        # wrapper adds for `joined_r2d2`'s R2D2 slopes.
-        rows = adaptive_centering_cells(rk; population=false)
-        c = rk_centering_cells(rk)
-        @test c.cells !== nothing
-        c.cells === nothing && continue
+for (label, build) in pairs(joined_centering_models(joined_centering_data()))
+    @stestset "a shared block over predictors on different row sets: $label" begin
+        rk = build()
+        (; rows, c) = check_block_centering(label, rk)
         d = only(values(c.design))
         # Each term reads its own predictor's level index into the joint table.
         group_of = (; a=:a_g, b=:b_g, c=:c_g)
@@ -1580,7 +1436,6 @@ end
         @test sort!(unique([r.margin.predictor for r in rows.cells
                             if r.location.coefficient == 0])) == centred_on_zero
     end
-    check_block_centering_models(models)
 end
 
 # Grouped HSGP terms (`hsgp(t; by = h)`) on toy data. A term's levels share its
@@ -1591,7 +1446,7 @@ end
 # two axes with a length scale each, and two independent grouped terms.
 function grouped_hsgp_models(data)
     (
-        named=RKBRMI(@brm data begin
+        named=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             eta ~ 1 + x + (1 | g)
             curve ~ 0 + hsgp(t; k=4, by=h)
@@ -1599,23 +1454,23 @@ function grouped_hsgp_models(data)
             sd(curve, hsgp(t)) ~ Normal(0.0, 1.0)
             y .~ Normal.(eta + curve, sigma)
         end),
-        beside=RKBRMI(@brm data begin
+        beside=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + hsgp(x; k=3) + hsgp(t; k=4, by=h)
             y .~ Normal.(mu, sigma)
         end),
-        anchored=RKBRMI(@brm data begin
+        anchored=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             curve ~ 0 + hsgp(t; k=4, c=1.5, by=h, extrapolate=:clamp, anchor=0.0)
             mu ~ 1
             y .~ Normal.(mu .+ curve, sigma)
         end),
-        two_axes=RKBRMI(@brm data begin
+        two_axes=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + hsgp(t, x; k=(3, 2), c=(1.5, 1.5), iso=false, by=h)
             y .~ Normal.(mu, sigma)
         end),
-        paired=RKBRMI(@brm data begin
+        paired=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + hsgp(x; k=3, by=g) + hsgp(t; k=4, by=h)
             y .~ Normal.(mu, sigma)
@@ -1634,16 +1489,14 @@ function latent_shape(c, rows, key)
     G == 0 ? (length(d.rows),) : (G, length(d.rows) ÷ G)
 end
 
-@stestset "grouped HSGP basis weights" begin
-    data = centering_data(; seed=13)
-    python = brm_jax_require_python()
-    @testset "$label" for (label, rk) in pairs(grouped_hsgp_models(data))
+for (label, build) in pairs(grouped_hsgp_models(centering_data(; seed=13)))
+    @stestset "grouped HSGP basis weights: $label" begin
+        data, rk = centering_data(; seed=13), build()
         rows = adaptive_centering_cells(rk)
         before = rkppl_source(rk)
         identity_before = BRM._brm_rk_binding_identity(rk, "grouped-hsgp-test")
         c = rk_centering_cells(rk)
         @test c.cells !== nothing
-        c.cells === nothing && continue
         @test isempty(c.skipped)
         foreach(s -> @info("skipped", s), c.skipped)
         @test rkppl_source(rk) == before
@@ -1697,36 +1550,11 @@ end
             changed[[r.effect for r in rows.cells]] .+= 0.7
             @test Base.invokelatest(query, changed) == vals
         end
-        python || continue
-        src = jax_source(c.model, c.plan; cells=c.cells)
-        plain = jax_source(rk.model, rk_bound_plan(rk))
-        inputs = rk_bound_data(rk, src)
-        @test inputs == rk_bound_data(rk, plain)
-        charts = [Dict(String(k) => 0.0 for k in keys(c.cells)),
-                  Dict(String(k) => 1.0 for k in keys(c.cells)),
-                  Dict(String(k) => reshape(collect(range(0.1, 0.9; length=prod(shape[k]))),
-                                           shape[k]...) for k in keys(c.cells))]
-        out = brm_jax_charted_run(src.text, plain.text, inputs, points, charts)
-        @test out["UNTRANSLATED"][1] == out["UNTRANSLATED"][2]
-        for key in keys(c.cells)
-            @test out["layout"][String(key)]["dims"] == collect(shape[key])
-        end
-        for (x, r) in zip(points, out["points"])
-            @test r["at_target"] ≈ r["plain"] rtol=1e-12
-            check_endpoints(c, rows, x, key -> (r["endpoints"][String(key)]["location"],
-                                                r["endpoints"][String(key)]["log_scale"]))
-            for (chart, cr) in zip(charts, r["charts"])
-                @test cr["to_model"] ≈ x rtol=1e-12 atol=1e-12
-                @test cr["roundtrip"] ≈ cr["q"] rtol=1e-12 atol=1e-12
-                jac = sum(keys(c.cells)) do key
-                    n = prod(shape[key])
-                    -sum(flat(chart[String(key)], n) .*
-                         flat(r["endpoints"][String(key)]["log_scale"], n))
-                end
-                @test cr["log_density"] ≈ r["plain"] + jac rtol=1e-10
-                @test cr["jit"] ≈ cr["log_density"] rtol=1e-12
-                @test all(isfinite, cr["grad"])
-                @test cr["ad_directional"] ≈ cr["directional"] rtol=1e-6 atol=1e-6
+        if brm_jax_require_python()
+            # `named` gives its charts 0 and 1 as numbers, the others as arrays.
+            out = check_charted_module(c, rk, rows, points, block_charts(shape; numbers=label === :named))
+            for key in keys(c.cells)
+                @test out["layout"][String(key)]["dims"] == collect(shape[key])
             end
         end
     end

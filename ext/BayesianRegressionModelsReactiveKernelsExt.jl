@@ -1140,8 +1140,10 @@ end
 
 BRM.rk_sampler_query(problem::RKLogDensityProblem) = problem.query
 
-LogDensityProblems.capabilities(::Type{<:RKLogDensityProblem}) =
-    LogDensityProblems.LogDensityOrder{1}()
+# What the query offers: a density alone where it was prepared without an AD
+# backend, else value and gradient.
+LogDensityProblems.capabilities(::Type{RKLogDensityProblem{Q}}) where {Q} =
+    LogDensityProblems.capabilities(Q)
 LogDensityProblems.dimension(problem::RKLogDensityProblem) =
     problem.query.layout.total
 LogDensityProblems.logdensity(problem::RKLogDensityProblem,

@@ -273,26 +273,46 @@ end
 
 # Names read by an emitted program. These depend only on its code; the values
 # supplied for them always come from the current plan.
+# `lengths` are the names read only as a plate's domain, `eachindex(name)`.
 struct _RKSourceInputs
     computed::Set{Symbol}
     read::Set{Symbol}
     scalar_inputs::Set{Symbol}
+    lengths::Set{Symbol}
 end
 function _RKSourceInputs(emitted::_RKEmittedProgram)
     computed = Set{Symbol}()
     for stmt in emitted.main.args
         _rk_source_assignments!(computed, stmt)
     end
-    read = _rk_source_symbols!(Set{Symbol}(), emitted.main)
+    lengths, values = Set{Symbol}(), Set{Symbol}()
+    for stmt in emitted.main.args
+        domain = _rk_plate_length_source(stmt)
+        domain === nothing || push!(lengths, domain)
+        _rk_source_symbols!(values, domain === nothing ? stmt :
+            last(last(_brm_undoc(stmt).args).args))
+    end
     # A definition reads what it names beyond its own parameters: a column
     # that shares a parameter's name is not read by that.
     for definition in emitted.defs
         names = _rk_source_symbols!(Set{Symbol}(), definition)
-        union!(read, setdiff!(names, _rk_definition_parts(definition).parameters))
+        union!(values, setdiff!(names, _rk_definition_parts(definition).parameters))
     end
+    read = _rk_source_symbols!(copy(values), emitted.main)
     declared = copy(computed)
     foreach(stmt -> _rk_source_outputs!(declared, stmt), emitted.main.args)
-    _RKSourceInputs(computed, read, setdiff!(_rk_program_value_reads(emitted), declared))
+    _RKSourceInputs(computed, read, setdiff!(_rk_program_value_reads(emitted), declared),
+        setdiff!(lengths, values))
+end
+# The name whose length is the domain of a `@plate for i in eachindex(name)`.
+function _rk_plate_length_source(statement)
+    statement = _brm_undoc(statement)
+    Meta.isexpr(statement, :macrocall) && first(statement.args) === Symbol("@plate") &&
+        Meta.isexpr(last(statement.args), :for) || return nothing
+    range = first(last(statement.args).args)
+    domain = Meta.isexpr(range, :(=), 2) ? last(range.args) : nothing
+    Meta.isexpr(domain, :call, 2) && first(domain.args) === :eachindex &&
+        last(domain.args) isa Symbol ? last(domain.args) : nothing
 end
 _rk_source_data_columns(plan, emitted::_RKEmittedProgram; frozen=nothing) =
     _rk_source_data_columns(plan, _RKSourceInputs(emitted); frozen)
@@ -310,7 +330,7 @@ function _rk_source_data_columns(plan, source::_RKSourceInputs; frozen=nothing)
         # A frozen fitted value supplies this read even on a prediction design
         # which omits the response column used to fit it.
         frozen !== nothing && haskey(frozen.inputs, name) && continue
-        _rk_bind_source_column!(columns, name, value, plan)
+        _rk_bind_source_column!(columns, name, value, plan, source.lengths)
     end
     for (name, value) in _rk_extent_bindings(plan)
         name in read || continue
@@ -405,13 +425,17 @@ _rk_bound_column(value) = value
 _rk_bound_column(axis::_BRMCollectionAxis) = axis.positions
 _rk_bound_column(codes::_BRMMemberCodes) = codes.rows
 
-_rk_bind_source_column!(columns, name, value, plan) =
+_rk_bind_source_column!(columns, name, value, plan, _lengths) =
     (columns[name] = _rk_bound_column(value); columns)
 # A replay can leave a conditioned response unbound. An omitted response
 # at fit time is unconditioned. Neither supplies a value for other inputs.
-function _rk_bind_source_column!(columns, name, value::_BRMAbsentResponse, plan)
+# A plate that takes only its length from the response's port needs no values:
+# the new design says how many cells it has.
+function _rk_bind_source_column!(columns, name, value::_BRMAbsentResponse, plan, lengths)
     value.omitted && return columns
     name in _rk_observed_names(plan) && return columns
+    cells = name in lengths ? _brm_length_column(value) : nothing
+    cells === nothing || return (columns[name] = cells; columns)
     error("RK reprocess: `new_data` omits response `$(value.name)`, which this " *
         "model also reads as `$name`; supply `$(value.name)`")
 end

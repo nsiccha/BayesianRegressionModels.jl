@@ -14,7 +14,12 @@
 # - the RKBRMI JAX module against the native value and gradient (when
 #   `RK_JAX_PYTHON` names a Python with jax).
 #
-# Run: julia --startup-file=no --project=test test/ordinal_interval_evidence.jl
+# Run: julia --startup-file=no --project=test test/ordinal_interval_evidence.jl [testset substring ...]
+#
+# A change of the ordinal families needs the files beside it too. In one process this
+# file takes 7 minutes after another, alone 18 to 23:
+#     julia --project=test test/run.jl ordinal_group_thresholds \
+#         ordinal_interval_evidence ordinal_explicit_range omitted_coarsened_response
 using Test, Random
 using BayesianRegressionModels, Distributions, CategoricalArrays
 using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsJAX
@@ -46,7 +51,7 @@ function design(lo=LO, hi=HI)
        y_min=labels(lo), y_max=labels(hi))
 end
 
-@testset "executable Ordinal range mass" begin
+@stestset "executable Ordinal range mass" begin
     cuts = [-1.0, -0.2, 0.4, 1.3]
     for structure in (Cumulative(), StoppingRatio()),
         link in (LogitLink(), ProbitLink(), CloglogLink())
@@ -76,7 +81,7 @@ end
     end
 end
 
-@testset "coarsened validation names the row" begin
+@stestset "coarsened validation names the row" begin
     builder = @brm begin
         eta ~ 0 + x
         y_min .~ coarsened.(Ordinal.(Cumulative(), LogitLink(), eta), y_max)
@@ -99,13 +104,11 @@ end
 
 # ---- RKBRMI ----------------------------------------------------------------
 
-function rk_query(backend, name, u)
-    prepare_query(backend.model, BRM.rk_bound_plan(backend), name)(u)
-end
+rk_query(backend, name) = prepare_query(backend.model, BRM.rk_bound_plan(backend), name)
+rk_gradient_problem(backend) =
+    rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
 
-function check_rk_gradient(backend, u)
-    check_rk_source_roundtrip(backend)
-    problem = rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+function check_rk_gradient(problem, u)
     value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
     @test isfinite(value)
     @test all(isfinite, gradient)
@@ -129,40 +132,45 @@ function check_rk_coarsened(coarse, exact; value_route)
     @test (backend.plan isa BRM._RKValuePlan) == value_route
     references = [RKBRMI(exact(design(fill(level, N), fill(level, N)))) for level in LEVELS]
     @test all(r -> layout_names(r) == layout_names(backend), references)
-    D = LogDensityProblems.dimension(rk_logdensity_problem(backend;
-        ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)))
+    check_rk_source_roundtrip(backend)
+    problem = rk_gradient_problem(backend)
+    pointwise, likelihood = rk_query(backend, :pointwise), rk_query(backend, :likelihood)
+    exact_pointwise = [rk_query(r, :pointwise) for r in references]
+    D = LogDensityProblems.dimension(problem)
     for u in (collect(range(-0.18, 0.22; length=D)), 0.4 .* randn(Xoshiro(7), D))
-        exact_rows = [rk_query(r, :pointwise, u).y_min for r in references]
+        exact_rows = [query(u).y_min for query in exact_pointwise]
         expected = [logsumexp(exact_rows[k][i] for k in code(LO[i]):code(HI[i])) for i in 1:N]
-        observed = rk_query(backend, :pointwise, u).y_min
+        observed = pointwise(u).y_min
         @test observed ≈ expected rtol=1e-12
-        @test rk_query(backend, :likelihood, u) ≈ sum(expected) rtol=1e-12
+        @test likelihood(u) ≈ sum(expected) rtol=1e-12
         # Exact rows are the exact model's own masses.
         for i in findall(LO .== HI)
             @test observed[i] ≈ exact_rows[code(LO[i])][i] rtol=1e-12
         end
-        check_rk_gradient(backend, u)
+        check_rk_gradient(problem, u)
     end
     backend
 end
 
 @stestset "RKBRMI coarsened ordinal, formula route" begin
     cases = (
-        ("cumulative probit", @brm(begin
+        ("cumulative logit", @brm(begin
             eta ~ 0 + x
-            y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta), y_max)
+            y_min .~ coarsened.(Ordinal.(Cumulative(), LogitLink(), eta), y_max)
         end), @brm(begin
             eta ~ 0 + x
-            y_min .~ Ordinal.(Cumulative(), ProbitLink(), eta)
+            y_min .~ Ordinal.(Cumulative(), LogitLink(), eta)
         end)),
-        ("cumulative logit, modelled discrimination", @brm(begin
+        # This case and the next are the models of the JAX set below, whose native
+        # gradient is then compiled once.
+        ("cumulative probit, modelled discrimination", @brm(begin
             eta ~ 0 + x
             log(disc) ~ 0 + g
-            y_min .~ coarsened.(Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc), y_max)
+            y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc), y_max)
         end), @brm(begin
             eta ~ 0 + x
             log(disc) ~ 0 + g
-            y_min .~ Ordinal.(Cumulative(), LogitLink(), eta, nothing, disc)
+            y_min .~ Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc)
         end)),
         ("stopping ratio cloglog, per_threshold", @brm(begin
             eta ~ 0 + x
@@ -176,8 +184,7 @@ end
         @testset "$label" begin
             backend = check_rk_coarsened(coarse, exact; value_route=false)
             # Four thresholds: the declared level 4 is kept.
-            u = zeros(LogDensityProblems.dimension(rk_logdensity_problem(backend;
-                ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))))
+            u = zeros(backend.model.layout.total)
             @test length(ReactiveKernelsPPL.constrain(backend.model.layout, u).y_min_thresholds) == 4
         end
     end
@@ -210,15 +217,19 @@ function check_rk_coarsened_tails(coarse, exact)
     # The location predictor's coefficient (`beta` itself contains "eta").
     slope = findall(n -> occursin("pop_eta", string(n)), names)
     @test length(slope) == 1
+    check_rk_source_roundtrip(backend)
+    problem = rk_gradient_problem(backend)
+    pointwise = rk_query(backend, :pointwise)
+    exact_pointwise = [rk_query(r, :pointwise) for r in references]
     for b in (40.0, -40.0, 300.0, -300.0)
         u = zeros(length(names))
         u[only(slope)] = b
-        exact_rows = [rk_query(r, :pointwise, u).y_min for r in references]
+        exact_rows = [query(u).y_min for query in exact_pointwise]
         expected = [logsumexp(exact_rows[k][i] for k in code(LO[i]):code(HI[i])) for i in 1:N]
-        observed = rk_query(backend, :pointwise, u).y_min
+        observed = pointwise(u).y_min
         @test all(isfinite, expected)
         @test observed ≈ expected rtol=1e-10
-        check_rk_gradient(backend, u)
+        check_rk_gradient(problem, u)
     end
 end
 
@@ -270,7 +281,7 @@ function stan_constrained(problem, q)
 end
 
 if RUN_BRIDGESTAN
-    @testset "SBBRMI coarsened ordinal: density, pointwise, predictions" begin
+    @stestset "SBBRMI coarsened ordinal: density, pointwise, predictions" begin
         data = design()
         cases = (
             ("cumulative probit, modelled discrimination", Cumulative(), ProbitLink(),
@@ -297,24 +308,34 @@ if RUN_BRIDGESTAN
                         problem, draws=q, seed=20261115).y_min_likelihood
                     c = stan_constrained(problem, q)
                     cuts = [c["y_min_thresholds.$k"] for k in 1:4]
-                    for i in 1:N
+                    laws = map(1:N) do i
                         eta = c["eta.$i"]
-                        d = structure isa Cumulative ?
+                        structure isa Cumulative ?
                             Ordinal(structure, link, eta, cuts; discrimination=c["disc.$i"]) :
                             Ordinal(structure, link,
                                 [eta + c["y_min_threshold_effect.$i.$k"] for k in 1:4], cuts)
-                        @test pointwise[i] ≈ BRM._ordinal_range_logmass(
-                            d, code(LO[i]), code(HI[i])) atol=1e-9
                     end
-                    predictions = brm_execute(descriptor, :predict;
-                        problem, draws=q, seed=20261115).y_min_gen
-                    @test all(1 .<= predictions .<= 5)
+                    for i in 1:N
+                        @test pointwise[i] ≈ BRM._ordinal_range_logmass(
+                            laws[i], code(LO[i]), code(HI[i])) atol=1e-9
+                    end
+                    # A prediction is one category of the uncoarsened law, whatever
+                    # range was observed: a range row, its upper end below the top
+                    # level, and an exact row.
+                    predictions = brm_predictive_draws(descriptor, repeat(q', 1000);
+                        problem, seed=20261115).y_min
+                    @test size(predictions) == (1000, N)
+                    @test all(in(1:5), predictions)
+                    for i in (3, 7, 5)
+                        observed = [count(==(k), predictions[:, i]) for k in 1:5] ./ 1000
+                        @test maximum(abs.(observed .- probs(laws[i]))) < 0.06
+                    end
                 end
             end
         end
     end
 
-    @testset "SBBRMI exact Ordinal keeps interior categories far below eta" begin
+    @stestset "SBBRMI exact Ordinal keeps interior categories far below eta" begin
         # eta = beta * x with beta = 0.05 at q = 0.05: rows at x = -1200 put eta
         # at -60, sixty standard deviations above every threshold.
         tail = (; x=[-1200.0, -1200.0, 0.0, 0.5, -0.5, 1.0],
@@ -346,15 +367,17 @@ include(joinpath(@__DIR__, "jax_module_driver.jl"))
 # A stopping-ratio range's `jax.grad` needs RKPPL 0.1.198 (its stage loop was a
 # `lax.while_loop`, which JAX cannot reverse).
 @stestset "RKBRMI coarsened ordinal JAX module" begin
-  for builder in (@brm(begin
+  read = (BRM_JAX_DENSITY_FORMS..., "log_likelihood.jit", "constrain_jit")
+  # Every form of the first module has to run in Python.
+  for (builder, forms) in ((@brm(begin
         eta ~ 0 + x
         log(disc) ~ 0 + g
         y_min .~ coarsened.(Ordinal.(Cumulative(), ProbitLink(), eta, nothing, disc), y_max)
-    end), @brm(begin
+    end), BRM_JAX_FORMS), (@brm(begin
         eta ~ 0 + x
         y_min .~ coarsened.(Ordinal.(StoppingRatio(), CloglogLink(), eta;
                                   per_threshold=(z,)), y_max)
-    end))
+    end), read))
     rk = RKBRMI(builder(design()))
     src = jax_source(rk.model, rk_bound_plan(rk))
     @test src isa JAXSource
@@ -362,14 +385,14 @@ include(joinpath(@__DIR__, "jax_module_driver.jl"))
         ext = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
         D = ext._rk_bound_layout(rk).total
         us = [0.3 .* randn(Xoshiro(100 + k), D) for k in 1:3]
-        run = brm_jax_run(src, [brm_jax_inputs(rk, src)], [us])
-        problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+        run = brm_jax_run(src, [brm_jax_inputs(rk, src)], [us]; forms)
+        problem, likelihood = rk_gradient_problem(rk), rk_query(rk, :likelihood)
         for (j, u) in enumerate(us)
             point = run.datasets[1]["points"][j]
             lp, g = LogDensityProblems.logdensity_and_gradient(problem, u)
             @test point["log_density"]["eager"] ≈ lp rtol=1e-12
             @test point["log_density"]["jit"] ≈ lp rtol=1e-12
-            @test point["log_likelihood"]["jit"] ≈ rk_query(rk, :likelihood, u) rtol=1e-12
+            @test point["log_likelihood"]["jit"] ≈ likelihood(u) rtol=1e-12
             @test vec(collect(point["grad"])) ≈ g rtol=1e-10 atol=1e-10
         end
     end

@@ -37,6 +37,42 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.171
+
+- Fixed: `reprocess` to a design without the response, and `rk_prior_draws`, work for a
+  `@plate` cell that reads no data column besides its response, such as
+  `y[i] ~ Normal(2.0 * a[i], 0.5)` over `eachindex(a)`. Both stopped with "`new_data`
+  omits response `y`, which this model also reads as `y_cell_input_y`". The fitted
+  program is unchanged, so stored fits and checkpoints continue. A cell that reads the
+  response's values still needs the response.
+- Fixed: an SMC or SVI checkpoint could be refused, for SMC with "binding has changed",
+  when two equal data columns were one array in one session and two arrays in the other.
+  0.3.167 copies each column, so it refused every SMC checkpoint of an earlier fit whose
+  table held one array under two names. Equal columns now read alike. A model with two
+  separate equal arrays gets a new identity by this. What an older version stored for it
+  continues: checkpoints, tuning schedules (`SMCOptions(; tuning)`) and stopped tuning
+  runs (`resume`). `brm_smc_compare` takes a fit restored from an older checkpoint
+  beside a new one.
+  - A data or window update continues from the stored fit or the stored carry. If you
+    build either again with this version, a tuning run or schedule from an older version
+    does not match it and has to start again.
+  - `brm_laplace_problem` targets have their own identity. It reads equal columns alike
+    already and does not change.
+- Fixed: `rk_logdensity_problem(rk; ad_backend = nothing)` returns a problem that
+  offers the log density alone, and `LogDensityProblems.capabilities` now says so
+  (order 0). It reported a gradient, so a caller that asked first was told to
+  request one that raises an `ArgumentError`. Preparing no gradient is much
+  cheaper for a check at a fixed point. The docstring describes the option.
+- The counts `brm_check_coordinate_transport` returns (`factors`, `simplexes`,
+  `centered`, `completions`, `fields`) are the comparisons it made. They were the
+  numbers the transport declares.
+- `brm_svi_checkpoint`'s documentation says which stored states continue in a later
+  version: those of BRM 0.2.441 and later, and earlier ones with smooth terms.
+- Since 0.3.167, `brm_coordinate_transport` and `brm_nlme_joint_map` refuse two models
+  built separately from the same data ("build both backends from the same BRMI
+  instance"), because each model holds its own copy of the columns. Build the model once
+  and pass it to both backends: `RKBRMI(model)` and `SBBRMI(model)`.
+
 ## 0.3.170
 
 - **Breaking:** `x * z` of two columns in a formula means `x + z + x & z`, as in R

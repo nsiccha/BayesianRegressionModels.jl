@@ -213,6 +213,9 @@ end
         @test m.cell_gradient.point == m.unit
         brm_nlme_loglikelihood_and_gradient(m, 1, θ, σ, H[1])
         brm_nlme_loglikelihood(m, 1, θ, σ, H[1])
+        # A subject's data are the same in both cohorts.
+        same = brm_nlme_loglikelihood_and_gradient(m, findfirst(==("s2"), m.view.levels),
+            fill(0.1, length(m.theta)), fill(-0.2, length(m.sigma)), [0.05, -0.1])
         # Control, logged and not asserted: the lazy overlay 0.2.122 passed,
         # which RK's partition gradient copies into a full packed vector.
         # `indices[i]` is a `_BRMNLMEUnitSelection` since 0.2.231; the overlay
@@ -221,13 +224,16 @@ end
         overlay = BRM._BRMNLMEPoint(m.unit, positions, m.unit[positions],
             Int[], Float64[], Int[], Float64[])
         BRM._rk_nlme_partition_value_and_gradient!(plan.sampler, plan.gradients[1], overlay, 1)
-        (; packed=length(m.unit),
+        (; packed=length(m.unit), same,
             gradient=@allocated(brm_nlme_loglikelihood_and_gradient(m, 1, θ, σ, H[1])),
             value=@allocated(brm_nlme_loglikelihood(m, 1, θ, σ, H[1])),
             overlay=@allocated(BRM._rk_nlme_partition_value_and_gradient!(plan.sampler,
                 plan.gradients[1], overlay, 1)))
     end
     @info "one unit's allocations (bytes) at 3 and 300 units" allocations
+    # The other subjects do not change its value or gradient either.
+    @test allocations[1].same[1] ≈ allocations[2].same[1] rtol=1e-12
+    @test allocations[1].same[2] ≈ allocations[2].same[2] rtol=1e-10
     @test allocations[2].packed > 40allocations[1].packed
     @test allocations[2].gradient <= 1.2allocations[1].gradient
     @test allocations[2].value <= 1.2allocations[1].value
