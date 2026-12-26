@@ -186,8 +186,8 @@ generic_gradient(wrapped, x) = invoke(LogDensityProblems.logdensity_and_gradient
         problem = StanBlocks.stan_instantiate(sb.model)
         d = LogDensityProblems.dimension(problem)
         n_cells = length(WarmupHMC.reparametrizer(
-            adaptive_centering_problem(sb, problem, AutoEnzyme())).pairs)
-        wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme();
+            adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false)).pairs)
+        wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false,
             centeredness=rand(Xoshiro(3), n_cells))
         # Both plan kinds dispatch to the extension; a joint plan with Student-t
         # mixing then hands the call back to WarmupHMC's generic method, so its
@@ -235,7 +235,7 @@ generic_gradient(wrapped, x) = invoke(LogDensityProblems.logdensity_and_gradient
         end
         sb = SBBRMI(builder(BLOCKWISE_DF); total_groups=(), mod=@__MODULE__)
         problem = StanBlocks.stan_instantiate(sb.model)
-        wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme())
+        wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false)
         x = 0.3 .* randn(Xoshiro(4), LogDensityProblems.dimension(problem))
         lp, gradient = LogDensityProblems.logdensity_and_gradient(wrapped, x)
         lp_generic, gradient_generic = generic_gradient(wrapped, x)

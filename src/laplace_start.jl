@@ -32,6 +32,10 @@ a sampler's per-chain `init` (`completion_warmup_mcmc(rngs, lpdf; init =
 brm_start(sb, model; chains = n))`); without it, one start. A Pathfinder run
 that fails (no L-BFGS step, or no fit with a finite ELBO) raises.
 
+A start is a point in the model's coordinates. The wrapper of
+[`adaptive_centering_problem`](@ref) samples in its own, so for a sampler run on
+the wrapper map each start first; that docstring shows how.
+
 The cost is that of the Laplace problem: cheap for regression-shaped models
 (the row-structured Laplace), many model gradients per evaluation otherwise. The first form returns RK packed
 unconstrained points; the second, the Stan model's unconstrained points,

@@ -366,12 +366,12 @@ function check_parity(model, problem, names; trials=2, rng=Xoshiro(7), gradient=
     wkw = kw
     n = length(plan.cells)
     check_rows(plan, adaptive_centering_controls(
-        adaptive_centering_problem(model, problem, AD; unc_names=names, wkw...), model;
+        adaptive_centering_problem(model, problem, AD; block_means=false, unc_names=names, wkw...), model;
         unc_names=names), names)
     d = length(names)
     for controls in (rand(rng, [0.0, 0.3, 0.7, 1.0], n),
                      [rand(rng, 0:0.1:1) for _ in 1:n])[1:trials]
-        adaptive = adaptive_centering_problem(model, problem, AD; unc_names=names,
+        adaptive = adaptive_centering_problem(model, problem, AD; block_means=false, unc_names=names,
                                               centeredness=controls, wkw...)
         x = 0.3 .* randn(rng, d)
         ljac, y = WarmupHMC.reparametrizer(adaptive)(copy(x))
@@ -810,7 +810,7 @@ function check_level_frame(builder, backend; centered_groups=())
     rng = Xoshiro(49)
     for centeredness in (nothing, :midpoint, 0.0, range(0.1, 0.9; length=n))
         desc = adaptive_centering_frame(model, names; options..., centeredness)
-        wrapped = adaptive_centering_problem(model, problem, AD;
+        wrapped = adaptive_centering_problem(model, problem, AD; block_means=false,
             options..., unc_names=names, centeredness)
         rows = adaptive_centering_controls(wrapped, model; unc_names=names)
         @test [(r.index, r.name, r.c) for r in rows] ==
@@ -928,7 +928,7 @@ end
     x[only(only(d.fixed.locations).coordinates)] = 1.0
     j = first(d.chains).effect
     x[j] = 1e-22
-    native = WarmupHMC.reparametrizer(adaptive_centering_problem(rk, problem, AD;
+    native = WarmupHMC.reparametrizer(adaptive_centering_problem(rk, problem, AD; block_means=false,
         fields=true, centeredness=0.0))
     @test last(public_level_map(x, d))[j] ≈ last(native(copy(x)))[j] ≈ x[j]
     _, _, sb = check_level_frame(@brm(data, begin
