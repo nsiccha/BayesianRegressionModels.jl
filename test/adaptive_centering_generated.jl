@@ -192,7 +192,7 @@ plate_joint = SBBRMI((@brm begin
     E .~ Poisson.(exp.(alpha_s))
     @plate for i in eachindex(n_m)
         lc = alpha_c[micro_kreis[i]] + lp_c[micro_fac[i]]
-        y_m[i] ~ Poisson(n_m[i] .* exp.(lc))
+        y_m[i] .~ Poisson.(n_m[i] .* exp(lc))
     end
 end)(plate_data); mod = @__MODULE__, total_groups = ())
 
