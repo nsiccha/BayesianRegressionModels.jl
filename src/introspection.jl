@@ -560,9 +560,14 @@ _is_effect_prior_op(op_nc) = !isnothing(_brm_effect_prior_statement(op_nc))
 # Rebuild a BRMI from the operations that satisfy `keep`, preserving formula
 # order. The `(; pairs...)` splat keeps the NamedTuple key order, so each
 # fragment prints in the same order the statements were written.
-_select_ops(brmi::BRMI, keep) =
-    _brm_select_documentation(brmi,
+# A fragment keeps the names print gives a record collection's groups: its prior
+# statements can address a group whose columns only the other fragment holds.
+function _select_ops(brmi::BRMI, keep)
+    kept = _brm_select_documentation(brmi,
         (; (k => v for (k, v) in pairs(brmi.operations) if keep(v))...))
+    names = _brm_shown_names(brmi)
+    isempty(names) ? kept : BRMI(kept.operations, kept.documentation, names)
+end
 
 """
     priors_of(brmi::BRMI) -> BRMI

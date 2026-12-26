@@ -858,6 +858,12 @@ with shared matrix inputs, including nested calls and a component result as
 the plate's only extent. It compares physical values, normalized densities,
 native Reverse gradients, compiled Stan and strict selected-row dependencies.
 
+`readable_model_text.jl` checks what a reader sees of a printed model and its
+description: record members under their keys, no source places, rounded
+numbers, notation entries that say something and headings at the caller's
+level. It also checks that a declaration keeps the text that a fitted state
+exported by an earlier version stores.
+
 `authored_documentation.jl`, `authored_documentation_binding.jl`,
 `authored_documentation_printing.jl`, `authored_documentation_rk_source.jl`
 and `authored_documentation_rkppl.jl` check ordinary Julia documentation through

@@ -262,7 +262,7 @@ end
     @test :conc ∉ brm_columns(descriptor)
     @test :y in brm_columns(descriptor)
     # Each constant is a covered component naming its expression and value.
-    description = brm_description(descriptor)
+    description = brm_description(descriptor; digits=nothing)
     calls = filter(c -> c.callable === constant, collect(brm_description_components(description)))
     @test Set(c.provenance.owner for c in calls) == Set(keys(FITTED))
     for c in calls
@@ -489,7 +489,7 @@ end
     @test input.transform === :constant
     @test isnothing(input.column)
     @test :grid ∉ brm_columns(descriptor)
-    description = brm_description(descriptor)
+    description = brm_description(descriptor; digits=nothing)
     call = only(c for c in brm_description_components(description) if c.callable === constant)
     @test only(x for x in description.coverage if x.id == call.id).status === :covered
     markdown = brm_description_markdown(description)
@@ -632,7 +632,7 @@ end
 
 @stestset "the description reports a matrix constant with its shape" begin
     markdown = brm_description_markdown(brm_description(
-        brm_descriptor(LEVEL_CORRELATED, LEVELS; mod=@__MODULE__)))
+        brm_descriptor(LEVEL_CORRELATED, LEVELS; mod=@__MODULE__); digits=nothing))
     @test occursin("Its fitted value is (size = (4, 4), values = ($(join(LEVEL_COR, ", "))))", markdown)
 end
 
