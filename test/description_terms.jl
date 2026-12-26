@@ -123,6 +123,7 @@ end
     for texts in (description_texts(:en), description_texts(:de))
         r = stan_report(model; texts)
         @test r.complete
+        @test occursin(raw"\mathrm{orthogonal\_to}=\mathrm{intercept}", predictor_equation(r))
         @test any(e -> startswith(e, "r_h=") && occursin("I_h(a)", e), r.equations)
         # The squared-exponential part runs over the spatial axes alone.
         @test count(e -> startswith(e, "q_k="), r.equations) == 1

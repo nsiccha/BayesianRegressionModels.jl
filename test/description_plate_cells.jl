@@ -254,7 +254,7 @@ end
     @test no_input_bindings(r)
     @test "The statements of the `@plate` cell `y_cell` below hold for each group \$p\$ of `probe`, whose rows are \$J_{p}\$, in increasing `day`." in r.prose
     @test "J_{p}=\\{j:\\mathrm{probe}_{j}=p\\}" in r.equations
-    @test "{\\mathrm{y}}_{J_{p}}\\sim{}\\mathrm{AR1Normal}\\left({\\mathrm{mu}}_{J_{p}}, \\mathrm{sigma}, \\mathrm{phi}, time={\\mathrm{day}}_{J_{p}}\\right)" in r.equations
+    @test "{\\mathrm{y}}_{J_{p}}\\sim{}\\mathrm{AR1Normal}\\left({\\mathrm{mu}}_{J_{p}}, \\mathrm{sigma}, \\mathrm{phi}, \\mathrm{time}={\\mathrm{day}}_{J_{p}}\\right)" in r.equations
     # `AR1Normal` and `length` are known gaps (BRM todo 0m6bok4).
     @test !r.complete && length(r.diagnostics) == 3
     @test startswith(brm_description_markdown(r), "Incomplete model description: 3 parts have no scientific description (`AR1Normal`, `length`); they are listed under “Coverage gaps” below.\n")
