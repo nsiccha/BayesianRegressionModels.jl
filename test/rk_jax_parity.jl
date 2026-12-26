@@ -139,15 +139,15 @@ end
 # readable and documented by itself; a component's is its author's, so a component
 # checked here needs one), and RKPPL keeps each submodel's as its
 # definition record, which RK's JAX export turns into the Python function's docstring.
-function check_documented(rk)
+# `undocumented` matches the names of the definitions that have none yet: by default the
+# scalar law an observation provider supplies (`_rk_observation_source!`), as BRM's own
+# does for the censored delays, and its weighted form (`…_scalar_logdensity_weighted`).
+function check_documented(rk; undocumented = r"_scalar_logdensity")
     emitted = BayesianRegressionModels._rk_emit_ast(rk.plan)
     records = rkppl_documentation(rk_bound_plan(rk))
     for definition in emitted.defs
         source = BayesianRegressionModels._rk_source_definition(definition)
-        # Not yet: the scalar law an observation provider supplies
-        # (`_rk_observation_source!`), as BRM's own does for the censored delays, and
-        # its weighted form (`…_scalar_logdensity_weighted`).
-        if occursin("_scalar_logdensity", String(source.name))
+        if occursin(undocumented, String(source.name))
             @test_broken BayesianRegressionModels._brm_is_doc(definition)
             continue
         end
@@ -159,8 +159,9 @@ function check_documented(rk)
     end
 end
 
-function check_model(rk; values = (), us = points(rk), untranslated = (), uncompiled = 1:1)
-    check_documented(rk)
+function check_model(rk; values = (), us = points(rk), untranslated = (), uncompiled = 1:1,
+        documentation...)
+    check_documented(rk; documentation...)
     src = jax_source(rk.model, rk_bound_plan(rk); values)
     @test src isa JAXSource
     brm_jax_require_python() || return src
