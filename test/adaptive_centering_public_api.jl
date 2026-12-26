@@ -143,7 +143,7 @@ function public_centering_scores(sb, problem, block, q, backend, betas)
     end for p in 1:length(block.effects), t in 0.0:0.1:1.0]
 
     for controls in (zeros(K * G), collect(range(0.17, 0.83, length=K * G)), ones(K * G))
-        wrapped = adaptive_centering_problem(sb, problem, backend; centeredness=controls)
+        wrapped = adaptive_centering_problem(sb, problem, backend; block_means=false, centeredness=controls)
         source_positions = [begin
             source = copy(v)
             for g in 1:G, k in 1:K
@@ -195,7 +195,7 @@ end
             @test count(!=(0), betas.coords) == (centered ? 0 : min(2, block.ranef.n_terms))
             public_centering_scores(sb, problem, block, q, backend, betas)
 
-            default = adaptive_centering_problem(sb, problem, backend)
+            default = adaptive_centering_problem(sb, problem, backend; block_means=false)
             @test first.(WarmupHMC.reparam_sources(default)) == selected
             @test all(p -> last(p).c == block.target_c,
                 WarmupHMC.reparam_sources(default))
@@ -207,7 +207,7 @@ end
             controls = collect(range(0.17, 0.83, length=length(selected)))
             for input in (0.35, controls)
                 c = input isa Real ? fill(input, length(selected)) : input
-                wrapped = adaptive_centering_problem(sb, problem, backend;
+                wrapped = adaptive_centering_problem(sb, problem, backend; block_means=false,
                     centeredness=input)
                 @test [last(p).c for p in WarmupHMC.reparam_sources(wrapped)] == c
                 @test first.(WarmupHMC.reparam_sources(wrapped)) == selected
@@ -240,7 +240,7 @@ end
                 WarmupHMC.restore_reparam_sources!(copied,
                     [idx => WarmupHMC.PartiallyCentered(value)
                      for (idx, value) in zip(selected, restored)])
-                fresh = adaptive_centering_problem(sb, problem, backend;
+                fresh = adaptive_centering_problem(sb, problem, backend; block_means=false,
                     centeredness=restored)
                 @test [last(p).c for p in WarmupHMC.reparam_sources(wrapped)] == c
                 @test WarmupHMC.reparametrizer(copied)(q) ==
@@ -250,10 +250,10 @@ end
                 @test WarmupHMC.reparametrizer(wrapped)(q) == (ljac, mapped)
             end
             @test_throws DimensionMismatch adaptive_centering_problem(sb, problem,
-                backend; centeredness=zeros(length(selected) + 1))
+                backend; block_means=false, centeredness=zeros(length(selected) + 1))
             for bad in (-0.1, 1.1, NaN, Inf)
                 @test_throws ArgumentError adaptive_centering_problem(sb, problem,
-                    backend; centeredness=bad)
+                    backend; block_means=false, centeredness=bad)
             end
         end
     end

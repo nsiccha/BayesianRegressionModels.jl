@@ -54,7 +54,7 @@ end for i in eachindex(q)]
                       coefficient=term).coordinates) for term in (:Intercept, :x)]
 
         for control in (0.0, 0.37, 1.0)
-            wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme();
+            wrapped = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false,
                                                  centeredness=control)
             source = copy(raw)
             expected = copy(raw)

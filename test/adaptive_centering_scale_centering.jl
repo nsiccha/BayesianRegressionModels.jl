@@ -179,7 +179,7 @@ end); mod=@__MODULE__)
     mkpath(cache)
     problem = StanBlocks.stan_instantiate(SC_LOTS_SB.model;
         path=joinpath(cache, string(hash(StanBlocks.stan_code(SC_LOTS_SB.model))) * ".stan"))
-    problems = [adaptive_centering_problem(SC_LOTS_SB, problem, AutoEnzyme()) for _ in 1:3]
+    problems = [adaptive_centering_problem(SC_LOTS_SB, problem, AutoEnzyme(); block_means=false) for _ in 1:3]
     wrapped = first(problems)
     @test WarmupHMC.candidate_scoring_plan(wrapped) isa WarmupHMC.CandidateScoringPlan
     ir = WarmupHMC.reparametrizer(wrapped)

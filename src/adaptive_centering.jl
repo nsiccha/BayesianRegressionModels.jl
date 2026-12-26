@@ -2923,7 +2923,15 @@ struct _AdaptiveRanefLocations <: AbstractVector{Int}
     # The zero-start walk cells each level reads, `(walk block, step, weight)`,
     # at their model values (the cells' effect `sigma * z`).
     walks::Union{Nothing,Matrix{Vector{Tuple{Any,Int,Float64}}}}
+    # Weighted effects of a containing grouping's cells, `(block, group, weight)`:
+    # what a level reads in place of its one containing cell when that grouping
+    # is split and the level sits in its head level
+    # (`src/adaptive_centering_means.jl`). Empty without a split.
+    sums::Union{Nothing,Matrix{Vector{Tuple{Any,Int,Float64}}}}
 end
+_AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks) =
+    _AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks,
+        isnothing(factors) ? nothing : map(_ -> Tuple{Any,Int,Float64}[], factors))
 _AdaptiveRanefLocations(coefficient, factors, containers) = _AdaptiveRanefLocations(
     coefficient, factors, containers,
     isnothing(factors) ? nothing : map(f -> ones(length(f)), factors),
@@ -2934,9 +2942,14 @@ Base.getindex(locations::_AdaptiveRanefLocations, k::Int) = locations.coefficien
 
 # `walks` are `_adaptive_walk_terms(model, unc_names)`: a walk's cells are only
 # read when the caller maps the same blocks (`_adaptive_walk_blocks(walks)`)
-# before these. The default reads none.
+# before these. The default reads none. `means`, a vector of
+# `_AdaptiveBlockMeans`, asks for the split of `src/adaptive_centering_means.jl`:
+# it receives every block whose mean gets a coordinate of its own, and the
+# locations returned are those of the split cells. `held` are the coefficients
+# that keep theirs.
 function _adaptive_ranef_locations(model, blocks, unc_names;
-                                   walks=_AdaptiveWalkTerm[])
+                                   walks=_AdaptiveWalkTerm[], means=nothing,
+                                   held=_AdaptiveHeldCoefficients())
     out = IdDict{Any,_AdaptiveRanefLocations}()
     isempty(blocks) && return out
     d = model isa BRMDescriptor ? model : brm_descriptor(model)
@@ -2948,11 +2961,16 @@ function _adaptive_ranef_locations(model, blocks, unc_names;
         (predictor, label) -> _adaptive_population_coordinate(d, predictor, label,
                                                               unc_names),
         predictor -> _adaptive_categorical_columns(d, predictor, unc_names))
+    coefficient(predictor, label) =
+        _adaptive_population_coordinate(d, predictor, label, unc_names)
     for block in blocks
         out[block] = _adaptive_block_locations(block, blocks, margins, rows, nested,
-            projector, (predictor, coefficient) ->
-                _adaptive_population_coordinate(d, predictor, coefficient, unc_names))
+                                               projector, coefficient)
     end
+    absorbing(predictor, label) = _adaptive_absorbing_coordinate(d, predictor, label,
+        coefficient(predictor, label), unc_names)
+    isnothing(means) || _adaptive_split_means!(means, out, blocks, margins,
+                                               projector, absorbing, held)
     out
 end
 
@@ -3288,6 +3306,11 @@ the basis column's triangular map). Car rows carry `binding`, `margin`, `level`
 (the area's label) and `term`: 1 for an `:icar` area's structured `phi` cell, 2
 for a `:bym2` area's unstructured `theta` cell. Fields that do not apply are
 `nothing`.
+
+Under `block_means = true` (the default) a block whose mean has a coordinate of its
+own has no level cells: `level` is `:mean` for the mean and `(:contrast, level)` for
+the contrast at `level`, and `location` is what that contrast is centred on. `name`
+is the coordinate's name in the compiled model.
 
 Under `cdar_coordinates = :level` (the default) the pair rows come first, then
 one `:cdar` row per walk state, path by path, group by group, step by step: the

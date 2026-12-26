@@ -572,11 +572,13 @@ end
 # (`_rk_adaptive_walk_terms`). As on SBBRMI, a multi-membership block (its group
 # a tuple of member columns) stays centred on 0: its rows average several levels.
 function _adaptive_ranef_locations(rk::RKBRMI, blocks, unc_names;
-                                   walks=_AdaptiveWalkTerm[])
+                                   walks=_AdaptiveWalkTerm[], means=nothing,
+                                   held=_AdaptiveHeldCoefficients())
     out = IdDict{Any,_AdaptiveRanefLocations}()
     isempty(blocks) && return out
     (; pos, transforms, members) = _rk_adaptive_layout(rk, unc_names)
-    isempty(members) && return _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks)
+    isempty(members) && return _rk_adaptive_locations!(out, rk, blocks, pos, transforms,
+                                                       walks; means, held)
     # A grouping in a different record is never a container, even when
     # the predictor, level names and row codes happen to be identical.
     by_binding = Dict{Symbol,Vector{AbstractAdaptiveCenteringBlock}}()
@@ -590,13 +592,14 @@ function _adaptive_ranef_locations(rk::RKBRMI, blocks, unc_names;
             append!(own, pop!(by_binding, binding, ()))
         end
         isempty(own) || _rk_adaptive_locations!(out, member, own, member.pos,
-            transforms, _AdaptiveWalkTerm[])
+            transforms, _AdaptiveWalkTerm[]; means, held)
     end
     outer = filter(b -> haskey(by_binding, b.ranef.binding), blocks)
-    _rk_adaptive_locations!(out, rk, outer, pos, transforms, walks)
+    _rk_adaptive_locations!(out, rk, outer, pos, transforms, walks; means, held)
 end
 
-function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks)
+function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks;
+                                 means=nothing, held=_AdaptiveHeldCoefficients())
     isempty(blocks) && return out
     # Random-effect locations also use unpaired R2D2 coefficients. The car
     # and cdar callers keep the ordinary inventory.
@@ -613,8 +616,16 @@ function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks)
         out[block] = _adaptive_block_locations(block, blocks, margins, rows, nested,
                                                projector, coefficient)
     end
+    isnothing(means) || _adaptive_split_means!(means, out, blocks, margins,
+                                               projector, coefficient, held,
+                                               _rk_adaptive_column_name)
     out
 end
+
+# `_adaptive_column_name` for RK's margins, which name a level by its value.
+_rk_adaptive_column_name(column) = _brm_population_column_is_categorical(column) ?
+    Symbol(column.effect_block, :_dummy_, string(_brm_population_level_value(column))) :
+    column.label
 
 # Every categorical population term of `predictor` as the projected locations
 # read it (`_adaptive_categorical_columns` on SBBRMI): each row's level code

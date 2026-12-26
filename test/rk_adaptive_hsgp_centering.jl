@@ -104,7 +104,7 @@ function check_hsgp_cells(rk, cells; skip=0, seeds=(41, 42))
     n, d = length(cells), length(layout_names(rk))
     for seed in seeds
         controls = rand(Xoshiro(seed), n)
-        adaptive = adaptive_centering_problem(rk, problem, AD;
+        adaptive = adaptive_centering_problem(rk, problem, AD; block_means=false,
             centeredness=vcat(zeros(skip), controls))
         rows = adaptive_centering_controls(adaptive, rk)
         @test length(rows) == skip + n
