@@ -47,26 +47,25 @@ end
     end
 
     # Check the entry point itself without fetching packages or running Pkg.
-    selected = Dict(name => rev for (name, _, rev) in EightSchoolsPlots.plot_pins())
+    selected = Dict(pin.name => pin.rev for pin in EightSchoolsPlots.plot_pins())
     @test examples["sources"]["Enzyme"]["rev"] == selected["Enzyme"]
     for (name, source) in plots["sources"]
         name == "BayesianRegressionModels" && continue
-        repo = name in ("OptimizationBase", "OptimizationOptimJL") ? "Optimization" : name
-        @test selected[repo] == source["rev"]
+        @test selected[name] == source["rev"]
     end
     for name in ("PowerScaling", "ReparametrizableDistributions", "Pathfinder",
-            "PrecompileTools", "Plots", "SpecialFunctions", "StatsFuns", "BridgeStan")
+            "PrecompileTools", "RecipesBase", "OptimizationBase", "OptimizationOptimJL",
+            "EnzymeCore", "SpecialFunctions", "StatsFuns", "BridgeStan")
         @test haskey(selected, name)
     end
     @test !haskey(selected, "ReactiveKernels")
-    @test !haskey(selected, "OptimizationBase")
-    @test !haskey(selected, "OptimizationOptimJL")
 
     # A plotting-only source must survive Julia 1.10's lack of [sources].
     fresh = deepcopy(plots)
     url, rev = "https://example.invalid/PlotOnly.jl", repeat("a", 40)
     fresh["sources"]["PlotOnly"] = Dict("url" => url, "rev" => rev)
-    @test ("PlotOnly", url, rev) in EightSchoolsPlots.plot_pins(fresh)
+    @test (name="PlotOnly", repository="PlotOnly", url, rev, subdir="") in
+        EightSchoolsPlots.plot_pins(fresh)
 
     mktempdir() do dir
         env = joinpath(dir, "plots")
@@ -156,11 +155,9 @@ end
         package = joinpath(root, "package")
         revision = String(make_package_checkout(package))
         host_mirrors = joinpath(homedir(), ".local", "state", "kb-agents", "git-mirrors")
-        for (name, _, _) in BootstrapConfig.PINS
+        for name in unique(pin.repository for pin in BootstrapConfig.source_pins())
             configured = BootstrapConfig.package_mirror(name)
-            mirror_name = get(BootstrapConfig.MIRROR_NAMES, name, name)
-            @test configured == joinpath(host_mirrors, "$mirror_name.jl.git")
-            isempty(configured) && continue
+            @test configured == joinpath(host_mirrors, "$name.jl.git")
             mirror = joinpath(root, basename(configured))
             git!("clone", "--quiet", "--bare", package, mirror)
             cache_root = joinpath(root, "cache")
@@ -209,7 +206,14 @@ end
             "BridgeStan", revision; cache_root=joinpath(root, "cache"),
             origin=joinpath(root, "unavailable-origin"), subdir="julia") == resolved
     end
-    @test BootstrapConfig.PACKAGE_SUBDIRS["BridgeStan"] == "julia"
+    pins = Dict(pin.name => pin for pin in BootstrapConfig.source_pins())
+    @test pins["BridgeStan"].subdir == "julia" && pins["BridgeStan"].repository == "bridgestan"
+    # Packages of one repository name one checkout of it.
+    optimization = [pins["OptimizationBase"], pins["OptimizationOptimJL"]]
+    @test allequal((p.repository, p.rev) for p in optimization)
+    # Every pin is a full revision, and the package under test is no pin.
+    @test all(pin -> occursin(r"^[0-9a-f]{40}$", pin.rev), values(pins))
+    @test !haskey(pins, "BayesianRegressionModels")
 end
 
 @testset "exact pin falls back only when absent from the mirror" begin

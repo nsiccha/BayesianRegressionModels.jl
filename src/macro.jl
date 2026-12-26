@@ -1279,8 +1279,9 @@ end
 # finds its laws as `~` statements of undotted calls, which is how
 # `_brm_plate_kernel` lowers a plate's, so the outer dots come off here, before
 # any of them reads the cell (snag kernel-do-cell-d-bb365c90). The lambda keeps
-# the closure as written for `show`. Its undotted laws keep the meaning they
-# have in this deprecated spelling.
+# the closure as a declaration stores it (`_brm_declaration_text`), which `show`
+# prints without places. Its undotted laws keep the meaning they have in this
+# deprecated spelling.
 _brm_closure_cell(x, _checks) = x
 function _brm_closure_cell(x::Expr, checks)
     at = _is_brm_legacy_kernel_doblock(x) ? 2 :
@@ -1481,7 +1482,7 @@ _is_brm_scan(x) = Meta.isexpr(x, :macrocall) && !isempty(x.args) &&
 # pointwise bookkeeping BRM keeps for a parameter or a response. A cell's
 # `@scan` has it, so that is where `~` is written.
 function _brm_model_scan_carried(x::Expr)
-    shown = sprint(Base.show_unquoted, Base.remove_linenums!(deepcopy(x)))
+    shown = sprint(Base.show_unquoted, _brm_display_source(x, true))
     block = x.args[end]
     count(arg -> !(arg isa LineNumberNode), x.args[2:end]) == 1 &&
         Meta.isexpr(block, :block) || error(
@@ -3535,9 +3536,17 @@ _brm_julia_body(x::_BRMInlineBody) = isnothing(x.julia) ? x :
     _BRMInlineBody(x.julia, x.scope, x.source, x.outputs, x.plate, x.follows_julia, nothing)
 _brm_inline_outputs(x) = ()
 _brm_inline_outputs(x::_BRMInlineBody) = x.outputs
-Base.show(io::IO, x::_BRMInlineBody) =
-    print(io, isnothing(x.plate) && !isnothing(x.source) ? x.source :
-        Base.remove_linenums!(deepcopy(x.expression)))
+# A fitted state stores and compares the text of a closure cell with the place of
+# every macro call in it. A reader sees the cell without places.
+function Base.show(io::IO, x::_BRMInlineBody)
+    declared = get(io, :brm_declaration, false)
+    if isnothing(x.plate) && !isnothing(x.source)
+        print(io, declared ? x.source : _brm_without_places(x.source))
+    else
+        print(io, declared ? Base.remove_linenums!(deepcopy(x.expression)) :
+            _brm_display_source(x.expression, true))
+    end
+end
 Base.deepcopy_internal(x::_BRMInlineBody, stack::IdDict) =
     _BRMInlineBody(Base.deepcopy_internal(x.expression, stack), x.scope, x.source,
                    x.outputs, Base.deepcopy_internal(x.plate, stack), x.follows_julia,
@@ -4661,12 +4670,13 @@ declaration: `merge(lp_fragment, obs_fragment)` and
 likelihood. The fragment's reads then refer to the declaration, as they would
 in one block.
 """
-Base.merge(a::BRMI, b::BRMI) = _brm_julia_values(_brm_bind_plate_products(
-    _brm_refuse_observed_model_values(_brm_resolve_forward_reads(
-        BRMI(Base.merge(a.operations,
-            _brm_drop_shadowing_reads(b.operations, a.operations)),
-            _brm_merge_documentation(a, b)),
-        _brm_read_binding_names(a, b)), ())))
+Base.merge(a::BRMI, b::BRMI) = _brm_resolve_products(
+    _brm_julia_values(_brm_bind_plate_products(
+        _brm_refuse_observed_model_values(_brm_resolve_forward_reads(
+            BRMI(Base.merge(a.operations,
+                _brm_drop_shadowing_reads(b.operations, a.operations)),
+                _brm_merge_documentation(a, b)),
+            _brm_read_binding_names(a, b)), ()))))
 Base.merge(a::BRMI, b::BRMI, rest::BRMI...) =
     foldl(Base.merge, rest; init=Base.merge(a, b))
 
@@ -4848,7 +4858,7 @@ function _nested_rewrite_categorical!(target, lhs, rhs, pending, occupied)
               "marker: `CategoricalLogit(@brm(formula))`. Do not mix marked " *
               "and explicit class predictors.")
 
-    formula = parent(only(args))
+    formula = _brm_resolve_formula_products(parent(only(args)), target)
     if _nested_class_block_formula(formula)
         # One predictor for every class: the class count is the response's
         # level count at binding, not a property of this declaration.
@@ -4887,7 +4897,7 @@ _nested_class_block_formula(x::NamedColumn) = parent(x) isa DataColumn &&
     _nested_class_block_column(eltype(parent(parent(x))))
 _nested_class_block_column(::Type{T}) where {T} = T <: Real && !(T <: Integer)
 _nested_class_block_formula(x::ExprColumn) =
-    getf(x) in (+, &) && isempty(getkwargs(x)) &&
+    getf(x) in (+, &) && (isempty(getkwargs(x)) || _brm_is_product(x)) &&
     all(_nested_class_block_formula, getargs(x))
 
 # The class predictors a concise `y ~ CategoricalLogit(@brm(formula))` expanded
@@ -4993,7 +5003,8 @@ Base.@nospecializeinfer function _brm_finalize_operations(
     operations = _brm_restricted_operations(operations, restricted)
     brmi = _brm_resolve_forward_reads(_expand_nested_predictor_formulas(operations), forward)
     _brm_refuse_observed_model_values(brmi, locations)
-    _brm_julia_values(_brm_bind_plate_products(brmi); locations, restricted)
+    _brm_resolve_products(
+        _brm_julia_values(_brm_bind_plate_products(brmi); locations, restricted))
 end
 
 # `ly = log.(yp)` followed by `ly .~ Normal.(mu, s)` observes a value computed
@@ -5434,7 +5445,9 @@ function _brm_infix_symbol(x::ExprColumn)
     dotted = _brm_is_dotted(x)
     f isa _BRMBroadcastCall && ((f, dotted) = (f.f, true))
     f isa _BRMJuliaCall && (f = f.f)
-    f isa Function && length(getargs(x)) >= 2 && isempty(getkwargs(x)) || return nothing
+    # A product `x & g` prints as written, without the coding it holds.
+    f isa Function && length(getargs(x)) >= 2 &&
+        (isempty(getkwargs(x)) || _brm_is_product(x)) || return nothing
     # A range `1:n` lowers to a call of `Colon()`, whose name is `Colon`.
     op = f isa Colon ? :(:) : nameof(f)
     Base.isbinaryoperator(op) || return nothing

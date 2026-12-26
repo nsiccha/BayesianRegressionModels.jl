@@ -17,7 +17,8 @@ nothing
 | Form | Contract |
 | :--- | :--- |
 | `1`, `0` | Explicit intercept or no intercept; there is no implicit intercept |
-| `x + z`, `x & z`, `x * z` | Add terms, interaction only, or main effects plus interaction |
+| `x + z`, `x & z`, `x * z` | Add terms, interaction only, or main effects plus interaction (`x + z + x & z`) |
+| `x * 2`, `slope * x` | One column scaled by a number, with one coefficient |
 | `offset(x)` | Add a data or sampled expression with coefficient one; no population coefficient and no random-effect offset |
 | `protect(expr)` | Materialize a raw data expression as one column with a coefficient; ordinary raw expressions such as `log(x)` use this interpretation |
 | `center(x)` | Subtract the fitted mean |
@@ -25,13 +26,25 @@ nothing
 | `factor(c; ref=k)` | Treatment contrasts with chosen reference level |
 | `factor(c; cmc=false)` | Retain treatment contrasts even without a predictor intercept |
 
+`x * z` means `x + z + x & z`, as in R, for factors, transformed and completed
+columns and inside a group block. A term the formula has already is not added
+again, and `a * b * c` has the three main effects, the three interactions of two
+and the interaction of three. Inside a call `*` is Julia's product:
+`protect(x * z)` is one column with one coefficient, and so is `log(x * z)`.
+
 Bare integer and categorical columns are factors. Under an intercept they
 have K−1 contrasts. Without an intercept, the first categorical term uses K
-cell means unless `cmc=false`. An interaction `x & g` of a numeric and a
-categorical column follows R: with `x` in the formula it has K−1 differences from
-the first level's slope, and without it (`1 + x & g`) one slope per level. Of two
-such interactions without `x` (`x & g + x & h`), the second has contrasts, because
-the slopes of the first already add up to `x`. Fitted level order and transformation constants
+cell means unless `cmc=false`. An interaction follows R: a factor in it has
+contrasts when the formula also has the interaction without that factor, and a
+coefficient for every level when it does not. With `x` in the formula, `x & g` has
+K−1 differences from the first level's slope, and without it (`1 + x & g`) one
+slope per level. Of two such interactions without `x` (`x & g + x & h`), the second
+has contrasts, because the slopes of the first already add up to `x`. For two
+factors, `0 + g & h` has one coefficient per combination,
+`1 + g + h + g & h` has (K₁−1)·(K₂−1), and `1 + g + g & h` has contrasts of `h`
+within each level of `g`. `1 + g & h` is refused: its combinations already add up
+to the intercept. The effects of a group block `(1 + x & g | s)` follow the same
+rule among themselves. Fitted level order and transformation constants
 are preserved by replay. Transformations take no tuning keywords; a term
 computed on a group-level table uses that table's weighting, not observation
 counts. Nested `@brm(...)` marks one likelihood argument as a formula; it

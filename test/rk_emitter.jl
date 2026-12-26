@@ -561,6 +561,13 @@ end
     end
     likelihood = only(BRM._brm_rk_plan(brmi).responses)
     @test (likelihood.family, likelihood.link) === (:bernoulli_probit, :probit)
+    # BRM exports the probit under Stan's name for it.
+    named = BRM._brm_rk_plan(@brm df begin
+        norminvcdf(p) ~ 1 + x
+        b .~ Bernoulli.(p)
+    end)
+    likelihood = only(named.responses)
+    @test (likelihood.family, likelihood.link) === (:bernoulli_probit, :probit)
     brmi = @brm df begin
         cloglog(p) ~ 1 + x
         b .~ Bernoulli.(p)
@@ -1241,18 +1248,35 @@ end
         s ~ Exponential(1)
         y .~ Normal.(mu, s)
     end)
-    # Product mains meet product sums: (x & g) & z sums to x * z.
-    @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
+    # `x * z` holds `x & z`, so `(x & g) & z` has contrasts of `g` beside it.
+    starred = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x * z + (x & g) & z
         s ~ Exponential(1)
         y .~ Normal.(mu, s)
     end)
+    @test [t.label for t in only(starred.predictors).terms] ==
+        [:Intercept, :x, :z, :int_x_x_z, :int_int_x_x_g_lvl_2_x_z, :int_int_x_x_g_lvl_3_x_z]
     # Negated affine cousins collide with an intercept (1 - x).
     @test_throws ErrorException BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + (1 - x) + x & g
         s ~ Exponential(1)
         y .~ Normal.(mu, s)
     end)
+end
+
+@stestset "a number inside a nonlinear term tells columns apart" begin
+    plan(f) = BRM._brm_rk_plan(brm(df, "mu ~ $f\ny .~ Normal.(mu, 1.0)"; mod=@__MODULE__))
+    for f in ("1 + x^2 + x^3 & g", "1 + sin(6.28 * x / 52) + sin(6.28 * x / 26) & g",
+              "1 + log(z + 1) + log(z + 2) & g", "1 + exp(x) + exp(2 * x) & g",
+              "1 + (x > 1) + (x > 2) & g", "1 + 1 / (z + 1) + (1 / (z + 2)) & g",
+              "0 + (x + 2) & g + (x + 3) & h")
+        @test plan(f) !== nothing
+    end
+    # Equal up to a factor or, beside the intercept, a shift of the whole value.
+    for f in ("1 + x^2 + (3 * x^2) & g", "1 + (2 * x)^2 + (x^2) & g", "1 + x + (x + 2) & g",
+              "1 + 2 * x + (x / 3) & g", "1 + log(z + 1) + (2 * log(z + 1) + 3) & g")
+        @test_throws r"structurally singular|affine cousin" plan(f)
+    end
 end
 
 @stestset "shared categorical geometry admission" begin
@@ -1585,6 +1609,15 @@ end
             s ~ Exponential(1)
             y .~ Normal.(mu, s)
         end)
+end
+
+@stestset "r2d2 refuses a term without a share of its allocation" begin
+    paths = (; x=[0.1, 0.4, -0.3, 0.8, 0.2], t=1:5, y=[0.1, 0.2, 0.5, 0.9, 0.3])
+    for (term, name) in (("ar(t)", "ar"), ("me(x, 0.1)", "me"), ("gp(x)", "gp"))
+        model = brm(paths, "mu ~ 1 + x + $term\neffect(mu, :) ~ r2d2()\ny .~ Normal.(mu, 1.0)";
+            mod=@__MODULE__)
+        @test_throws "combines `$name` with `r2d2`" BRM._brm_rk_plan(model)
+    end
 end
 
 @stestset "r2d2 plan shape" begin
@@ -5104,33 +5137,8 @@ end
             y .~ Normal.(mu, s)
         end)
     end
-    # Categorical `&` operands in a ranef LHS stay deferred: SB codes
-    # ranef crosses treatment-coded while the shared recipe is full-rank.
-    rk_throws_admission("categorical") do
-        BRM._brm_rk_plan(@brm df begin
-            mu ~ 1 + x + (1 + x & c | g)
-            s ~ Exponential(1)
-            y .~ Normal.(mu, s)
-        end)
-    end
-    rk_throws_admission("categorical") do
-        BRM._brm_rk_plan(@brm df begin
-            mu ~ 1 + x + (1 + c & h | g)
-            s ~ Exponential(1)
-            y .~ Normal.(mu, s)
-        end)
-    end
-    # The gate recurses through nested crosses.
-    rk_throws_admission("categorical") do
-        BRM._brm_rk_plan(@brm df begin
-            mu ~ 1 + x + (1 + (x & z) & c | g)
-            s ~ Exponential(1)
-            y .~ Normal.(mu, s)
-        end)
-    end
-    # `factor()` inside ranef `&` names the ranef respell, not the bare
-    # column the population path suggests (bare categoricals defer here).
-    rk_throws_admission("inside `&` is not in the draws regime") do
+    # `factor()` inside `&` names the bare column to write instead.
+    rk_throws_admission("not admitted inside `&` operands") do
         BRM._brm_rk_plan(@brm df begin
             mu ~ 1 + x + (1 + x & factor(h; ref=1) | g)
             s ~ Exponential(1)

@@ -54,7 +54,8 @@ The last two are BRM's addition — the **schema link** back to the dataframe:
 - `transform` — the BRM preprocessing kind applied on the way (`:zscale`,
   `:center`, `:standardize`, `:factor`, `:mo`, `:spline`, `:gp`, `:hsgp`,
   `:static`, `:group_index`, `:ranef_factor_dummy`, `:multi_membership`, `:kernel_subject_count`,
-  `:kernel_ragged`, `:axis_extent`, `:declared_extent`, `:protect`, `:constant`),
+  `:kernel_ragged`, `:axis_extent`, `:declared_extent`, `:prior_constant`,
+  `:family_by_code`, `:protect`, `:constant`),
   or `nothing` when the column is passed through untransformed. A
   `name = constant(expr)` input has `transform = :constant` and no `column`:
   replay keeps its fitted value, so a column only `expr` reads is not part of
@@ -655,6 +656,8 @@ _brm_preproc_column(::Val{:total_basis}, _) = nothing
 _brm_preproc_column(::Val{:total_group_design}, _) = nothing
 # A replay keeps a declared length unless it refits, so its fields are optional.
 _brm_preproc_column(::Val{:declared_extent}, _) = nothing
+# So does it with the constants of a prior; the record names their parameter.
+_brm_preproc_column(::Val{:prior_constant}, _) = nothing
 
 # The dataframe columns an observation's `data_source` key holds. A plain
 # response IS its column. A joint response names its member columns. A

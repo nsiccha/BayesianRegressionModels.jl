@@ -1013,7 +1013,7 @@ sb_group_clamped_demo_slic = StanBlocks.@slic begin
     return group_block[group_idx, 1] + group_block[group_idx, 2]
 end
 
-# Zero-inflated Poisson lpmf (per-element + vectorised). Per element:
+# Zero-inflated Poisson. Per element:
 #   y == 0 -> log_sum_exp(log(zi),  log1m(zi) + poisson_lpmf(0  | lambda))
 #   y >  0 ->                       log1m(zi) + poisson_lpmf(y  | lambda)
 # Defined here (not in StanBlocks/builtin.jl) so the BRM frontend can ship
@@ -1030,93 +1030,23 @@ StanBlocks.@deffun begin
             log1m(zi) + poisson_lpmf(y, lambda)
         end
     end
-    zero_inflated_poisson_lpmf(y::int[n], lambda::vector[n], zi::vector[n])::real = begin
-        rv = 0.
-        for i in 1:n
-            rv += zero_inflated_poisson_lpmf(y[i], lambda[i], zi[i])::real
+    zero_inflated_poisson_lpmf(y::int[n], lambda, zi)::real =
+        sum(zero_inflated_poisson_lpmfs(y, lambda, zi))
+    zero_inflated_poisson_lpmfs(y::int, lambda, zi)::real =
+        zero_inflated_poisson_lpmf(y, lambda, zi)
+    zero_inflated_poisson_lpmfs(y::int[n], lambda, zi)::vector[n] =
+        jbroadcasted(zero_inflated_poisson_lpmf, y, lambda, zi)
+    zero_inflated_poisson_rng(lambda::real, zi::real)::int = begin
+        if bernoulli_rng(zi) == 1
+            0
+        else
+            poisson_rng(lambda)
         end
-        rv
     end
-    zero_inflated_poisson_lpmf(y::int[n], lambda::vector[n], zi::real)::real = begin
-        zero_inflated_poisson_lpmf(y, lambda, rep_vector(zi, n))
-    end
-    zero_inflated_poisson_lpmf(y::int[n], lambda::real, zi::vector[n])::real = begin
-        zero_inflated_poisson_lpmf(y, rep_vector(lambda, n), zi)
-    end
-    zero_inflated_poisson_lpmf(y::int[n], lambda::real, zi::real)::real = begin
-        zero_inflated_poisson_lpmf(y, rep_vector(lambda, n), rep_vector(zi, n))
-    end
-    # Hand-rolled per-element loop returning vector[n]. Mirrors the
-    # `ordered_logistic_lpmfs` pattern in StanBlocks/builtin.jl --
-    # avoids `jbroadcasted` which lives in `StanBlocks.builtin` and may
-    # not be reachable from a user-side @deffun's symbol resolver.
-    zero_inflated_poisson_lpmfs(args...) = begin
-        zero_inflated_poisson_lpmf(args...)
-    end
-    zero_inflated_poisson_lpmfs(y::int[n], lambda::vector[n], zi::vector[n]) = begin
-        rv::vector[n]
-        for i in 1:n
-            rv[i] = zero_inflated_poisson_lpmf(y[i], lambda[i], zi[i])
-        end
-        rv
-    end
-    zero_inflated_poisson_lpmfs(y::int[n], lambda::vector[n], zi::real)::vector[n] = begin
-        zero_inflated_poisson_lpmfs(y, lambda, rep_vector(zi, n))
-    end
-    zero_inflated_poisson_lpmfs(y::int[n], lambda::real, zi::vector[n])::vector[n] = begin
-        zero_inflated_poisson_lpmfs(y, rep_vector(lambda, n), zi)
-    end
-    zero_inflated_poisson_lpmfs(y::int[n], lambda::real, zi::real)::vector[n] = begin
-        zero_inflated_poisson_lpmfs(y, rep_vector(lambda, n), rep_vector(zi, n))
-    end
-    # Synthetic-data RNG used by SLIC's generated_quantities. Mirrors the
-    # `binomial_logit_rng(int[n], …)` token-path pattern from
-    # StanBlocks/builtin.jl: takes a sized int[n] token + the params,
-    # writes per-element draws into the output vector.
-    zero_inflated_poisson_rng(int[n], lambda::vector[n], zi::vector[n])::int[n] = begin
-        rv::int[n]
-        for i in 1:n
-            if bernoulli_rng(zi[i]) == 1
-                rv[i] = 0
-            else
-                rv[i] = poisson_rng(lambda[i])
-            end
-        end
-        rv
-    end
-    zero_inflated_poisson_rng(int[n], lambda::vector[n], zi::real)::int[n] = begin
-        rv::int[n]
-        for i in 1:n
-            if bernoulli_rng(zi) == 1
-                rv[i] = 0
-            else
-                rv[i] = poisson_rng(lambda[i])
-            end
-        end
-        rv
-    end
-    zero_inflated_poisson_rng(int[n], lambda::real, zi::vector[n])::int[n] = begin
-        rv::int[n]
-        for i in 1:n
-            if bernoulli_rng(zi[i]) == 1
-                rv[i] = 0
-            else
-                rv[i] = poisson_rng(lambda)
-            end
-        end
-        rv
-    end
-    zero_inflated_poisson_rng(int[n], lambda::real, zi::real)::int[n] = begin
-        rv::int[n]
-        for i in 1:n
-            if bernoulli_rng(zi) == 1
-                rv[i] = 0
-            else
-                rv[i] = poisson_rng(lambda)
-            end
-        end
-        rv
-    end
+    zero_inflated_poisson_cell_rng(dummy, lambda, zi)::int =
+        zero_inflated_poisson_rng(lambda, zi)
+    zero_inflated_poisson_rng(int[n], lambda, zi)::int[n] =
+        jbroadcasted(zero_inflated_poisson_cell_rng, rep_array(0, n), lambda, zi)
 end
 
 # One internal Stan family serves the public typed ordinal composition. The
@@ -1878,60 +1808,12 @@ StanBlocks.@deffun begin
                 (poisson_lccdf(0::int, lambda)::real)
         end
     end
-    hurdle_poisson_lpmf(
-        y::int[n], lambda::vector[n], p_zero::vector[n]
-    )::real = begin
-        rv = 0.
-        for i in 1:n
-            rv += hurdle_poisson_lpmf(y[i], lambda[i], p_zero[i])::real
-        end
-        rv
-    end
-    hurdle_poisson_lpmf(
-        y::int[n], lambda::vector[n], p_zero::real
-    )::real = begin
-        hurdle_poisson_lpmf(y, lambda, rep_vector(p_zero, n))
-    end
-    hurdle_poisson_lpmf(
-        y::int[n], lambda::real, p_zero::vector[n]
-    )::real = begin
-        hurdle_poisson_lpmf(y, rep_vector(lambda, n), p_zero)
-    end
-    hurdle_poisson_lpmf(
-        y::int[n], lambda::real, p_zero::real
-    )::real = begin
-        hurdle_poisson_lpmf(
-            y, rep_vector(lambda, n), rep_vector(p_zero, n))
-    end
-
-    hurdle_poisson_lpmfs(args...) = begin
-        hurdle_poisson_lpmf(args...)
-    end
-    hurdle_poisson_lpmfs(
-        y::int[n], lambda::vector[n], p_zero::vector[n]
-    )::vector[n] = begin
-        rv::vector[n]
-        for i in 1:n
-            rv[i] = hurdle_poisson_lpmf(y[i], lambda[i], p_zero[i])
-        end
-        rv
-    end
-    hurdle_poisson_lpmfs(
-        y::int[n], lambda::vector[n], p_zero::real
-    )::vector[n] = begin
-        hurdle_poisson_lpmfs(y, lambda, rep_vector(p_zero, n))
-    end
-    hurdle_poisson_lpmfs(
-        y::int[n], lambda::real, p_zero::vector[n]
-    )::vector[n] = begin
-        hurdle_poisson_lpmfs(y, rep_vector(lambda, n), p_zero)
-    end
-    hurdle_poisson_lpmfs(
-        y::int[n], lambda::real, p_zero::real
-    )::vector[n] = begin
-        hurdle_poisson_lpmfs(
-            y, rep_vector(lambda, n), rep_vector(p_zero, n))
-    end
+    hurdle_poisson_lpmf(y::int[n], lambda, p_zero)::real =
+        sum(hurdle_poisson_lpmfs(y, lambda, p_zero))
+    hurdle_poisson_lpmfs(y::int, lambda, p_zero)::real =
+        hurdle_poisson_lpmf(y, lambda, p_zero)
+    hurdle_poisson_lpmfs(y::int[n], lambda, p_zero)::vector[n] =
+        jbroadcasted(hurdle_poisson_lpmf, y, lambda, p_zero)
 
     hurdle_poisson_positive_rng(lambda::real)::int = begin
         draw::int[1]
@@ -1948,42 +1830,10 @@ StanBlocks.@deffun begin
             hurdle_poisson_positive_rng(lambda)
         end
     end
-    hurdle_poisson_rng(
-        int[n], lambda::vector[n], p_zero::vector[n]
-    )::int[n] = begin
-        rv::int[n]
-        for i in 1:n
-            rv[i] = hurdle_poisson_rng(lambda[i], p_zero[i])
-        end
-        rv
-    end
-    hurdle_poisson_rng(
-        int[n], lambda::vector[n], p_zero::real
-    )::int[n] = begin
-        rv::int[n]
-        for i in 1:n
-            rv[i] = hurdle_poisson_rng(lambda[i], p_zero)
-        end
-        rv
-    end
-    hurdle_poisson_rng(
-        int[n], lambda::real, p_zero::vector[n]
-    )::int[n] = begin
-        rv::int[n]
-        for i in 1:n
-            rv[i] = hurdle_poisson_rng(lambda, p_zero[i])
-        end
-        rv
-    end
-    hurdle_poisson_rng(
-        int[n], lambda::real, p_zero::real
-    )::int[n] = begin
-        rv::int[n]
-        for i in 1:n
-            rv[i] = hurdle_poisson_rng(lambda, p_zero)
-        end
-        rv
-    end
+    hurdle_poisson_cell_rng(dummy, lambda, p_zero)::int =
+        hurdle_poisson_rng(lambda, p_zero)
+    hurdle_poisson_rng(int[n], lambda, p_zero)::int[n] =
+        jbroadcasted(hurdle_poisson_cell_rng, rep_array(0, n), lambda, p_zero)
 end
 
 # Native-Stan von-Mises density with the two public BRM support contracts made
@@ -2022,50 +1872,12 @@ StanBlocks.@deffun begin
             end
         end
     end
-    brm_von_mises_lpdf(y::vector[n], mu::vector[n], kappa::vector[n],
-                       lo::real, hi::real, principal::int)::real = begin
-        rv = 0.
-        for i in 1:n
-            rv += brm_von_mises_lpdf(y[i], mu[i], kappa[i], lo, hi, principal)::real
-        end
-        rv
-    end
-    brm_von_mises_lpdf(y::vector[n], mu::vector[n], kappa::real,
-                       lo::real, hi::real, principal::int)::real = begin
-        brm_von_mises_lpdf(y, mu, rep_vector(kappa, n), lo, hi, principal)
-    end
-    brm_von_mises_lpdf(y::vector[n], mu::real, kappa::vector[n],
-                       lo::real, hi::real, principal::int)::real = begin
-        brm_von_mises_lpdf(y, rep_vector(mu, n), kappa, lo, hi, principal)
-    end
-    brm_von_mises_lpdf(y::vector[n], mu::real, kappa::real,
-                       lo::real, hi::real, principal::int)::real = begin
-        brm_von_mises_lpdf(y, rep_vector(mu, n), rep_vector(kappa, n), lo, hi, principal)
-    end
-
-    brm_von_mises_lpdfs(args...) = begin
-        brm_von_mises_lpdf(args...)
-    end
-    brm_von_mises_lpdfs(y::vector[n], mu::vector[n], kappa::vector[n],
-                        lo::real, hi::real, principal::int)::vector[n] = begin
-        rv::vector[n]
-        for i in 1:n
-            rv[i] = brm_von_mises_lpdf(y[i], mu[i], kappa[i], lo, hi, principal)
-        end
-        rv
-    end
-    brm_von_mises_lpdfs(y::vector[n], mu::vector[n], kappa::real,
-                        lo::real, hi::real, principal::int)::vector[n] = begin
-        brm_von_mises_lpdfs(y, mu, rep_vector(kappa, n), lo, hi, principal)
-    end
-    brm_von_mises_lpdfs(y::vector[n], mu::real, kappa::vector[n],
-                        lo::real, hi::real, principal::int)::vector[n] = begin
-        brm_von_mises_lpdfs(y, rep_vector(mu, n), kappa, lo, hi, principal)
-    end
-    brm_von_mises_lpdfs(y::vector[n], mu::real, kappa::real,
-                        lo::real, hi::real, principal::int)::vector[n] = begin
-        brm_von_mises_lpdfs(y, rep_vector(mu, n), rep_vector(kappa, n), lo, hi, principal)
-    end
+    brm_von_mises_lpdf(y::vector[n], mu, kappa, lo::real, hi::real, principal::int)::real =
+        sum(brm_von_mises_lpdfs(y, mu, kappa, lo, hi, principal))
+    brm_von_mises_lpdfs(y::real, mu, kappa, lo::real, hi::real, principal::int)::real =
+        brm_von_mises_lpdf(y, mu, kappa, lo, hi, principal)
+    brm_von_mises_lpdfs(y::vector[n], mu, kappa, lo::real, hi::real, principal::int)::vector[n] =
+        jbroadcasted(brm_von_mises_lpdf, y, mu, kappa, lo, hi, principal)
 
     brm_von_mises_rng(mu::real, kappa::real,
                       lo::real, hi::real, principal::int)::real = begin
@@ -2083,38 +1895,10 @@ StanBlocks.@deffun begin
             end
         end
     end
-    brm_von_mises_rng(vector[n], mu::vector[n], kappa::vector[n],
-                      lo::real, hi::real, principal::int)::vector[n] = begin
-        rv::vector[n]
-        for i in 1:n
-            rv[i] = brm_von_mises_rng(mu[i], kappa[i], lo, hi, principal)
-        end
-        rv
-    end
-    brm_von_mises_rng(vector[n], mu::vector[n], kappa::real,
-                      lo::real, hi::real, principal::int)::vector[n] = begin
-        rv::vector[n]
-        for i in 1:n
-            rv[i] = brm_von_mises_rng(mu[i], kappa, lo, hi, principal)
-        end
-        rv
-    end
-    brm_von_mises_rng(vector[n], mu::real, kappa::vector[n],
-                      lo::real, hi::real, principal::int)::vector[n] = begin
-        rv::vector[n]
-        for i in 1:n
-            rv[i] = brm_von_mises_rng(mu, kappa[i], lo, hi, principal)
-        end
-        rv
-    end
-    brm_von_mises_rng(vector[n], mu::real, kappa::real,
-                      lo::real, hi::real, principal::int)::vector[n] = begin
-        rv::vector[n]
-        for i in 1:n
-            rv[i] = brm_von_mises_rng(mu, kappa, lo, hi, principal)
-        end
-        rv
-    end
+    brm_von_mises_cell_rng(dummy, mu, kappa, lo::real, hi::real, principal::int)::real =
+        brm_von_mises_rng(mu, kappa, lo, hi, principal)
+    brm_von_mises_rng(vector[n], mu, kappa, lo::real, hi::real, principal::int)::vector[n] =
+        jbroadcasted(brm_von_mises_cell_rng, rep_vector(0., n), mu, kappa, lo, hi, principal)
 end
 
 # The family's own support (stanblocks-use §8, "A bound may read the family's
@@ -2161,42 +1945,12 @@ StanBlocks.@deffun begin
             end
         end
     end
-    brm_inverse_gaussian_lpdf(y::vector[n], mu::vector[n], lambda::vector[n])::real = begin
-        rv = 0.
-        for i in 1:n
-            rv += brm_inverse_gaussian_lpdf(y[i], mu[i], lambda[i])::real
-        end
-        rv
-    end
-    brm_inverse_gaussian_lpdf(y::vector[n], mu::vector[n], lambda::real)::real = begin
-        brm_inverse_gaussian_lpdf(y, mu, rep_vector(lambda, n))
-    end
-    brm_inverse_gaussian_lpdf(y::vector[n], mu::real, lambda::vector[n])::real = begin
-        brm_inverse_gaussian_lpdf(y, rep_vector(mu, n), lambda)
-    end
-    brm_inverse_gaussian_lpdf(y::vector[n], mu::real, lambda::real)::real = begin
-        brm_inverse_gaussian_lpdf(y, rep_vector(mu, n), rep_vector(lambda, n))
-    end
-
-    brm_inverse_gaussian_lpdfs(args...) = begin
-        brm_inverse_gaussian_lpdf(args...)
-    end
-    brm_inverse_gaussian_lpdfs(y::vector[n], mu::vector[n], lambda::vector[n])::vector[n] = begin
-        rv::vector[n]
-        for i in 1:n
-            rv[i] = brm_inverse_gaussian_lpdf(y[i], mu[i], lambda[i])
-        end
-        rv
-    end
-    brm_inverse_gaussian_lpdfs(y::vector[n], mu::vector[n], lambda::real)::vector[n] = begin
-        brm_inverse_gaussian_lpdfs(y, mu, rep_vector(lambda, n))
-    end
-    brm_inverse_gaussian_lpdfs(y::vector[n], mu::real, lambda::vector[n])::vector[n] = begin
-        brm_inverse_gaussian_lpdfs(y, rep_vector(mu, n), lambda)
-    end
-    brm_inverse_gaussian_lpdfs(y::vector[n], mu::real, lambda::real)::vector[n] = begin
-        brm_inverse_gaussian_lpdfs(y, rep_vector(mu, n), rep_vector(lambda, n))
-    end
+    brm_inverse_gaussian_lpdf(y::vector[n], mu, lambda)::real =
+        sum(brm_inverse_gaussian_lpdfs(y, mu, lambda))
+    brm_inverse_gaussian_lpdfs(y::real, mu, lambda)::real =
+        brm_inverse_gaussian_lpdf(y, mu, lambda)
+    brm_inverse_gaussian_lpdfs(y::vector[n], mu, lambda)::vector[n] =
+        jbroadcasted(brm_inverse_gaussian_lpdf, y, mu, lambda)
 
     brm_inverse_gaussian_rng(mu::real, lambda::real)::real = begin
         if mu <= 0.
@@ -2222,34 +1976,10 @@ StanBlocks.@deffun begin
             end
         end
     end
-    brm_inverse_gaussian_rng(vector[n], mu::vector[n], lambda::vector[n])::vector[n] = begin
-        rv::vector[n]
-        for i in 1:n
-            rv[i] = brm_inverse_gaussian_rng(mu[i], lambda[i])
-        end
-        rv
-    end
-    brm_inverse_gaussian_rng(vector[n], mu::vector[n], lambda::real)::vector[n] = begin
-        rv::vector[n]
-        for i in 1:n
-            rv[i] = brm_inverse_gaussian_rng(mu[i], lambda)
-        end
-        rv
-    end
-    brm_inverse_gaussian_rng(vector[n], mu::real, lambda::vector[n])::vector[n] = begin
-        rv::vector[n]
-        for i in 1:n
-            rv[i] = brm_inverse_gaussian_rng(mu, lambda[i])
-        end
-        rv
-    end
-    brm_inverse_gaussian_rng(vector[n], mu::real, lambda::real)::vector[n] = begin
-        rv::vector[n]
-        for i in 1:n
-            rv[i] = brm_inverse_gaussian_rng(mu, lambda)
-        end
-        rv
-    end
+    brm_inverse_gaussian_cell_rng(dummy, mu, lambda)::real =
+        brm_inverse_gaussian_rng(mu, lambda)
+    brm_inverse_gaussian_rng(vector[n], mu, lambda)::vector[n] =
+        jbroadcasted(brm_inverse_gaussian_cell_rng, rep_vector(0., n), mu, lambda)
 end
 
 # The positive half-line is the family's own support (stanblocks-use §8): its
@@ -4827,6 +4557,12 @@ function _sb_cdar_redraw!(new_data, handled, e::PreprocEntry, df, step_raw, step
     step_idx, lev_idx .+ length(fitted)
 end
 
+# A program reads a column of reals as a `vector`, so whole numbers in its new
+# rows are reals too.
+_sb_as_fitted(column, _fitted) = column
+_sb_as_fitted(column::AbstractVector{<:Integer}, ::AbstractVector{<:AbstractFloat}) =
+    Float64.(column)
+
 """
     reprocess(sb::SBBRMI, new_df; freeze_constants=true,
               resample_groups=(), condition_groups=(;), resample_covariates=(),
@@ -5136,9 +4872,9 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
         elseif v isa AbstractVector
             if has_column
                 # pass-through (plain / me obs / ar time)
+                column = _sb_as_fitted(_brm_df_column(new_df, k), v)
                 new_data[k] = haskey(masked, k) ? _brm_axis_values(
-                    _brm_df_column(new_df, k), masked[k], "sbimpl: reprocess: data column `$k`") :
-                    _brm_df_column(new_df, k)
+                    column, masked[k], "sbimpl: reprocess: data column `$k`") : column
             else
                 _brm_raise_replay_failure(new_df, k)
                 error(
@@ -5180,10 +4916,11 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
             end
         end
     end
-    # 3. Derived interactions depend on operands regenerated in steps 1-2.
-    for (key, e) in sb.preproc
-        e.kind === :interaction || continue
-        _sb_reprocess_entry!(new_data, new_preproc, handled, key, e, new_df, freeze_constants)
+    # 3. Derived interactions depend on operands regenerated in steps 1-2, and a
+    #    product inside a product (`x & z & g`) on the inner one.
+    for key in _sb_interaction_order(sb.preproc)
+        _sb_reprocess_entry!(new_data, new_preproc, handled, key, sb.preproc[key], new_df,
+            freeze_constants)
     end
     # The cell recipes above use raw labels/coordinates to regenerate their
     # numeric inputs. StanBlocks types every data key, including unused ones.

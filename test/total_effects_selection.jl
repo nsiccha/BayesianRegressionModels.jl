@@ -126,6 +126,21 @@ end
     end
 end
 
+@testset "a population curve sets the other blocks of a selected factor to zero" begin
+    sb = SBBRMI(selection_builder(SELECTION_DATA); mod=@__MODULE__,
+                total_groups=[:unit => [:base]])
+    names = BridgeStan.param_unc_names(instantiate(sb, "population").model)
+    draws = 0.3 .* randn(Xoshiro(4), 3, length(names))
+    population = population_draws(sb, draws, names; groups=:unit, rng=Xoshiro(5))
+    # `amp`, `noise` and `c1` keep ordinary effects of the same units.
+    blocks = ranef_blocks(sb)
+    @test length(blocks) == 3
+    for block in blocks
+        coordinates = vec(BRM.ranef_coordinates(block, names))
+        @test !iszero(draws[:, coordinates]) && iszero(population[:, coordinates])
+    end
+end
+
 @testset "truncated scale priors: only a lower bound of zero" begin
     T(prior) = BRM._sb_total_scale_prior(prior)
     N = BRM.ExprColumn(Normal, 0.0, 1.0)

@@ -250,10 +250,23 @@ end
         @test hsgp_input.column === nothing
 
         replay_df = gp_term_df(; shift_x=0.25, shift_x2=0.4)
-        replay_exact = reprocess(sb_exact, replay_df)
+        # An exact `gp` holds one latent value per fitted row, so it replays on
+        # the fitted rows or the first of them.
+        first_rows(n) = map(c -> c[1:n], df)
+        replay_exact = reprocess(sb_exact, first_rows(3))
+        for other in (replay_df, map(reverse, df))
+            @test_throws ["`gp(x, x2)` holds one latent value per fitted row",
+                          "freeze_constants=false"] reprocess(sb_exact, other)
+        end
+        refit_exact = reprocess(sb_exact, replay_df; freeze_constants=false)
+        # The rows of the new fit are the ones a later replay is held to.
+        @test reprocess(refit_exact, replay_df).data[:X_gp_x_x2] ==
+              refit_exact.data[:X_gp_x_x2]
+        @test_throws "fitted row" reprocess(refit_exact, df)
         replay_hsgp = reprocess(sb_hsgp, replay_df)
         replay_grouped = reprocess(sb_grouped, replay_df)
-        @test replay_exact.data[:X_gp_x_x2] != sb_exact.data[:X_gp_x_x2]
+        @test replay_exact.data[:X_gp_x_x2] == sb_exact.data[:X_gp_x_x2][1:3, :]
+        @test refit_exact.data[:X_gp_x_x2] != sb_exact.data[:X_gp_x_x2]
         @test replay_hsgp.data[:PHI_hsgp_x_x2] != sb_hsgp.data[:PHI_hsgp_x_x2]
         @test replay_grouped.data[:g_idx] == sb_grouped.data[:g_idx]
         @test replay_grouped.data[:PHI_hsgp_x_by_g] !=

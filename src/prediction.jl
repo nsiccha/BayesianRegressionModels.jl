@@ -806,6 +806,14 @@ function _ranef_select(blocks, groups; grouped_hsgp=())
     unique!(b -> b.binding, out)
 end
 
+# The ordinary blocks a population-level curve sets to zero for the selected
+# factors. A factor with an exact total block need not have an ordinary one as
+# well, but another predictor's on the same factor belongs to the selection.
+_ranef_select_beside_totals(blocks, selected, total_factors; grouped_hsgp=()) =
+    unique!(b -> b.binding, vcat(
+        _ranef_select(blocks, setdiff(selected, total_factors); grouped_hsgp),
+        filter(b -> any(g -> _ranef_group_matches(b, g), total_factors), blocks)))
+
 # Julia-side fresh standardised draws survive ONLY where no StanBlocks
 # generated-quantities re-draw exists: stratified `gr(g, by=b)` blocks
 # (`by !== nothing`), typed `mm(...)` blocks (`group isa Tuple`) and plain
@@ -971,7 +979,6 @@ function population_draws(model, draws::AbstractMatrix, unc_names; groups,
     isempty(s2z_hit) || throw(ArgumentError(
         "population draws for S2Z block(s) $(join(sort!(collect(Set(b.group for b in s2z_hit))), ", ")) need recovery-aware population projection, which is not implemented yet"))
     all_totals = filter(b -> b.group in selected,total_effect_blocks(model))
-    remaining = setdiff(selected,Set(b.group for b in all_totals))
     # A grouped HSGP's per-level weights and hyper effects are the grouping's
     # effects too, though `ranef_blocks` does not list them.
     hsgp_blocks = filter(b -> b.group in selected, _grouped_hsgp_blocks(model, stan))
@@ -979,9 +986,9 @@ function population_draws(model, draws::AbstractMatrix, unc_names; groups,
     # groups by (`hsgp(...; by = entry.g)` → `groups = :g`).
     member_blocks = filter(b -> b.group in selected, _member_grouped_hsgp_blocks(model, stan))
     member_ranef = filter(b -> b.group in selected, _member_ranef_blocks(model, stan))
-    all_blocks = isempty(remaining) ? RanefBlock[] :
-        _ranef_select(_ranef_blocks(model, stan), remaining;
-                      grouped_hsgp=vcat(hsgp_blocks, member_blocks, member_ranef))
+    all_blocks = _ranef_select_beside_totals(_ranef_blocks(model, stan), selected,
+        Set(b.group for b in all_totals);
+        grouped_hsgp=vcat(hsgp_blocks, member_blocks, member_ranef))
     # A generated block has no coordinate in `draws`; Stan draws its effects
     # when generated quantities are evaluated (see the docstring).
     blocks = filter(b -> !b.generated, all_blocks)

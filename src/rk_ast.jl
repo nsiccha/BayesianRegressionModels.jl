@@ -3007,7 +3007,8 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                     push!(scalar_stmts, Expr(:call, :~, coef, call))
                     _rk_coordinate_record!(coordinates, (; kind=:horseshoe,
                         predictor=predictor.name, coefficient=term.addressee,
-                        declaration=coef, locals, logdensity_offset=log(2)))
+                        declaration=coef, locals, global_scale=hs_tau, ratio,
+                        logdensity_offset=log(2)))
                 else
                     push!(scalar_stmts, scalar_coefficient!(index, term, override))
                 end

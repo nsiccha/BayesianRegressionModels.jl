@@ -4,23 +4,11 @@
 
     dataset = Dataset()
 
-    # Stan compile concurrency control: per-.stan-path locks for the
-    # "ensure file written + compile_model" sequence (without these, two
-    # requests for the same model `make` concurrently into the same .so
-    # target and corrupt it — subsequent dlopen segfaults Julia, no
-    # stack, no OOM, just process gone), plus a global lock that
-    # serializes ALL compiles across paths (gallery-opening N cards
-    # spawns N parallel `make` jobs at -O3-scale memory peaks, which
-    # OOM-killed a 3.8 GB host). Holding the global lock around
-    # `compile_model` caps the box at one compile in flight; StanModel
-    # construction is left outside the lock (cheap dlopen).
-    @struct stan_locks = begin
-        # Keyed by absolute .stan path. Entries are never reaped; one per
-        # distinct compiled model. `get!(ReentrantLock, per_path, path)`
-        # lazily creates.
-        per_path = ThreadsafeDict{String,ReentrantLock}()
-        global_lock = ReentrantLock()
-    end
+    # One Stan compile at a time. `StanBlocks.stan_library` guards each program
+    # itself, but compiles different ones at the same time, and opening N gallery
+    # cards then runs N C++ builds whose memory a 3.8 GB host does not have.
+    # Building the StanModel stays outside the lock (a cheap dlopen).
+    compile_lock = ReentrantLock()
     # Per-(formula, namespace) cache of the rendered auto-PPC HTML element.
     # The underlying Stan fit is already memoized via polling_fetchindex /
     # @memo! on `r.stan.*`, but `build_ppc_section` itself is non-trivial
@@ -60,48 +48,15 @@
         # step_chain's tuple-path specs (e.g. `(:stan, :src)`).
         @struct stan = begin
             src = stan_code(sbbrmi)
-            # Hash-keyed cache path so identical Stan source reuses the same
-            # .stan (and co-located .so) across requests. `BridgeStan.compile_model`
-            # invokes make, which skips when the .so is newer than the .stan —
-            # so a cache hit resolves in milliseconds instead of re-running
-            # the C++ build.
-            # Hash folds in the make-args so changing compile flags (e.g.
-            # adding STAN_THREADS=true) naturally routes to a fresh path and
-            # triggers a rebuild — BridgeStan doesn't support reloading a
-            # previously-dlopened .so, so we can't reuse old binaries.
-            # `O=0` overrides Stan's default `-O3` (set in
-            # stan_math/make/compiler_flags as `O ?= 3`). Templated Stan
-            # headers blow up g++'s memory at -O3 -- ~2 GB peak per
-            # invocation, which OOM-kills julia on a 3.8 GB host.
-            # -O0 cuts that ~3x at the cost of slower model run-time
-            # (acceptable for a pipeline-explorer demo). The hash includes
-            # make_args so old -O3 .so caches are not reused.
-            _make_args = ["O=0", "STAN_THREADS=true"]
-            file = begin
-                p = joinpath(tempdir(), "brm_stan",
-                             string(hash((src, _make_args))) * ".stan")
-                mkpath(dirname(p))
-                p
-            end
-            # Serialize file-write + compile per .stan path. Two threads
-            # racing into the same `make` invocation produced a half-written
-            # `.so` whose subsequent dlopen segfaulted Julia (the make race
-            # is independently real -- see commit message of the original
-            # lock fix). The lock is held only for the file-write +
-            # compile_model call; StanModel construction is left unguarded
-            # because per-task ReentrantLocks combined with progress-yields
-            # appeared to deadlock the chain in practice.
-            lib = Base.lock(get!(ReentrantLock, stan_locks.per_path, file)) do
-                @info "[stan] before compile_model" file
-                isfile(file) || write(file, src)
-                # Hold the global compile lock only across the actual `make`
-                # invocation -- per-path lock above already short-circuits
-                # cache hits cheaply, so the global queue only fills up with
-                # genuine first-time compiles.
-                rv = Base.lock(stan_locks.global_lock) do
-                    BridgeStan.compile_model(file; make_args=_make_args)
-                end
-                @info "[stan] after compile_model" file
+            # `stan_library` builds in a private directory, publishes only a
+            # finished library, and finds it again for the same source and flags,
+            # also from another process. `O=0` replaces Stan's `-O3`, whose
+            # ~2 GB peak per build a 3.8 GB host does not survive; the model then
+            # runs slower, which a pipeline explorer can afford.
+            lib = Base.lock(compile_lock) do
+                @info "[stan] before stan_library"
+                rv = StanBlocks.stan_library(src; make_args=["O=0", "STAN_THREADS=true"])
+                @info "[stan] after stan_library" rv
                 rv
             end
             # SB's `stan_data` walks the SlicModel → StanModel tracing which

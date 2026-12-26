@@ -90,7 +90,8 @@ Julia's rules.
   `y .~ truncated.(Normal.(mu, s); lower=0.0)` uses the same lower bound for
   all rows.
 - Predictor formulas keep their own operators. In `mu ~ 1 + x * z + (1 | g)`,
-  `*` is the interaction and `|` the grouping.
+  `*` stands for both main effects and their interaction, `x + z + x & z`, and
+  `|` for the grouping.
 
 ### Migrating a model from BRM 0.2
 

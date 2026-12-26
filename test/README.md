@@ -1107,7 +1107,7 @@ model checks NLME unit attribution and unit/full-model density and gradient
 agreement. The survival
 event is an explicit likelihood factor; normalized moments alone do not add it.
 The exact Distributions fork and StanBlocks revisions are pinned in
-`setup_env.jl` and `Project.toml`; the bootstrap can materialize review
+`Project.toml`; the bootstrap can materialize review
 candidates from the fleet mirrors before their publication.
 
 `smc_laplace_matrixfree.jl` checks fixed-target checkpoint replay, owned
@@ -1944,6 +1944,15 @@ the fitted interval on that axis, and an explicit `domain=` fits it fresh.
 StanBlocks revision pinned by `setup_env.jl` and checks the public flat
 predictive segments, bound pointwise likelihood, and refusal of a missing
 non-response ragged input.
+
+`predict_new_levels.jl` predicts rows of an `SBBRMI` fit that name fitted and
+new group levels together. Fitted levels keep their effects, new ones are drawn
+for every posterior draw, rows that are new in the same groupings equal the
+replay and transport written out, and a new level of a grouping that
+`new_levels` does not name, or a divided `@plate` cell, is refused.
+
+`prior_constants_replay.jl` replays priors whose constants are data on `SBBRMI`,
+with the fit's constants and refitted.
 
 `s2z_omitted_response.jl` checks `s2z_groups` when a response is omitted. A
 predictor that no observed likelihood reaches keeps its block conventional, in
@@ -3222,8 +3231,8 @@ These focused scripts use RK's public `recipe_inventory` and
 in an environment carrying RK `db4f16aa0f3d768e376269429ec613691c743b13`
 or a descendant containing both APIs and the precompiled graph allocation
 repair and native prepared-callback Reverse repair. The matching nested
-packages share the same checkout. The standard
-`test/setup_env.jl` pin and `test/Project.toml` source revision carry that floor:
+packages share the same checkout. The
+`test/Project.toml` source revision carries that floor:
 
 ```sh
 julia --project=test test/setup_env.jl

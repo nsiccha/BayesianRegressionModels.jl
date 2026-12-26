@@ -38,7 +38,11 @@ end
         write(joinpath(package, "src", "$name.jl"), """
             module $name
             using BayesianRegressionModels
-            const template = brm("mu ~ 1 + x; y .~ Normal.(mu, 1)"; mod=@__MODULE__)
+            # One call records them all. Its first record makes the table, which
+            # Julia 1.12 and later need not show to the call still running.
+            workload() = [brm("mu ~ 1 + \$x; y .~ Normal.(mu, 1)"; mod=@__MODULE__)
+                          for x in ("x", "z", "w")]
+            const templates = workload()
             end
             """)
         pushfirst!(LOAD_PATH, directory)
@@ -46,7 +50,7 @@ end
             workload = Base.require(Main, Symbol(name))
             table = BRM._brm_image_table(workload)
             @test table isa BRM._BRMImagePrograms
-            @test !isempty(table.builders)
+            @test length(table.builders) == 3
             entry = first(table.builders)
             @test BRM._brm_image_find(:builders, entry.source) === entry
             @test count(t -> t === table, BRM._BRM_LOADED_PROGRAMS) == 1

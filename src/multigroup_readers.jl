@@ -52,8 +52,9 @@ locations as the term takes its own, one vector per coordinate axis
 and one column per axis. At a fitted level's own
 coordinates this is that level's fitted series; at any other location it is
 the term's prediction there from the same draws (a neighbour prediction for a
-held-out level). `draws` and `constrained_names` are as for
-[`brm_multigroup_coherence`](@ref).
+held-out level). A term with `anchor=` is zero at its anchor. One with
+`orthogonal_to=` is refused: its projection belongs to each level's fitted rows.
+`draws` and `constrained_names` are as for [`brm_multigroup_coherence`](@ref).
 """
 function brm_multigroup_field(d::BRMDescriptor, draws::AbstractMatrix,
                               constrained_names; times, coordinates,
@@ -99,10 +100,12 @@ function _brm_multigroup_coordinate_term(d::BRMDescriptor, predictor)
     # A constant `lambda` held in a data field is read by that name.
     lambda = haskey(k, :lambda_level) ? get(data, k.lambda_level, k.lambda_level) :
         _brm_multigroup_own_lambda(x.target)
+    basis = d.plan.preproc[k.PHI].const_
     common = (; target=x.target, predictor=_brm_multigroup_term_predictor(d, x),
         iso=_brm_multigroup_iso(x),
         omega2=_brm_multigroup_matrix(data[k.omega2]),
-        fits=d.plan.preproc[k.PHI].const_.fits, K=d.plan.preproc[k.PHI].const_.K,
+        fits=basis.fits, basis.K, anchor=get(basis, :anchor, nothing),
+        orthogonal=get(basis, :orthogonal_to, nothing),
         coordinates, block=k.beta, n_basis=size(data[k.omega2], 1),
         # a declared or constant `lambda`, or the term's own (`<term>_lambda`)
         lambda)
@@ -237,11 +240,20 @@ function _brm_multigroup_field(term, values, times, locations)
     D = size(term.omega2, 2)
     D == 1 || error("brm_multigroup_field: the term has $D time axes; " *
                     "`times` reads one")
+    # The projection is fitted per level on that level's rows, so it has no
+    # value at another location, and the curve without it is not the term.
+    isnothing(term.orthogonal) || error(
+        "brm_multigroup_field: the term `$(term.target)` has `orthogonal_to=" *
+        "$(repr(term.orthogonal))`, whose projection belongs to each level's " *
+        "fitted rows and is not defined at other times and locations. Read the " *
+        "term's value at the fitted rows instead")
     center, L = only(term.fits)
     all(t -> abs(t - center) <= L, times) || error(
         "brm_multigroup_field: `times` must lie in the term's basis interval " *
         "[$(center - L), $(center + L)]")
     PHI, _ = _brm_apply_hsgp(term.fits, (times,), term.K)
+    isnothing(term.anchor) || (PHI = PHI .- first(_brm_apply_hsgp(
+        term.fits, Tuple([value] for value in term.anchor), term.K)))
     S = length(values.sigma)
     out = Array{Float64}(undef, S, length(times), size(locations, 1))
     for s in 1:S

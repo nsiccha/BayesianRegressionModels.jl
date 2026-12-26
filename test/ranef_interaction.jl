@@ -3,10 +3,10 @@
 # Run: julia --project=test test/ranef_interaction.jl
 #
 # A random slope may be an interaction term: `(Srace + Sobj + Srace & Sobj |
-# subject)` lowers the `&` through the SAME treatment-coded expander as the
-# population path (cont×cont / cont×cat / cat×cat), so the Z column is the
-# elementwise product (or dummy products) and shared-`|ID|` margins / `sd()`
-# addresses use the exact emitted `int_…` symbols. Without the ranef intercept
+# subject)` has the columns the population path gives the `&` (cont×cont /
+# cont×cat / cat×cat), coded by the effects beside it in the block, so the Z
+# column is the elementwise product (or dummy products) and shared-`|ID|` margins
+# / `sd()` addresses use the exact emitted `int_…` symbols. Without the ranef intercept
 # the term fell through to the protect-style materializer, which broadcasts
 # `&` over raw vectors and dies with
 # `MethodError: no method matching &(::Float64, ::Float64)`
@@ -68,8 +68,11 @@ end
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     @test sb.data[:int_x_x_g_lvl_2] == df.x .* (df.g .== 2)
     @test sb.data[:int_x_x_g_lvl_3] == df.x .* (df.g .== 3)
-    @test sb.data[:int_g_lvl_2_x_h_lvl_2] == (df.g .== 2) .* (df.h .== 2)
-    @test sb.data[:int_g_lvl_3_x_h_lvl_2] == (df.g .== 3) .* (df.h .== 2)
+    @test !haskey(sb.data, :int_x_x_g_lvl_1)
+    # Without an intercept in the block `g & h` has one column per combination.
+    for g in 1:3, h in 1:2
+        @test sb.data[Symbol(:int_g_lvl_, g, :_x_h_lvl_, h)] == (df.g .== g) .* (df.h .== h)
+    end
     code = StanBlocks.stan_code(sb)
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
@@ -90,7 +93,7 @@ end
     end)(df)
     margins = BRM.ranefcoefnames(brmi, :p)
     @test [m.coefficient for m in margins] ==
-          [:Intercept, :int_x_x_g_lvl_2, :int_x_x_g_lvl_3]
+          [:Intercept, :int_x_x_g_lvl_1, :int_x_x_g_lvl_2, :int_x_x_g_lvl_3]
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     @test sb.data[:int_x_x_g_lvl_2] == df.x .* (df.g .== 2)
     code = StanBlocks.stan_code(sb)
