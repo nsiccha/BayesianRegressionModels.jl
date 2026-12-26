@@ -598,14 +598,40 @@ function _family_cholesky(m::BRM.BRMNLMEModel, ω)
         for f in eachindex(m.view.family_sizes)]
 end
 
-# The sparse Laplace problem of a set of families, built on first use: its
-# blocks are exactly those families' blocks, and each of its terms belongs to
-# the subject the model attributes its density to.
-function _laplace_problem(m::BRM.BRMNLMEModel, integrated)
-    key = sort!(unique(collect(Int, integrated)))
-    built = get!(() -> _build_laplace_problem(m, key), m.laplace, key)
-    built isa Exception && throw(built)
-    built
+# A problem holds its last search, CHOLMOD factor and AD workspaces as mutable
+# state, so one call at a time may use it. Calls on several tasks
+# (`WarmupHMCNUTS(threads = true)`) each take their own from the set's pool, at most
+# one per Julia thread (`BRM._brm_nlme_with_pooled`). The state of a mode search
+# refers to the problem's factor, which the next search overwrites: `f` holds the
+# problem until it has read everything it needs. A search starts from the prior,
+# so a call's result does not depend on which problem ran it.
+function _with_laplace(f::F, m::BRM.BRMNLMEModel, integrated) where {F}
+    pool = _laplace_pool(m, sort!(unique(collect(Int, integrated))))
+    pool isa Exception && throw(pool)
+    BRM._brm_nlme_with_pooled(f, () -> _copy_laplace_problem(pool), pool)
+end
+
+# The pool of a set of families, its first problem built on first use, or the
+# refusal of a set the sparse Laplace does not take.
+_laplace_pool(m::BRM.BRMNLMEModel, key) = lock(m.laplace_lock) do
+    get!(m.laplace, key) do
+        built = _build_laplace_problem(m, key)
+        built isa Exception ? built : BRM._brm_nlme_pool(built)
+    end
+end
+
+# A further problem, for a call that overlaps the others: a copy of one no call
+# is using, since an evaluation writes its workspaces and prepares some on first
+# use. The backend and its data are read-only, so the copies share them.
+function _copy_laplace_problem(pool)
+    BRM._brm_nlme_check_overlap()
+    L = BRM._brm_nlme_take_idle!(pool)
+    try
+        shared = IdDict{Any,Any}(L.p.backend => L.p.backend)
+        merge(L, (; p=Base.deepcopy_internal(L.p, shared)))
+    finally
+        BRM._brm_nlme_return!(pool, L)
+    end
 end
 
 # A structural refusal is kept, so optional capability probes return false
@@ -619,6 +645,9 @@ function _build_laplace_problem(m::BRM.BRMNLMEModel, key)
     end
 end
 
+# The sparse Laplace problem of a set of families: its blocks are exactly those
+# families' blocks, and each of its terms belongs to the subject the model
+# attributes its density to.
 function _new_laplace_problem(m::BRM.BRMNLMEModel, key)
     nf = length(m.view.families)
     all(f -> 1 <= f <= nf, key) || throw(ArgumentError(
@@ -696,8 +725,7 @@ function NE.provides_laplace_gradient(m::BRM.BRMNLMEModel)
     all(f -> f.fixed === nothing && f.stratum === nothing, m.view.families) ||
         return false
     key = collect(eachindex(m.view.families))
-    get!(() -> _build_laplace_problem(m, key), m.laplace, key) isa Exception && return false
-    true
+    !(_laplace_pool(m, key) isa Exception)
 end
 
 # The packed point of (θ, σ, ω, H) for a set of families, and the problem's
@@ -735,20 +763,22 @@ function _laplace_point(m::BRM.BRMNLMEModel, L, subjects, θ, σ, ω, H)
     u, mapping
 end
 
-function _laplace_state(m::BRM.BRMNLMEModel, integrated, subjects, θ, σ, ω, H)
-    L = _laplace_problem(m, integrated)
+function _laplace_state(m::BRM.BRMNLMEModel, L, subjects, θ, σ, ω, H)
     u, mapping = _laplace_point(m, L, subjects, θ, σ, ω, H)
-    u === nothing && return L, nothing, mapping
+    u === nothing && return nothing, mapping
     state = BRM._brm_spl_mode!(L.p, u[L.p.population])
-    L, (state.finite ? state : nothing), mapping
+    (state.finite ? state : nothing), mapping
 end
 
 _laplace_values(m, L, state, subjects) =
     BRM._brm_spl_unit_values(L.p, state, L.owners, length(m.view.levels))[subjects]
 
-function NE.laplace_conditionals_and_gradients(m::BRM.BRMNLMEModel, integrated, subjects,
-        θ, σ, ω, H)
-    L, state, _ = _in_support(() -> _laplace_state(m, integrated, subjects, θ, σ, ω, H))
+NE.laplace_conditionals_and_gradients(m::BRM.BRMNLMEModel, integrated, subjects,
+        θ, σ, ω, H) = _with_laplace(m, integrated) do L
+    _laplace_gradients(m, L, subjects, θ, σ, ω, H)
+end
+function _laplace_gradients(m, L, subjects, θ, σ, ω, H)
+    state, _ = _in_support(() -> _laplace_state(m, L, subjects, θ, σ, ω, H))
     G = H isa AbstractMatrix ? zeros(Float64, size(H)) :
         [zeros(Float64, length(h)) for h in H]
     state === nothing && return fill(-Inf, length(subjects)), G
@@ -765,8 +795,12 @@ function NE.laplace_conditionals_and_gradients(m::BRM.BRMNLMEModel, integrated, 
     ℓ, G
 end
 
-function NE.laplace_conditional_moments(m::BRM.BRMNLMEModel, integrated, subjects, θ, σ, ω, H)
-    L, state, _ = _in_support(() -> _laplace_state(m, integrated, subjects, θ, σ, ω, H))
+NE.laplace_conditional_moments(m::BRM.BRMNLMEModel, integrated, subjects, θ, σ, ω, H) =
+    _with_laplace(m, integrated) do L
+        _laplace_moments(m, L, subjects, θ, σ, ω, H)
+    end
+function _laplace_moments(m, L, subjects, θ, σ, ω, H)
+    state, _ = _in_support(() -> _laplace_state(m, L, subjects, θ, σ, ω, H))
     M = H isa AbstractMatrix ? Matrix{Float64}(H) : [Vector{Float64}(h) for h in H]
     state === nothing && return fill(-Inf, length(subjects)), M,
         [Matrix{Float64}[] for _ in subjects]
@@ -797,9 +831,12 @@ function NE.laplace_conditional_moments(m::BRM.BRMNLMEModel, integrated, subject
     ℓ, M, C
 end
 
-function NE.laplace_conditionals_and_population_gradient(m::BRM.BRMNLMEModel, integrated,
-        subjects, θ, σ, ω, H)
-    L, state, mapping = _in_support(() -> _laplace_state(m, integrated, subjects, θ, σ, ω, H))
+NE.laplace_conditionals_and_population_gradient(m::BRM.BRMNLMEModel, integrated,
+        subjects, θ, σ, ω, H) = _with_laplace(m, integrated) do L
+    _laplace_population_gradient(m, L, subjects, θ, σ, ω, H)
+end
+function _laplace_population_gradient(m, L, subjects, θ, σ, ω, H)
+    state, mapping = _in_support(() -> _laplace_state(m, L, subjects, θ, σ, ω, H))
     state === nothing && return fill(-Inf, length(subjects)), fill(NaN, length(θ)),
         fill(NaN, length(σ)), fill(NaN, length(ω))
     ℓ = _laplace_values(m, L, state, subjects)

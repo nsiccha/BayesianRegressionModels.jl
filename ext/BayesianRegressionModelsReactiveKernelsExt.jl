@@ -6,6 +6,7 @@ import Random
 using ReactiveKernels
 using ReactiveKernelsPPL
 using ReactiveKernelsDistributionKernels: DistributionKernelSources
+using PrecompileTools: @compile_workload
 
 const BRM = BayesianRegressionModels
 
@@ -1139,8 +1140,10 @@ end
 
 BRM.rk_sampler_query(problem::RKLogDensityProblem) = problem.query
 
-LogDensityProblems.capabilities(::Type{<:RKLogDensityProblem}) =
-    LogDensityProblems.LogDensityOrder{1}()
+# What the query offers: a density alone where it was prepared without an AD
+# backend, else value and gradient.
+LogDensityProblems.capabilities(::Type{RKLogDensityProblem{Q}}) where {Q} =
+    LogDensityProblems.capabilities(Q)
 LogDensityProblems.dimension(problem::RKLogDensityProblem) =
     problem.query.layout.total
 LogDensityProblems.logdensity(problem::RKLogDensityProblem,
@@ -1954,5 +1957,9 @@ function BRM._rk_spl_value_reads(rk::BRM.RKBRMI, names::Tuple, u0)
     reads = partition_footprint_kernel(query)(u0).unconstrained
     reads === :whole ? collect(eachindex(u0)) : reads
 end
+
+# Last, when every method above exists.
+include("rk_workload.jl")
+BRM._WORKLOADS && @compile_workload _RKWorkload.build()
 
 end

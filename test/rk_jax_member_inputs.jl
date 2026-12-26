@@ -110,7 +110,9 @@ end
     end
     if brm_jax_require_python()
         points = [[.35, -.4], [-.1, .2]]
-        run = brm_jax_run(source, inputs, [points, points])
+        # `constrain` takes the same mapped inputs, so it has to run too.
+        run = brm_jax_run(source, inputs, [points, points];
+            forms=(BRM_JAX_DENSITY_FORMS..., "grad_eager", "constrain_jit"))
         @test run.module_constants["DATA"] == string.(collect(keys(first(inputs))))
         @test length(run.datasets) == length(bindings)
         for (rk, dataset) in zip(bindings, run.datasets)

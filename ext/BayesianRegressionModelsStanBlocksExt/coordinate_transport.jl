@@ -138,6 +138,7 @@ function brm_check_coordinate_transport(t::BRMCoordinateTransport, rk::RKBRMI,
             end
         end
     end
+    factors = simplexes = centered = standardized = fields = 0
     for factor in t.correlations
         L = _brm_rk_declaration_value(rk_values, factor.rk_declaration)
         haskey(factor, :rk_index) && (L = L[factor.rk_index...])
@@ -148,6 +149,7 @@ function brm_check_coordinate_transport(t::BRMCoordinateTransport, rk::RKBRMI,
             name = _brm_stan_factor_name(factor, i, j)
             compare("correlation factor $name", L[i, j], stan_value(name))
         end
+        factors += 1
     end
     for block in t.simplexes
         x = _brm_rk_declaration_value(rk_values, block.rk_declaration)
@@ -160,6 +162,7 @@ function brm_check_coordinate_transport(t::BRMCoordinateTransport, rk::RKBRMI,
             compare("simplex $(block.stan_carrier)[$i]", x[i],
                 stan_value(string(block.stan_carrier, ".", i)))
         end
+        simplexes += 1
     end
     for block in t.centered
         z = _brm_rk_declaration_value(rk_values, block.rk_declaration)
@@ -178,6 +181,7 @@ function brm_check_coordinate_transport(t::BRMCoordinateTransport, rk::RKBRMI,
             compare("centered effect `$(block.stan_values[k, h])`", effect,
                 stan_value(block.stan_values[k, h]))
         end
+        centered += 1
     end
     # A standardized completion: the values RK computes from its draws against
     # Stan's entries, every entry of every part.
@@ -190,6 +194,7 @@ function brm_check_coordinate_transport(t::BRMCoordinateTransport, rk::RKBRMI,
         for (k, name) in enumerate(block.stan_values)
             compare("completion `$(block.target)` entry `$name`", y[k], stan_value(name))
         end
+        standardized += 1
     end
     # A separated field: the field RK computes from its draws against Stan's
     # field, area by area.
@@ -201,10 +206,9 @@ function brm_check_coordinate_transport(t::BRMCoordinateTransport, rk::RKBRMI,
         for (j, name) in enumerate(block.stan)
             compare("separated `car($(block.area))` area $j (`$name`)", phi[j], stan_value(name))
         end
+        fields += 1
     end
-    (; pairs=checked, factors=length(t.correlations),
-       simplexes=length(t.simplexes), centered=length(t.centered),
-       completions=length(t.completions), fields=length(t.fields), max_error)
+    (; pairs=checked, factors, simplexes, centered, completions=standardized, fields, max_error)
 end
 
 # One backend's log density at a point, with its own copy of the gradient: a

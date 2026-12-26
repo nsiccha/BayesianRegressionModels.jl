@@ -2,7 +2,7 @@
 #
 # The BRM-side library for the parity-closeout append sweep (pair
 # closeout-appends; coordinator lock brief 14oeobv + rulings on peer todo
-# 1womb1l + the twin's worker-contract reply): v4 RK artifacts
+# 1womb1l + the twin's worker-contract reply): v5 RK artifacts
 # (`emit_rk_artifact`: BRMI → `(; case_id, ast, defs, bindings, plan, meta)` → `.jls`)
 # consumed by the RK append driver, and SBBRMI-side reference numbers
 # (`sb_prepare_model` + `sb_probe_numbers`: full-posterior value +

@@ -84,8 +84,8 @@ unread_model(data) = @brm columns(data) begin
 end
 
 const FOLDER = joinpath(tempdir(), "brm-mi-group-totals")
-function compiled(brmi, label)
-    sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
+compiled(brmi, label) = compiled(SBBRMI(brmi; mod=@__MODULE__, total_groups=()), label)
+function compiled(sb::SBBRMI, label)
     mkpath(FOLDER)
     code = StanBlocks.stan_code(sb)
     stan = StanBlocks.stan_instantiate(sb; path=joinpath(FOLDER, label * "_" * string(hash(code); base=16) * ".stan"))
@@ -303,6 +303,14 @@ end
         for (m, t) in zip(data.gap, data.truth)], tot=1.1 .* data.tot))
     moved = reprocess(c.sb, fresh)
     @test BRM.stan_data(moved)[:v_shares_residuals] ≈ 1.1 .* BRM.stan_data(c.sb)[:v_shares_residuals] rtol=1e-12
+    replay = compiled(moved, "replay")
+    @test replay.names == c.names
+    new = merge(data, (; fresh.v, fresh.tot))
+    values = constrained(replay, u)
+    v = vector_of(values, "v", length(new.v))
+    @test [sum(v[new.g .== k]) for k in new.cells] ≈ new.tot rtol=1e-12
+    @test BridgeStan.log_density(replay.stan.model, u; propto=false) ≈
+        oracle(new, values, (m, s) -> LogNormal(m, s)) atol=1e-8 rtol=1e-12
     message(f) = try f(); "" catch e; sprint(showerror, e) end
     other = copy(data.v); other[3] = missing
     @test occursin("same fitted missing-row positions",

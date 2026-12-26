@@ -3,16 +3,12 @@
 include("rk_consumer_support.jl")
 include("jax_module_driver.jl")
 using ReactiveKernelsJAX, ReactiveKernelsCpp
-import boost_jll
+include("cpp_boost.jl")
 
 const FAMILY_BY_CXX = Sys.which("c++")
 const FAMILY_BY_CPP_ENZYME = get(ENV, "RK_CPP_ENZYME_PLUGIN", "")
 const FAMILY_BY_CLANG = get(ENV, "RK_CPP_CLANG", "clang++")
 const FAMILY_BY_OPT = get(ENV, "RK_CPP_OPT", "opt")
-# ReactiveKernels 0.2 differentiates `loggamma` through Boost's `digamma`, so
-# the C++ of a graph that calls it (the NB2 density) includes Boost's headers.
-const FAMILY_BY_BOOST = get(ENV, "RK_CPP_BOOST_INCLUDE",
-    joinpath(boost_jll.artifact_dir, "include"))
 const FamilyByNB2 = BRM.NegativeBinomial2
 family_cpp_literal(x::Integer) = string(x)
 family_cpp_literal(x::AbstractFloat) = isinf(x) ? (x > 0 ? "INFINITY" : "-INFINITY") : repr(x)
@@ -114,7 +110,9 @@ function family_cpp_values(entry, backends, points; gradient=false)
     end
     mktempdir() do directory
         source, executable = joinpath(directory, "family.cpp"), joinpath(directory, "family")
-        includes = isempty(FAMILY_BY_BOOST) ? `` : `-isystem $FAMILY_BY_BOOST`
+        # ReactiveKernels 0.2 differentiates `loggamma` through Boost's `digamma`, so
+        # the C++ of a graph that calls it (the NB2 density) includes Boost's headers.
+        includes = `-isystem $CPP_BOOST`
         write(source, entry.source * "\n#include <iostream>\n#include <iomanip>\n#include <vector>\nint main() { std::cout << std::setprecision(17);\n" * String(take!(body)) * "return 0; }\n")
         if gradient
             primal, reverse = joinpath(directory, "primal.bc"), joinpath(directory, "reverse.bc")

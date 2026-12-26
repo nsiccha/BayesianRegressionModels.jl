@@ -2,6 +2,8 @@
 #
 # Construct and call inside one function. A top-level call after construction,
 # or a call through the query wrapper, can already see newly defined methods.
+#
+# "shadows a helper name", "depend on its caller" and "law edit" compile no model.
 using Test, BayesianRegressionModels, Distributions, Statistics
 using CategoricalArrays: categorical
 using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsDistributionKernels
@@ -10,6 +12,7 @@ using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsDistributionKernels
 using ReactiveKernelsCpp
 using DifferentiationInterface: AutoEnzyme
 import Enzyme
+include(joinpath(@__DIR__, "testset_filter.jl"))
 const BRM = BayesianRegressionModels
 const RK = ReactiveKernels
 const EXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt)
@@ -95,16 +98,21 @@ function direct_sampler(rk, u)
     (; kernel, data, value, gradient)
 end
 
-function check_linear(rk, x, y, offset)
+function check_linear(rk, x, y, offset; gradient=true)
     a = 0.3
     bound = rk_bound_data(rk)
     query = RK.prepare(rk.model.spec; have=(:unconstrained, keys(bound)...),
         want=:mu, bound, type_stability=:error, type_stability_level=:all)
     mu = x .* a .+ offset
     @test query([a]) ≈ mu
-    (; value, gradient) = direct_sampler(rk, [a])
-    @test value ≈ logpdf(Normal(), a) + sum(logpdf.(Normal(), y .- mu))
-    @test gradient ≈ [sum(x .* (y .- mu)) - a]
+    density = logpdf(Normal(), a) + sum(logpdf.(Normal(), y .- mu))
+    if gradient
+        result = direct_sampler(rk, [a])
+        @test result.value ≈ density
+        @test result.gradient ≈ [sum(x .* (y .- mu)) - a]
+    else
+        @test prepare_query(rk.model, rk_bound_plan(rk), :sampler)([a]) ≈ density
+    end
     query
 end
 
@@ -150,9 +158,10 @@ function check_bound_child(data)
     try
         SHIFT_GRAPH.ports[:shifted] = SHIFT_GRAPH.ports[:x]
         # Prepare the query only after the edit, to isolate what the
-        # emitted helper retained at model construction.
-        check_linear(before, x, data.y, 0.25)
-        check_linear(RKBRMI(model), x, data.y, 0.0)
+        # emitted helper retained at model construction. The values show which
+        # child a model holds; the other sets check gradients.
+        check_linear(before, x, data.y, 0.25; gradient=false)
+        check_linear(RKBRMI(model), x, data.y, 0.0; gradient=false)
     finally
         SHIFT_GRAPH.ports[:shifted] = original
     end
@@ -206,78 +215,83 @@ function check_overlay(data)
     @test other.gradient ≈ result.gradient
 end
 
-@testset "prepared kernels in their builder's world" begin
-    data = (; x=[-1.0, 0.2, 0.6, 1.4], y=[0.1, -0.4, 0.3, 0.8])
-    @testset "helper, fit constant and independent scopes" begin
-        check_providers(data)
+const DATA = (; x=[-1.0, 0.2, 0.6, 1.4], y=[0.1, -0.4, 0.3, 0.8])
+
+@stestset "helper, fit constant and independent scopes" begin
+    check_providers(DATA)
+end
+
+@stestset "a formal argument shadows a helper name" begin
+    defs = [:(function twice(shifted); 2 * shifted; end),
+        :(function shifted(x); twice(x) + offset; end)]
+    for source in (defs, reverse(defs))
+        program = BRM._RKEmittedProgram(deepcopy(source), Expr(:block), [:offset => 0.25])
+        local_values = EXT._rk_definitions(program)
+        @test local_values.shifted(3.0) == 6.25
+        @test program.defs == source
     end
-    @testset "a formal argument shadows a helper name" begin
-        defs = [:(function twice(shifted); 2 * shifted; end),
-            :(function shifted(x); twice(x) + offset; end)]
-        for source in (defs, reverse(defs))
-            program = BRM._RKEmittedProgram(deepcopy(source), Expr(:block), [:offset => 0.25])
-            local_values = EXT._rk_definitions(program)
-            @test local_values.shifted(3.0) == 6.25
-            @test program.defs == source
-        end
-        # The local keyword shadows the second helper, but its default
-        # still needs the provider's offset.
-        keywords = [:(function add(x; shifted=offset); x + shifted; end),
-            :(function shifted(x); add(x) + add(x; shifted=x); end)]
-        program = BRM._RKEmittedProgram(keywords, Expr(:block), [:offset => 0.25])
-        @test EXT._rk_definitions(program).shifted(3.0) == 9.25
+    # The local keyword shadows the second helper, but its default
+    # still needs the provider's offset.
+    keywords = [:(function add(x; shifted=offset); x + shifted; end),
+        :(function shifted(x); add(x) + add(x; shifted=x); end)]
+    program = BRM._RKEmittedProgram(keywords, Expr(:block), [:offset => 0.25])
+    @test EXT._rk_definitions(program).shifted(3.0) == 9.25
+end
+
+@stestset "local names and labels do not make a helper depend on its caller" begin
+    caller = :(function twice(x); 2 * shifted(x); end)
+    leaf = :(function add(x; twice=1); x + twice; end)
+    # A spurious edge from shifted to twice used to leave shifted
+    # undefined in twice when the source listed shifted first.
+    helpers = [
+        :(function shifted(x); twice = x + 1; twice; end),
+        :(function shifted(x); twice, z = (x, 1); twice + z; end),
+        :(function shifted(x); add(x; twice=1); end),
+        :(function shifted(x; z=(twice=1,).twice); x + z; end),
+        :(function shifted(x); (twice=x+1,).twice; end),
+        :(function shifted(x); (; twice=x+1).twice; end),
+        :(function shifted(x); let twice = x + 1; twice; end; end),
+        :(function shifted(x); z = 1; for twice in [x]; z += twice; end; z; end),
+        :(function shifted(x); sum(map(twice -> twice + 1, [x])); end),
+        :(function shifted(x); sum(map([x]) do y; twice = y + 1; twice; end); end),
+        :(function shifted(x); sum(twice + 1 for twice in [x] if twice > 0); end),
+        # A local binding must not hide a genuine read outside its scope.
+        :(function shifted(x); let add = add(x); add; end; end),
+        :(function shifted(x); sum(map(add, [x])) + sum(add -> add, [0]); end),
+        :(function shifted(x); sum(add.([x])); end)]
+    for helper in helpers, source in ([helper, caller, leaf], [caller, helper, leaf])
+        program = BRM._RKEmittedProgram(deepcopy(source), Expr(:block))
+        @test EXT._rk_definitions(program).twice(3.0) == 8.0
+        @test program.defs == source
     end
-    @testset "local names and labels do not make a helper depend on its caller" begin
-        caller = :(function twice(x); 2 * shifted(x); end)
-        leaf = :(function add(x; twice=1); x + twice; end)
-        # A spurious edge from shifted to twice used to leave shifted
-        # undefined in twice when the source listed shifted first.
-        helpers = [
-            :(function shifted(x); twice = x + 1; twice; end),
-            :(function shifted(x); twice, z = (x, 1); twice + z; end),
-            :(function shifted(x); add(x; twice=1); end),
-            :(function shifted(x; z=(twice=1,).twice); x + z; end),
-            :(function shifted(x); (twice=x+1,).twice; end),
-            :(function shifted(x); (; twice=x+1).twice; end),
-            :(function shifted(x); let twice = x + 1; twice; end; end),
-            :(function shifted(x); z = 1; for twice in [x]; z += twice; end; z; end),
-            :(function shifted(x); sum(map(twice -> twice + 1, [x])); end),
-            :(function shifted(x); sum(map([x]) do y; twice = y + 1; twice; end); end),
-            :(function shifted(x); sum(twice + 1 for twice in [x] if twice > 0); end),
-            # A local binding must not hide a genuine read outside its scope.
-            :(function shifted(x); let add = add(x); add; end; end),
-            :(function shifted(x); sum(map(add, [x])) + sum(add -> add, [0]); end),
-            :(function shifted(x); sum(add.([x])); end)]
-        for helper in helpers, source in ([helper, caller, leaf], [caller, helper, leaf])
-            program = BRM._RKEmittedProgram(deepcopy(source), Expr(:block))
-            @test EXT._rk_definitions(program).twice(3.0) == 8.0
-            @test program.defs == source
-        end
-    end
-    @testset "a law edit introduces a helper" begin
-        definitions = [:(law(x) = begin y ~ Normal(x, 1) end),
-            :(function adjust(x); x / 2; end), :(function other(x); 2 * x; end)]
-        program = BRM._RKEmittedProgram(definitions, Expr(:block))
-        edit(f, scale) = BRM._RKLawOverlay(Any[:(y = $f(x) * $scale)])
-        program.laws[:law] = edit(:adjust, 1.0)
-        reads = BRM._rk_law_reads(program)
-        used = only(d.used for d in BRM._rk_definition_order(program) if d.name === :law)
-        @test :adjust in used
-        @test :other ∉ used && :x ∉ used
-        positions = Dict(:other => 1, :adjust => 2, :Normal => 3)
-        @test BRM._rk_read_indices(positions, used) == [2, 3]
-        program.laws[:law] = edit(:adjust, 3.0)
-        @test BRM._rk_law_reads(program) == reads
-        program.laws[:law] = edit(:other, 1.0)
-        @test BRM._rk_law_reads(program) != reads
-    end
-    @testset "a helper retains the child kernel it was built with" begin
-        check_bound_child(data)
-    end
-    @testset "nested provider kernels" begin
-        check_nested(data)
-    end
-    @testset "submodel with a law overlay" begin
-        check_overlay((; data..., g=categorical(["a", "b", "a", "b"])))
-    end
+end
+
+@stestset "a law edit introduces a helper" begin
+    definitions = [:(law(x) = begin y ~ Normal(x, 1) end),
+        :(function adjust(x); x / 2; end), :(function other(x); 2 * x; end)]
+    program = BRM._RKEmittedProgram(definitions, Expr(:block))
+    edit(f, scale) = BRM._RKLawOverlay(Any[:(y = $f(x) * $scale)])
+    program.laws[:law] = edit(:adjust, 1.0)
+    reads = BRM._rk_law_reads(program)
+    used = only(d.used for d in BRM._rk_definition_order(program) if d.name === :law)
+    @test :adjust in used
+    @test :other ∉ used && :x ∉ used
+    positions = Dict(:other => 1, :adjust => 2, :Normal => 3)
+    @test BRM._rk_read_indices(positions, used) == [2, 3]
+    program.laws[:law] = edit(:adjust, 3.0)
+    @test BRM._rk_law_reads(program) == reads
+    program.laws[:law] = edit(:other, 1.0)
+    @test BRM._rk_law_reads(program) != reads
+end
+
+@stestset "a helper retains the child kernel it was built with" begin
+    check_bound_child(DATA)
+end
+
+@stestset "nested provider kernels" begin
+    check_nested(DATA)
+end
+
+@stestset "submodel with a law overlay" begin
+    check_overlay((; DATA..., g=categorical(["a", "b", "a", "b"])))
 end

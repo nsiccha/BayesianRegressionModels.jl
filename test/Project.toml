@@ -838,8 +838,8 @@ url = "https://github.com/nsiccha/Enzyme.jl.git"
 # libEnzyme 9b12ed29 with `dynamic_entry_reserve_split`: only a split
 # derivative's forward pass reserves a bounded loop's caches, so a row
 # gather `M[idx, :]` no longer fails with "Illegal replace ficticious phi"
-# (Enzyme snag bruno-qtcf-rk-re-2f0e4cdf; grouped `hsgp(x; by=g)` in
-# test/rk_law_overlay.jl, time smooths in test/component_collections.jl).
+# (grouped `hsgp(x; by=g)` in test/rk_law_overlay.jl, time smooths in
+# test/component_collections.jl).
 # f6e8c624 / libEnzyme 67292cb8 contains 8d569e33 and the repair
 # `constant_rule_arguments` (0d636245, Enzyme snag const-data-in-an-50d406de):
 # a custom rule receives an argument read from constant data as `Const`, so

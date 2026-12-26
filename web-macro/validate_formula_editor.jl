@@ -22,6 +22,17 @@ include(joinpath(@__DIR__, "src", "BRMMacroWeb.jl"))
     @test occursin("y1", code)
 end
 
+@testset "the library page shows BRM's SLIC submodels" begin
+    for headers in (Pair{String,String}[], ["HX-Request" => "true"])
+        response = HTMXObjects.ROUTER(HTTP.Request("GET", "/library", headers))
+        @test response.status == 200
+        page = String(response.body)
+        for name in ("_sb_hsgp", "_sb_gmrf", "_sb_cat")
+            @test occursin("<strong>$name</strong>", page)
+        end
+    end
+end
+
 # The formula check is the only way for text in a request to reach Julia. The
 # page that evaluated its `q` directly is gone (user decision `0t0wjii`).
 @testset "no page evaluates Julia code outside the formula check" begin

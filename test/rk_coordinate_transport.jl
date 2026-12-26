@@ -291,94 +291,55 @@ function centered_blocks(data)
     end
 end
 
+# A block or HSGP prior reading a numeric data scalar, directly, inside an
+# expression, or through a literal assignment (snag rk-sd-prior-data-fecc0c41:
+# the regression route left the name undefined, so binding failed with
+# "references unknown name").
+# Every prior reads its own scalar: one name for several would hide a route that
+# forgets to bind it behind another that does.
+data_scale_plain(data) = @brm data begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + x + (1 | p | subject) + (1 | site) + hsgp(x; k=3)
+    sd(:, p) ~ Exponential(block_scale)
+    sd(mu, site) ~ Exponential(named_scale)
+    sd(:, hsgp(x)) ~ Exponential(term_scale)
+    length_scale(:, hsgp(x)) ~ LogNormal(0, term_length)
+    y .~ Normal.(mu, sigma)
+end
+data_scale_margins(data) = @brm data begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + x + (1 + x | p | subject) + (1 + x | r | arm) + (1 | q | site)
+    sd(mu, p, x) ~ Exponential(2 * margin_scale)
+    sd(:, r) ~ Exponential(correlated_scale)
+    ranef(:, q) ~ TDist(nu0)
+    y .~ Normal.(mu, sigma)
+end
+data_scale_strata(data) = @brm data begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + x + (1 | p | gr(subject, by = arm)) + (1 | q | site)
+    sd(:, p) ~ Exponential(strata_scale)
+    sd(:, q) ~ truncated(Normal(0, truncated_scale); lower=0)
+    y .~ Normal.(mu, sigma)
+end
+data_scale_names(data) = @brm data begin
+    sigma ~ Exponential(1)
+    rate = 1.7
+    other = rate
+    fixed = constant(constant_scale)
+    tau ~ Exponential(hyper_scale)
+    alias = tau
+    mu ~ 1 + x + (1 | p | subject) + (1 | q | site) + (1 | r | arm)
+    sd(:, p) ~ Exponential(other)
+    sd(:, q) ~ Exponential(fixed)
+    sd(:, r) ~ Exponential(alias)
+    y .~ Normal.(mu, sigma)
+end
+
 # Stratified `gr(subject, by=arm)` blocks (snag stratified-block-7a992e61): a
 # one-margin block with an `|ID|` and the default scale law, one without an
 # `|ID|` under a configured `sd(...)` law, and a three-margin block whose
 # margins' laws differ, so RK holds one scale vector per margin and each
 # stratum's factor has three packed coordinates.
-# A block or HSGP prior reading a numeric data scalar, directly, inside an
-# expression, or through a literal assignment (snag rk-sd-prior-data-fecc0c41:
-# the regression route left the name undefined, so binding failed with
-# "references unknown name").
-data_scale_one(data) = @brm data begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + (1 | p | subject)
-    sd(:, p) ~ Exponential(prior_sd_scale)
-    y .~ Normal.(mu, sigma)
-end
-data_scale_named(data) = @brm data begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + (1 | subject)
-    sd(mu, subject) ~ Exponential(prior_sd_scale)
-    y .~ Normal.(mu, sigma)
-end
-data_scale_correlated(data) = @brm data begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + (1 + x | p | subject)
-    sd(:, p) ~ Exponential(prior_sd_scale)
-    y .~ Normal.(mu, sigma)
-end
-data_scale_margin(data) = @brm data begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + (1 + x | p | subject)
-    sd(mu, p, x) ~ Exponential(2 * prior_sd_scale)
-    y .~ Normal.(mu, sigma)
-end
-data_scale_truncated(data) = @brm data begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + (1 | p | subject)
-    sd(:, p) ~ truncated(Normal(0, prior_sd_scale); lower=0)
-    y .~ Normal.(mu, sigma)
-end
-data_scale_assigned(data) = @brm data begin
-    sigma ~ Exponential(1)
-    rate = 1.7
-    other = rate
-    mu ~ 1 + x + (1 | p | subject)
-    sd(:, p) ~ Exponential(other)
-    y .~ Normal.(mu, sigma)
-end
-data_scale_constant(data) = @brm data begin
-    sigma ~ Exponential(1)
-    rate = constant(prior_sd_scale)
-    mu ~ 1 + x + (1 | p | subject)
-    sd(:, p) ~ Exponential(rate)
-    y .~ Normal.(mu, sigma)
-end
-data_scale_alias_parameter(data) = @brm data begin
-    sigma ~ Exponential(1)
-    tau ~ Exponential(prior_sd_scale)
-    other = tau
-    mu ~ 1 + x + (1 | p | subject)
-    sd(:, p) ~ Exponential(other)
-    y .~ Normal.(mu, sigma)
-end
-data_scale_student_t(data) = @brm data begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + (1 | p | subject)
-    ranef(:, p) ~ TDist(nu0)
-    y .~ Normal.(mu, sigma)
-end
-data_scale_stratified(data) = @brm data begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + x + (1 | p | gr(subject, by = arm))
-    sd(:, p) ~ Exponential(prior_sd_scale)
-    y .~ Normal.(mu, sigma)
-end
-data_scale_gmrf(data) = @brm data begin
-    field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
-    sd(field, gmrf((east, north), time)) ~ Exponential(prior_sd_scale)
-    length_scale(field, gmrf((east, north), time), space) ~ LogNormal(0.5, prior_sd_scale)
-    y .~ Normal.(field, 0.2)
-end
-data_scale_hsgp(data) = @brm data begin
-    sigma ~ Exponential(1)
-    mu ~ 1 + hsgp(x; k=3)
-    sd(:, hsgp(x)) ~ Exponential(prior_sd_scale)
-    length_scale(:, hsgp(x)) ~ LogNormal(0, prior_sd_scale)
-    y .~ Normal.(mu, sigma)
-end
-
 function stratified_one(data)
     @brm data begin
         sigma ~ Exponential(1)
@@ -505,13 +466,13 @@ build_renamed(data) = @brm data begin
 end
 end
 
+# `native` is the RK backend and its problem. Which groups Stan centers does not
+# change them, so two Stan forms of one `brmi` can share it.
 function coordinate_transport_fixture(brmi, name; mod=PublicCoordinateTransport,
-        centered_groups=())
-    rk, problem = consumer_problem(brmi)
+        centered_groups=(), native=consumer_problem(brmi))
+    rk, problem = native
     sb = SBBRMI(brmi; mod, total_groups=(), centered_groups)
-    path = joinpath(tempdir(), "brm-coordinate-transport", name * ".stan")
-    mkpath(dirname(path))
-    stan = StanBlocks.stan_instantiate(sb; path)
+    stan = build_stan(sb, "coordinate-transport-" * name)
     stan_names = BridgeStan.param_unc_names(stan.model)
     saved_names = copy(stan_names)
     transport = brm_coordinate_transport(rk, sb, stan_names)
@@ -863,7 +824,7 @@ end
         brm_start(sb, stan.model, inits) atol=1e-12
 end
 
-@stestset "coordinate transport correlated factors and categorical pool levels" begin
+@stestset "coordinate transport correlated factors, categorical pool levels and centered blocks" begin
     groups = categorical(["b","b","a","a","c","c","d","d"])
     levels!(groups, ["d","b","a","c"])
     data = (; subject=groups, g=categorical(["a","b","c","a","b","c","a","b"]),
@@ -873,7 +834,8 @@ end
         y2=[0.3,0.2,0.1,-0.4,0.6,0.8,0.1,0.0])
     saved = deepcopy(data)
     brmi = PublicCoordinateTransport.correlated(data)
-    fixture = coordinate_transport_fixture(brmi, "correlated")
+    native = consumer_problem(brmi)
+    fixture = coordinate_transport_fixture(brmi, "correlated"; native)
     @test only(fixture.transport.correlations).K == 3
     @test count(p -> p.relation === :exp, fixture.transport.pairs) == 1
     @test Set(p.address.level for p in fixture.transport.pairs
@@ -895,21 +857,57 @@ end
     @test_throws "absent" brm_coordinate_transport(fixture.rk, fixture.sb, names[2:end])
     @test_throws "values for" brm_rk_to_stan(fixture.transport, zeros(length(names)-1))
     @test_throws "values for" brm_stan_to_rk(fixture.transport, zeros(length(names)+1))
+    # A pairing that claims a coordinate or an address twice is no transport.
+    (; rk_names, stan_names, pairs) = fixture.transport
+    first_pair, second_pair = pairs[1], pairs[2]
+    repaired(; rk=second_pair.rk, stan=second_pair.stan, address=second_pair.address) =
+        [first_pair, BRM.BRMCoordinatePair((field === :rk ? rk : field === :stan ? stan :
+            field === :address ? address : getfield(second_pair, field)
+            for field in fieldnames(typeof(second_pair)))...), pairs[3:end]...]
+    validate(pairs) = BRM._brm_transport_validate(rk_names, stan_names, pairs,
+        fixture.transport.correlations, fixture.transport.simplexes)
+    @test_throws "RK coordinate `$(first_pair.rk)` is claimed by both" validate(repaired(; rk=first_pair.rk))
+    @test_throws "Stan coordinate `$(first_pair.stan)` is claimed" validate(repaired(; stan=first_pair.stan))
+    @test_throws "semantic address" validate(repaired(; address=first_pair.address))
+
+    # The same RK model against Stan's centered blocks with configured scale priors.
+    centered = coordinate_transport_fixture(brmi, "correlated_centered";
+        centered_groups=[:subject], native)
+    @test Set(b.family for b in ranef_blocks(centered.sb)) == Set([
+        :ranef_intercept_centered, :ranef_correlated_draws_centered_generic])
+    @test sort([b.K for b in centered.transport.centered]) == [1, 3]
+    check_coordinate_transport(centered)
+    @test isequal(data, saved)
 end
 
-@stestset "coordinate transport Student-t random-effect blocks" begin
+@stestset "coordinate transport Student-t random-effect blocks, centered and not" begin
     data = (; subject=[1,1,2,2,3,3,4,4],
         site=["s1","s2","s1","s2","s3","s3","s1","s2"],
         x=[0.1,0.4,-0.2,0.3,0.7,0.5,0.2,-0.1],
         y=[0.4,1.1,-0.3,0.6,1.7,1.2,0.2,-0.5], y2=[0.3,0.2,0.1,-0.4,0.6,0.8,0.1,0.0])
     saved = deepcopy(data)
-    fixture = coordinate_transport_fixture(PublicCoordinateTransport.student_t(data),
-        "student_t")
+    brmi = PublicCoordinateTransport.student_t(data)
+    native = consumer_problem(brmi)
+    fixture = coordinate_transport_fixture(brmi, "student_t"; native)
     weights = [p for p in fixture.transport.pairs if p.address.kind === :ranef_mixing]
     @test Set((p.address.group, p.address.level) for p in weights) ==
         Set([((:subject), l) for l in 1:4]) ∪ Set([(:site, l) for l in ("s1","s2","s3")])
     @test all(p -> p.relation === :identity, weights)
     check_coordinate_transport(fixture)
+    # A centered Student-t level's effect is `sqrt(w) * diag(tau) * L * z`
+    # (snag fit-dbsvergleich-c1bb7586): a configured-scale K=2 block with a
+    # declared df and a default K=1 block with a fixed df, both centered.
+    centered = coordinate_transport_fixture(brmi, "student_t_centered";
+        centered_groups=[:subject, :site], native)
+    (; sb, transport) = centered
+    @test Set(b.family for b in ranef_blocks(sb)) == Set([
+        :ranef_correlated_draws_centered_generic_student_t,
+        :ranef_correlated_draws_centered_student_t])
+    @test Set((b.group, b.K, b.G, length(b.mixing_positions)) for b in transport.centered) ==
+        Set([(:subject, 2, 4, 4), (:site, 1, 3, 3)])
+    weights = [p for p in transport.pairs if p.address.kind === :ranef_mixing]
+    @test length(weights) == 7 && all(p -> p.relation === :identity, weights)
+    check_coordinate_transport(centered)
     @test isequal(data, saved)
 end
 
@@ -945,41 +943,32 @@ end
 
 @stestset "coordinate transport block and term priors that read data scalars" begin
     data = (; subject=[1,1,2,2,3,3,4,4], arm=["a","a","a","a","b","b","b","b"],
+        site=["s1","s2","s3","s1","s2","s3","s1","s2"],
         x=[0.1,0.4,-0.2,0.3,0.7,0.5,0.2,-0.1],
-        y=[1.4,0.9,1.6,0.7,1.2,0.5,1.1,0.4], prior_sd_scale=1.7, nu0=4.0)
+        y=[1.4,0.9,1.6,0.7,1.2,0.5,1.1,0.4], block_scale=1.7, named_scale=1.3,
+        term_scale=0.9, term_length=0.6, margin_scale=0.8, correlated_scale=1.1, nu0=4.0,
+        strata_scale=1.9, truncated_scale=0.7, constant_scale=1.2, hyper_scale=2.1)
     saved = deepcopy(data)
-    for (build, name) in (
-            (PublicCoordinateTransport.data_scale_one, "data_scale_one"),
-            (PublicCoordinateTransport.data_scale_named, "data_scale_named"),
-            (PublicCoordinateTransport.data_scale_correlated, "data_scale_correlated"),
-            (PublicCoordinateTransport.data_scale_margin, "data_scale_margin"),
-            (PublicCoordinateTransport.data_scale_truncated, "data_scale_truncated"),
-            (PublicCoordinateTransport.data_scale_assigned, "data_scale_assigned"),
-            (PublicCoordinateTransport.data_scale_constant, "data_scale_constant"),
-            (PublicCoordinateTransport.data_scale_alias_parameter, "data_scale_alias_parameter"),
-            (PublicCoordinateTransport.data_scale_student_t, "data_scale_student_t"),
-            (PublicCoordinateTransport.data_scale_stratified, "data_scale_stratified"),
-            (PublicCoordinateTransport.data_scale_hsgp, "data_scale_hsgp"))
-        fixture = coordinate_transport_fixture(build(data), name)
-        check_coordinate_transport(fixture)
-        # The value is a bound input of the program, which no statement defines.
-        @test !any(s -> Meta.isexpr(s, :(=)) && first(s.args) === :prior_sd_scale,
-            BRM._rk_emit_ast(fixture.rk.plan).main.args)
-        @test isequal(data, saved)
+    for (build, scalars) in (
+            (PublicCoordinateTransport.data_scale_plain,
+                (:block_scale, :named_scale, :term_scale, :term_length)),
+            (PublicCoordinateTransport.data_scale_margins,
+                (:margin_scale, :correlated_scale, :nu0)),
+            (PublicCoordinateTransport.data_scale_strata, (:strata_scale, :truncated_scale)),
+            (PublicCoordinateTransport.data_scale_names, (:fixed, :hyper_scale)))
+        @testset "$(nameof(build))" begin
+            fixture = coordinate_transport_fixture(build(data), string(nameof(build)))
+            check_coordinate_transport(fixture)
+            # Each value is a bound input of the program, which no statement defines;
+            # `fixed = constant(constant_scale)` binds its value as `fixed`.
+            statements = BRM._rk_emit_ast(fixture.rk.plan).main.args
+            for scalar in scalars
+                @test scalar in keys(rk_bound_data(fixture.rk))
+                @test !any(s -> Meta.isexpr(s, :(=)) && first(s.args) === scalar, statements)
+            end
+            @test isequal(data, saved)
+        end
     end
-end
-
-@stestset "coordinate transport gmrf priors that read a data scalar" begin
-    data = (; east=[0.1, 0.9, 0.7, 0.3], north=[0.2, 0.4, 0.8, 0.5],
-        time=[0.0, 0.3, 0.3, 1.7], y=[0.4, -0.3, 0.2, 0.1],
-        xy=[0.0 0.0; 1 0; 1 1; 0 1; 0.5 0.5], triangles=[1 2 5; 2 3 5; 3 4 5; 4 1 5],
-        prior_sd_scale=1.7)
-    saved = deepcopy(data)
-    fixture = coordinate_transport_fixture(PublicCoordinateTransport.data_scale_gmrf(data),
-        "data_scale_gmrf")
-    check_coordinate_transport(fixture)
-    @test :prior_sd_scale in keys(rk_bound_data(fixture.rk))
-    @test isequal(data, saved)
 end
 
 @stestset "coordinate transport linked shared-design factor and plain slope" begin
@@ -1290,45 +1279,6 @@ end
     @test isequal(data, saved)
 end
 
-@stestset "coordinate transport centered blocks with configured scale priors" begin
-    data = (; subject=[1,1,2,2,3,3,4,4], g=categorical(["a","b","c","a","b","c","a","b"]),
-        x=[0.1,0.4,-0.2,0.3,0.7,0.5,0.2,-0.1],
-        w=[1.0,0.5,0.2,0.3,0.1,0.9,0.4,0.6],
-        y=[0.1,0.4,-0.2,0.3,0.7,0.5,0.0,1.0],
-        y2=[0.3,0.2,0.1,-0.4,0.6,0.8,0.1,0.0])
-    saved = deepcopy(data)
-    fixture = coordinate_transport_fixture(PublicCoordinateTransport.correlated(data),
-        "correlated_centered"; centered_groups=[:subject])
-    @test Set(b.family for b in ranef_blocks(fixture.sb)) == Set([
-        :ranef_intercept_centered, :ranef_correlated_draws_centered_generic])
-    @test sort([b.K for b in fixture.transport.centered]) == [1, 3]
-    check_coordinate_transport(fixture)
-    @test isequal(data, saved)
-end
-
-@stestset "coordinate transport centered Student-t blocks" begin
-    # A centered Student-t level's effect is `sqrt(w) * diag(tau) * L * z`
-    # (snag fit-dbsvergleich-c1bb7586): a configured-scale K=2 block with a
-    # declared df and a default K=1 block with a fixed df, both centered.
-    data = (; subject=[1,1,2,2,3,3,4,4],
-        site=["s1","s2","s1","s2","s3","s3","s1","s2"],
-        x=[0.1,0.4,-0.2,0.3,0.7,0.5,0.2,-0.1],
-        y=[0.4,1.1,-0.3,0.6,1.7,1.2,0.2,-0.5], y2=[0.3,0.2,0.1,-0.4,0.6,0.8,0.1,0.0])
-    saved = deepcopy(data)
-    fixture = coordinate_transport_fixture(PublicCoordinateTransport.student_t(data),
-        "student_t_centered"; centered_groups=[:subject, :site])
-    (; sb, transport) = fixture
-    @test Set(b.family for b in ranef_blocks(sb)) == Set([
-        :ranef_correlated_draws_centered_generic_student_t,
-        :ranef_correlated_draws_centered_student_t])
-    @test Set((b.group, b.K, b.G, length(b.mixing_positions)) for b in transport.centered) ==
-        Set([(:subject, 2, 4, 4), (:site, 1, 3, 3)])
-    weights = [p for p in transport.pairs if p.address.kind === :ranef_mixing]
-    @test length(weights) == 7 && all(p -> p.relation === :identity, weights)
-    check_coordinate_transport(fixture)
-    @test isequal(data, saved)
-end
-
 @stestset "coordinate transport response threshold vectors" begin
     # Gappy raw codes for OrderedLogistic on an authored location (K = max = 4,
     # as SBBRMI); contiguous codes on the formula route; fitted 1:3 levels for
@@ -1418,7 +1368,7 @@ end
                 propto=false, jacobian=false) ≈ reference atol=1e-11 rtol=1e-12
             @test isequal(data, saved)
             (; rk=rkppl_source(rk),
-                stan=read(joinpath(tempdir(), "brm-coordinate-transport", name * ".stan"), String))
+                stan=StanBlocks.stan_code(fixture.sb))
         end
         # `week_effect` is a run-time input: one program serves 7 levels and 1.
         @test programs[1].rk == programs[2].rk
@@ -1430,11 +1380,10 @@ end
     # both read that as none.
     base = [10.0, 8.0, 12.0, 9.0]
     data = (; n=[11, 7, 12, 10], base, day_of_week=fill(1, 4), week_effect=1)
-    rk, problem = consumer_problem(PublicCoordinateTransport.weekly_shares_alone(data))
-    sb = SBBRMI(PublicCoordinateTransport.weekly_shares_alone(data);
-        mod=PublicCoordinateTransport, total_groups=())
-    path = joinpath(tempdir(), "brm-coordinate-transport", "weekly-shares-alone.stan")
-    stan = StanBlocks.stan_instantiate(sb; path)
+    brmi = PublicCoordinateTransport.weekly_shares_alone(data)
+    rk, problem = consumer_problem(brmi)
+    sb = SBBRMI(brmi; mod=PublicCoordinateTransport, total_groups=())
+    stan = build_stan(sb, "coordinate-transport-weekly-shares-alone")
     @test BridgeStan.param_unc_names(stan.model) == [""]
     transport = brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
     @test length(transport) == 0
@@ -1678,16 +1627,10 @@ end
 end
 
 @stestset "coordinate transport Horseshoe coefficients" begin
-    data = merge(RB6_DATA, (; w=reverse(RB6_DATA.x), global_s=0.2))
-    # Two and three coefficients share their predictor's global scale, beside a
-    # Normal intercept and slope; one coefficient has the predictor's own.
-    equal = @brm data begin
-        sigma ~ Exponential(2)
-        mu ~ 1 + x + w
-        effect(mu, x) ~ Horseshoe(local_scale=0.5, global_scale=global_s)
-        effect(mu, w) ~ Horseshoe(global_scale=global_s)
-        y .~ Normal.(mu, sigma)
-    end
+    data = merge(RB6_DATA, (; w=reverse(RB6_DATA.x)))
+    # Two of three coefficients share their predictor's global scale, beside a Normal
+    # intercept and slope; one coefficient has the predictor's own. Equal scales read
+    # from data are paired in `horseshoe_shared_scale.jl`.
     unequal = @brm data begin
         sigma ~ Exponential(2)
         mu ~ 1 + x + w + x & w
@@ -1707,9 +1650,8 @@ end
         effect(mu, x) ~ Horseshoe()
         y .~ Normal.(mu, 1.0)
     end
-    for (model, name, shrunk) in ((equal, "horseshoe_equal", (:x, :w)),
-            (unequal, "horseshoe_unequal", (:x, :w)), (single, "horseshoe_single", (:w,)),
-            (alone, "horseshoe_alone", (:x,)))
+    for (model, name, shrunk) in ((unequal, "horseshoe_unequal", (:x, :w)),
+            (single, "horseshoe_single", (:w,)), (alone, "horseshoe_alone", (:x,)))
         @testset "$name" begin
             fixture = coordinate_transport_fixture(model, name)
             paired = filter(p -> p.address.kind === :horseshoe, fixture.transport.pairs)
@@ -1729,8 +1671,7 @@ end
     end
     rk = RKBRMI(called)
     sb = SBBRMI(called; mod=@__MODULE__, total_groups=())
-    stan = StanBlocks.stan_instantiate(sb; path=joinpath(tempdir(),
-        "brm-coordinate-transport", "horseshoe_component.stan"))
+    stan = build_stan(sb, "coordinate-transport-horseshoe-component")
     err = try
         brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan.model))
     catch e

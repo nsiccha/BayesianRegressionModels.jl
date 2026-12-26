@@ -198,7 +198,9 @@ function _rk_description_context(rk, descriptor, program)
     end
     for op in program.operations
         op.role === :prior_modifier && continue
-        op.expression isa NamedColumn && parent(op.expression) isa DataColumn && continue
+        # A name the formula reads (a data column, `nothing`, `Inf`) is no
+        # declaration. RKBRMI has already refused a name it cannot resolve.
+        _brm_is_read_binding(op.expression) && continue
         op.role in (:predictor, :observation, :assignment, :parameter) ||
             throw(ArgumentError("brm_description: unsupported RK declaration $(op.name)"))
         name = something(_brm_lp_logical_name(brmi, op.name), op.name)

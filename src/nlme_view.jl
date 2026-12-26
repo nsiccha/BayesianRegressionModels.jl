@@ -2339,37 +2339,37 @@ end
 # compiled program, and a call restores its point to `m.unit`, so a unit's
 # result does not depend on which evaluator ran it.
 #
+# The integrated families' sparse Laplace problems are one caller's at a time too,
+# and are pooled the same way, one pool per set of families (`_with_laplace` in the
+# NLMEEstimation extension). `_brm_nlme_pool` holds either kind.
+#
 # A task returning its evaluator can wait for the pool's lock and so let its
 # thread start another task, which is how holders come to outnumber threads.
 # `Threads.maxthreadid()` is not the bound: it counts the GC threads too, 18 for
 # 13 threads, and a contended pool reached it. A task past the bound only waits
 # as long as a holder takes to return, far less than preparing an evaluator.
 _brm_nlme_max_evaluators() = Threads.nthreads(:default) + Threads.nthreads(:interactive)
-mutable struct _BRMNLMEEvaluator
-    const primary::Bool  # holds the model's own query, point and plan
-    const query::Any
-    const point::Vector{Float64}
-    plan::Any            # `nothing` until the first gradient
-end
 
-_brm_nlme_evaluator_pool(query, point) = (; condition=Threads.Condition(),
-    idle=[_BRMNLMEEvaluator(true, query, point, nothing)], count=Ref(1))
+_brm_nlme_pool(first) = (; condition=Threads.Condition(), idle=[first], count=Ref(1))
 
-function _brm_nlme_with_evaluator(f, m)
-    pool = m.cell_gradient.evaluators
-    evaluator = _brm_nlme_take_evaluator!(m, pool)
+# Run `f` on an item of `pool` that no other call holds. `new()` makes a further one.
+# (`where`: Julia does not specialize on a function it sees only passed on.)
+function _brm_nlme_with_pooled(f::F, new::N, pool) where {F,N}
+    item = _brm_nlme_take!(new, pool)
     try
-        f(evaluator)
+        f(item)
     finally
-        lock(pool.condition) do
-            push!(pool.idle, evaluator)
-            notify(pool.condition; all=false)
-        end
+        _brm_nlme_return!(pool, item)
     end
 end
 
-function _brm_nlme_take_evaluator!(m, pool)
-    evaluator = lock(pool.condition) do
+_brm_nlme_return!(pool, item) = lock(pool.condition) do
+    push!(pool.idle, item)
+    notify(pool.condition; all=false)
+end
+
+function _brm_nlme_take!(new, pool)
+    item = lock(pool.condition) do
         while isempty(pool.idle) && pool.count[] >= _brm_nlme_max_evaluators()
             wait(pool.condition)
         end
@@ -2377,10 +2377,10 @@ function _brm_nlme_take_evaluator!(m, pool)
         pool.count[] += 1
         nothing
     end
-    evaluator === nothing || return evaluator
-    # Prepared outside the pool's lock, so the other evaluators stay usable.
+    item === nothing || return item
+    # Made outside the pool's lock, so the other items stay usable.
     try
-        _brm_nlme_new_evaluator(m)
+        new()
     catch
         lock(pool.condition) do
             pool.count[] -= 1
@@ -2390,16 +2390,41 @@ function _brm_nlme_take_evaluator!(m, pool)
     end
 end
 
-# A second evaluator means calls overlap: reverse gradients then run beside
-# other threads, which needs Enzyme's concurrent-GC repair (enzyme-use, "Reverse
-# gradients beside other threads"). NLMEEstimation checks `ad_backend(model)`
-# before a threaded fit; BRM checks again here for every other caller.
+# The next item to come back, whatever the pool's bound: for a `new` that copies
+# one, which must not read an item while a call runs on it.
+_brm_nlme_take_idle!(pool) = lock(pool.condition) do
+    while isempty(pool.idle)
+        wait(pool.condition)
+    end
+    pop!(pool.idle)
+end
+
+mutable struct _BRMNLMEEvaluator
+    const primary::Bool  # holds the model's own query, point and plan
+    const query::Any
+    const point::Vector{Float64}
+    plan::Any            # `nothing` until the first gradient
+end
+
+_brm_nlme_evaluator_pool(query, point) =
+    _brm_nlme_pool(_BRMNLMEEvaluator(true, query, point, nothing))
+
+_brm_nlme_with_evaluator(f::F, m) where {F} = _brm_nlme_with_pooled(f,
+    () -> _brm_nlme_new_evaluator(m), m.cell_gradient.evaluators)
+
+# A second evaluator or Laplace problem means calls overlap: reverse gradients
+# then run beside other threads, which needs Enzyme's concurrent-GC repair
+# (enzyme-use, "Reverse gradients beside other threads"). NLMEEstimation checks
+# `ad_backend(model)` before a threaded fit; BRM checks again here for every
+# other caller.
+_brm_nlme_check_overlap() = _brm_concurrent_gradients(nothing) || _brm_nlme_error(
+    "brm_nlme_model: one-unit calls overlap on several tasks, so reverse " *
+    "gradients run beside other threads, and this Enzyme lacks the " *
+    "concurrent-GC repair, so a gradient can use freed memory; use Enzyme's " *
+    "dogfood line (from 72d5d25) or call the model from one task at a time")
+
 function _brm_nlme_new_evaluator(m)
-    _brm_concurrent_gradients(nothing) || _brm_nlme_error(
-        "brm_nlme_model: one-unit calls overlap on several tasks, so reverse " *
-        "gradients run beside other threads, and this Enzyme lacks the " *
-        "concurrent-GC repair, so a gradient can use freed memory; use Enzyme's " *
-        "dogfood line (from 72d5d25) or call the model from one task at a time")
+    _brm_nlme_check_overlap()
     _BRMNLMEEvaluator(false, _rk_nlme_partition_query(m.cell_gradient.context,
         m.cell_gradient.prepared), copy(m.unit), nothing)
 end
@@ -2690,9 +2715,12 @@ mutable struct BRMNLMEModel{B<:RKBRMI,S,Q,V,O,J,C,G,P}
     # hold each covariance block's scales and correlation factor), built by
     # the NLMEEstimation extension on the first prior evaluation.
     const prior_structure::Base.RefValue{Any}
-    # The sparse Laplace problems of the integrated families, one per set of
-    # families, built by the NLMEEstimation extension on first use.
+    # The sparse Laplace problems of the integrated families: per set of
+    # families a pool of them (`_brm_nlme_pool`), or the refusal of a set the
+    # sparse Laplace does not take. The NLMEEstimation extension builds a set's
+    # first problem on first use, under `laplace_lock`, which guards the dictionary.
     const laplace::Dict{Vector{Int},Any}
+    const laplace_lock::ReentrantLock
     const svi_target::_BRMSVITargetSlot
 end
 
@@ -2899,7 +2927,8 @@ function _brm_nlme_model(backend::RKBRMI, node; ad_backend, observation_ad_backe
             theta, sigma,
             eta_blocks, unit, prepared, observations_query, observations_pushforward,
             observed, observation_attribution, cell_query, cell_gradient,
-            population_prior, Ref{Any}(nothing), Dict{Vector{Int},Any}(), _BRMSVITargetSlot())
+            population_prior, Ref{Any}(nothing), Dict{Vector{Int},Any}(), ReentrantLock(),
+            _BRMSVITargetSlot())
     end
 end
 

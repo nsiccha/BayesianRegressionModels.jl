@@ -57,8 +57,8 @@ end
         @test rk_draw_values(replay, U, (:mu_y, :mu_z)) == rk_draw_values(full, U, (:mu_y, :mu_z))
         # A query that scores the omitted column must fail, including through
         # BRM's likelihood readers (RKPPL §14, Predicting without the response).
-        @test_throws ReactiveKernelsPPL.ContractValidationError LogDensityProblems.logdensity(
-            rk_logdensity_problem(replay; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u0)
+        @test_throws ReactiveKernelsPPL.ContractValidationError rk_density(
+            replay, u0)
         @test_throws ReactiveKernelsPPL.ContractValidationError BRM._rk_likelihood_reader(replay)(u0)
         @test_throws ReactiveKernelsPPL.ContractValidationError BRM._rk_pointwise_values(
             BRM._rk_pointwise_query(replay), u0)

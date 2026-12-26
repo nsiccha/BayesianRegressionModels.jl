@@ -1,12 +1,11 @@
 # test/testset_filter.jl — substring subset contract for heavy standalone test files.
 #
-# Included by heavy `test/*.jl` scripts (currently `rk_parity.jl` and
-# `rk_emitter.jl`) so lanes can run them in fresh-process chunks instead of one
-# OOM-prone process. Usage in the including file, after `using Test`:
+# Included by heavy `test/*.jl` scripts so that a run can choose some of their
+# sets. Usage in the including file, after `using Test`:
 #
 #     include(joinpath(@__DIR__, "testset_filter.jl"))
 #
-# and spell chunkable blocks `@stestset "name" begin ... end` instead of
+# and spell the blocks a run may choose `@stestset "name" begin ... end` instead of
 # `@testset`. With no filter active `@stestset` is exactly `@testset` (plus a
 # run counter); with a filter active only matching blocks run:
 #
@@ -18,12 +17,20 @@
 #   (union; surrounding whitespace stripped; empties dropped).
 # - A block runs when any filter is a substring of its name (`occursin`).
 # - Empty filter set runs everything (default; CI/full runs unchanged).
-# - A non-empty filter that matches NOTHING exits 1 at `atexit` time: a chunk
-#   that silently runs zero tests would read as a green verification.
+# - A non-empty filter that matches NOTHING exits 1 at `atexit` time: a run
+#   that silently runs zero tests would read as a green verification. Under
+#   `test/run.jl`, which gives each file its own filters, that file is reported
+#   instead, so the other files keep their results.
+# - A file run alone ends at its first failed set, as with `@testset`. Under
+#   `test/run.jl` the later sets still run and report, until three have failed; the
+#   file counts as failed. `JULIA_TEST_FAILFAST=true` stops at the first failed
+#   check in either case, for a run that only has to show that a set fails.
 #
 # Notes:
-# - Testset names must be string literals (as in every current call site): the
-#   name expression is evaluated twice (once for the match, once by `@testset`).
+# - The name expression is evaluated twice (once for the match, once by `@testset`),
+#   so it is a string literal, or one that holds a loop's label: `"blocks: $label"`.
+# - Of nested `@stestset`s a filter has to match the outer name too. For cases that
+#   can be chosen one by one, make each a top-level set and build its model inside.
 # - Standalone-script use only: the file is `include`d once per process. It
 #   defines `const _STESTSET_FILTERS`, so a second `include` in one process
 #   warns on the redefinition (and re-registers the `atexit` hook).
@@ -37,6 +44,15 @@ end
 const _STESTSET_FILTERS = vcat(String.(ARGS), _stestset_env_filters())
 
 const _stestset_count = Ref(0)
+const _stestset_failed = String[]
+
+# Called where a set's exception was caught.
+function _stestset_failure(name, err)
+    push!(_stestset_failed, name)
+    isdefined(Main, :_RUN_FILES) && err isa Test.TestSetException && !Test.FAIL_FAST[] &&
+        length(_stestset_failed) < 3 || rethrow()
+    nothing
+end
 
 _stestset_selected(name::AbstractString) =
     isempty(_STESTSET_FILTERS) || any(f -> occursin(f, name), _STESTSET_FILTERS)
@@ -45,7 +61,11 @@ macro stestset(name, rest...)
     esc(quote
         if _stestset_selected($name)
             _stestset_count[] += 1
-            @testset $name $(rest...)
+            try
+                @testset $name $(rest...)
+            catch err
+                _stestset_failure($name, err)
+            end
         end
     end)
 end
@@ -57,7 +77,7 @@ if !isempty(_STESTSET_FILTERS)
         "): only matching @stestset blocks run; ",
         "a filter matching nothing exits 1.",
     )
-    atexit() do
+    isdefined(Main, :_RUN_FILES) || atexit() do
         if _stestset_count[] == 0
             @error "test filter matched zero testsets — check the filter spelling" filters =
                 _STESTSET_FILTERS

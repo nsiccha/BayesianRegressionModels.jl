@@ -22,9 +22,10 @@
 #
 # `test/fitted_state_programs/<version>.txt` holds the fitted-state program of
 # each model of `fitted_state_version_models.jl` as that released version
-# exported it: 0.2.264 (before the tuple) and 0.2.272. Oracle: each, rewritten,
-# is this BRM's program, and a state carrying the 0.2.264 program replays as
-# this BRM's own export does (bound inputs, coordinates, binder inputs, re-export).
+# exported it: 0.2.264 (before the tuple), 0.2.272 and later ones. Oracle: each,
+# rewritten, is this BRM's program, and a state carrying the 0.2.264 program
+# replays as this BRM's own export does (bound inputs, coordinates, binder
+# inputs, re-export).
 #
 # 0.2.441 rewrote how smooth terms are written (names, statements per term, one
 # graph for any number of axes), which no rewrite of single statements bridges.
@@ -42,15 +43,23 @@
 # (`src/rk_law_overlay.jl`) states more block kinds as their law, so a program
 # stored in an earlier era reads as that era's spelling (`_RKLawEra`).
 #
+# 0.3.106 changed what `shrunk` computes: a whole-predictor R2D2 budget now sets
+# the scale of the predictor's group block, which a fit sampled before. Its
+# programs stored before 0.3.106 are of another model, so their states are
+# refused (`REFIT`), and only the group block may differ. `allocated` is the
+# same predictor without the group block, and 0.3.14, which first stored it, is
+# the last version that stated an R2D2 term above its allocation.
+#
 # When an emission change fails this test: if it changes only how a statement
 # reads, not what the program computes, add its rewrite to
 # `_rk_stored_statement` (or, when the statement alone does not say how this BRM
 # writes it, to `_rk_stored_program`) and keep the stored files, so states
 # exported before it keep replaying. If it changes what the program computes, states exported
-# before it must be exported again, and the replay refuses them by their first
-# differing statement, naming this version: write the new version's file
-# (`BRM_WRITE_FITTED_PROGRAMS=1`), remove the files that no longer read as this
-# BRM's program, and say so in CHANGELOG.md. A change of what a fitted value
+# before it must be exported again or the model refitted, and the replay refuses
+# them by their first differing statement, naming this version: write the new
+# version's file (`BRM_WRITE_FITTED_PROGRAMS=1`), add the changed models to
+# `REFIT` with that version, keep the older files for the other models, and say
+# so in CHANGELOG.md. A change of what a fitted value
 # means that leaves the program text alone bumps `_BRM_FITTED_STATE_FORMAT`.
 #
 # Run: julia --startup-file=no --project=test test/rk_fitted_state_versions.jl
@@ -70,6 +79,11 @@ get(ENV, "BRM_WRITE_FITTED_PROGRAMS", "") == "1" &&
 const STORED = Dict(VersionNumber(first(splitext(file))) => read_fitted_programs(joinpath(PROGRAMS, file))
     for file in readdir(PROGRAMS) if endswith(file, ".txt"))
 const RAGGED = (:flat_pk, :flat_pk_two, :flat_pk_ordered)
+# The version from which a model's stored programs are the model it is today.
+const REFIT = (shrunk=v"0.3.106",)
+refitted(name, version) = version < get(REFIT, name, v"0")
+# The first version a model added later is stored for.
+const STORED_SINCE = (allocated=v"0.3.14",)
 
 backend(name) = let (build, data) = VM.MODELS[name]
     RKBRMI(build(data))
@@ -126,7 +140,11 @@ end
 @stestset "a stored program reads as this BRM's" begin
     # Positive control: the released versions are stored, for every model, and
     # the model with a smooth term has two spellings.
-    @test issubset((v"0.2.264", v"0.2.272", SMOOTH_SPELLING, LAW_SPELLING), keys(STORED))
+    @test issubset((v"0.2.264", v"0.2.272", SMOOTH_SPELLING, LAW_SPELLING, v"0.3.14"),
+        keys(STORED))
+    # Every model is stored by a version whose program is still the model's.
+    @test all(name -> any(version -> haskey(STORED[version], name) && !refitted(name, version),
+        keys(STORED)), keys(VM.MODELS))
     @test expected_program(v"0.2.272", :smooth) != fitted(:smooth).program
     # A group block is stated as its law from 0.2.451, and its standard overlay
     # is part of the program a state stores; a model without one is unchanged.
@@ -143,8 +161,10 @@ end
     @test spelled(() -> fitted(:smooth).program, LAW_SPELLING, law_smooth) !=
         fitted(:smooth).program
     for (version, programs) in STORED
-        @test sort!(collect(keys(programs))) == sort!(collect(keys(VM.MODELS)))
+        @test Set(keys(programs)) ==
+            Set(name for name in keys(VM.MODELS) if version >= get(STORED_SINCE, name, v"0"))
         for (name, program) in programs
+            refitted(name, version) && continue  # refused, the next set
             rk, current = spelled(version, program) do
                 rk = backend(name)
                 rk, brm_fitted_state(rk).program
@@ -166,9 +186,41 @@ end
     end
 end
 
+# The fit's draws are of the model it stored. Nothing but the changed block may
+# differ, so another change of the emission is still found in these programs.
+@stestset "a state stored before its model changed is refused" begin
+    build, data = VM.MODELS[:shrunk]
+    state = fitted(:shrunk)
+    versions = filter(version -> refitted(:shrunk, version) && haskey(STORED[version], :shrunk),
+        sort!(collect(keys(STORED))))
+    @test issubset((v"0.2.264", v"0.2.272", SMOOTH_SPELLING, LAW_SPELLING), versions)
+    starts(lines, prefixes...) = !isempty(lines) &&
+        all(line -> any(prefix -> startswith(line, prefix), prefixes), lines)
+    for version in versions
+        program = STORED[version][:shrunk]
+        migrated, current = spelled(version, program) do
+            rk = backend(:shrunk)
+            stored_program(program, rk), brm_fitted_state(rk).program
+        end
+        @test starts(setdiff(migrated, current), "definition: brm_group_effects(",
+            "statement: b_subject ~ brm_group_effects(", "overlay: b_subject.")
+        @test starts(setdiff(current, migrated), "definition: brm_scaled_group_effects(",
+            "statement: b_subject_tau = ", "statement: b_subject ~ brm_scaled_group_effects(",
+            "overlay: b_subject.")
+        e = refusal(() -> RKBRMI(build(data), with_program(state, program)))
+        @test e isa ErrorException
+        @test occursin("changes the fitted RK program, or the fitted state was exported by", e.msg)
+        @test occursin("fitted: definition: brm_group_effects(", e.msg)
+        @test occursin("asks to refit this model", e.msg)
+    end
+    # Positive control: this BRM's own state of the model replays.
+    @test brm_fitted_state(RKBRMI(build(data), state)).program == state.program
+end
+
 @stestset "0.2.264 differs from this BRM only in its ragged joins and its observation's loop" begin
     old = STORED[v"0.2.264"]
     for (name, program) in old
+        refitted(name, v"0.2.264") && continue
         current = expected_program(v"0.2.264", name)
         @test length(program) == length(current)
         differing = [stored for (stored, now) in zip(program, current) if stored != now]
@@ -183,29 +235,24 @@ end
                 joins)
             @test !any(s -> occursin(r", \([^()]*\)\)$", s), joins)
         else
-            # The same lines. This BRM states each name above its first read
-            # (ReactiveKernelsPPL 0.2 reads a program as Julia does), so a
-            # program that stated an R2D2 term above its allocation holds them
-            # in another order (`_rk_stored_statement_order`).
-            @test sort(program) == sort(current)
-            @test isempty(differing) == !any(line -> occursin("r2d2_", line), program)
+            @test isempty(differing)
         end
     end
-    # Negative control: one stored program is in the earlier order.
-    @test any(program -> any(line -> occursin("r2d2_", line), program), values(old))
     @test any(s -> occursin("brm_ragged_rows_shared(", s), old[:flat_pk_two])
     @test any(s -> occursin("brm_ragged_rows_ordered(", s), old[:flat_pk_ordered])
 end
 
-# This BRM states each name above its first read, and the coordinates follow
-# the statements. A state stored in the earlier order is the same model: its
-# program is recognised, and its coordinates in the earlier order are refused
-# with the row order that carries the stored draws over.
+# This BRM states each name above its first read (ReactiveKernelsPPL 0.2 reads a
+# program as Julia does), and the coordinates follow the statements. BRM through
+# 0.3.14 stated an R2D2 term above its allocation. A state stored in that order
+# is the same model (`_rk_stored_statement_order`): its program is recognised,
+# and its coordinates in the earlier order are refused with the row order that
+# carries the stored draws over.
 @stestset "a state stored in an earlier statement order" begin
-    build, data = VM.MODELS[:shrunk]
-    state = fitted(:shrunk)
-    stored = STORED[v"0.2.264"][:shrunk]
-    current = expected_program(v"0.2.264", :shrunk)
+    build, data = VM.MODELS[:allocated]
+    state = fitted(:allocated)
+    stored = STORED[v"0.3.14"][:allocated]
+    current = spelled(() -> fitted(:allocated).program, v"0.3.14", stored)
     @test stored != current && sort(stored) == sort(current)
     restored = RKBRMI(build(data), with_program(state, stored))
     @test BRM._rk_layout_coordinate_names(restored) == state.coordinates

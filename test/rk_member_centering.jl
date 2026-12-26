@@ -2,7 +2,12 @@
 # scale coordinates at every position. Compare the rows to the sampled names,
 # the spectral scales in the bound program, native chart maps, WarmupHMC's
 # `_centering_cells` accessor, and end-to-end Python/JAX charted modules.
+#
+# Run: julia --project=test test/rk_member_centering.jl ["part of a set's name" ...]
+# Most of the time goes to the Python/JAX sets, one per model: "JAX" chooses them all,
+# "JAX: r2d2" one of them.
 using Test
+include(joinpath(@__DIR__, "testset_filter.jl"))
 include(joinpath(@__DIR__, "jax_module_driver.jl"))
 using BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL, Random
 using ReactiveKernelsJAX
@@ -193,7 +198,7 @@ function expected_row_location(c, u)
     loc
 end
 
-@testset "record members with grouped and ungrouped basis weights" begin
+@stestset "record members with grouped and ungrouped basis weights" begin
     records = [(; id=:a, k=3, time=collect(range(0.0, 2.0; length=6)),
                 unit=repeat(["u1", "u2", "u3"], 2)),
                (; id=:b, k=4, time=collect(range(-2.0, 2.0; length=8)),
@@ -299,7 +304,7 @@ end
     end
 end
 
-@testset "record members have separate random-effect charts" begin
+@stestset "record members have separate random-effect charts" begin
     # Case 1: one-term Gaussian random intercept with per-member population intercept.
     records_shift = [(; id=:a, unit=["u1", "u2", "u3", "u1"]),
                      (; id=:b, unit=["u1", "u2", "u1", "u2"])]
@@ -380,50 +385,45 @@ end
     @test length(members) == 2
     @test all(m -> count(r -> r.kind === :r2d2_ranef, m.coordinates) == 1, members)
     @test all(m -> count(r -> r.kind === :population, m.coordinates) == 2, members)
-    # ReactiveKernelsPPL first lowered Dirichlet draws inside a plate in 0.1.419.
-    if pkgversion(ReactiveKernelsPPL) >= v"0.1.419"
-        rk = RKBRMI(model)
-        rows = adaptive_centering_cells(rk)
-        @test length(rows.cells) == 5
-        @test [b.n_levels for b in rows.blocks] == [3, 2]
-        @test [b.levels for b in rows.blocks] == [["u1", "u2", "u3"], ["v1", "v2"]]
-        names = String.(BRM._rk_layout_coordinate_names(rk))
-        for (i, b) in pairs(rows.blocks)
-            @test b.binding == Symbol("curves_member_all.$i.b_q_config_unit")
-            ls = only(b.log_scales)
-            stem = "curves_member_all.b_q_config_unit_r2d2_1"
-            @test names[only(ls.linear).coordinate] == "$(stem)_ref_1.$i"
-            @test names[only(ls.unit).coordinate] == "$(stem)_R2.$i"
-            share = only(ls.simplex)
-            @test names[share.coordinates] == ["$(stem)_phi.$i.1"]
-            @test share.entry == 1
-            for c in rows.cells
-                c.block == i || continue
-                @test c.name == "curves_member_all.b_q_config_unit.z.$i.$(c.level_index).1"
-                @test names[c.location.coefficient] == "curves_member_all.pop_base.beta_pop.$i.1"
-            end
+    rk = RKBRMI(model)
+    rows = adaptive_centering_cells(rk)
+    @test length(rows.cells) == 5
+    @test [b.n_levels for b in rows.blocks] == [3, 2]
+    @test [b.levels for b in rows.blocks] == [["u1", "u2", "u3"], ["v1", "v2"]]
+    names = String.(BRM._rk_layout_coordinate_names(rk))
+    for (i, b) in pairs(rows.blocks)
+        @test b.binding == Symbol("curves_member_all.$i.b_q_config_unit")
+        ls = only(b.log_scales)
+        stem = "curves_member_all.b_q_config_unit_r2d2_1"
+        @test names[only(ls.linear).coordinate] == "$(stem)_ref_1.$i"
+        @test names[only(ls.unit).coordinate] == "$(stem)_R2.$i"
+        share = only(ls.simplex)
+        @test names[share.coordinates] == ["$(stem)_phi.$i.1"]
+        @test share.entry == 1
+        for c in rows.cells
+            c.block == i || continue
+            @test c.name == "curves_member_all.b_q_config_unit.z.$i.$(c.level_index).1"
+            @test names[c.location.coefficient] == "curves_member_all.pop_base.beta_pop.$i.1"
         end
-        # A replay omits u2, retains its sampled coordinate, and recomputes
-        # the projections from the remaining observations.
-        fewer = [(; r..., unit=r.unit[[1, end]], x=r.x[[1, end]]) for r in records_slope]
-        replay = adaptive_centering_cells(reprocess(rk, (; records=fewer, y=[0.2, -0.1])))
-        @test replay.blocks == rows.blocks
-        @test [c.name for c in replay.cells] == [c.name for c in rows.cells]
-        for (plan, data) in ((rows, records_slope), (replay, fewer)), c in plan.cells
-            r = data[c.block]
-            x = r.x[r.unit .== c.level]
-            if isempty(x) || iszero(sum(x))
-                @test isempty(c.location.terms)
-            else
-                t = only(c.location.terms)
-                @test names[t.coordinate] == "curves_member_all.pop_base.beta_pop.$(c.block).2"
-                @test t.weight ≈ sum(x) / length(x)
-            end
-        end
-        push!(cases, ("r2d2", rk, rows, 1))
-    else
-        @test_broken (RKBRMI(model); true)
     end
+    # A replay omits u2, retains its sampled coordinate, and recomputes
+    # the projections from the remaining observations.
+    fewer = [(; r..., unit=r.unit[[1, end]], x=r.x[[1, end]]) for r in records_slope]
+    replay = adaptive_centering_cells(reprocess(rk, (; records=fewer, y=[0.2, -0.1])))
+    @test replay.blocks == rows.blocks
+    @test [c.name for c in replay.cells] == [c.name for c in rows.cells]
+    for (plan, data) in ((rows, records_slope), (replay, fewer)), c in plan.cells
+        r = data[c.block]
+        x = r.x[r.unit .== c.level]
+        if isempty(x) || iszero(sum(x))
+            @test isempty(c.location.terms)
+        else
+            t = only(c.location.terms)
+            @test names[t.coordinate] == "curves_member_all.pop_base.beta_pop.$(c.block).2"
+            @test t.weight ≈ sum(x) / length(x)
+        end
+    end
+    push!(cases, ("r2d2", rk, rows, 1))
 
     for (label, rk, rows, expected_k) in cases
         names = String.(BRM._rk_layout_coordinate_names(rk))
@@ -540,7 +540,7 @@ end
     end
 end
 
-@testset "top-level grouped HSGP coexists with record-member cells" begin
+@stestset "top-level grouped HSGP coexists with record-member cells" begin
     mixed = @brm begin
         for e in records
             curves[e.id] ~ shift(e)
@@ -563,118 +563,14 @@ end
 
 # ---- Python/JAX verification of record-member chart cells ---------------------
 
-const _BRM_JAX_MEMBER_CHARTED_DRIVER = raw"""
-import importlib.util, json, math, sys
-import numpy as np
-import jax
-
-def load(path, name):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-m = load(sys.argv[1], "charted")
-p = load(sys.argv[2], "plain")
-jax.config.update("jax_enable_x64", True)
-import jax.numpy as jnp
-exec(open(sys.argv[3]).read())  # DATA, POINTS, CHARTS
-
-def enc(x):
-    if isinstance(x, dict):
-        return {str(k): enc(v) for k, v in x.items()}
-    if isinstance(x, (list, tuple)):
-        return [enc(v) for v in x]
-    a = np.asarray(x)
-    flat = [(v if math.isfinite(v) else repr(v)) for v in a.astype(np.float64).flatten(order="F").tolist()]
-    return {"shape": list(a.shape), "data": flat, "dtype": str(a.dtype)}
-
-def untranslated(u):
-    pairs = u.items() if isinstance(u, dict) else ((x, "") for x in u)
-    return sorted(str(k) for k, _ in pairs)
-
-pm = m.prepare_data(**DATA)
-pp = p.prepare_data(**DATA)
-layout = m.parameters(pm) if hasattr(m, "parameters") else m.PARAMETERS
-target = {c["name"]: float(c["target"]) for c in m.CELLS}
-density = jax.jit(lambda q, c: m.log_density(q, c, **pm))
-grad = jax.jit(jax.grad(lambda q, c: m.log_density(q, c, **pm)))
-
-out = {
-    "CELLS": [dict(c) for c in m.CELLS],
-    "layout": {c["name"]: {"start": int(layout[c["name"]]["start"]),
-                           "stop": int(layout[c["name"]]["stop"])}
-               for c in m.CELLS},
-    "DATA": [list(m.DATA), list(p.DATA)],
-    "UNTRANSLATED": [untranslated(getattr(m, "UNTRANSLATED", {})),
-                     untranslated(getattr(p, "UNTRANSLATED", {}))],
-    "points": [],
-}
-for u in POINTS:
-    u = jnp.asarray(u, dtype=jnp.float64)
-    r = {
-        "plain": float(p.log_density(u, **pp)),
-        "at_target": float(m.log_density(u, target, **pm)),
-        "endpoints": enc(m.endpoints(u, target, **pm)),
-        "charts": [],
-    }
-    for chart in CHARTS:
-        c = {k: jnp.asarray(v, dtype=jnp.float64) for k, v in chart.items()}
-        q = m.from_model(u, c, **pm)
-        back = m.to_model(q, c, **pm)
-        direction = jnp.cos(jnp.arange(q.size, dtype=q.dtype) + 1) * jnp.minimum(1., jnp.abs(q))
-        directional = (density(q + 1e-5 * direction, c) - density(q - 1e-5 * direction, c)) / 2e-5
-        gval = grad(q, c)
-        r["charts"].append({
-            "q": enc(q),
-            "to_model": enc(back),
-            "roundtrip": enc(m.from_model(back, c, **pm)),
-            "log_density": float(m.log_density(q, c, **pm)),
-            "jit": float(density(q, c)),
-            "grad": enc(gval),
-            "directional": float(directional),
-            "ad_directional": float(jnp.dot(gval, direction)),
-            "endpoints": enc(m.endpoints(q, c, **pm)),
-        })
-    out["points"].append(r)
-print("BRM_JAX_RESULT " + json.dumps(out))
-"""
-
-_py_member_chart(v::Real) = _py(Float64(v))
-_py_member_chart(v::AbstractArray) = _py(Float64.(v))
 _flat_member_endpoint(v::Real, n::Int) = fill(Float64(v), n)
 _flat_member_endpoint(v::AbstractArray, n::Int) =
     length(v) == 1 ? fill(Float64(only(v)), n) : vec(Float64.(v))
 
-function brm_jax_member_charted_run(charted, plain, data, points, charts)
-    dir = haskey(ENV, "BRM_JAX_WORKDIR") ?
-        mktempdir(mkpath(ENV["BRM_JAX_WORKDIR"]); cleanup=false) : mktempdir()
-    charted_path = joinpath(dir, "charted.py")
-    plain_path = joinpath(dir, "plain.py")
-    write(charted_path, charted)
-    write(plain_path, plain)
-    inputs_path = joinpath(dir, "inputs.py")
-    write(inputs_path, "DATA = $(_py(data))\n" *
-        "POINTS = [" * join(("[" * join(map(_py, u), ", ") * "]" for u in points), ", ") * "]\n" *
-        "CHARTS = [" * join(("{" * join(("$(repr(String(k))): $(_py_member_chart(v))" for (k, v) in chart), ", ") * "}"
-                              for chart in charts), ", ") * "]\n")
-    driver_path = joinpath(dir, "driver.py")
-    write(driver_path, _BRM_JAX_MEMBER_CHARTED_DRIVER)
-    errors_path = joinpath(dir, "stderr.txt")
-    output = try
-        read(pipeline(`$BRM_JAX_PYTHON $driver_path $charted_path $plain_path $inputs_path`;
-            stderr=errors_path), String)
-    catch e
-        e isa ProcessFailedException || rethrow()
-        error("the charted member module failed in Python (files in ", dir, "):\n",
-            join(last(readlines(errors_path), 40), "\n"))
-    end
-    line = only(l for l in split(output, '\n') if startswith(l, "BRM_JAX_RESULT "))
-    raw = JSON.parse(line[length("BRM_JAX_RESULT ")+1:end])
-    merge(raw, Dict("points" => [Dict(k => _jax_decode(v) for (k, v) in r) for r in raw["points"]]))
-end
-
-function check_member_jax_chart(rk)
+# Every model runs the array chart, whose entries all differ. `scalar_charts` adds the
+# charts of one number, 0, 0.35 and 1. Without `python` the module is emitted and its
+# cells are counted, and another case runs the same terms.
+function check_member_jax_chart(rk; scalar_charts=false, python=true)
     rows = adaptive_centering_cells(rk)
     before = rkppl_source(rk)
     identity_before = BRM._brm_rk_binding_identity(rk, "member-jax-test")
@@ -685,6 +581,7 @@ function check_member_jax_chart(rk)
     src = jax_source(c.model, c.plan; cells=c.cells)
     data = rk_bound_data(rk, src)
     @test data == rk_bound_data(rk, plain)
+    python || return
     names = String.(BRM._rk_layout_coordinate_names(rk))
     rng = Xoshiro(31 + length(names))
     pts = [0.25 .* randn(rng, length(names)), 0.25 .* randn(rng, length(names))]
@@ -697,9 +594,7 @@ function check_member_jax_chart(rk)
         end
     end
     charts = [
-        Dict(String(k) => 0.0 for k in keys(c.cells)),
-        Dict(String(k) => 0.35 for k in keys(c.cells)),
-        Dict(String(k) => 1.0 for k in keys(c.cells)),
+        (Dict(String(k) => value for k in keys(c.cells)) for value in (0.0, 0.35, 1.0) if scalar_charts)...,
         Dict(String(k) => begin
             n = length(c.design[k].rows)
             if startswith(String(k), "curves_member_all.")
@@ -710,7 +605,7 @@ function check_member_jax_chart(rk)
             end
         end for k in keys(c.cells)),
     ]
-    out = brm_jax_member_charted_run(src.text, plain.text, data, pts, charts)
+    out = brm_jax_charted_run(src.text, plain.text, data, pts, charts)
     @test Set(cell["name"] for cell in out["CELLS"]) == Set(String.(keys(c.cells)))
     @test all(cell -> cell["level"] == 1 && cell["target"] == 0.0, out["CELLS"])
     for (k, d) in pairs(c.design)
@@ -759,85 +654,57 @@ function check_member_jax_chart(rk)
                 cc = _flat_member_endpoint(chart[String(k)], n)
                 sum((c.cells[k].target .- cc) .* ls)
             end
-            @test cr["log_density"] ≈ pr["plain"] + jac rtol=1e-10
-            @test cr["jit"] ≈ cr["log_density"] rtol=1e-12
+            @test cr["jit"] ≈ pr["plain"] + jac rtol=1e-10
             @test all(isfinite, cr["grad"])
             @test cr["ad_directional"] ≈ cr["directional"] rtol=1e-5 atol=1e-5
         end
     end
+    # Without `jax.jit` the module runs the same code at every point and chart.
+    @test last(first(out["points"])["charts"])["eager"] ≈
+          last(first(out["points"])["charts"])["jit"] rtol=1e-12
 end
 
-@testset "record-member charts in Python/JAX" begin
-    @test pkgversion(ReactiveKernels) >= v"0.2.73"
-    @test pkgversion(ReactiveKernelsPPL) >= v"0.2.52"
-    if brm_jax_require_python()
-        records_shift = [(; id=:a, unit=["u1", "u2", "u3", "u1"]),
-                         (; id=:b, unit=["u1", "u2", "u1", "u2"])]
-        records_slope = [(; id=:a, unit=["u1", "u2", "u3", "u1", "u2", "u3"],
-                          x=[-1.0, 0.0, 1.0, 0.5, -0.5, 2.0]),
-                         (; id=:b, unit=["v1", "v2", "v1", "v2"],
-                          x=[-0.8, 0.4, 1.2, -0.4])]
-        records_hsgp = [(; id=:a, k=3, time=collect(range(0.0, 2.0; length=6)),
-                          unit=repeat(["u1", "u2", "u3"], 2)),
-                        (; id=:b, k=3, time=collect(range(-2.0, 2.0; length=8)),
-                          unit=repeat(["v1", "v2"], 4))]
-        mixed_model = @brm begin
-            for e in records
-                curves[e.id] ~ shift(e)
-            end
-            top ~ 0 + hsgp(t; k=3, c=1.5, by=g)
-            y .~ Normal.(curves, 1)
-            z .~ Normal.(top, 1)
-        end
-        @testset "$label" for (label, rk) in (
-                ("shift", RKBRMI(shifts((; records=records_shift, y=[0.1, -0.2])))),
-                ("uncorr_slope", RKBRMI(member_uncorr_slopes((; records=records_slope, y=[0.2, -0.1])))),
-                ("student_t", RKBRMI(member_student_t((; records=records_shift, y=[0.1, -0.2])))),
-                ("known_sd", RKBRMI(member_known_sd((; records=records_shift, y=[0.1, -0.2])))),
-                ("bounded_sd", RKBRMI(member_bounded_sd((; records=records_shift, y=[0.1, -0.2])))),
-                ("corr_zero_loc", RKBRMI(member_corr_zero_loc((; records=records_slope, y=[0.2, -0.1])))),
-                ("joined", RKBRMI(member_joined((; records=records_joined, y=[0.1, -0.2])))),
-                ("ungrouped_hsgp", RKBRMI(ungrouped_trends((; records=records_hsgp, y=[0.3, -0.2])))),
-                ("grouped_hsgp", RKBRMI(simple_grouped_trends((; records=records_hsgp, y=[0.3, -0.2])))),
-                ("combined_trends", RKBRMI(trends((; records=records_hsgp, y=[0.3, -0.2])))),
-                ("mixed", RKBRMI(mixed_model((; records=records_shift, y=[0.1, -0.2],
-                    t=collect(range(-1.0, 1.0; length=6)), g=repeat(["a", "b"], 3),
-                    z=[0.2, -0.1, 0.3, 0.0, -0.2, 0.1])))))
-            check_member_jax_chart(rk)
-        end
+const JAX_SHIFT = [(; id=:a, unit=["u1", "u2", "u3", "u1"]),
+    (; id=:b, unit=["u1", "u2", "u1", "u2"])]
+const JAX_SLOPE = [(; id=:a, unit=["u1", "u2", "u3", "u1", "u2", "u3"],
+        x=[-1.0, 0.0, 1.0, 0.5, -0.5, 2.0]),
+    (; id=:b, unit=["v1", "v2", "v1", "v2"], x=[-0.8, 0.4, 1.2, -0.4])]
+jax_hsgp(ka, kb) = [(; id=:a, k=ka, time=collect(range(0.0, 2.0; length=6)),
+        unit=repeat(["u1", "u2", "u3"], 2)),
+    (; id=:b, k=kb, time=collect(range(-2.0, 2.0; length=8)), unit=repeat(["v1", "v2"], 4))]
+const jax_mixed = @brm begin
+    for e in records
+        curves[e.id] ~ shift(e)
+    end
+    top ~ 0 + hsgp(t; k=3, c=1.5, by=g)
+    y .~ Normal.(curves, 1)
+    z .~ Normal.(top, 1)
+end
+const JAX_MIXED = (; records=JAX_SHIFT, y=[0.1, -0.2], t=collect(range(-1.0, 1.0; length=6)),
+    g=repeat(["a", "b"], 3), z=[0.2, -0.1, 0.3, 0.0, -0.2, 0.1])
 
-        # R2D2 needs a sampled scale in the population slope's dotted law
-        # (ReactiveKernelsPPL 0.2.40) and packed matrix chart endpoints (0.2.41).
-        if pkgversion(ReactiveKernelsPPL) >= v"0.2.41"
-            @testset "r2d2" begin
-                rk = RKBRMI(member_r2d2((; records=records_slope, y=[0.2, -0.1])))
-                check_member_jax_chart(rk)
-            end
-        end
-
-        # Both RK 0.1 JAX gaps (`plate-hcat-drops-c3addaf7` and
-        # `plate-stack-padd-e2535de5`) are fixed on ReactiveKernels 0.2.
-        @testset "correlated member slopes and varying-k HSGP in Python/JAX" begin
-            @testset "corr_slopes" begin
-                rk_corr = RKBRMI(member_slopes((; records=records_slope, y=[0.2, -0.1])))
-                check_member_jax_chart(rk_corr)
-            end
-            @testset "ungrouped_hsgp_vary_k" begin
-                records_vary_k = [(; id=:a, k=3, time=collect(range(0.0, 2.0; length=6))),
-                                  (; id=:b, k=4, time=collect(range(-2.0, 2.0; length=8)))]
-                rk_vary = RKBRMI(ungrouped_trends((; records=records_vary_k, y=[0.3, -0.2])))
-                check_member_jax_chart(rk_vary)
-            end
-            # A grouped term draws a level by basis matrix per record, so here
-            # both the rows ([3, 2]) and the columns ([3, 4]) differ.
-            @testset "grouped_hsgp_vary_k" begin
-                records_vary_k = [(; id=:a, k=3, time=collect(range(0.0, 2.0; length=6)),
-                                    unit=repeat(["u1", "u2", "u3"], 2)),
-                                  (; id=:b, k=4, time=collect(range(-2.0, 2.0; length=8)),
-                                    unit=repeat(["v1", "v2"], 4))]
-                rk_vary = RKBRMI(simple_grouped_trends((; records=records_vary_k, y=[0.3, -0.2])))
-                check_member_jax_chart(rk_vary)
-            end
-        end
+# "mixed" runs the plain shift, and "combined_trends" both HSGP terms with equal k,
+# so their own cases stop at the emitted module.
+for (label, build, data, checks) in (
+        ("shift", shifts, (; records=JAX_SHIFT, y=[0.1, -0.2]), (; python=false)),
+        ("uncorr_slope", member_uncorr_slopes, (; records=JAX_SLOPE, y=[0.2, -0.1]), (;)),
+        ("student_t", member_student_t, (; records=JAX_SHIFT, y=[0.1, -0.2]), (;)),
+        ("known_sd", member_known_sd, (; records=JAX_SHIFT, y=[0.1, -0.2]), (;)),
+        ("bounded_sd", member_bounded_sd, (; records=JAX_SHIFT, y=[0.1, -0.2]), (;)),
+        ("corr_zero_loc", member_corr_zero_loc, (; records=JAX_SLOPE, y=[0.2, -0.1]), (;)),
+        ("joined", member_joined, (; records=records_joined, y=[0.1, -0.2]), (;)),
+        ("ungrouped_hsgp", ungrouped_trends, (; records=jax_hsgp(3, 3), y=[0.3, -0.2]), (; python=false)),
+        ("grouped_hsgp", simple_grouped_trends, (; records=jax_hsgp(3, 3), y=[0.3, -0.2]), (; python=false)),
+        ("combined_trends", trends, (; records=jax_hsgp(3, 3), y=[0.3, -0.2]), (;)),
+        ("mixed", jax_mixed, JAX_MIXED, (;)),
+        ("r2d2", member_r2d2, (; records=JAX_SLOPE, y=[0.2, -0.1]), (;)),
+        ("corr_slopes", member_slopes, (; records=JAX_SLOPE, y=[0.2, -0.1]), (; scalar_charts=true)),
+        ("ungrouped_hsgp_vary_k", ungrouped_trends, (; records=jax_hsgp(3, 4), y=[0.3, -0.2]), (;)),
+        # A grouped term draws a level by basis matrix per record, so here both the
+        # rows ([3, 2]) and the columns ([3, 4]) differ.
+        ("grouped_hsgp_vary_k", simple_grouped_trends, (; records=jax_hsgp(3, 4), y=[0.3, -0.2]),
+            (; scalar_charts=true)))
+    @stestset "record-member charts in Python/JAX: $label" begin
+        brm_jax_require_python() && check_member_jax_chart(RKBRMI(build(data)); checks...)
     end
 end

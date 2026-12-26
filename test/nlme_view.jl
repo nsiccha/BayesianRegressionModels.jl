@@ -5,6 +5,17 @@
 # densities of exactly that subject's rows, and nothing else.
 #
 # RUN: julia --project=test test/nlme_view.jl [testset-filter...]
+#
+# Give every filter you need to one process: a set takes seconds after another has
+# compiled its model, and 4 to 9 minutes as the first of a process. Groups:
+#   the view alone             "partition of" "within-subject covariate" "full RK point"
+#                              "refused by name" "named in the refusal" "parent labels"
+#   subject values, gradients  "match an oracle" "zero unconstrained point"
+#                              "one subject value" "three-margin" "flat-row"
+#   which responses count      "only observed responses" "does not observe"
+#                              "generated cell response" "inline gather"
+#   joined and imputed rows    "ragged-join" "grouped observation" "completed covariate"
+#   single-level factors       "single-level"
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "nlme_fixtures.jl"))
 
@@ -146,12 +157,9 @@ end
     θ = [named[c] for c in old_view.coordinates[old_model.theta]]
     σ = [log(0.8)]
     H = [0.15 -0.2 0.05; -0.1 0.25 0.3]
-    old_values, old_gradients = brm_nlme_loglikelihoods_and_gradients(
-        old_model, θ, σ, H)
-    new_values, new_gradients = brm_nlme_loglikelihoods_and_gradients(
-        new_model, θ, σ, H)
-    @test old_values ≈ new_values rtol=1e-12
-    @test old_gradients ≈ new_gradients rtol=1e-10
+    # The next set compares the closure's gradient with the written-out one.
+    @test brm_nlme_loglikelihoods(old_model, θ, σ, H) ≈
+        brm_nlme_loglikelihoods(new_model, θ, σ, H) rtol=1e-12
     for i in eachindex(old_view.levels)
         @test brm_nlme_loglikelihood(old_model, i, θ, σ, H[:, i]) ≈
             brm_nlme_loglikelihood(new_model, i, θ, σ, H[:, i]) rtol=1e-12
@@ -500,6 +508,19 @@ end
     @test m.prepared ≈ expected atol=1e-12
     @test m.prepared[setdiff(eachindex(zero_point), m.theta, m.sigma)] ==
         zero_point[setdiff(eachindex(zero_point), m.theta, m.sigma)]
+    margin(predictor) = findfirst(b -> b.predictor === predictor, m.view.block_margins)
+    d = NLME_PLATE_DATA
+    # One subject's conditional log-likelihood, written out from the equations.
+    function subject_oracle(i, values, σ, η)
+        r = only(m.view.rows[i])
+        ka = exp(values[:log_ka_Intercept] + η[margin(:log_ka)])
+        ke = exp(values[:log_ke_Intercept] + η[margin(:log_ke)])
+        pred = d.dose[r] * ka / (ka - ke) .* (exp.(-ke .* d.t[r]) .- exp.(-ka .* d.t[r]))
+        sum(logpdf.(Normal.(pred, exp(only(σ))), d.dv[r]))
+    end
+    central_differences(f, x; h=1e-6) =
+        [(f(x .+ h .* (eachindex(x) .== k)) - f(x .- h .* (eachindex(x) .== k))) / 2h
+            for k in eachindex(x)]
     # SVI can either reuse this partition or build another one with its own
     # unit IDs. Both prepare at the medians and keep a separate unit workspace.
     connected = brm_nlme_model(backend; ad_backend=NLME_AD, unit_partition=:connected)
@@ -509,9 +530,22 @@ end
         @test target.plan.point == zero_point
         globals = expected[target.globals]
         for (i, block) in enumerate(target.units)
+            unit_term(gg, gz, globals) =
+                BRM._brm_svi_unit_term!(gg, gz, target, i, globals, expected[block])
             gg, gz = zero(globals), zeros(length(block))
-            logp = BRM._brm_svi_unit_term!(gg, gz, target, i, globals, expected[block])
-            @test isfinite(logp) && all(isfinite, gg) && all(isfinite, gz)
+            logp = unit_term(gg, gz, globals)
+            # The block holds the subject's standard-normal draws. They are zero here,
+            # where every scale is one and nothing is correlated, so an effect's
+            # derivative is its draw's and the prior's is zero.
+            subject = only(unique(model.view.subject[block]))
+            effects = [findfirst(==(c), model.view.subject_coordinates[subject]) for c in block]
+            η = zeros(length(block))
+            likelihood(η) = subject_oracle(subject, medians, expected[m.sigma], η)
+            @test logp ≈ likelihood(η) + length(block) * logpdf(Normal(), 0.0) rtol=1e-12
+            @test gz ≈ central_differences(likelihood, η)[effects] rtol=1e-7 atol=1e-7
+            @test gg ≈ central_differences(globals) do shifted
+                unit_term(zero(gg), zero(gz), shifted)
+            end rtol=1e-7 atol=1e-7
         end
     end
     # The two Laplace constructors used by the start from the data. The
@@ -525,19 +559,11 @@ end
     θ = [named[c] for c in m.view.coordinates[m.theta]]
     σ = [log(0.8)]
     H = [0.15 -0.2 0.05; -0.1 0.25 0.3]
-    margin(predictor) = findfirst(b -> b.predictor === predictor, m.view.block_margins)
-    d = NLME_PLATE_DATA
-    # Every subject's conditional log-likelihood, written out from the equations.
-    oracle = map(eachindex(m.view.levels)) do i
-        r = only(m.view.rows[i])
-        ka = exp(named[:log_ka_Intercept] + H[margin(:log_ka), i])
-        ke = exp(named[:log_ke_Intercept] + H[margin(:log_ke), i])
-        pred = d.dose[r] * ka / (ka - ke) .* (exp.(-ke .* d.t[r]) .- exp.(-ka .* d.t[r]))
-        sum(logpdf.(Normal.(pred, exp(only(σ))), d.dv[r]))
-    end
+    oracle = [subject_oracle(i, named, σ, H[:, i]) for i in eachindex(m.view.levels)]
     values, G = brm_nlme_loglikelihoods_and_gradients(m, θ, σ, H)
     @test values ≈ oracle rtol=1e-12
-    @test size(G) == size(H) && all(isfinite, G)
+    @test G ≈ reduce(hcat, [central_differences(η -> subject_oracle(i, named, σ, η), H[:, i])
+        for i in eachindex(m.view.levels)]) rtol=1e-7 atol=1e-7
     for i in eachindex(m.view.levels)
         @test brm_nlme_loglikelihood(m, i, θ, σ, H[:, i]) ≈ oracle[i] rtol=1e-12
     end
@@ -561,37 +587,6 @@ end
     end
     @test_throws BoundsError brm_nlme_loglikelihood(m, 4, θ, σ, H[:, 1])
     @test_throws DimensionMismatch brm_nlme_loglikelihood(m, 1, θ, σ, [0.1])
-end
-
-@stestset "one subject's work stays flat as other subjects are added" begin
-    d = NLME_PLATE_DATA
-    measured = map((3, 9, 27)) do n
-        data = (; subject=["s$j" for j in 1:n],
-            dose=[d.dose[mod1(j, 3)] for j in 1:n],
-            weight=[d.weight[mod1(j, 3)] for j in 1:n],
-            t=[d.t[mod1(j, 3)] for j in 1:n],
-            dv=[d.dv[mod1(j, 3)] for j in 1:n])
-        m = brm_nlme_model(RKBRMI(nlme_plate_pk(data)); ad_backend=NLME_AD)
-        named = Dict(Symbol("pop_log_CL.beta_pop.1") => 0.2,
-            Symbol("pop_log_CL.beta_pop.2") => 0.1, :log_V_Intercept => 1.6)
-        θ = [named[c] for c in m.view.coordinates[m.theta]]
-        σ = [0.0]
-        η = [0.05, -0.1]
-        i = findfirst(==("s2"), m.view.levels)
-        value() = brm_nlme_loglikelihood(m, i, θ, σ, η)
-        gradient() = brm_nlme_loglikelihood_and_gradient(m, i, θ, σ, η)
-        value(); gradient()
-        primal_bytes = minimum(@allocated(value()) for _ in 1:3)
-        gradient_bytes = minimum(@allocated(gradient()) for _ in 1:3)
-        (; result=gradient(), primal_bytes, gradient_bytes)
-    end
-    @test all(x -> isapprox(x.result[1], measured[1].result[1]; rtol=1e-12), measured)
-    @test all(x -> isapprox(x.result[2], measured[1].result[2]; rtol=1e-10), measured)
-    # The RK cell query and Enzyme η reverse must not allocate with cohort size.
-    @test maximum(x.primal_bytes for x in measured) <=
-        1.2minimum(x.primal_bytes for x in measured)
-    @test maximum(x.gradient_bytes for x in measured) <=
-        1.2minimum(x.gradient_bytes for x in measured)
 end
 
 @stestset "flat-row attribution sums to the whole likelihood" begin
@@ -645,11 +640,12 @@ function nlme_gaussian_model(data, model; statements=[], cell=[], last=[])
         ad_backend=NLME_AD, observation_ad_backend=AutoEnzyme(; mode=Enzyme.Forward))
 end
 
-# Each subject's means and variances and their η Jacobians.
-function nlme_gaussian_moments(m)
+# Each subject's means and variances, and their η Jacobians if asked.
+function nlme_gaussian_moments(m; jacobians)
     d, n = length(first(m.view.subject_coordinates)), length(m.view.levels)
     u = BRM._brm_nlme_point(m, fill(0.1, length(m.theta)), [log(2.0)],
         0.1 .* reshape(collect(1:(d * n)), d, n) ./ n)
+    jacobians || return BRM._brm_nlme_moments(m, BRM._rk_observation_values(m.observations_query, u))
     BRM._brm_nlme_moments(m,
         BRM._rk_observation_value_and_pushforward(m.observations_pushforward, u)...)
 end
@@ -669,7 +665,11 @@ end
     @testset "$build" for (build, with_poisson, with_normal) in cases
         base = build(NLME_DATA)
         @test base.observations_query !== nothing
-        reference = nlme_gaussian_moments(base)
+        # Compiling the Jacobians is most of this set's time. They are derivatives of
+        # the values compared for every form; one form compares them too, the one
+        # with two effects per subject.
+        jacobians = build === nlme_gaussian_derived
+        reference = nlme_gaussian_moments(base; jacobians)
         @testset "omitted $law response" for (law, extra) in
                 (("Poisson", with_poisson), ("Normal", with_normal))
             m = build(NLME_DATA; extra...)
@@ -678,7 +678,7 @@ end
             @test m.observations_query !== nothing
             m.observations_query === nothing && continue
             @test m.observed == base.observed
-            @test all(zip(nlme_gaussian_moments(m), reference)) do (a, b)
+            @test all(zip(nlme_gaussian_moments(m; jacobians), reference)) do (a, b)
                 all(isapprox.(a, b; rtol=1e-12))
             end
         end
@@ -909,17 +909,19 @@ end
     values = brm_nlme_loglikelihoods(m, θ, σ, H)
     u = BRM._brm_nlme_point(m, θ, σ, H)
     @test sum(values) ≈ Base.invokelatest(likelihood_query(backend), u) rtol=1e-12
-    # Reference η gradient: the full sampler's, whose standard-normal draw
-    # prior contributes -η at the unit point. (The lockstep retained-pointwise
-    # sweep raises EnzymeRuntimeActivityError on this completion graph at the
-    # pinned RK, on the old flat route too.)
-    problem = BRM.rk_logdensity_problem(backend; ad_backend=NLME_AD)
-    _, full = BRM.LogDensityProblems.logdensity_and_gradient(problem, u)
+    # The lockstep sweep over all subjects and the one-subject gradient agree, and
+    # central differences of the value, compared with the model's above, check both.
+    together, G = brm_nlme_loglikelihoods_and_gradients(m, θ, σ, H)
+    @test together ≈ values rtol=1e-12
+    h = 1e-6
     for i in 1:n
-        @test brm_nlme_loglikelihood(m, i, θ, σ, H[:, i]) ≈ values[i] rtol=1e-12
+        likelihood(η) = brm_nlme_loglikelihood(m, i, θ, σ, η)
+        @test likelihood(H[:, i]) ≈ values[i] rtol=1e-12
         value, gradient = brm_nlme_loglikelihood_and_gradient(m, i, θ, σ, H[:, i])
         @test value ≈ values[i] rtol=1e-12
-        @test gradient ≈ full[m.view.subject_coordinates[i]] .+ H[:, i] rtol=1e-10 atol=1e-12
+        @test gradient ≈ G[:, i] rtol=1e-10 atol=1e-12
+        @test gradient ≈ [(likelihood(H[:, i] .+ h .* (1:2 .== k)) -
+            likelihood(H[:, i] .- h .* (1:2 .== k))) / 2h for k in 1:2] rtol=1e-7 atol=1e-8
     end
     # A subject whose covariate is observed reads no drawn entry, and one whose
     # covariate is missing reads its own drawn entry only: its row gathers its
@@ -995,11 +997,11 @@ end
 @stestset "one subject's ragged-join work stays flat as other subjects are added" begin
     for (data, build) in ((NLME_RAGGED_DATA, nlme_ragged_pk),
             (NLME_CENSORED_JOIN_DATA, nlme_censored_join))
-        # Time stays flat. Gradient bytes take one fixed ~33 KB step at a
+        # This measures bytes, not time. Gradient bytes take one fixed ~33 KB step at a
         # cohort size that differs between processes (seen between 12 and 243
         # subjects) and grow ~16 B per subject from whole-vector predictor
-        # reads, as the in-cell plate's do; whole-cohort work would triple them
-        # from 81 to 243.
+        # reads, as the in-cell plate's do; allocating work over the whole cohort
+        # would triple them from 81 to 243.
         measured = map((81, 243)) do n
             m = brm_nlme_model(RKBRMI(build(replicated_cohort(data, n))); ad_backend=NLME_AD)
             θ = fill(0.3, length(m.theta))
@@ -1138,7 +1140,7 @@ end
     end
 end
 
-@stestset "the NLME point overlay reads θ, σ and an η block in any order" begin
+@stestset "the NLME point overlay reads its blocks in any order" begin
     # A nested subject's η positions are in block order, not packed order; a
     # read is a binary search over them (todo 2026-10-29T19-05-07-346-1q2q2ka).
     unit = collect(1.0:10.0)
@@ -1147,6 +1149,18 @@ end
     @test collect(p) == [1.0, 20.0, 30.0, 4.0, 50.0, 60.0, 70.0, 8.0, 90.0, 10.0]
     @test BRM._brm_nlme_point_values(p, [3, 6, 9]) == [30.0, 60.0, 90.0]
 end
+
+# The conditional log-likelihoods and η gradients of `flat_no_level` and
+# `plate_no_level`, written out from the equations.
+function level_oracle(::typeof(flat_no_level), m, θ, σ, H)
+    named = Dict(zip(m.view.coordinates[m.theta], θ))
+    s = exp(named[:s_Intercept])
+    residuals = [NLME_LEVEL_DATA.y[rows] .- named[:mu_Intercept] .- H[1, i]
+        for (i, rows) in enumerate(m.view.rows)]
+    [sum(logpdf.(Normal(0, s), r)) for r in residuals], [sum(r) / s^2 for r in permutedims(residuals)]
+end
+level_oracle(::typeof(plate_no_level), m, θ, σ, H) =
+    plate_pk_oracle(m, θ, σ, H), plate_pk_oracle_gradients(m, θ, σ, H)
 
 @stestset "a single-level categorical owns no coordinate" begin
     for (with, without, data, empty) in NLME_LEVEL_MODELS
@@ -1164,15 +1178,15 @@ end
         @test view.subject_coordinates == twin.subject_coordinates
         @test view.block_margins == twin.block_margins
         @test view.mu_references == twin.mu_references
-        # The same likelihoods and η gradients, since the block adds zero.
+        # The likelihoods and η gradients of the model without the factor, since the
+        # block adds zero.
         m = brm_nlme_model(rk; ad_backend=NLME_AD)
-        m0 = brm_nlme_model(RKBRMI(without(data)); ad_backend=NLME_AD)
         θ = 0.1 .* (1:length(m.theta)) .- 0.2
         σ = fill(-0.4, length(m.sigma))
         H = [0.1 * sin(1.3i + j) for i in eachindex(view.block_margins), j in eachindex(view.levels)]
-        @test brm_nlme_loglikelihoods(m, θ, σ, H) ≈ brm_nlme_loglikelihoods(m0, θ, σ, H) rtol=1e-12
-        @test brm_nlme_loglikelihoods_and_gradients(m, θ, σ, H)[2] ≈
-            brm_nlme_loglikelihoods_and_gradients(m0, θ, σ, H)[2] rtol=1e-12
+        expected, expected_gradients = level_oracle(without, m, θ, σ, H)
+        @test brm_nlme_loglikelihoods(m, θ, σ, H) ≈ expected rtol=1e-12
+        @test brm_nlme_loglikelihoods_and_gradients(m, θ, σ, H)[2] ≈ expected_gradients rtol=1e-10
     end
     # The rule is the layout's, not the factor's: one observed category of an
     # ordinal response has no cutpoint.

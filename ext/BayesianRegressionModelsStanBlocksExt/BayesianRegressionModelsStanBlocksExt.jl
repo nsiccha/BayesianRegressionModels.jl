@@ -37,6 +37,7 @@ import StatsFuns
 using StatsFuns: normcdf, norminvcdf
 using Serialization
 using SHA: sha256
+using Preferences: @load_preference
 using DataStructures: IntDisjointSets, find_root
 using DataStructures: BinaryMinHeap
 using ReparametrizableDistributions: PartiallyCentered, reparam

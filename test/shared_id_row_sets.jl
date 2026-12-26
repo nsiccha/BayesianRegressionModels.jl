@@ -144,11 +144,7 @@ const SR = SharedIdRowSets
 stan_block(code, name) = (k = findfirst("\n" * name * " {", code);
     code[k[1]+1:findnext("\n}", code, k[1] + 1)[end]])
 
-function stan_problem(sb, name)
-    path = joinpath(tempdir(), "brm-shared-id-row-sets", name * ".stan")
-    mkpath(dirname(path))
-    StanBlocks.stan_instantiate(sb; path)
-end
+stan_problem(sb, name) = build_stan(sb, "shared-id-" * name)
 
 @stestset "SB: one block over the joint levels, equal to the weight-0 twin" begin
     sb = SBBRMI(SR.joint(SR.JOINT); mod=SR, total_groups=())

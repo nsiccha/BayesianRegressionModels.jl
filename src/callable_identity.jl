@@ -178,6 +178,39 @@ function Serialization.serialize(s::_BRMCallableSerializer, ex::Expr)
     invoke(serialize, Tuple{Serialization.AbstractSerializer,Expr}, s, ex)
 end
 
+# Ordinary serialization writes an array it has met before as a reference to its first
+# place, so two inputs that are one array read differently from two equal arrays.
+# `_brm_serialize_values` refers to an equal array the same way. Its bytes are the
+# ordinary ones unless two separate arrays are equal.
+struct _BRMArrayValue
+    array::Array
+end
+Base.hash(x::_BRMArrayValue, h::UInt) = hash(x.array, hash(typeof(x.array), h))
+Base.:(==)(a::_BRMArrayValue, b::_BRMArrayValue) = _brm_same_value(a.array, b.array)
+_brm_same_value(a, b) = a === b
+_brm_same_value(a::T, b::T) where {T<:Array} =
+    a === b || size(a) == size(b) && all(((x, y),) -> _brm_same_value(x, y), zip(a, b))
+
+mutable struct _BRMValueSerializer{I<:IO} <: Serialization.AbstractSerializer
+    io::I
+    counter::Int
+    table::IdDict{Any,Any}
+    pending_refs::Vector{Int}
+    arrays::Dict{_BRMArrayValue,Array}
+end
+_BRMValueSerializer(io) = _BRMValueSerializer(io, 0, IdDict{Any,Any}(), Int[],
+    Dict{_BRMArrayValue,Array}())
+function Serialization.serialize_cycle(s::_BRMValueSerializer, @nospecialize(x))
+    first_equal = x isa Array ? get!(s.arrays, _BRMArrayValue(x), x) : x
+    invoke(Serialization.serialize_cycle, Tuple{Serialization.AbstractSerializer,Any},
+        s, first_equal)
+end
+function _brm_serialize_values(io, x)
+    s = _BRMValueSerializer(io)
+    Serialization.writeheader(s)
+    serialize(s, x)
+end
+
 _brm_value_digest(x) = (io = IOBuffer(); serialize(io, x); bytes2hex(sha256(take!(io))))
 
 # `x` itself, or a digest of what it computes when it holds a generated function.

@@ -8,6 +8,14 @@
 # that answer is exact: with StanBlocks absent, no value is a StanBlocks
 # object and no SLIC token is defined. The Stan backend adds the specific
 # methods (`sb_vocabulary.jl`), which take over whenever StanBlocks is loaded.
+#
+# Code that plans or lowers an RK model asks through a wrapper: `_brm_stan_token`
+# calls `_brm_stan_token_loaded`, and the Stan backend adds its method to the
+# latter. A direct call would make Julia compile the caller for the fallback and
+# discard it, with everything that calls it, once StanBlocks adds the method.
+# `Base.invokelatest` looks the method up at the call instead, so the code of
+# `RKBRMI` a package image holds stays valid (snag `stored-rkbrmi-co-975ea1d3`,
+# test/rk_load_invalidation.jl).
 
 """
     _brm_stan_token(name::Symbol)
@@ -17,7 +25,8 @@ falls back to (a family token such as `normal`, a combinator such as
 `weighted`, a builtin such as `to_vector`), or `nothing` when StanBlocks
 defines no such name or is not loaded.
 """
-_brm_stan_token(name) = nothing
+_brm_stan_token(name) = Base.invokelatest(_brm_stan_token_loaded, name)
+_brm_stan_token_loaded(name) = nothing
 
 """
     _brm_stan_builtin(name::Symbol)
@@ -25,7 +34,8 @@ _brm_stan_token(name) = nothing
 The SLIC builtin `StanBlocks.builtin.<name>` (a Stan function such as
 `ode_rk45`), or `nothing`.
 """
-_brm_stan_builtin(name) = nothing
+_brm_stan_builtin(name) = Base.invokelatest(_brm_stan_builtin_loaded, name)
+_brm_stan_builtin_loaded(name) = nothing
 
 """
     _brm_stan_builtin_ref(name::Symbol)
@@ -34,7 +44,8 @@ A `GlobalRef` to the SLIC builtin `name`, for an emitted program that keeps a
 legacy Stan spelling. Without StanBlocks there is no such builtin, and the
 fallback says what to write instead.
 """
-_brm_stan_builtin_ref(name) = throw(ArgumentError(
+_brm_stan_builtin_ref(name) = Base.invokelatest(_brm_stan_builtin_ref_loaded, name)::GlobalRef
+_brm_stan_builtin_ref_loaded(name) = throw(ArgumentError(
     "BRM: `$name` here is Stan's builtin spelling, which needs StanBlocks " *
     "(`using StanBlocks`). Use the Julia spelling instead."))
 
@@ -45,7 +56,9 @@ _brm_stan_builtin_ref(name) = throw(ArgumentError(
 `:interval_censored` when `callable` is the SLIC family token or combinator of
 that name, and `nothing` for any other value.
 """
-_brm_stan_family(callable) = nothing
+_brm_stan_family(callable) =
+    Base.invokelatest(_brm_stan_family_loaded, callable)::Union{Nothing,Symbol}
+_brm_stan_family_loaded(callable) = nothing
 
 """
     _brm_stan_submodel(value)
@@ -54,7 +67,8 @@ Whether `value` is a StanBlocks `@slic` submodel: a `SlicModel`, or the
 `SubmodelFn` a named `@slic f(args...)` defines. Without StanBlocks no value
 is one.
 """
-_brm_stan_submodel(value) = false
+_brm_stan_submodel(value) = Base.invokelatest(_brm_stan_submodel_loaded, value)::Bool
+_brm_stan_submodel_loaded(value) = false
 
 """
     _brm_stan_value_family_label(callable)
@@ -62,7 +76,9 @@ _brm_stan_submodel(value) = false
 The label of a SLIC value family (`StanBlocks.ValueFamily`, a family
 declared with `@lpxf`), or `nothing` for any other value.
 """
-_brm_stan_value_family_label(callable) = nothing
+_brm_stan_value_family_label(callable) =
+    Base.invokelatest(_brm_stan_value_family_label_loaded, callable)
+_brm_stan_value_family_label_loaded(callable) = nothing
 
 """
     _brm_stan_observation_family(callable)
@@ -71,7 +87,9 @@ Whether `callable` is a function SLIC samples as a family: a caller's `@lpxf`
 family such as `nb_cases`, whose `_rng` companion forward-simulates an omitted
 response. `false` for any other value, and always without StanBlocks.
 """
-_brm_stan_observation_family(callable) = false
+_brm_stan_observation_family(callable) =
+    Base.invokelatest(_brm_stan_observation_family_loaded, callable)::Bool
+_brm_stan_observation_family_loaded(callable) = false
 
 """
     _brm_stan_family_support(f, typed_args...)
@@ -80,7 +98,9 @@ StanBlocks' support record (`kind`, `type`, `size`, `support`) for a SLIC
 family function `f` called with `typed_args`. Only a SLIC family has one,
 so without StanBlocks the fallback refuses and names the alternative.
 """
-_brm_stan_family_support(f, typed_args...) = throw(ArgumentError(
+_brm_stan_family_support(f, typed_args...) =
+    Base.invokelatest(_brm_stan_family_support_loaded, f, typed_args...)
+_brm_stan_family_support_loaded(f, typed_args...) = throw(ArgumentError(
     "BRM: the support of family `$f` is declared by StanBlocks (a SLIC family " *
     "token or an `@lpxf` family). Load StanBlocks (`using StanBlocks`), or " *
     "write the component as a Distributions.jl family."))

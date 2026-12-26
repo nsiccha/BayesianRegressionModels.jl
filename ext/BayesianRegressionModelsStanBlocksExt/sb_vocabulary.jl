@@ -1,12 +1,14 @@
 # Moved from src/sb_vocabulary.jl: the definitions that use StanBlocks.
+# `_brm_stan_token` and the other wrappers of src/stan_vocabulary.jl ask the
+# `…_loaded` function, so that is the one to add a method to.
 
-_brm_stan_token(name::Symbol) =
+_brm_stan_token_loaded(name::Symbol) =
     isdefined(StanBlocks, name) ? getfield(StanBlocks, name) : nothing
 
-_brm_stan_builtin(name::Symbol) =
+_brm_stan_builtin_loaded(name::Symbol) =
     isdefined(StanBlocks.builtin, name) ? getfield(StanBlocks.builtin, name) : nothing
 
-_brm_stan_builtin_ref(name::Symbol) = GlobalRef(StanBlocks.builtin, name)
+_brm_stan_builtin_ref_loaded(name::Symbol) = GlobalRef(StanBlocks.builtin, name)
 
 # The tokens are compared by identity. Their types are whatever StanBlocks
 # makes them (singleton function types, or a shared value-family type), so one
@@ -18,7 +20,7 @@ const _BRM_STAN_FAMILY_TOKENS = (normal=StanBlocks.normal,
     interval_censored=StanBlocks.interval_censored)
 
 for T in unique(map(typeof, values(_BRM_STAN_FAMILY_TOKENS)))
-    @eval function _brm_stan_family(callable::$T)
+    @eval function _brm_stan_family_loaded(callable::$T)
         for (name, token) in pairs(_BRM_STAN_FAMILY_TOKENS)
             callable === token && return name
         end
@@ -26,16 +28,16 @@ for T in unique(map(typeof, values(_BRM_STAN_FAMILY_TOKENS)))
     end
 end
 
-_brm_stan_value_family_label(callable::StanBlocks.ValueFamily) = callable.label
+_brm_stan_value_family_label_loaded(callable::StanBlocks.ValueFamily) = callable.label
 
-_brm_stan_submodel(::Union{StanBlocks.SlicModel,StanBlocks.SubmodelFn}) = true
+_brm_stan_submodel_loaded(::Union{StanBlocks.SlicModel,StanBlocks.SubmodelFn}) = true
 
 # SLIC's own sampling dispatch: a registered family resolves `lpxf_expr` to a
 # method more specific than the generic fallback, which no formula term does.
-_brm_stan_observation_family(f::Function) =
+_brm_stan_observation_family_loaded(f::Function) =
     which(StanBlocks.lpxf_expr, Tuple{typeof(f)}) !== which(StanBlocks.lpxf_expr, Tuple{Any})
 
-_brm_stan_family_support(f::Function, typed_args...) =
+_brm_stan_family_support_loaded(f::Function, typed_args...) =
     StanBlocks.family_support(f, typed_args...)
 
 # StanBlocks refuses a call it cannot type.
