@@ -273,8 +273,8 @@ function _rk_ast_hsgp_level_weights!(block, z, lc::_BRMMultigroupCorrelation, op
     # One independent Cholesky-times-vector product per frequency. Set the
     # diagonal explicitly, as in brm_hsgp_multigroup_weights, so it has no
     # derivative with respect to the sampled level factor.
-    # A sampler rejects a point at which a sampled coherence has no factor. One of
-    # known values only has none at any point, and raises.
+    # A sampled coherence can lose its factor at a trial point. A failure
+    # with all inputs known would persist at every point, so it still raises.
     known = lc.base.kind === :data && lc.tau isa Real &&
         options.rho_prior isa _BRMKnownTermValue
     factor = deepcopy(known ? _RK_COHERENCE_FACTOR : _RK_REJECTING_COHERENCE_FACTOR)

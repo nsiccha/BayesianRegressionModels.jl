@@ -234,9 +234,7 @@ end
     build(d) = SBBRMI(ComponentCellVectors.scaled_cell(d); mod=ComponentCellVectors,
         total_groups=())
     fit = build(data)
-    path(name) = joinpath(mkpath(joinpath(tempdir(), "brm-rk-consumer")), name * ".stan")
-    density(sb, name, u) = BridgeStan.log_density(
-        StanBlocks.stan_instantiate(sb; path=path(name)).model, u; propto=false)
+    density(sb, name, u) = BridgeStan.log_density(build_stan(sb, name).model, u; propto=false)
     u = collect(range(-0.4, 0.6; length=7))
     frozen = density(build(data), "component-cell-replay-fit", u)
     refitted = density(build(wider), "component-cell-replay-wide", u)
@@ -252,10 +250,9 @@ end
     sized(d) = SBBRMI(ComponentCellVectors.data_width(d); mod=ComponentCellVectors,
         total_groups=())
     more = merge(CELLS, (; g=[[1, 2, 4, 1, 2, 3], [2, 4]], n_groups=4))
-    replay = StanBlocks.stan_instantiate(reprocess(sized(CELLS), more; freeze_constants=false);
-        path=path("component-cell-replay-more")).model
-    fresh = StanBlocks.stan_instantiate(sized(more);
-        path=path("component-cell-replay-more-fresh")).model
+    replay = build_stan(reprocess(sized(CELLS), more; freeze_constants=false),
+        "component-cell-replay-more").model
+    fresh = build_stan(sized(more), "component-cell-replay-more-fresh").model
     @test BridgeStan.param_unc_num(replay) == BridgeStan.param_unc_num(fresh) == 1 + 2 * 8
     v = collect(range(-0.4, 0.6; length=17))
     @test BridgeStan.log_density(replay, v; propto=false) ≈

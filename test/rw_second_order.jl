@@ -20,6 +20,7 @@ include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "nlme_fixtures.jl"))
 using LinearAlgebra, LogDensityProblems, Random, Statistics, StanBlocks
 include(joinpath(@__DIR__, "rk_source_roundtrip.jl"))
+include(joinpath(@__DIR__, "rk_density.jl"))
 
 const BS = StanBlocks.BridgeStan
 const RW2_CACHE = joinpath(tempdir(), "brm-rw-second-order")
@@ -228,8 +229,6 @@ end
 # A frozen replay keeps each law's fitted steps and path: rows read the walk at
 # their own times (snag `reveal-one-more-b3409c1d`).
 @stestset "RKBRMI: a frozen replay reads the fitted walk" begin
-    rw_density(rk, u) = LogDensityProblems.logdensity(
-        rk_logdensity_problem(rk; ad_backend=NLME_AD), u)
     function rw_value(rk, u)
         bound = rk_bound_data(rk)
         query = ReactiveKernels.prepare(rk.model.spec;
@@ -245,7 +244,7 @@ end
         changed = merge(RW2_DATA, (; y=reverse(RW2_DATA.y)))
         update = reprocess(rk, changed)
         @test BRM._rk_bound_coordinate_names(update) == names
-        @test rw_density(update, u) ≈ rw_density(RKBRMI(build(changed)), u) rtol=1e-13
+        @test rk_density(update, u) ≈ rk_density(RKBRMI(build(changed)), u) rtol=1e-13
         # Times 3, 1 twice and 9: a subset, reordered, with repeats.
         idx = [1, 2, 2, 9]
         sub = reprocess(rk, (; t=RW2_DATA.t[idx], y=RW2_DATA.y[idx]))

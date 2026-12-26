@@ -105,21 +105,23 @@ function family_cpp_values(entry, backends, points; gradient=false)
         "switch (point) {\n" * String(take!(body)) * "}\nreturn -1; }\n"
     # ReactiveKernels 0.2 differentiates `loggamma` through Boost's `digamma`, so
     # the C++ of a graph that calls it (the NB2 density) includes Boost's headers.
-    library = Libdl.dlopen(cpp_library(source; flags=["-isystem", CPP_BOOST]))
-    entry_point = Libdl.dlsym(library, :family_run)
-    rows = map(enumerate(lengths)) do (i, n)
-        out = zeros(n)
-        status = ccall(entry_point, Cint, (Cint, Ptr{Cdouble}), i - 1, out)
-        status == 0 || error("the compiled entry returned status $status at point $i")
-        out
+    path = cpp_library(source; flags=["-isystem", CPP_BOOST])
+    rows = Libdl.dlopen(path) do library
+        entry_point = Libdl.dlsym(library, :family_run)
+        map(enumerate(lengths)) do (i, n)
+            out = zeros(n)
+            status = ccall(entry_point, Cint, (Cint, Ptr{Cdouble}), i - 1, out)
+            status == 0 || error("the compiled entry returned status $status at point $i")
+            out
+        end
     end
     gradient ? rows : only.(rows)
 end
 
-function check_family_exports(model, datasets, oracle)
+function check_family_exports(model, datasets, oracle; offsets=(0.0, 0.17))
     println("family_by export check: bind and replay ", length(datasets), " datasets"); flush(stdout)
     backends = [check_rk_source_roundtrip(RKBRMI(model(data))) for data in datasets]
-    points = [[zeros(rk.model.layout.total), fill(0.17, rk.model.layout.total)] for rk in backends]
+    points = [[fill(u, rk.model.layout.total) for u in offsets] for rk in backends]
     first_rk = first(backends)
     native = Float64[]
     gradients = Vector{Float64}[]
@@ -218,13 +220,15 @@ end
     end
     data = (;code=[1,2,2],lo=0.0,hi=5.0,y=[0.3,1.2,4.1])
     changed = (;code=[2,1,2,1],lo=0.1,hi=8.0,y=[0.8,0.4,6.0,2.0])
-    # A bound close to the values. The C++ gradient of the normal component was once
-    # wrong here, which the wide bounds above did not show.
+    # At log(mu) = 1.5 the compiled gradient for three Normal rows was
+    # +187.51 instead of -6.43, even though the density was right.
     tight = (;code=[1,2,1],lo=0.0,hi=0.5,y=[0.3,0.2,0.4])
+    normals = merge(tight, (;code=[1,1,1]))
     oracle(d,x) = logpdf(LogNormal(0.0,0.5),x.mu) +
         sum(logpdf(truncated(d.code[j] == 1 ? Normal(x.mu,1.0) : Gamma(2.0,x.mu),d.lo,d.hi),d.y[j])
             for j in eachindex(d.y))
-    check_family_exports(model,(data,changed,tight),oracle)
+    check_family_exports(model, (data, changed, tight, normals), oracle;
+        offsets=(0.0, 0.17, 0.8, 1.5))
 end
 
 @stestset "family_by exports: weighted count responses" begin

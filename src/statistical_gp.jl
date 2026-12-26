@@ -130,8 +130,8 @@ rejects that point and goes on. Sizes that do not match are an `ArgumentError`.
 gp_chol_latent(K::AbstractMatrix, z::AbstractVector) =
     _gp_chol_latent(K, z, _no_factor(_GP_NO_FACTOR))
 
-# `failure`: the exception where `K` has no factor. A covariance of known values
-# alone has none at any point, so its model raises instead of rejecting them all.
+# If K depends only on known values, changing the trial point cannot repair
+# a failed factorization. Raise an error before the sampler rejects every point.
 gp_known_chol_latent(K::AbstractMatrix, z::AbstractVector) =
     _gp_chol_latent(K, z, ArgumentError(_GP_NO_FACTOR))
 function _gp_chol_latent(K, z, failure::Exception)

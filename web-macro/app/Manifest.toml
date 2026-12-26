@@ -186,10 +186,10 @@ version = "0.4.9"
 uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 
 [[deps.BayesianRegressionModels]]
-deps = ["Bessels", "CategoricalArrays", "DataStructures", "Distributions", "FixedEffects", "InverseFunctions", "Libdl", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "OrderedCollections", "PowerScaling", "Random", "ReparametrizableDistributions", "SHA", "Serialization", "SparseArrays", "SpecialFunctions", "StaticArrays", "Statistics", "StatsBase", "StatsFuns", "Treebars"]
+deps = ["Bessels", "CategoricalArrays", "DataStructures", "Distributions", "FixedEffects", "InverseFunctions", "Libdl", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "OrderedCollections", "PowerScaling", "PrecompileTools", "Preferences", "Random", "ReparametrizableDistributions", "SHA", "Serialization", "SparseArrays", "SpecialFunctions", "StaticArrays", "Statistics", "StatsBase", "StatsFuns", "Treebars"]
 path = "../.."
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
-version = "0.3.163"
+version = "0.3.172"
 
     [deps.BayesianRegressionModels.extensions]
     BayesianRegressionModelsAlgebraOfVegaExt = "AlgebraOfVega"
@@ -714,11 +714,11 @@ version = "1.4.14"
 
 [[deps.HTMXObjects]]
 deps = ["Base64", "CodecZlib", "CodecZstd", "CommonMark", "Dates", "DynamicObjects", "FileWatching", "HTMX", "HTTP", "IntervalSets", "JSON", "LazyArtifacts", "LibGit2", "MIMEs", "Markdown", "PrecompileTools", "REPL", "Random", "SHA", "ScopedValues", "Sockets", "Tables"]
-git-tree-sha1 = "f5bad2a6f88ea1b1a435a8bac8b851a96d377c27"
-repo-rev = "9fc67f67230ce46e9e77a5ef6e0fc3ddc60e1c41"
+git-tree-sha1 = "16d70459dd53600ee3075b97fdad01b01f089b22"
+repo-rev = "ea6b9f65b7ca8b558e4bd5dd79ce6a2477755bff"
 repo-url = "https://github.com/nsiccha/HTMXObjects.jl.git"
 uuid = "b12ef442-5798-4353-80f3-9562b03a0cb6"
-version = "0.1.339"
+version = "0.1.347"
 weakdeps = ["Treebars"]
 
     [deps.HTMXObjects.extensions]

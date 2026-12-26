@@ -12,16 +12,39 @@ using Random: Xoshiro
 import LogDensityProblems
 using Statistics: mean, std
 using StatsBase: sample, Weights
-using Serialization: serialize
+using Serialization: serialize, deserialize
 using SHA: sha256
 
 # Hash the complete binding, not a truncated display or just its shape.
 # The initial template deliberately identifies a fit lineage, including its
 # training data. Updates keep this template; callers never author identity IDs.
-binding_identity(rk::BRM.RKBRMI) = BRM._brm_rk_binding_identity(rk, "brm-smc-v1")
+const SMC_BINDING_TAG = "brm-smc-v1"
+binding_identity(rk::BRM.RKBRMI) = BRM._brm_rk_binding_identity(rk, SMC_BINDING_TAG)
+# Whether a fit or a checkpoint, also an older one, names this binding by `id`.
+is_binding(rk, id) = binding_identity(rk) == id
+is_binding(rk::BRM.RKBRMI, id) = BRM._brm_rk_is_binding(rk, SMC_BINDING_TAG, id)
+# The name a target of this binding gets: the `saved` one if it is one, so that what
+# was stored under it continues, else today's.
+binding_name(rk, saved) =
+    saved !== nothing && is_binding(rk, saved) ? saved : binding_identity(rk)
+# Whether two bindings are the same, whatever each was named when it was stored.
+same_binding(a, b) = a === nothing || b === nothing ? a === b :
+    binding_identity(a) == binding_identity(b)
+
+# The target's name in a tuning schedule or in the checkpoint of a stopped tuning run.
+# RKPPL compares the whole target when it takes either.
+saved_name(tuning) = hasproperty(tuning, :target) && hasproperty(tuning.target, :binding_id) ?
+    tuning.target.binding_id : nothing
+stopped_name(resume, checkpoint_dir) = nothing
+stopped_name(resume::PPL.SMCTuningPartial, checkpoint_dir) = saved_name(resume.checkpoint)
+function stopped_name(resume::Bool, checkpoint_dir)
+    resume && checkpoint_dir !== nothing || return nothing
+    path = joinpath(checkpoint_dir, "tuning_latest.jls")
+    isfile(path) ? saved_name(deserialize(path)) : nothing
+end
 
 function check_identity(rk, expected, label)
-    binding_identity(rk) == expected || throw(ArgumentError(
+    is_binding(rk, expected) || throw(ArgumentError(
         "BRM SMC: $label has changed; retain the original model, preprocessing and data"))
 end
 
@@ -68,7 +91,7 @@ function BRM.brm_smc_tune(model::Union{BRM.BRMI,BRM.RKBRMI,BRM._BRMSMCLaplacePro
         checkpoint_dir=nothing, resume=false, overwrite=false,
         options=PPL.SMCOptions(), ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
     rk = smc_model(model)
-    id = binding_identity(rk)
+    id = binding_name(rk, stopped_name(resume, checkpoint_dir))
     target = prepare(rk, ad_backend, id, id)
     controls = tuning_controls(; temperatures, pilot, max_reflections,
         recording_target, pilot_evaluations, reference_inflation, grid_start)
@@ -86,7 +109,7 @@ function BRM.brm_smc_tune(fit::BRM.BRMSMCFit, cumulative_data;
     fit.state.temperature == 1 || throw(ArgumentError(
         "BRM SMC: finish the current bridge before tuning a data update"))
     rk = smc_update_model(fit.template, cumulative_data)
-    id = binding_identity(rk)
+    id = binding_name(rk, stopped_name(resume, checkpoint_dir))
     target = prepare(rk, fit.ad_backend, fit.model_id, id)
     previous = prepare(fit.backend, fit.ad_backend, fit.model_id, fit.binding_id)
     controls = tuning_controls(; temperatures, pilot, max_reflections,
@@ -101,7 +124,7 @@ function BRM.brm_smc_fit(model::Union{BRM.BRMI,BRM.RKBRMI,BRM._BRMSMCLaplaceProb
     BRM._brm_with_progress(progress; description="BRM SMC fit") do node
         BRM._brm_throw_if_interrupted(node)
         rk = smc_model(model)
-        id = binding_identity(rk)
+        id = binding_name(rk, saved_name(options.tuning))
         target = prepare(rk, ad_backend, id, id)
         state = reference === nothing ?
             PPL.initialize_smc(target; rng, particles, options) :
@@ -128,7 +151,7 @@ function BRM.brm_smc_update(fit::BRM.BRMSMCFit, cumulative_data;
     BRM._brm_with_progress(progress; description="BRM SMC data update") do node
         BRM._brm_throw_if_interrupted(node)
         rk = smc_update_model(fit.template, cumulative_data)
-        id = binding_identity(rk)
+        id = binding_name(rk, saved_name(options.tuning))
         target = prepare(rk, fit.ad_backend, fit.model_id, id)
         state = PPL.update_smc(fit.state, target; options, stages=0)
         state = finish(state, stages, node)
@@ -197,8 +220,9 @@ function BRM.brm_smc_compare(fits::BRM.BRMSMCFit...)
     reference = first(fits)
     for (k, fit) in enumerate(fits)
         BRM._brm_validate_smc_fit(fit)
-        fit.model_id == reference.model_id && fit.binding_id == reference.binding_id &&
-            fit.previous_id == reference.previous_id || throw(ArgumentError(
+        same_binding(fit.template, reference.template) &&
+            same_binding(fit.backend, reference.backend) &&
+            same_binding(fit.previous, reference.previous) || throw(ArgumentError(
             "fit $k targets a different model, data or previous posterior than fit 1"))
         fit.state.temperature == 1 || throw(ArgumentError(
             "fit $k is not complete (temperature $(fit.state.temperature)); finish it with brm_smc_fit first"))

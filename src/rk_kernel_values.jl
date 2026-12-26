@@ -652,6 +652,11 @@ Base.@nospecializeinfer function _rk_prepare_kernel_value(@nospecialize(brmi::BR
         length(group_values)
     all(==(nsubjects), outer_lengths) || error(
         "RK backend: kernel `$name` positional inputs disagree on subject count")
+    # The plate may loop over the port of a response this design omits.
+    for input in inputs
+        port = input.kind === :element ? get(columns, input.source, nothing) : nothing
+        port isa _BRMAbsentResponse && (columns[input.source] = _brm_with_cells(port, nsubjects))
+    end
     for (lp, bucket) in zip(direct_lps, buckets)
         bucket === nothing && _brm_kernel_check_subject_frame_lp(
             lp, nsubjects; prefix="RK backend")

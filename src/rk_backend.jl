@@ -758,9 +758,11 @@ on that existing build.
 `parent(backend)` is that model after prior-address resolution.
 
 A backend constructs its program's definitions, lowers the model and binds its
-data once on first use. Every query reads that binding.
+data once on first use. Every query reads that binding. The data are the copy
+`brmi` holds (see [`@brm`](@ref)), so later changes to the table the model was
+built from reach no query, whether it was prepared before or after them.
 [`reprocess`](@ref) replays share the fit's translated program and bind only
-their own data.
+their own data, a copy of the columns they read from the new data.
 """
 struct RKBRMI{P<:BRMI,PL,M,S<:BRMI}
     parent::P
@@ -867,6 +869,12 @@ function _brm_rk_model end
 A `LogDensityProblems`-compatible density over the backend's packed
 unconstrained coordinates (order 1: value + gradient). `ad_backend` is a
 `DifferentiationInterface` AD type (e.g. reverse-mode `AutoEnzyme`).
+
+`ad_backend = nothing` prepares the density alone, for a check at a fixed point
+or a sampler without gradients: no gradient is compiled and no AD package is
+needed. Such a problem reports order 0, and asking it for a gradient throws an
+`ArgumentError`. The keyword stays required, so a gradient is never left out by
+omission.
 
 `LogDensityProblems.logdensity_and_gradient(problem, u)` returns a fresh
 gradient on each call. To supply the output storage, use

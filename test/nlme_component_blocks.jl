@@ -279,9 +279,8 @@ end
     # The map takes both backends of one `BRMI`. Two builds of a model with
     # components differ: each call holds its own constants (BRM 0.3.34).
     sb = SBBRMI(parent(CB_RK); mod=ComponentBlocks, total_groups=())
-    mkpath(joinpath(tempdir(), "brm-nlme-component-blocks"))
     map = brm_nlme_joint_map(CB_RK, sb; CB_OPTIONS...,
-        path=joinpath(tempdir(), "brm-nlme-component-blocks", "component-blocks.stan"))
+        path=joinpath(mktempdir(), "component-blocks.stan"))
     view = map.view
     @test only(map.blocks).factor !== nothing
     @test length(only(map.blocks).scales) == 2

@@ -74,9 +74,12 @@ function inlined_name(name, names)
     replace(name, '.' => '_'; count=1)
 end
 
-function check_statistical_source(brmi, data; repeated=false, collision=false)
+# `roundtrip`: whether the printed source is rebuilt here. `test/rk_law_overlay.jl`
+# rebuilds the plain and correlated group blocks, with their gradients.
+function check_statistical_source(brmi, data; repeated=false, collision=false, roundtrip=true)
     before = deepcopy(data)
-    backend = check_rk_source_roundtrip(RKBRMI(brmi))
+    backend = RKBRMI(brmi)
+    roundtrip && check_rk_source_roundtrip(backend)
     # The program the backend samples, in one spelling: its blocks' sampling
     # bodies, which `test/rk_law_overlay.jl` proves equal to the model as
     # written (blocks stated as their law) with BRM's standard overlay.
@@ -172,7 +175,8 @@ end
             flush(stdout)
             check_statistical_source(model,label=="smooth" ? smooth_data : data;
                 repeated=label=="reused definition",
-                collision=label=="callable name collision")
+                collision=label=="callable name collision",
+                roundtrip=!(label in ("one margin", "reused definition", "correlated")))
         end
     end
 end
@@ -186,7 +190,7 @@ declares(x) = x isa Expr && ((x.head === :call && first(x.args) in (:~, :.~)) ||
 # Submodel definitions are bare function-shaped definitions; explicit
 # `@kernel` graphs and ordinary functions are numerical code, not components.
 # Each submodel definition without its docstring (BRM documents every definition
-# it emits; testset "every definition BRM emits is documented", rk_jax_models.jl).
+# it emits; `check_documented`, rk_jax_parity.jl).
 submodels(emitted) = [d for d in map(BRM._brm_undoc, emitted.defs) if Meta.isexpr(d, :(=))]
 submodel_name(d) = first(first(d.args).args)
 

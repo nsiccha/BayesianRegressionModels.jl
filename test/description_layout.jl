@@ -215,7 +215,7 @@ end
     end
     sb=SBBRMI(model;total_groups=())
     code=StanBlocks.stan_code(sb); prepared=deepcopy(sb.data)
-    r=brm_description(sb)
+    r=brm_description(sb;digits=nothing)
     @test r.complete
     predictor=only(filter(c->c.kind===:predictor,r.components))
     population=only(filter(e->occursin("\\mathrm{mu}&=",e),r.equations))
@@ -237,7 +237,7 @@ end
         @test (:population,:mu,column.label) in Tuple(p.id for p in r.priors)
     end
     @test StanBlocks.stan_code(sb)==code && isequal(sb.data,prepared)
-    @test brm_description(sb).equations==r.equations
+    @test brm_description(sb;digits=nothing).equations==r.equations
 end
 
 @testset "long likelihood arguments have exact separately defined quantities" begin

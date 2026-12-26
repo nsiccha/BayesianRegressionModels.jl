@@ -347,10 +347,14 @@ end
     @test a_identity == B._brm_rk_binding_identity(other_rk, tag)
     @test B._brm_svi_source_id(rk) == B._brm_svi_source_id(other_rk)
     @test B._brm_svi_check_binding(other_rk, (; binding_parts=B._brm_rk_binding_parts(rk))) === nothing
-    # A model with no generated function keeps its identity, so its old checkpoints do.
+    # A model with no generated function reads as it always did, but for its equal
+    # arrays: with one row per subject, the subject column and its levels are two.
+    # Its old checkpoints keep naming it.
     plain = RKBRMI(svi_gauss_model(data))
-    @test B._brm_rk_binding_identity(plain, tag) ==
-        B._brm_rk_binding_identity(plain, tag; stable=false)
+    old_identity = B._brm_rk_binding_identity(plain, tag; stable=false)
+    @test B._brm_rk_binding_identity(plain, tag; by_value=false) == old_identity
+    @test B._brm_rk_is_binding(plain, tag, old_identity)
+    @test !B._brm_rk_is_binding(slot_a, tag, old_identity)
 
     controls = (; rng=Xoshiro(802), SVI_OPT..., ndraws=0)
     start = brm_svi_fit(rk; controls..., stop_after=10)

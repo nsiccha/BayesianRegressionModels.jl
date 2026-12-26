@@ -2,6 +2,7 @@ include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, Distributions, ReactiveKernels, ReactiveKernelsPPL
 using Enzyme, ADTypes, DifferentiationInterface, LogDensityProblems
 using SequentialMonteCarlo, WarmupHMC, Random
+include(joinpath(@__DIR__, "rk_density.jl"))
 
 scaled_tuning_model(d) = @brm d begin
     mu ~ 1 + zscale(x)
@@ -23,12 +24,10 @@ end
     @test update.state.temperature == 0
     expected = reprocess(fit.template, cumulative; freeze_constants=true)
     fresh = RKBRMI(scaled_tuning_model(cumulative))
-    backend = AutoEnzyme(; mode=Enzyme.Reverse)
-    density(model, u) = LogDensityProblems.logdensity(
-        rk_logdensity_problem(model; ad_backend=backend), u)
     u = [0.2, 0.4]
-    @test density(update.backend, u) ≈ density(expected, u)
-    @test !isapprox(density(update.backend, u), density(fresh, u); atol=1e-6)
+    updated = rk_density(update.backend, u)
+    @test updated ≈ rk_density(expected, u)
+    @test !isapprox(updated, rk_density(fresh, u); atol=1e-6)
     @test_throws ArgumentError brm_smc_fit(fresh; rng=Xoshiro(753),
         options=SMCOptions(; tuning=schedule), particles=10, stages=0)
 end

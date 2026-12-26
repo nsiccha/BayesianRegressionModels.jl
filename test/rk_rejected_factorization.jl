@@ -3,8 +3,8 @@
 # compiled Stan rejects it, and the next point is evaluated as before. The three
 # places are the exact `gp(x)` covariance, the coherence of
 # `multigroup(Omega, tau)` and the inducing-point kernels of
-# `multigroup((x, y), lambda; method=:inducing)`. A covariance of known values
-# only has no factor at any point, so it still raises.
+# `multigroup((x, y), lambda; method=:inducing)`. A failed factorization
+# still raises if the covariance depends only on known values.
 #
 # A scale or shape that underflows to zero is rejected in the same way for the laws
 # whose parameters ReactiveKernelsPPL checks.
@@ -24,9 +24,10 @@ function check_rejected_point(brmi, bad!; quantity=(:mu,),
     good = [0.3sin(i) for i in eachindex(names)]
     bad = copy(good)
     bad!(bad, names)
-    expected = LogDensityProblems.logdensity_and_gradient(problem, good)
-    @test isfinite(first(expected))
-    @test all(isfinite, last(expected))
+    lp, g = LogDensityProblems.logdensity_and_gradient(problem, good)
+    @test isfinite(lp)
+    @test all(isfinite, g)
+    expected = (lp, copy(g))
 
     # The quantity itself has no value there, for this reason and no other.
     query = prepare_query(backend.model, rk_bound_plan(backend), quantity)

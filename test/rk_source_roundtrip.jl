@@ -21,12 +21,14 @@ function check_rk_source_roundtrip(backend; ad_backend=nothing, want=())
     N = backend.model.layout.total
     probes = (zeros(N), fill(0.13, N), N <= 1 ? fill(-0.2, N) :
         collect(range(-0.2, 0.3; length=N)))
-    for u in probes, preset in (:sampler, :prior, :likelihood)
-        before = copy(u)
-        a = ReactiveKernelsPPL.prepare_query(backend.model, original, preset)(u)
-        b = ReactiveKernelsPPL.prepare_query(rebuilt, translated, preset)(u)
-        @test isequal(a, b)
-        @test isequal(u, before)
+    for preset in (:sampler, :prior, :likelihood)
+        qa = ReactiveKernelsPPL.prepare_query(backend.model, original, preset)
+        qb = ReactiveKernelsPPL.prepare_query(rebuilt, translated, preset)
+        for u in probes
+            before = copy(u)
+            @test isequal(qa(u), qb(u))
+            @test isequal(u, before)
+        end
     end
     if !isempty(want)
         qa = ReactiveKernelsPPL.prepare_query(backend.model, original, want)

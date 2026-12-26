@@ -274,6 +274,29 @@ end
         @test brm_fitted_state(replay).program == current.program
         @test old.program == deserialize(plate_fixture(:readings)).program
 
+        # Recovering the plan costs a small multiple of what it costs for this
+        # BRM's own export, on every open. The program defines a graph that only
+        # the spelling through 0.2.440 has, so it is compared with that spelling
+        # first; compared last, it came after a second plan and an emission and
+        # comparison of each other spelling (snag `rk-fitted-replay-6b2ac29c`).
+        # Allocation stands for the cost: the host's load does not change it.
+        model = readings(design)
+        columns = BRM._rk_brmi_data(model)
+        function recovery(state)
+            plan() = BRM._rk_fitted_replay_plan(model, columns, state)
+            plan()
+            plan()
+            @allocated plan()
+        end
+        @test recovery(old) < 4 * recovery(current)
+
+        # BRM opens such a state inside its own spelling as well, to rebuild the
+        # identity of a carry that holds it (`_rk_older_spelling`). The plan is of
+        # that spelling already, so the state opens as it is, not converted.
+        within = BRM._rk_with_legacy_smooth(() -> RKBRMI(readings(design), old))
+        @test BRM._rk_older_smooth_program(brm_fitted_state(within).program)
+        @test BRM._rk_layout_coordinate_names(within) == old.coordinates
+
         changed = deepcopy(old)
         changed.program[k] = replace(changed.program[k], "Normal.(" => "Cauchy.("; count=1)
         @test changed.program[k] != old.program[k]

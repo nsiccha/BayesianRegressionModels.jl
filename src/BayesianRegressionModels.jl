@@ -43,6 +43,7 @@ using StatsBase: AbstractWeights, AnalyticWeights, FrequencyWeights,
                  aweights, fweights, pweights, uweights, weights
 import CategoricalArrays as CA
 import StatsFuns
+using Preferences: @load_preference
 using StatsFuns: normcdf, norminvcdf
 include("traceable_definitions.jl")
 include("likelihood_distributions.jl")
@@ -400,8 +401,7 @@ export brm_ordinal, brm_ordinal_lpmf, brm_ordinal_lpmfs, brm_ordinal_rng,
        brm_ordinal_logcdf, brm_ordinal_logccdf, brm_ordinal_cdf,
        brm_ordinal_range, brm_ordinal_range_lpmf, brm_ordinal_range_lpmfs,
        brm_ordinal_range_rng,
-       multi_std_normal, multi_std_normal_lpdf, ranef_b_matrix,
-       brm_ranef_sd, brm_ranef_sd_lpdf
+       multi_std_normal, multi_std_normal_lpdf, ranef_b_matrix
 export Data, MaybeData, maybedata
 export AbstractColumn, MissingColumn, DataColumn, NamedColumn,
        ExprColumn, LikelihoodColumn
@@ -511,7 +511,6 @@ export brm_stan_submodel
 export brm_scatter_margins,
        brm_col_variances, brm_r2d2_scale, brm_cat_variances, brm_member_effects,
        multi_membership_intercept, multi_membership_correlated,
-       _sb_s, _sb_t2,
        brm_exp_quad_cov, brm_hsgp_sqrt_spd, brm_hsgp_log_sqrt_spd, brm_hsgp_multigroup_weights,
        brm_hsgp_multigroup_coordinate_weights, brm_multigroup_coordinate_grid,
        brm_hsgp_multigroup_inducing_weights, brm_multigroup_inducing_resolution,
@@ -522,7 +521,7 @@ export brm_scatter_margins,
        brm_hsgp_by_hyper_sqrt_spd, brm_hsgp_by_level_rows,
        brm_periodic_cov, brm_hsgp_periodic_sqrt_spd,
        brm_hsgp_space_periodic_rows,
-       _sb_mi_normal, mi_merge,
+       mi_merge,
        zero_inflated_poisson, zero_inflated_poisson_lpmf,
        zero_inflated_poisson_lpmfs, zero_inflated_poisson_rng,
        hurdle_poisson, hurdle_poisson_lpmf,

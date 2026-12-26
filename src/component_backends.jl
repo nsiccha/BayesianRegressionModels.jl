@@ -250,7 +250,7 @@ function _sb_replay_component!(new_data, new_preproc, handled, key, entry, sb, d
         computed = _brm_extent_value(value)
         isnothing(computed) || (inputs[input] = computed)
     end
-    replay = reprocess(record.fitted, (; inputs...); freeze_constants=freeze)
+    replay = reprocess(record.fitted, _brm_owned_columns(inputs); freeze_constants=freeze)
     for (inner, outer) in record.columns
         haskey(replay.data, inner) || error(
             "component `$(record.target)` replay lost prepared input `$inner`")

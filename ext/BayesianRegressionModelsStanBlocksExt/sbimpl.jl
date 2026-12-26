@@ -4578,9 +4578,11 @@ derived column stale. Use `reprocess` to apply the fitted transform. Returns a n
 With the default replay options, tasks may share a fitted `SBBRMI` or
 `GenerativePlan`, replay it on separate frames and call `stan_data` on each
 result without a caller lock.
-Treat the fitted artifact, shared input columns, and arrays borrowed from them
-as read-only. Custom preprocessing functions and lowering hooks must support
-concurrent calls and keep mutable scratch private to the call.
+The replay copies the columns it reads from `new_df`, so changing them after
+the call does not reach it. Do not change them while the call runs, and treat
+the fitted artifact and arrays borrowed from it as read-only. Custom
+preprocessing functions and lowering hooks must support concurrent calls and
+keep mutable scratch private to the call.
 
 - `freeze_constants=true` (default — prediction / replay): apply the **training**
   constant to `new_df` (z-score with training mean/sd, map factor codes via the
@@ -4699,6 +4701,7 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
         "choose either condition_groups or resample_groups for each grouping column"))
     union!(groups, keys(condition_groups))
     group_sources = isempty(groups) ? nothing : Dict{Symbol,Symbol}()
+    new_df = _brm_owned_data(new_df)
     new_df = _brm_collection_replay_data(brm_source(sb), new_df; group_sources)
     # A record field a member groups its own effects by (`hsgp(...; by =
     # entry.time_subject)`) is selected by its name, as a `parentblock` margin is.

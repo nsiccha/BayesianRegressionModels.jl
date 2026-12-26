@@ -106,6 +106,16 @@ multiaxis_gp_reader(f,x;scale=1.) = scale .* f .+ x
         end
         backend,problem = consumer_problem(builder(merge(data,(;known_scales=known))))
         @test LogDensityProblems.dimension(problem) == 3
+        # A known covariance used the sampled helper through 0.3.171. Check
+        # the program directly since an exact GP cannot replay on new rows.
+        emitted = BRM._rk_retained_program(backend)
+        current = BRM._rk_program_statements(emitted)
+        old = replace.(current, "brm_known_gp_latent(" => "brm_gp_latent(")
+        @test old != current
+        @test BRM._rk_stored_program(old, emitted) == current
+        identity = BRM._rk_identity_program(emitted, backend.plan)
+        @test any(contains("brm_gp_latent("), identity)
+        @test !any(contains("brm_known_gp_latent("), identity)
         K = multiaxis_gp_covariance((data.x,data.w,data.t),1.1,known,.02)
         L = cholesky(Symmetric(K)).L
         function oracle(u)

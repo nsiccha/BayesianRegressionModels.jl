@@ -109,8 +109,7 @@ end
     function check_replay(model, supplied, new_rows, expected)
         rk, host = rk_same_density(model, supplied)
         u = fill(0.2, length(coordinate_names(rk.model.layout)))
-        density(backend) = LogDensityProblems.logdensity(
-            rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
+        density(backend) = rk_density(backend, u)
         @test density(reprocess(rk, new_rows)) ≈ density(reprocess(host, expected)) atol=1e-10
         rk
     end
@@ -211,9 +210,10 @@ end
     replay = reprocess(rk, design)
     replay_host = reprocess(rkh, merge(design, (; tt=design.t .+ 0.5)))
     u = fill(0.1, length(coordinate_names(replay.model.layout)))
-    problem(backend) = rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
-    @test LogDensityProblems.logdensity(problem(replay), u) ≈
-        LogDensityProblems.logdensity(problem(replay_host), u) atol=1e-10
+    value, gradient = rk_density_and_gradient(replay, u)
+    host_value, host_gradient = rk_density_and_gradient(replay_host, u)
+    @test value ≈ host_value atol=1e-10
+    @test gradient ≈ host_gradient atol=1e-9 rtol=1e-9
 end
 
 @stestset "factors, groupings and monotonic effects read a data-only assignment" begin
@@ -418,10 +418,10 @@ schedule = (; subject=["b", "a", "c"], weight=[60.0, 75.0, 90.0],
         stan_data(reprocess(SBBRMI(host; mod=@__MODULE__), host_swapped; freeze_constants=true))
     # At the origin every clearance is 1, so the swapped reads change `conc`.
     u = zeros(rk.model.layout.total)
-    density(backend) = LogDensityProblems.logdensity(
-        rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
-    @test density(reprocess(rk, swapped)) ≈ density(reprocess(rkh, host_swapped)) atol=1e-10
-    @test !isapprox(density(reprocess(rk, swapped)), density(rk); atol=1e-6)
+    density(backend) = rk_density(backend, u)
+    reread = density(reprocess(rk, swapped))
+    @test reread ≈ density(reprocess(rkh, host_swapped)) atol=1e-10
+    @test !isapprox(reread, density(rk); atol=1e-6)
     # refused: in plain `indexin(…)` a 0 has no position, whether the index
     # is a data column or an assignment that reads data alone.
     @test_throws "`op_read[1]` is 0, which is no index" @brm schedule begin
@@ -527,8 +527,7 @@ end
         g=flat.g[1:12], y=flat.y[1:12])
     expected = merge(design, (; z_std=derived_standardize(design.z, loc, scale)))
     u = fill(0.1, length(coordinate_names(rk.model.layout)))
-    density(backend) = LogDensityProblems.logdensity(
-        rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
+    density(backend) = rk_density(backend, u)
     reference = density(reprocess(rkh, expected))
     @test density(reprocess(rk, design)) ≈ reference atol=1e-10
     state = brm_fitted_state(rk)
@@ -571,8 +570,7 @@ end
         g=flat.g[1:12], y=flat.y[1:12])
     expected = merge(design, (; z_std=derived_standardize(design.z, loc, scale)))
     u = fill(0.1, length(coordinate_names(rk.model.layout)))
-    density(backend) = LogDensityProblems.logdensity(
-        rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
+    density(backend) = rk_density(backend, u)
     reference = density(reprocess(rkh, expected))
     @test density(reprocess(rk, design)) ≈ reference atol=1e-10
     @test density(RKBRMI(builder(design), brm_fitted_state(rk))) ≈ reference atol=1e-10
@@ -691,8 +689,7 @@ end
     expected = merge(design, (; tc=design.t .- 0.1 * sum(design.t)))
     @test stan_data(reprocess(sb, design))[:tc] ≈ expected.tc
     u = fill(0.1, length(coordinate_names(rk.model.layout)))
-    density(backend) = LogDensityProblems.logdensity(
-        rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
+    density(backend) = rk_density(backend, u)
     @test density(reprocess(rk, design)) ≈ density(reprocess(rkh, expected)) atol=1e-10
 end
 
@@ -880,8 +877,7 @@ end
     @test stan_data(replayed) == stan_data(expected)
     rk, rkh = RKBRMI(derived), RKBRMI(host)
     u = fill(0.1, rk.model.layout.total)
-    density(backend) = LogDensityProblems.logdensity(
-        rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
+    density(backend) = rk_density(backend, u)
     @test density(reprocess(rk, design; resample_groups=(:lev,))) ≈
         density(reprocess(rkh, host_design; resample_groups=(:lev,))) atol=1e-10
 end

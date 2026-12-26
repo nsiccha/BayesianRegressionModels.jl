@@ -46,9 +46,9 @@
 # called on them, gives the native log density. A shares cell whose law
 # argument's length differs from the latent's throws native `DimensionMismatch`
 # and is the compiled sampler's status 1. Without a compiler the compiled checks
-# skip; without Boost.Math headers (`RK_CPP_BOOST_INCLUDE`, for `loggamma` and
-# the special functions of the laws' normalizers) the sampler's do. Eigen's
-# headers, which a design matrix's product includes, come from `Eigen_jll`.
+# skip. Boost.Math's headers, for `loggamma` and the special functions of the laws'
+# normalizers, come from `boost_jll` (`cpp_boost.jl`), and Eigen's, which a design
+# matrix's product includes, from `Eigen_jll`.
 #
 # Run: julia --startup-file=no --project=test test/rk_cpp_cells.jl
 
@@ -57,6 +57,7 @@ using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsCpp
 import CategoricalArrays as CA
 import Eigen_jll
 include(joinpath(@__DIR__, "testset_filter.jl"))
+include(joinpath(@__DIR__, "cpp_boost.jl"))
 
 symmetric_cell(data) = @brm data begin
     @plate for i in eachindex(y)
@@ -364,14 +365,7 @@ const COMPILER = Sys.which("c++")
 # A design matrix's product includes Eigen (ReactiveKernels docs
 # `cpp-linear-algebra`, "Building with Eigen").
 const EIGEN = joinpath(Eigen_jll.artifact_dir, "include", "eigen3")
-const BOOST = get(ENV, "RK_CPP_BOOST_INCLUDE", "")
-boost_flags() = isempty(BOOST) ? String[] : ["-isystem", BOOST]
-function has_boost(dir)
-    COMPILER === nothing && return false
-    probe = joinpath(dir, "boost.cpp")
-    write(probe, "#include <boost/math/special_functions/gamma.hpp>\n")
-    success(pipeline(`$COMPILER -std=c++17 -fsyntax-only $(boost_flags()) $probe`; stderr = devnull))
-end
+const BOOST_FLAGS = ["-isystem", CPP_BOOST]
 function compile(dir, label, source; flags = String[])
     file, library = joinpath(dir, "$label.cpp"), joinpath(dir, "$label." * Libdl.dlext)
     write(file, source)
@@ -434,9 +428,7 @@ function check_case(c)
     COMPILER === nothing && return @test_skip "a C++17 compiler is needed to call the entries"
     mktempdir() do dir
         data_handle = c.data ? compile(dir, "$(c.label)_data", first(entries).data.source) : nothing
-        sampler = has_boost(dir) ? compile(dir, "$(c.label)_lp", first(entries).sampler.source;
-            flags = boost_flags()) : nothing
-        sampler === nothing && @test_skip "Boost.Math headers (RK_CPP_BOOST_INCLUDE) are needed to call the sampler"
+        sampler = compile(dir, "$(c.label)_lp", first(entries).sampler.source; flags = BOOST_FLAGS)
         try
             for (rk, plan) in zip(rks, plans)
                 raw, prepared = tables(plan)
@@ -450,7 +442,6 @@ function check_case(c)
                     computed = readback(outs, buffers, prepared)
                     @test all(computed .== collect(prepared))
                 end
-                sampler === nothing && continue
                 # The sampler on those tables.
                 f = Libdl.dlsym(sampler, names.sampler)
                 native = prepare_query(rk.model, plan, :sampler)
@@ -651,8 +642,7 @@ end
     @test entry.source == cpp_entry(rk.model, rk_bound_plan(rk); want = :sampler, name = :mismatch_lp).source
     COMPILER === nothing && @test_skip "a C++17 compiler is needed to call the entries"
     COMPILER === nothing || mktempdir() do dir
-        has_boost(dir) || return @test_skip "Boost.Math headers (RK_CPP_BOOST_INCLUDE) are needed to call the sampler"
-        sampler = compile(dir, "mismatch_lp", entry.source; flags = boost_flags())
+        sampler = compile(dir, "mismatch_lp", entry.source; flags = BOOST_FLAGS)
         try
             raw, prepared = tables(plan)
             # The compiled sampler rejects the misaligned cell: status 1, a
