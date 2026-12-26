@@ -417,6 +417,39 @@ end
     end
 end
 
+# Through 0.3.166 a model read its caller's rows, so subjects given one grid had one
+# array for their rows of `x`, and the checkpoint's digest of `x` says so. A model
+# now holds a copy of each row. Oracle: that digest, written out here.
+@stestset "a checkpoint of rows that were one array continues" begin
+    B = BayesianRegressionModels
+    data = svi_gauss_data(Xoshiro(804), 8)
+    grid = first(data.x)
+    data = merge(data, (; x=fill(grid, length(data.x))))
+    digest(x) = bytes2hex(B.sha256(sprint(serialize, x)))
+    rk = RKBRMI(svi_gauss_model(data))
+    controls = (; rng=Xoshiro(805), SVI_OPT..., ndraws=0)
+    state = brm_svi_optimizer_checkpoint(brm_svi_fit(rk; controls..., stop_after=3))
+    full = brm_svi_optimizer_checkpoint(brm_svi_fit(rk; controls..., rng=Xoshiro(805), stop_after=5))
+    # `state` as that version stored it, its `x` digested as `x`.
+    function stored(x)
+        parts = Base.structdiff(state.identity.binding_parts, NamedTuple{(:data_as_one,)})
+        entries = Pair{Symbol,String}[name => (name === :x ? digest(x) : saved) for (name, saved) in parts.data]
+        BRMSVIOptimizerState(state.format, merge(state.identity,
+            (; binding_parts=merge(parts, (; data=entries)))), state.previous, state.controls, state.run)
+    end
+    rows = rk_bound_data(rk).x
+    @test rows == data.x && allunique(objectid.(rows))
+    # The version that wrote it saw one array, today's model several.
+    @test digest(convert(typeof(rows), data.x)) != digest(rows)
+    for x in (convert(typeof(rows), data.x), rows)
+        resumed = brm_svi_resume(rk, stored(x); stop_after=2, ndraws=0)
+        @test svi_same_state(brm_svi_optimizer_checkpoint(resumed), full)
+    end
+    # Other values are still refused, equal rows or not.
+    other = convert(typeof(rows), fill(grid .+ 1, length(rows)))
+    @test_throws "frozen preprocessing (x)" brm_svi_resume(rk, stored(other); stop_after=2, ndraws=0)
+end
+
 # `a`'s law reads the regions' effects, so the `@brm` entry lowers it
 # non-centered; `b`'s reads none, so it stays centred (a shared latent).
 svi_mi_data(rng; regions=6, rows=8) = let n = regions * rows

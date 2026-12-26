@@ -14,6 +14,17 @@ instead of failing at run time.
 
 ## Unreleased
 
+- Fixed: `hsgp(x, z; domain = ((x_lo, x_hi), (z_lo, z_hi)))` accepts data fields as the
+  bounds, as one axis did (`domain = (lo, hi)`). It stopped with "expects one
+  `(lower, upper)` pair per axis". A frozen replay checks each bound against the fit's,
+  as it does for one axis.
+- Fixed: the members of a keyed collection (`name[record.key] ~ component(record)`) keep
+  the docstring of their component in the emitted program and in `jax_source`. The
+  model and its stored fits are unchanged.
+- Fixed: `brm_svi_resume` continues a checkpoint of BRM 0.3.166 or earlier whose table
+  held one array for several rows of a column, such as `x = fill(grid, n)`. Since
+  0.3.167 a model copies each row, and the checkpoint was refused with "its bound data
+  or frozen preprocessing (x)".
 - Code of `RKBRMI` that a package image holds, from the opt-in precompile
   workload or from a package's own, stays valid when StanBlocks loads and when
   a model defines `_rk_observation_source!`, `_rk_callable_source!` or
