@@ -170,7 +170,7 @@ function check_rk_chart()
     x = randn(Xoshiro(5), length(layout(rk)))
     query = ReactiveKernelsPPL.prepare_query(chart.model, chart.plan,
         (chart.cells[key].location,); exemplars=(x,))
-    @test vec(only(Base.invokelatest(query, x))) ≈
+    @test vec(Base.invokelatest(query, x)) ≈
           [location(cells[i], x) for i in chart.design[key].rows]
 end
 
