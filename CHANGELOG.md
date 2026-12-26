@@ -15,12 +15,12 @@ instead of failing at run time.
 ## Unreleased
 
 - Code of `RKBRMI` that a package image holds, from the opt-in precompile
-  workload, from a package's own or from BRM itself, stays valid when
-  StanBlocks loads and when a model defines `_rk_observation_source!`,
-  `_rk_callable_source!` or `_rk_submodel_rhs!` for its own families and
-  functions. BRM asked these functions directly, so Julia discarded the callers
-  with each new method, the largest compiled function among them. StanBlocks
-  before 0.2.137 still discards the same code for a reason of its own.
+  workload or from a package's own, stays valid when StanBlocks loads and when
+  a model defines `_rk_observation_source!`, `_rk_callable_source!` or
+  `_rk_submodel_rhs!` for its own families and functions. BRM asked these
+  functions directly, so Julia discarded the callers with each new method, the
+  largest compiled function among them. StanBlocks before 0.2.137 still
+  discards the same code for a reason of its own.
 - When RKBRMI refuses a fitted state because this version emits the model
   differently, the message now also says when to refit instead of exporting the
   state again. An RKBRMI fit from before 0.3.106 with

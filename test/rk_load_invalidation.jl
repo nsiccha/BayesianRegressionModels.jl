@@ -20,8 +20,7 @@
 # fallback would be discarded, so BRM asks through `Base.invokelatest`. The
 # methods stand in for StanBlocks, which can discard the same code for a reason
 # of its own and hide BRM's. Each function is checked by itself. This part also
-# covers `_brm_rk_plan`, the planning of every model, which BRM's own image
-# holds in any environment (src/precompile.jl).
+# covers `_brm_rk_plan`, the planning of every model.
 using Test
 
 const SCRIPT = """
