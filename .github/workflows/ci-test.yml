@@ -1,0 +1,126 @@
+name: Test a commit
+on:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    name: ${{ matrix.group }}
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        include:
+          - group: versions-renewal
+            profile: epirenewal
+            threads: 1
+            batches: >-
+              examples/EpiRenewal/test/runtests.jl
+          - group: versions-transport
+            profile: models
+            threads: 1
+            batches: >-
+              rk_coordinate_transport
+              start_terms
+              stanblocks_natural_emission+stanblocks_reexports
+              rk_precompile_workload+rk_load_invalidation+precompile_workload
+              rk_descriptor+rk_emitter
+              rk_multigroup_replay
+              rk_gp_covariance
+          - group: versions-bindings
+            profile: models
+            threads: 1
+            batches: >-
+              adaptive_block_means
+              level_correlation_hyper+level_correlation_multigroup+level_correlation_multigroup_coordinates
+              rk_new_population+rk_reporting_parity+rk_same_world
+              rk_values
+              dependency_floors_test
+              adaptive_centering_scale_centering+adaptive_centering_warmuphmc
+              stanblocks_boundary
+              fixed_hyperparameters
+              grouped_hsgp_transport_readers
+              lazy_dependencies
+    env:
+      BRM_PROFILE: ${{ matrix.profile }}
+      TEST_BATCHES: ${{ matrix.batches }}
+      TEST_THREADS: ${{ matrix.threads }}
+      BRM_JAX_REQUIRE: '1'
+      JULIA_LOAD_PATH: '@:@stdlib'
+      JULIA_CPU_TARGET: 'haswell,-rdrnd'
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '4'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1.10.12'
+      - name: Build and verify Julia's system image
+        timeout-minutes: 15
+        run: time bash .github/ci/julia-image.sh
+      - name: Check the native tools
+        run: |
+          c++ --version
+          echo 'static_assert(__cplusplus >= 201703L);' | c++ -std=c++17 -x c++ -fsyntax-only -
+          node --version
+          if [[ "$BRM_PROFILE" == epirenewal ]]; then clang++ --version; fi
+      - uses: actions/setup-python@v7
+        if: matrix.profile == 'jax' || matrix.profile == 'inference' || matrix.profile == 'epirenewal'
+        with:
+          python-version: '3.14'
+      - name: Require the repaired JAX checkify and zeta
+        if: matrix.profile == 'jax' || matrix.profile == 'inference' || matrix.profile == 'epirenewal'
+        run: |
+          extra=()
+          if [[ "$BRM_PROFILE" == inference ]]; then
+            extra+=("https://files.pythonhosted.org/packages/ef/92/9ae7feac5d317e3b936ac61ff1695634df8dc28f928486e1490f74dcbab6/numpyro-0.22.0-py3-none-any.whl#sha256=0bbcd8e5319876306eaea595bc78c09201cbcde89bd5856f2867ab65e1dab0a5")
+          fi
+          python -m pip install -q scipy "${extra[@]}" \
+            "jax @ git+https://github.com/nsiccha/jax@d9060efacb6acdeebb650b6a57f6eb9b34c3f1e4" \
+            "https://github.com/nsiccha/jax/releases/download/jaxlib-v0.12.2-nsiccha.zeta2/jaxlib-0.12.2%2Bnsiccha.zeta2-cp314-cp314-manylinux_2_27_x86_64.whl#sha256=1ca082007767dc0759af4297edf0a59422709f35f86614ea6b6fd7fd8c1c2ccb"
+          python -c 'import jax, jaxlib, scipy; from jax.experimental import checkify; checkify.Error.has_error; print(jax.__version__, jaxlib.__version__, scipy.__version__)'
+          if [[ "$BRM_PROFILE" == inference ]]; then
+            python -c 'import numpyro; from numpyro.infer import MCMC, NUTS; print(numpyro.__version__)'
+          fi
+          echo "RK_JAX_PYTHON=$(command -v python)" >> "$GITHUB_ENV"
+      - name: Resolve the pinned environment and install the verified native libraries
+        run: time julia -J "$BRM_SYSIMAGE" --startup-file=no .github/ci/model-env.jl "$RUNNER_TEMP/models"
+      - name: Precompile the test imports and check the repaired derivatives
+        run: |
+          jl=(julia -J "$BRM_SYSIMAGE" --startup-file=no --project="$RUNNER_TEMP/models")
+          "${jl[@]}" -e '
+            using Pkg
+            Pkg.precompile(["BayesianRegressionModels", "BridgeStan", "CategoricalArrays",
+              "DifferentiationInterface", "Distributions", "Enzyme", "KLU", "Krylov",
+              "KrylovKit", "LimitedLDLFactorizations", "MCMCDiagnosticTools", "MUMPS",
+              "ReactiveKernels", "ReactiveKernelsPPL", "SelectedInversion",
+              "SparseMatrixColorings", "StanBlocks"]; already_instantiated=true)'
+          "${jl[@]}" "$BRM_ENZYME_TOOLS/canaries.jl"
+      - name: Check the C++17 headers from the test environment
+        run: |
+          julia -J "$BRM_SYSIMAGE" --startup-file=no --project="$RUNNER_TEMP/models" -e '
+            import Eigen_jll, boost_jll
+            eigen = joinpath(Eigen_jll.artifact_dir, "include", "eigen3")
+            boost = joinpath(boost_jll.artifact_dir, "include")
+            headers = "#include <Eigen/Core>\n#include <boost/math/special_functions/gamma.hpp>\n"
+            run(pipeline(`c++ -std=c++17 -I$eigen -I$boost -x c++ -fsyntax-only -`; stdin=IOBuffer(headers)))'
+      - name: Run the selected files
+        shell: bash
+        run: |
+          jl=(julia --startup-file=no --threads="$TEST_THREADS")
+          jl+=(-J "$BRM_SYSIMAGE" --project="$RUNNER_TEMP/models" -L .github/ci/check-enzyme.jl)
+          read -ra batches <<< "$TEST_BATCHES"
+          (( ${#batches[@]} > 0 ))
+          status=0
+          for batch in "${batches[@]}"; do
+            IFS=+ read -ra files <<< "$batch"
+            "${jl[@]}" test/run.jl "${files[@]}" || status=1
+          done
+          exit "$status"
