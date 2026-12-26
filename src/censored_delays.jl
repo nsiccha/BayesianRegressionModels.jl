@@ -556,7 +556,7 @@ for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_
     above = Symbol(:_cd_above_median_, family)
     mean_ = Symbol(:_cd_mean_, family)
     cdf_, ccdf_ = Symbol(:_cd_cdf_, family), Symbol(:_cd_ccdf_, family)
-    logcdf_, logccdf_ = Symbol(:_cd_logcdf_, family), Symbol(:_cd_logccdf_, family)
+    logtail = Symbol(:_cd_logtail_, family)
     logmass = Symbol(:_cd_logmass_, family)
     density = Symbol(:_cd_density_, family)
     logpdf_ = Symbol(:_cd_logpdf_, family)
@@ -583,39 +583,32 @@ for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_
             isinf(d) && return zero(d * w * a * b)
             ($H(d - w, a, b) - $H(d, a, b)) / w
         end
-        # Log primary-censored CDF, survival and interval probability, staying
-        # finite even when linear probabilities underflow Float64.
-        @_brm_source function $logcdf_(d, w, a, b)
-            d <= 0.0 && return zero(d * w * a * b) - Inf
-            isinf(d) && return zero(d * w * a * b)
+        # Choose the stable integral at each endpoint independently of which
+        # tail the caller needs. An interval can straddle the switch.
+        @_brm_source function $logtail(d, w, a, b, survival)
+            if d <= 0.0
+                return survival ? zero(d * w * a * b) : zero(d * w * a * b) - Inf
+            elseif isinf(d)
+                return survival ? zero(d * w * a * b) - Inf : zero(d * w * a * b)
+            end
             if d >= w && $above(d, a, b)
                 logS = _cd_logprob(_cd_logsubexp($logH(d - w, a, b), $logH(d, a, b)) - log(w))
-                return LogExpFunctions.log1mexp(logS)
-            end
-            return _cd_logprob(_cd_logsubexp($logG(d, a, b), $logG(d - w, a, b)) - log(w))
-        end
-        @_brm_source function $logccdf_(d, w, a, b)
-            d <= 0.0 && return zero(d * w * a * b)
-            isinf(d) && return zero(d * w * a * b) - Inf
-            if d >= w && $above(d, a, b)
-                return _cd_logprob(_cd_logsubexp($logH(d - w, a, b), $logH(d, a, b)) - log(w))
+                return survival ? logS : LogExpFunctions.log1mexp(logS)
             end
             logF = _cd_logprob(_cd_logsubexp($logG(d, a, b), $logG(d - w, a, b)) - log(w))
-            return LogExpFunctions.log1mexp(logF)
+            return survival ? LogExpFunctions.log1mexp(logF) : logF
         end
         @_brm_source function $logmass(l, u, w, a, b)
             if u <= 0.0 || u <= l
                 return zero(l * u * w * a * b) - Inf
             end
             lo = max(l, zero(l))
-            if lo <= 0.0
-                return isinf(u) ? zero(l * u * w * a * b) : $logcdf_(u, w, a, b)
-            elseif isinf(u)
-                return $logccdf_(lo, w, a, b)
-            elseif lo >= w && $above(lo, a, b)
-                return _cd_logsubexp($logccdf_(lo, w, a, b), $logccdf_(u, w, a, b))
-            end
-            return _cd_logsubexp($logcdf_(u, w, a, b), $logcdf_(lo, w, a, b))
+            # JAX traces every branch. Choose the subtraction first so the
+            # generated program contains only two endpoint evaluations.
+            survival = isinf(u) || (lo >= w && $above(lo, a, b))
+            left = $logtail(lo, w, a, b, survival)
+            right = $logtail(u, w, a, b, survival)
+            return survival ? _cd_logsubexp(left, right) : _cd_logsubexp(right, left)
         end
         # Density of D at d: (F(d) - F(d - w)) / w, or the survival form above the median.
         @_brm_source function $density(d, w, a, b)
@@ -645,8 +638,8 @@ for (family, parts) in ((:lognormal, :_cd_lognormal_parts), (:gamma, :_cd_gamma_
         end
         _cd_cdf(::typeof($parts), d, w, a, b) = $cdf_(d, w, a, b)
         _cd_ccdf(::typeof($parts), d, w, a, b) = $ccdf_(d, w, a, b)
-        _cd_logcdf(::typeof($parts), d, w, a, b) = $logcdf_(1.0 * d, w, a, b)
-        _cd_logccdf(::typeof($parts), d, w, a, b) = $logccdf_(1.0 * d, w, a, b)
+        _cd_logcdf(::typeof($parts), d, w, a, b) = $logtail(1.0 * d, w, a, b, false)
+        _cd_logccdf(::typeof($parts), d, w, a, b) = $logtail(1.0 * d, w, a, b, true)
         _cd_density(::typeof($parts), d, w, a, b) = $density(d, w, a, b)
         censored_delay_logpdf(::typeof($parts), y, w, lower, upper, interval, a, b) =
             $logpdf_(y, w, lower, upper, interval, a, b)
