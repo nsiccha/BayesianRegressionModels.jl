@@ -136,7 +136,8 @@ function check_parity(rk, run, k, us; values = (), untranslated = (), checks...)
 end
 
 # Every definition BRM emits into the program carries a docstring (the program is
-# readable and documented by itself), and RKPPL keeps each submodel's as its
+# readable and documented by itself; a component's is its author's, so a component
+# checked here needs one), and RKPPL keeps each submodel's as its
 # definition record, which RK's JAX export turns into the Python function's docstring.
 function check_documented(rk)
     emitted = BayesianRegressionModels._rk_emit_ast(rk.plan)

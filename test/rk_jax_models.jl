@@ -340,7 +340,7 @@ end
         mu ~ 1 + car(area; edges = (from, to), type = :bym2) +
             hsgp(x; k = 3, orthogonal_to = (:intercept, year, area))
         y .~ Normal.(mu, 1.0)
-    end))
+    end); untranslated = (:hsgp_x_basis,))   # a joint projection is Julia's (docs/src/jax.md)
 end
 
 # A keyed collection whose members return a number for some records and a
@@ -351,6 +351,8 @@ end
 # of vectors row by row as Julia's `vcat` does (snag `jax-source-membe-a8a378ae`).
 module JaxKeyedMembers
 using BayesianRegressionModels, Distributions
+# `check_documented` finds an author's docstring at each branch variant's definition.
+"A record's readings: its grid or its level, moved by a bias of its own."
 @brm function reading(entry)
     bias ~ Normal(0, 1)
     if entry.series
@@ -360,6 +362,7 @@ using BayesianRegressionModels, Distributions
     end
     return (; value)
 end
+"A record's grid, moved by a bias of its own or scaled by it."
 @brm function scaled_reading(entry)
     bias ~ Normal(0, 1)
     if entry.series
