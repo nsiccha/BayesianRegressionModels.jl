@@ -9,7 +9,17 @@
 # (todo `16bb838`, on RK snag `rkppl-bind-a-des-e6cfca75`): it predicts the
 # same values and has no density. Public synthetic models only.
 #
-# Run: julia --startup-file=no --project=test test/rk_reprocess.jl
+# Which sets a source change needs, chosen by a part of their names:
+#   src/preparation_*.jl, a term's basis or levels: "level sets", "constant(expr)",
+#       "zscale", "hsgp", "s/t2", "completed covariate", "R2D2"
+#   group effects and `resample_groups`: "group effects", "resample_groups",
+#       "whose levels are not frozen", "new groups"
+#   responses and their planning: "without responses", "without them"
+#   emission, translation and binding: "translated program", "freeze_constants"
+# The first set of a process compiles for minutes, whichever it is, so name all of
+# them in one call. The whole file runs once before a landing.
+#
+# Run: julia --startup-file=no --project=test test/rk_reprocess.jl ["set name part"...]
 
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 
@@ -322,19 +332,25 @@ function check_no_density(replay, u; response=:y)
     @test occursin("`$response`", sprint(showerror, err))
 end
 
-# The replay predicts the training values at the training rows it holds, and
-# its density prepares on the fitted graph (one program).
-function check_frozen(build, rows; want=:mu)
+# A replay of one fit for each of `designs`, rows of the training data: it predicts
+# the training values there, and its density prepares on the fitted graph (one
+# program). Replaying all training rows is the fit. Building, querying and
+# replaying in one function also checks that the first use of a query needs no
+# later world than its build, so do not add `invokelatest` here.
+function check_frozen(build, designs...; want=:mu)
     rk = RKBRMI(build(TRAIN))
     u = point(rk)
     full = graph_value(rk, want, u)
     saved = deepcopy(TRAIN)
-    replay = reprocess(rk, rows_of(TRAIN, rows))
-    @test replay.model === rk.model
-    @test graph_value(replay, want, u) ≈ full[rows] atol=1e-12 rtol=1e-12
-    @test isfinite(density(replay, u))
+    for rows in designs
+        replay = reprocess(rk, rows_of(TRAIN, rows))
+        @test replay.model === rk.model
+        @test graph_value(replay, want, u) ≈ full[rows] atol=1e-12 rtol=1e-12
+        @test isfinite(density(replay, u))
+    end
+    @test density(reprocess(rk, TRAIN), u) == density(rk, u)
     @test isequal(TRAIN, saved)
-    replay
+    rk
 end
 
 @stestset "level sets: a factor or mo design keeps the training levels" begin
@@ -342,21 +358,18 @@ end
     # the reference.
     check_frozen(RM.string_factor, [3, 6])
     check_frozen(RM.categorical_factor, [3, 6])
-    check_frozen(RM.monotonic, [1, 4])
-    check_frozen(RM.monotonic, [7])
+    check_frozen(RM.monotonic, [1, 4], [7])
 end
 
 @stestset "constant(expr) keeps its fitted value" begin
-    check_frozen(RM.fitted_constant, 2:5)
-    check_frozen(RM.fitted_constant, [7])
+    check_frozen(RM.fitted_constant, 2:5, [7])
 end
 
 @stestset "zscale/center/standardize keep the training anchors" begin
     for build in (RM.zscaled, RM.centered, RM.standardized, RM.zscaled_log,
             RM.zscaled_interaction)
-        check_frozen(build, 2:5)
         # One row has no SD of its own; the training anchors apply.
-        check_frozen(build, [7])
+        check_frozen(build, 2:5, [7])
     end
     # The fit reads its anchors from a fit-role copy of the column, each one
     # a named fitted value.
@@ -368,14 +381,15 @@ end
 end
 
 @stestset "hsgp keeps the training basis interval" begin
+    # The shared smooth declarations (`rk_smooth_replay_models.jl`) live in this module.
+    @test parentmodule(RM.smooth) === ReprocessModels
     for build in (RM.smooth, RM.smooth_rows, RM.smooth_2d, RM.smooth_orthogonal,
             RM.smooth_clamped, RM.smooth_orthogonal_domain, RM.smooth_2d_centered,
             RM.smooth_rows_centered, RM.smooth_grouped_centered, RM.smooth_grouped_linear,
             RM.smooth_clamped_domain, RM.smooth_clamped_linear,
             RM.smooth_clamped_automatic_linear)
-        check_frozen(build, 2:5)
         # One row is a degenerate axis of its own; the training interval applies.
-        check_frozen(build, [7])
+        check_frozen(build, 2:5, [7])
     end
     # Past the training data range, `extrapolate=:clamp` holds the curve at
     # the fitted edge, whatever fixes the basis interval; otherwise a value
@@ -401,8 +415,7 @@ end
 @stestset "s/t2 keep the training basis" begin
     for build in (RM.thin_plate, RM.tensor)
         # The design has fewer unique values than a basis needs of its own.
-        check_frozen(build, 2:5)
-        check_frozen(build, [7])
+        check_frozen(build, 2:5, [7])
     end
 end
 
@@ -468,10 +481,10 @@ end
 end
 
 @stestset "an R2D2 budget keeps the training column variances" begin
-    rk = RKBRMI(RM.shrunk(TRAIN))
-    u = point(rk)
     # Rows 2:5 have other variances; the prior must be the fitted one.
-    replay = check_frozen(RM.shrunk, 2:5)
+    rk = check_frozen(RM.shrunk, 2:5)
+    u = point(rk)
+    replay = reprocess(rk, rows_of(TRAIN, 2:5))
     prior(rk) = Base.invokelatest(ReactiveKernels.prepare(rk.model.spec;
         have=(:unconstrained, keys(rk_bound_data(rk))...), want=(:prior,),
         bound=rk_bound_data(rk)), u)
@@ -489,6 +502,7 @@ end
         @test graph_value(replay, :conc, u) ≈ pk_reads(conc, subjects) atol=1e-12 rtol=1e-12
         @test isfinite(density(replay, u))
     end
+    @test density(reprocess(rk, PK), u) == density(rk, u)
     @test_throws "not a training level" reprocess(rk,
         merge(rows_of(PK, [2]), (; subject=["zzz"])))
     # A new read grid and dose for in-sample subjects, without responses: the
@@ -522,9 +536,8 @@ end
         @test value ≈ pk_reads(conc, rows) atol=1e-12 rtol=1e-12
         # The replay is a model of its own rows: its coordinates hold the new
         # subjects' draws, so a draw of the fit has no density there. The
-        # refusal names both lengths: "packed length 9 ≠ layout total 5" up to
-        # RKPPL 0.1.204, "unconstrained length 9 ≠ 5" from 0.1.205.
-        @test_throws r"length \d+ ≠ (layout total )?\d+" density(
+        # refusal names both lengths: four coordinates and one per subject.
+        @test_throws "unconstrained length 9 ≠ $(4 + length(rows))" density(
             reprocess(rk, design; resample_groups=[:subject]), u)
     end
 end
@@ -569,20 +582,6 @@ end
         RKBRMI(RM.exact_gp(TRAIN)), rows_of(TRAIN, reverse(1:N)))
 end
 
-@stestset "replaying the training data is the fit" begin
-    for build in (RM.string_factor, RM.monotonic, RM.fitted_constant, RM.zscaled,
-            RM.zscaled_log, RM.grouped, RM.smooth, RM.smooth_rows, RM.smooth_orthogonal,
-            RM.smooth_orthogonal_domain, RM.smooth_2d_centered, RM.smooth_rows_centered,
-            RM.smooth_grouped_centered, RM.smooth_grouped_linear, RM.thin_plate, RM.tensor)
-        rk = RKBRMI(build(TRAIN))
-        u = point(rk)
-        @test density(reprocess(rk, TRAIN), u) == density(rk, u)
-    end
-    rk = RKBRMI(RM.pk(PK))
-    u = point(rk)
-    @test density(reprocess(rk, PK), u) == density(rk, u)
-end
-
 @stestset "an unseen level is refused" begin
     rk = RKBRMI(RM.string_factor(TRAIN))
     @test_throws "not a training level" reprocess(rk,
@@ -591,7 +590,8 @@ end
 
 @stestset "a design without responses predicts the same values" begin
     # The replay binds `y` without values, so each authored value equals the
-    # with-`y` replay's; one program, so the location query prepares too.
+    # with-`y` replay's, and the fit's at those rows; one program, so the
+    # location query prepares too.
     for (build, rows) in ((RM.string_factor, [3, 6]), (RM.monotonic, [7]),
             (RM.fitted_constant, 2:5), (RM.zscaled, 2:5), (RM.zscaled, [7]),
             (RM.grouped, [3, 6]), (RM.smooth, [7]), (RM.thin_plate, 2:5),
@@ -603,6 +603,7 @@ end
         @test replay.model === rk.model
         mu = graph_value(reprocess(rk, design), :mu, u)
         @test graph_value(replay, :mu, u) == mu
+        @test mu ≈ graph_value(rk, :mu, u)[rows] atol=1e-12 rtol=1e-12
         observations = BRM._rk_observation_values(BRM._rk_observation_query(replay), u)
         @test observations.y.location == mu
         check_no_density(replay, u)
@@ -611,20 +612,28 @@ end
     for build in (RM.pk_censored, RM.pk)
         rk = RKBRMI(build(PK))
         u = point(rk)
+        conc = graph_value(rk, :conc, u)
         for subjects in ([2], [4, 1])
             design = rows_of(PK, subjects)
             replay = reprocess(rk, without(design, :y))
-            @test graph_value(replay, :conc, u) == graph_value(reprocess(rk, design), :conc, u)
+            replayed = graph_value(replay, :conc, u)
+            @test replayed == graph_value(reprocess(rk, design), :conc, u)
+            @test replayed ≈ pk_reads(conc, subjects) atol=1e-12 rtol=1e-12
             check_no_density(replay, u)
         end
     end
     # Long-format reads: the rows follow each subject's `obs_subject` reads.
-    for build in (RM.reads_in_cell,), keep in (["c"], ["c", "a"])
-        rk = RKBRMI(build(READS))
-        u = point(rk)
+    rk = RKBRMI(RM.reads_in_cell(READS))
+    u = point(rk)
+    log_k = Dict(zip(READS.subject, graph_value(rk, :log_k, u)))
+    for keep in (["c"], ["c", "a"])
         design = reads_of(keep)
         replay = reprocess(rk, without(design, :y))
-        @test graph_value(replay, :loc, u) == graph_value(reprocess(rk, design), :loc, u)
+        loc = graph_value(replay, :loc, u)
+        @test loc == graph_value(reprocess(rk, design), :loc, u)
+        # Each subject's curve, at the clearance the fit gives that subject.
+        @test loc ≈ [exp(-exp(log_k[s]) * t) for s in keep
+            for (r, t) in zip(design.obs_subject, design.obs_time) if r == s] atol=1e-12 rtol=1e-12
         check_no_density(replay, u)
     end
     # New subjects without responses take caller-supplied effects, at a draw of
@@ -651,11 +660,14 @@ end
         rk = RKBRMI(build(bounded_rows(1:N)))
         @test rk.plan isa route
         u = point(rk)
+        mu = graph_value(rk, :mu, u)
         for rows in (2:5, [7])
             design = bounded_rows(rows)
             replay = reprocess(rk, without(design, :y))
             @test replay.model === rk.model
-            @test graph_value(replay, :mu, u) == graph_value(reprocess(rk, design), :mu, u)
+            replayed = graph_value(replay, :mu, u)
+            @test replayed == graph_value(reprocess(rk, design), :mu, u)
+            @test replayed ≈ mu[rows] atol=1e-12 rtol=1e-12
             check_no_density(replay, u)
         end
     end
@@ -699,36 +711,40 @@ end
 @stestset "ordered and weighted responses: a design without them predicts the same values" begin
     # Planning used to read these responses' values: the ordered level count
     # and the weights' row count (todo `1u6wzfy`). Both are the fit's now.
-    for (build, response, want) in ((RM.ordered, :k, :eta), (RM.ordered_authored, :k, :loc),
-            (RM.weighted_normal, :y, :mu))
+    for (build, response, want, past) in (
+            (RM.ordered, :k, :eta, "outside the fitted levels 1..3"),
+            (RM.ordered_authored, :k, :loc, "beyond its fitted levels"),
+            (RM.weighted_normal, :y, :mu, nothing))
         rk = RKBRMI(build(LEVELED))
         u = point(rk)
+        full = graph_value(rk, want, u)
         for rows in (2:5, [7], [3, 6])
             design = rows_of(LEVELED, rows)
             replay = reprocess(rk, without(design, response))
             @test replay.model === rk.model
-            @test graph_value(replay, want, u) == graph_value(reprocess(rk, design), want, u)
+            replayed = graph_value(replay, want, u)
+            @test replayed == graph_value(reprocess(rk, design), want, u)
+            @test replayed ≈ full[rows] atol=1e-12 rtol=1e-12
             check_no_density(replay, u; response)
         end
+        past === nothing && continue
+        # The level count is the fit's: outcomes that miss a level bind to the
+        # fitted program, and one past the fitted levels is refused.
+        @test isfinite(density(reprocess(rk, rows_of(LEVELED, [1, 4])), u))
+        @test_throws past reprocess(rk, merge(rows_of(LEVELED, 2:3), (; k=[2, 4])))
     end
     # Counts are compared with their trials only where the design has counts.
     counted = (; x=[-1.0, 0.2, 0.9], n=[10, 12, 8], k=[3, 5, 2])
     for law in ("Binomial.(n, p)", "Binomial.(10, p)", "BetaBinomial2.(n, p, 4.0)")
         rk = RKBRMI(brm(counted, "logit(p) ~ 1 + x\nk .~ $law"; mod=@__MODULE__))
         u = point(rk)
-        design = (; x=[0.1, 0.4], n=[10, 12], k=[1, 2])
+        design = merge(rows_of(counted, 1:2), (; k=[1, 2]))
         replay = reprocess(rk, without(design, :k))
-        @test graph_value(replay, :p, u) == graph_value(reprocess(rk, design), :p, u)
+        p = graph_value(replay, :p, u)
+        @test p == graph_value(reprocess(rk, design), :p, u)
+        @test p ≈ graph_value(rk, :p, u)[1:2] atol=1e-12 rtol=1e-12
         check_no_density(replay, u; response=:k)
         @test_throws "exceeds its trials" reprocess(rk, merge(design, (; k=[1, 13])))
-    end
-    # The level count is the fit's: outcomes that miss a level bind to the
-    # fitted program, and one past the fitted levels is refused.
-    for (build, message) in ((RM.ordered, "outside the fitted levels 1..3"),
-            (RM.ordered_authored, "beyond its fitted levels"))
-        rk = RKBRMI(build(LEVELED))
-        @test isfinite(density(reprocess(rk, rows_of(LEVELED, [1, 4])), point(rk)))
-        @test_throws message reprocess(rk, merge(rows_of(LEVELED, 2:3), (; k=[2, 4])))
     end
     # A response whose levels the graph codes (`k = brm_prepared_indices(k_raw,
     # …)`) is observed as a data-only definition of `k_raw`. ReactiveKernels
@@ -791,20 +807,17 @@ end
             end
             @test rk_bound_data(replay) === bound
         end
+        # The provider runs once per emission: the fit's, and each replay's own
+        # (its program check). Binding a replay's data emits nothing.
+        before = RM.CURVE_EMISSIONS[]
         replay = reprocess(rk, rows_of(PK, [4, 1]))
+        emitted = before + (build === RM.pk_provided)
+        @test RM.CURVE_EMISSIONS[] == emitted
         @test graph_value(replay, :conc, u) ≈ pk_reads(conc, [4, 1]) atol=1e-12 rtol=1e-12
+        @test isfinite(density(replay, u))
+        @test RM.CURVE_EMISSIONS[] == emitted
         @test density(reprocess(rk, PK), u) == density(rk, u)
     end
-    # The provider runs once per emission: the fit's, and each replay's own
-    # (its program check). Binding a replay's data emits nothing.
-    rk = RKBRMI(RM.pk_provided(PK))
-    u = point(rk)
-    before = RM.CURVE_EMISSIONS[]
-    replay = reprocess(rk, rows_of(PK, [3]))
-    @test RM.CURVE_EMISSIONS[] == before + 1
-    graph_value(replay, :conc, u)
-    @test isfinite(density(replay, u))
-    @test RM.CURVE_EMISSIONS[] == before + 1
     # Another callable object under the same name: the replay translates its
     # own program, with its own callables.
     rk = RKBRMI(RM.pk_fresh_leaf(PK))
@@ -821,17 +834,4 @@ end
     @test any(name -> bound[name] === helper, setdiff(keys(bound), keys(columns)))
     @test graph_value(replay, :conc, u) ≈
         pk_reads(graph_value(rk, :conc, u), [4, 1]) atol=1e-12 rtol=1e-12
-end
-
-@stestset "shared smooth fixtures keep module scope and direct first-use evaluation" begin
-    @test parentmodule(RM.smooth) === ReprocessModels
-    function first_use_reprocess(build, train, idx)
-        rk = RKBRMI(build(train))
-        u = point(rk)
-        full = graph_value(rk, :mu, u)
-        replay = reprocess(rk, rows_of(train, idx))
-        full[idx], graph_value(replay, :mu, u)
-    end
-    expected_mu, replay_mu = first_use_reprocess(RM.smooth, TRAIN, 2:5)
-    @test replay_mu ≈ expected_mu atol=1e-12 rtol=1e-12
 end
