@@ -54,10 +54,12 @@ renamed_coordinate(label, name) = replace(string(name),
 joint_data(cases, datas) = merge((renamed(c.label, data) for (c, data) in zip(cases, datas))...)
 function joint_model(cases)
     source = Expr(:block, (s for c in cases for s in renamed(c.label, c.statements).args)...)
-    builder = brm(source; mod=@__MODULE__)
     data = joint_data(cases, map(c -> c.data, cases))
-    @test Set(brm_columns(builder)) == Set(keys(data))
-    builder(data)
+    model = brm(data, source; mod=@__MODULE__)
+    # Check the bound columns, including responses. Before binding, the
+    # builder also lists `nothing` in a one-sided response bound.
+    @test BRM._brm_rk_raw_columns(model) == Set(keys(data))
+    model
 end
 
 # The coordinates of `case` in the joint model, and its log density of data `d` at `u`.
