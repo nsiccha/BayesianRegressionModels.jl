@@ -125,6 +125,34 @@ A warm `kb-julia-session` that loaded that commit and applied no source edit
 counts: its results stand for the commit, and a fresh-process rerun repeats
 them. After a source fix, rerun only the files the fix can affect.
 
+### Running groups on GitHub
+
+Find the affected files under `[groups]` in [groups.toml](groups.toml). Once the
+workflow is on the default branch, `kb-ci-test cpp+jax-models` requests those
+two groups for the current commit.
+Without an argument it requests every GitHub group. The **Test a commit**
+workflow takes the same names joined by `+`, or `all`. A group runs whole
+files in order in one Julia process. Each group gets a fresh machine.
+Unknown or repeated names stop the plan before any model job starts.
+
+To check the list locally, run `julia --project=@stdlib test/groups_check.jl`.
+To run one group in a prepared environment, use e.g.
+`julia --project=test test/run_group.jl cpp`. Unset `BRM_TEST_FILTER` first.
+Check `[threads]` and `[environment]` for extra requirements. For JAX,
+set `RK_JAX_PYTHON` to the interpreter with the pinned JAX fork. GitHub sets up
+the requested tools and verifies the repaired Julia 1.10.12 image and
+loaded Enzyme libraries before model tests. Check the per-file summaries
+for broken or skipped checks before counting a result.
+
+When adding a Julia file to this directory, list it exactly once. Put a
+standalone test in a group with the same requirements, or under `[host]`
+with the reason it needs a separate run. Put fixtures, workers and shared
+helpers under `[support]`. A run of `all` leaves the host list to be run
+separately. For a test that relies on an unloaded extension, use a group
+of its own.
+
+### Test environment and individual files
+
 The bootstrap also selects WarmupHMC's DocStringExtensions 0.10 source
 closure. OptimizationBase and OptimizationOptimJL come from the same pinned
 Optimization repository; the umbrella Optimization package is not developed.
