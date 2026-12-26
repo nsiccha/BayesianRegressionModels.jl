@@ -37,6 +37,15 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.174
+
+- `brm_population_effect_draws` for `RKBRMI` now returns `columns[i]` with the
+  coefficient name, term, fitted category (`level`) and `reference_level` for
+  `draws[:, i]`, including after selection by term or name. Existing names and
+  draws are unchanged. **Breaking:** Code that requires the exact five-field
+  named tuple should read the fields it needs by name or accept the sixth
+  field, `columns`.
+
 ## 0.3.173
 
 - **Breaking:** `adaptive_centering_problem` samples the mean of each grouping's
