@@ -1470,6 +1470,13 @@ function brm_descriptor(builder::Function, df;
                    name, operations, titles, highlights)
 end
 
+# A term that supplies its own group block may bypass the linear predictor
+# emitter. Its missing factor record is intentional.
+function _sb_needs_design_record(plan::GenerativePlan, logical::Symbol)
+    op = _sb_population_formula(plan.parent, logical; fitted=plan)
+    !isnothing(op) && !_sb_group_block_rhs(last(getargs(op, 2)))
+end
+
 # Older plans can have population bindings without the predictor records
 # that say which direct factors they used. Restore only missing records on
 # reflection. Even a plan with no bindings must take constants from the fit.
@@ -1477,7 +1484,7 @@ function _brm_restore_design_bindings(plan::GenerativePlan)
     entries = [e for e in _brm_population_effect_entries(plan.parent)
                if !haskey(get(plan.bindings, _brm_lp_emitted_name(e.logical, e.link), (;)),
                           :categorical) &&
-                  !isnothing(_sb_population_formula(plan.parent, e.logical; fitted=plan))]
+                  _sb_needs_design_record(plan, e.logical)]
     isempty(entries) && return plan
     scratch = _sb_label_scratch(plan.preproc)
     # A constant used only to compute a column may have no Stan data field.
@@ -1982,7 +1989,7 @@ function _brm_output_addresses(outputs, plan, stan)
     # emitter reads (`_sb_group_block_plan`), as a `zflat_<suffix>` draw
     # reshaped into `b_<suffix>` (`_sb_emit_group_blocks!`).
     lp_names = Set{Symbol}(e.logical for e in _brm_population_effect_entries(brmi))
-    for gb in _sb_group_block_plan(_sb_collect_group_block_terms(brmi))
+    for gb in _sb_group_block_plan(_sb_collect_group_block_terms(brmi; names_only=true))
         gb.key in lp_names || continue
         suffix = gb.suffix
         term = _brm_term_label(gb.f, gb.rhs_e)
@@ -2688,8 +2695,6 @@ _brm_term_label(::typeof(mo), t) =
     Symbol(:mo_, name(_sb_named_inner(:mo, only(getargs(t)))))
 _brm_term_label(::typeof(mo1), t) =
     Symbol(:mo1_, name(_sb_named_inner(:mo1, only(getargs(t)))))
-_brm_hsgp_axes_suffix(t) =
-    join((string(name(_sb_named_inner(:hsgp, a))) for a in getargs(t)), "_")
 # `_by_<g>` for a grouped `hsgp(...; by=g)`, else empty: the fixed ending of
 # its label and of its carrier, predictor-scoped or not.
 function _brm_hsgp_label_tail(t)
@@ -3366,7 +3371,7 @@ function _sb_fitted_cats(plan::GenerativePlan, logical::Symbol, link)
     emitted = _brm_lp_emitted_name(logical, link)
     binding = get(plan.bindings, emitted, (;))
     if !haskey(binding, :categorical)
-        isnothing(_sb_population_formula(plan.parent, logical; fitted=plan)) && return ()
+        _sb_needs_design_record(plan, logical) || return ()
         error("brm_descriptor: predictor `$logical` has no fitted factor record. Rebuild the model.")
     end
     map(binding.categorical) do cat

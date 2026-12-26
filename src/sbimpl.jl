@@ -6324,8 +6324,9 @@ _sb_sampling_backed!(stmts, data, key, backing::MissingColumn, rhs;
     rhs_e = _as_expr_column(rhs)
     if !isnothing(rhs_e)
         f = getf(rhs_e)
-        # Group-block terms are claimed before the generic submodel/prior hooks.
-        if !isempty(group_block_lookup)
+        # A grouped hsgp uses its ordinary direct-term emitter even when
+        # it is the entire formula. Only downstream blocks have this hook.
+        if f !== hsgp && !isempty(group_block_lookup)
             block_info = _sb_find_group_block(f, rhs_e, group_block_lookup)
             if !isnothing(block_info)
                 _sb_emit_group_block_term!(stmts, data, key, f, rhs_e, block_info)
@@ -6931,13 +6932,24 @@ end
 _popcoef_submodel(_) = false
 function _popcoef_submodel(@nospecialize(rhs::ExprColumn))
     f = getf(rhs)
-    f === kernel || f isa BRMComponent || !isnothing(_sb_term_group_block(f, rhs)) ||
+    f === kernel || f isa BRMComponent ||
         which(_sb_submodel_rhs!, Tuple{Vector{Any},Dict{Symbol,Any},Symbol,
                                        Core.Typeof(f),typeof(rhs)}) !==
             which(_sb_submodel_rhs!, Tuple{Any,Any,Any,Any,Any}) ||
         which(_rk_submodel_rhs!, Tuple{Vector{Expr},Vector{Expr},Dict{Symbol,Any},
                                        Vector{Pair{Symbol,Any}},Symbol,Core.Typeof(f),typeof(rhs)}) !==
             which(_rk_submodel_rhs!, Tuple{Any,Any,Any,Any,Any,Any,Any})
+end
+
+# A lone group term is a predictor with an empty population design. Inspect
+# the declaration methods without asking for the block dimensions. For a
+# grouped hsgp the basis size can still be an unresolved constant here.
+_sb_group_block_rhs(_) = false
+_sb_group_block_rhs(rhs::ExprColumn{typeof(hsgp)}) = haskey(getkwargs(rhs), :by)
+function _sb_group_block_rhs(@nospecialize(rhs::ExprColumn))
+    F = Core.Typeof(getf(rhs))
+    which(_sb_term_group_block, Tuple{F}) !== which(_sb_term_group_block, Tuple{Any}) ||
+        which(_sb_term_group_block, Tuple{F,typeof(rhs)}) !== which(_sb_term_group_block, Tuple{Any,Any})
 end
 
 """
@@ -6990,10 +7002,11 @@ For a fitted model use the descriptor's recorded labels or
 `brm_population_effect_draws` on RK to retain the fit's values and order.
 
 Returns `Symbol[]` when a predictor has no population columns, as in
-`loc ~ (1 | g)`. Returns `nothing` for an unknown name, a declared parameter
+`loc ~ (1 | g)` or `mu ~ hsgp(t; by=g)`. Returns `nothing` for an unknown
+name, a declared parameter
 (`lhs ~ Normal(0, 1)`), an assignment (`lhs = …`), an observation or a
 submodel that supplies the entire right-hand side. This includes `kernel(...)`
-and calls for which a package defines a submodel method or declares a group block.
+and calls for which a package defines a submodel method.
 
 `linear_predictors` lists declared parameters and submodels too. Each entry
 can be passed directly to `popcoefnames`, so a scan needs no filtering.
@@ -7020,7 +7033,9 @@ column the term emits, in either operand order; a direct `int_…` label
 address refines it on that column alone.
 """
 function popcoefnames(brmi::BRMI, lhs::Symbol)
-    isnothing(_sb_population_formula(brmi, lhs)) && return nothing
+    op = _sb_population_formula(brmi, lhs)
+    isnothing(op) && return nothing
+    _sb_group_block_rhs(last(getargs(op, 2))) && return Symbol[]
     _sb_popcoefnames(_brm_coefficient_formula(brmi), lhs)
 end
 popcoefnames(brmi::BRMI, lp::_LinearPredictorEntry) = popcoefnames(brmi, lp.name)
@@ -7054,6 +7069,7 @@ function _sb_coefficient_layout(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
     op = _sb_population_formula(brmi, lhs)
     isnothing(op) && return nothing
     left, rhs = getargs(op, 2)
+    _sb_group_block_rhs(rhs) && return (; columns=(), cats=())
     emitted = _brm_lp_emitted_name(lhs, first(_peel_lp_lhs(left)))
     implicit_intercept = lhs in _brm_threshold_located_predictors(brmi)
     scratch = _sb_label_scratch(frozen_preproc)
@@ -9960,7 +9976,8 @@ end
 # each get collected and allocated their own block. Identical instances on one
 # predictor are coalesced later, by `_sb_group_block_plan`. A subsequent emit
 # step allocates one block per declared field and builds the lookup.
-Base.@nospecializeinfer function _sb_collect_group_block_terms(@nospecialize(brmi::BRMI))
+Base.@nospecializeinfer function _sb_collect_group_block_terms(@nospecialize(brmi::BRMI);
+                                                              names_only=false)
     result = Any[]
     for (key, op_nc) in pairs(brmi.operations)
         op = _as_expr_column(parent(op_nc)); isnothing(op) && continue
@@ -9969,7 +9986,15 @@ Base.@nospecializeinfer function _sb_collect_group_block_terms(@nospecialize(brm
         for t in _sb_terms(rhs)
             te = _as_expr_column(t); isnothing(te) && continue
             f = getf(te)
-            fields = _brm_structured_fields(_sb_term_group_block(f, te), f)
+            # The descriptor needs the same block names as the emitter.
+            # Its source formula can still spell the fitted basis size as
+            # `k=K`. Naming the block needs neither that value nor the basis.
+            fields = if names_only && f === hsgp
+                _sb_group_block_rhs(te) || continue
+                (_sb_hsgp_group_field(te),)
+            else
+                _brm_structured_fields(_sb_term_group_block(f, te), f)
+            end
             isnothing(fields) && continue
             push!(result, (; key, f, rhs_e=te, fields))
         end
@@ -12594,6 +12619,10 @@ function _sb_hsgp_periodic_term!(stmts, data, t, names, raw, is_raw, K, kw,
     _sb_hsgp_gather!(stmts, col_name, at, multiply)
 end
 
+_brm_hsgp_axes_suffix(t) =
+    join((string(name(_sb_named_inner(:hsgp, a))) for a in getargs(t)), "_")
+_sb_hsgp_group_field(call) = (; name=Symbol(:hsgpw_, _brm_hsgp_axes_suffix(call)), group=(; kwarg=:by))
+
 function _sb_term_group_block(::typeof(hsgp), call)
     kw = getkwargs(call)
     haskey(kw, :by) || return nothing
@@ -12603,10 +12632,9 @@ function _sb_term_group_block(::typeof(hsgp), call)
         "grouped periodic basis is not implemented")
     args = getargs(call)
     isempty(args) && error("sbimpl: `hsgp(x...; by=...)` expects at least one positional axis")
-    names = Tuple(name(_sb_named_inner(:hsgp, a)) for a in args)
+    (; name, group) = _sb_hsgp_group_field(call)
     K, _ = _brm_hsgp_options(kw, length(args))
-    fname = Symbol(:hsgpw_, join(string.(names), "_"))
-    field = (; name=fname, n_per_group=prod(K), group=(; kwarg=:by), prior=:iid_normal)
+    field = (; name, n_per_group=prod(K), group, prior=:iid_normal)
     # `cor = multigroup(coordinates, lambda; k)` draws its standardized weights
     # on the `k^D` inducing grid instead of per level (src/level_correlation.jl).
     cor = get(kw, :cor, nothing)

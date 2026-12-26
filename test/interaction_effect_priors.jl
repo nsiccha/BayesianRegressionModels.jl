@@ -10,6 +10,7 @@
 using Test
 using BayesianRegressionModels
 using StanBlocks
+import ReactiveKernels, ReactiveKernelsPPL
 using Distributions: Exponential, Normal, LogNormal
 
 const BRM = BayesianRegressionModels
@@ -226,9 +227,10 @@ BRM._rk_submodel_rhs!(defs, stmts, data, bindings, target::Symbol, ::typeof(nati
             ("", "interval_censored(conc; upper=lloq)", :conc),
             ("", "ar(t)", :ar_t),
             ("", "custom_mean(z)", nothing),
-            ("", "sb_group_demo(g)", nothing))
+            ("", "sb_group_demo(g)", Symbol[]),
+            ("K = constant(4)", "hsgp(t; by=g, k=K)", Symbol[]))
         @testset "$term" begin
-            rhs = isnothing(label) ? term : "1 + $term"
+            rhs = label isa Symbol ? "1 + $term" : term
             model = BRM.brm(data, """
                 $declaration
                 mu ~ $rhs
@@ -236,7 +238,7 @@ BRM._rk_submodel_rhs!(defs, stmts, data, bindings, target::Symbol, ::typeof(nati
                 effect(:, x) ~ Normal(0, 2)
                 y .~ Normal.(mu .+ shift, 1)
                 """; mod=@__MODULE__)
-            if isnothing(label)
+            if !(label isa Symbol)
                 @test only(keys(BRM._sb_effect_prior_overrides(model))) === :shift
             end
             sb = SBBRMI(model; mod=@__MODULE__)
@@ -244,15 +246,28 @@ BRM._rk_submodel_rhs!(defs, stmts, data, bindings, target::Symbol, ::typeof(nati
             for (lp, slope) in ((:mu, label), (:shift, :x))
                 outputs = brm_outputs(d; predictor=lp, role=:population_effect,
                                       component=:coefficients)
-                if isnothing(slope)
-                    @test isnothing(popcoefnames(model, lp))
-                    @test isempty(outputs)
-                    @test isnothing(BRM._sb_coefficient_layout(d.plan, lp))
-                    head = first(split(term, '('))
-                    @test_throws "predictor `mu` uses submodel `$head`" brm_powerscale_inputs(
-                        sb, zeros(1, 0), String[])
-                else
+                if slope isa Symbol
                     @test popcoefnames(model, lp) == only(outputs).labels == [:Intercept, slope]
+                else
+                    @test isempty(outputs)
+                    @test popcoefnames(model, lp) == popcoefnames(brm_source(sb), lp) == slope
+                    layout = BRM._sb_coefficient_layout(d.plan, lp)
+                    @test BRM._sb_layout_labels(layout) == slope
+                    if !isnothing(slope)
+                        @test isempty(layout.cats)
+                        rk = RKBRMI(model)
+                        @test popcoefnames(brm_source(rk), lp) == Symbol[]
+                        planned = only(p for p in BRM._rk_regression(rk.plan).predictors if p.name === lp)
+                        @test planned.coefficient_order == Symbol[]
+                    end
+                    head = first(split(term, '('))
+                    if head == "hsgp"
+                        @test !isempty(brm_outputs(d; predictor=lp, term=:hsgp_t_by_g,
+                                                   component=:basis_weights))
+                    end
+                    message = head == "hsgp" ? "predictor `mu` contains `hsgp`" :
+                        "predictor `mu` uses submodel `$head`"
+                    @test_throws message brm_powerscale_inputs(sb, zeros(1, 0), String[])
                 end
             end
             priors = BRM._sb_effect_prior_overrides(d.plan)

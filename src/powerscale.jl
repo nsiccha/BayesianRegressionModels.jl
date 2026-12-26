@@ -122,7 +122,8 @@ function _brm_powerscale_gate!(brmi::BRMI; fitted=nothing)
             _brm_powerscale_gate_scalar!(key, lhs, rhs)
         else
             _brm_powerscale_gate_predictor!(key, rhs)
-            if rhs isa ExprColumn && isnothing(_sb_population_formula(brmi, key; fitted))
+            if rhs isa ExprColumn && (_sb_group_block_rhs(rhs) ||
+                                      isnothing(_sb_population_formula(brmi, key; fitted)))
                 error("brm_powerscale_inputs: predictor `$key` uses submodel ",
                       "`$(_brm_powerscale_head_name(getf(rhs)))`, whose priors the ",
                       "Julia evaluator does not cover. Use the refit comparison instead.")
