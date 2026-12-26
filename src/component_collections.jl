@@ -177,7 +177,7 @@ function _brm_variant_component(loop, selected, value, ports)
     append!(inputs, ports)
     append!(inputs, values(fields))
     source = Expr(:function, Expr(:call, original.name, inputs...), body)
-    _brm_component(source, original.scope), fields
+    _brm_component(_brm_documented_as(original.source, source), original.scope), fields
 end
 
 function _brm_collection_variant!(out, frame, builder, occupied, loop, records, keys,

@@ -25,6 +25,9 @@ function _brm_is_doc(x)
          head.args[2] == QuoteNode(Symbol("@doc")))
 end
 _brm_undoc(x) = _brm_is_doc(x) ? _brm_undoc(x.args[4]) : x
+# `x` under the docstrings `source` is written under.
+_brm_documented_as(source, x) = _brm_is_doc(source) ?
+    Expr(:macrocall, source.args[1:3]..., _brm_documented_as(source.args[4], x)) : x
 
 # `Expr(head, args...)` around the argument list `args`, which it then owns.
 function _brm_expr(head::Symbol, args::Vector{Any})
