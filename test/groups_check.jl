@@ -77,19 +77,26 @@ end
     plain = only(filter(j -> j.profile == "models" && j.threads == 1, mixed))
     @test sort(plain.batches) == ["cpp", "rk-reporting", "summary-loading"]
 
-    # Exercise every profile together, then force a large single-profile
-    # request to split. Compare expanded files, not just row counts.
+    # Naming every file must give the same jobs as an explicit all,
+    # even when more than ten jobs are needed.
+    @test TestGroups.plan(config, join(sort!(collect(keys(owner))), '+')) ==
+        TestGroups.plan(config, "all")
     for files in (sort!(collect(keys(owner))),
                   sort!([f for (f, g) in owner if TestGroups.requirements(config, g) == ("models", 1)]))
         jobs = TestGroups.plan(config, join(files, '+'))
-        @test 1 < length(jobs) <= 10
+        @test length(jobs) > 10
         @test allunique(j.group for j in jobs)
         planned = String[]
-        for j in jobs, batch in j.batches
-            members = TestGroups.select(config, batch, owner)
-            append!(planned, members)
-            @test all(f -> TestGroups.requirements(config, owner[f]) == (j.profile, j.threads), members)
-            @test members == config["groups"][owner[first(members)]]
+        for j in jobs
+            seconds = 0.0
+            for batch in j.batches
+                members = TestGroups.select(config, batch, owner)
+                append!(planned, members)
+                @test all(f -> TestGroups.requirements(config, owner[f]) == (j.profile, j.threads), members)
+                @test members == config["groups"][owner[first(members)]]
+                seconds += sum(f -> TestGroups.allowance(config, f), members)
+            end
+            @test length(j.batches) == 1 || seconds <= TestGroups.TARGET_SECONDS
         end
         @test sort!(planned) == files
     end

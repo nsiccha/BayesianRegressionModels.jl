@@ -5,7 +5,6 @@ module TestGroups
 using TOML
 
 const ENVIRONMENTS = ("models", "stdlib", "jax", "inference", "estimators", "plots")
-const MAX_JOBS = 10
 const TARGET_SECONDS = 150 * 60  # Leave half an hour for setup in a three-hour job.
 
 function check_listed(config, files)
@@ -118,37 +117,25 @@ function batches(config, request)
     sort!(result; by=b -> b.seconds, rev=true)
 end
 
-# First fit, longest group first. Reserve one machine per required setup.
-# A narrow request has at most ten machines total. A full run can queue
-# more jobs, with the workflow still limiting simultaneous jobs to ten.
+# First fit, longest group first. The workflow limits concurrency. Limiting
+# the number of jobs here could force a large request past the job timeout.
 function plan(config, request)
-    work = batches(config, request)
-    setups = unique(b.setup for b in work)
-    limit = request == "all" ? 256 : MAX_JOBS
-    length(setups) <= limit || error("Select fewer environments or thread counts")
-    jobs = [String[] for _ in setups]
-    seconds = zeros(length(jobs))
-    for b in work
-        compatible = findall(==(b.setup), setups)
-        i = findfirst(j -> isempty(jobs[j]) || seconds[j] + b.seconds <= TARGET_SECONDS, compatible)
-        if i !== nothing
-            j = compatible[i]
-        elseif length(jobs) < limit
-            push!(setups, b.setup)
-            push!(jobs, String[])
-            push!(seconds, 0)
-            j = length(jobs)
-        else
-            j = argmin(k -> seconds[k], compatible)
+    jobs = Vector{NamedTuple}[]
+    duration(job) = sum(b -> b.seconds, job)
+    for batch in batches(config, request)
+        i = findfirst(jobs) do job
+            first(job).setup == batch.setup && duration(job) + batch.seconds <= TARGET_SECONDS
         end
-        push!(jobs[j], b.batch)
-        seconds[j] += b.seconds
+        isnothing(i) ? push!(jobs, [batch]) : push!(jobs[i], batch)
     end
-    map(sortperm(seconds; rev=true)) do j
-        profile, threads = setups[j]
-        group = length(jobs[j]) == 1 && haskey(config["groups"], only(jobs[j])) ?
-            only(jobs[j]) : "$profile-$(threads)t-$j"
-        (; group, profile, threads, batches=jobs[j])
+    length(jobs) <= 256 || error("Too many jobs for one Actions matrix")
+    sort!(jobs; by=duration, rev=true)
+    map(enumerate(jobs)) do (index, job)
+        profile, threads = first(job).setup
+        names = [b.batch for b in job]
+        group = length(names) == 1 && haskey(config["groups"], only(names)) ?
+            only(names) : "$profile-$(threads)t-$index"
+        (; group, profile, threads, batches=names)
     end
 end
 

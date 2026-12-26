@@ -145,10 +145,9 @@ the entire GitHub suite.
 Groups with the same environment and thread count share machines, aiming
 for about 150 minutes of tests per job. Each group runs its selected files
 in the listed order in a fresh Julia process. A failed process leaves the
-other groups running and makes the job fail at the end. A narrow request
-uses at most ten jobs. A full run queues any further jobs behind the first
-ten. To inspect the jobs without submitting, run this from the repository
-root.
+other groups running and makes the job fail at the end. GitHub runs at most
+ten jobs at a time and queues any further jobs. To inspect the jobs without
+submitting, run this from the repository root.
 
 ```sh
 julia --project=@stdlib -e 'include("test/groups.jl")
