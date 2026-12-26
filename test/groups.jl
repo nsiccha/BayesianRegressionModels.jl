@@ -93,6 +93,49 @@ function select(config, request, owner=owners(config))
     files
 end
 
+# Only a direct top-level include of a literal sibling can stand in for
+# running that file. Never evaluate test code while planning. In particular,
+# leave conditional calls, expression transforms and filtered runs alone.
+function whole_includes(source)
+    files = String[]
+    occursin("include", source) || return files
+    occursin(r"\b(ARGS|BRM_TEST_FILTER)\b", source) && return files
+    for expr in Meta.parseall(source).args
+        Meta.isexpr(expr, :call, 2) && expr.args[1] == :include || continue
+        path = expr.args[2]
+        if Meta.isexpr(path, :call, 3) && path.args[1] == :joinpath
+            dir = path.args[2]
+            Meta.isexpr(dir, :macrocall, 2) && dir.args[1] == Symbol("@__DIR__") || continue
+            path = path.args[3]
+        end
+        path isa String && basename(path) == path && push!(files, path)
+    end
+    files
+end
+
+# If A includes B and B includes C, running A covers both. Reject cycles
+# instead of silently removing every script in one from the full run.
+function entrypoints(config, dir=@__DIR__)
+    owner = owners(config)
+    roots = Set(keys(owner))
+    active, visited = Set{String}(), Set{String}()
+    function visit(file)
+        file in visited && return
+        file in active && error("Circular test include at $file")
+        push!(active, file)
+        for child in whole_includes(read(joinpath(dir, file), String))
+            haskey(owner, child) || continue
+            requirements(config, owner[file]) == requirements(config, owner[child]) || continue
+            delete!(roots, child)
+            visit(child)
+        end
+        delete!(active, file)
+        push!(visited, file)
+    end
+    foreach(visit, keys(owner))
+    roots
+end
+
 # Estimate only the unmeasured files. Across the first whole-file runs the
 # median was about 30 s/kB. Allow at least two minutes for a small file.
 function allowance(config, file)
@@ -105,10 +148,10 @@ end
 # their group's declared order, regardless of the order in the request.
 function batches(config, request)
     groups = config["groups"]
-    selected = request == "all" ? nothing : Set(select(config, request))
+    selected = request == "all" ? entrypoints(config) : Set(select(config, request))
     result = NamedTuple[]
     for name in sort!(collect(keys(groups)))
-        files = selected === nothing ? groups[name] : intersect(groups[name], selected)
+        files = intersect(groups[name], selected)
         isempty(files) && continue
         batch = files == groups[name] ? name : join(files, '+')
         seconds = sum(f -> allowance(config, f), files)

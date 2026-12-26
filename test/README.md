@@ -142,6 +142,13 @@ overlap with a group), host test or helper stops the plan before model jobs
 start. A push alone supplies no selection. Only an explicit `all` requests
 the entire GitHub suite.
 
+For `all`, the planner leaves out a separate run of a script that a test
+with the same environment and thread count already includes in full.
+It recognizes top-level `include("file.jl")` and
+`include(joinpath(@__DIR__, "file.jl"))`. Conditional or partial includes
+leave the script in the plan. A named file or group always runs as requested.
+If several tests include the same script, each still runs its own include.
+
 Groups with the same environment and thread count share machines, aiming
 for about 150 minutes of tests per job. Each group runs its selected files
 in the listed order in a fresh Julia process. A failed process leaves the

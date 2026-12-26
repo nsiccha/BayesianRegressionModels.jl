@@ -6,15 +6,43 @@ include("groups.jl")
     config = TestGroups.read_groups()
     groups = config["groups"]
     jobs = TestGroups.plan(config, "all")
-    all_names = reduce(vcat, (job.batches for job in jobs))
-    @test sort(all_names) == sort(collect(keys(groups)))
-    @test length(jobs) < length(all_names)
+    owner = TestGroups.owners(config)
+    planned = String[]
+    @test length(jobs) < length(groups)
     @test length(jobs) <= 256  # Actions matrix limit
     for job in jobs
-        @test all(g -> TestGroups.requirements(config, g) == (job.profile, job.threads), job.batches)
-        @test length(job.batches) == 1 || sum(TestGroups.allowance(config, file)
-            for name in job.batches for file in groups[name]) <= TestGroups.TARGET_SECONDS
+        seconds = 0.0
+        for batch in job.batches
+            members = TestGroups.select(config, batch, owner)
+            append!(planned, members)
+            group = owner[first(members)]
+            @test members == intersect(groups[group], members)
+            @test TestGroups.requirements(config, group) == (job.profile, job.threads)
+            seconds += sum(f -> TestGroups.allowance(config, f), members)
+        end
+        @test length(job.batches) == 1 || seconds <= TestGroups.TARGET_SECONDS
     end
+    @test allunique(planned)
+    # Follow the actual plan from its starting files. Every omitted file
+    # must still be reached, including through chains of includes.
+    reached = Set(planned)
+    pending = copy(planned)
+    while !isempty(pending)
+        file = pop!(pending)
+        for child in TestGroups.whole_includes(read(joinpath(@__DIR__, file), String))
+            haskey(owner, child) || continue
+            TestGroups.requirements(config, owner[file]) ==
+                TestGroups.requirements(config, owner[child]) || continue
+            @test child ∉ planned
+            child in reached && continue
+            push!(reached, child)
+            push!(pending, child)
+        end
+    end
+    @test reached == keys(owner)
+    @test "adaptive_centering_bridgestan.jl" in planned
+    @test "adaptive_centering_warmuphmc.jl" ∉ planned
+    @test "adaptive_centering.jl" ∉ planned
     @test config["selection"] == Dict("files" => true, "require_explicit_all" => true)
     @test TestGroups.select(config, "cpp+runner") == [groups["cpp"]; groups["runner"]]
     @test TestGroups.matrix(config, "runner") ==
@@ -62,6 +90,42 @@ include("groups.jl")
     @test isempty(hidden)
 end
 
+@testset "the full plan omits only unconditional whole-file includes" begin
+    config = TestGroups.read_groups()
+    for file in ("adaptive_centering.jl", "adaptive_centering_warmuphmc.jl")
+        @test only(TestGroups.plan(config, file)).batches == [file]
+    end
+    mktempdir() do dir
+        scripts = Dict(
+            "parent.jl" => """
+                include(joinpath(@__DIR__, "child.jl"))
+                if flag
+                    include("conditional.jl")
+                end
+                flag && include("conditional.jl")
+                include(transform, "partial.jl")
+                include(joinpath(@__DIR__, "..", "src", "other.jl"))
+                include("helper.jl")
+                include("threaded.jl")
+                """,
+            "child.jl" => "include(\"leaf.jl\")",
+            "leaf.jl" => "error(\"planning must never execute a test\")",
+            "conditional.jl" => "", "partial.jl" => "", "other.jl" => "",
+            "filtered.jl" => "push!(ARGS, \"one\")\ninclude(\"partial.jl\")",
+            "threaded.jl" => "",
+        )
+        for (file, source) in scripts
+            write(joinpath(dir, file), source)
+        end
+        plain = setdiff(collect(keys(scripts)), ["threaded.jl"])
+        config["groups"] = Dict("plain" => plain, "parallel" => ["threaded.jl"])
+        config["threads"]["parallel"] = 4
+        @test TestGroups.entrypoints(config, dir) == setdiff(keys(scripts), ["child.jl", "leaf.jl"])
+        write(joinpath(dir, "leaf.jl"), "include(\"child.jl\")")
+        @test_throws "Circular test include" TestGroups.entrypoints(config, dir)
+    end
+end
+
 @testset "only the requested files run, with their own prerequisites" begin
     config = TestGroups.read_groups()
     owner = TestGroups.owners(config)
@@ -77,10 +141,8 @@ end
     plain = only(filter(j -> j.profile == "models" && j.threads == 1, mixed))
     @test sort(plain.batches) == ["cpp", "rk-reporting", "summary-loading"]
 
-    # Naming every file must give the same jobs as an explicit all,
-    # even when more than ten jobs are needed.
-    @test TestGroups.plan(config, join(sort!(collect(keys(owner))), '+')) ==
-        TestGroups.plan(config, "all")
+    # Explicit selections keep every named entry point, including scripts
+    # that another file also runs. Long requests may need more than ten jobs.
     for files in (sort!(collect(keys(owner))),
                   sort!([f for (f, g) in owner if TestGroups.requirements(config, g) == ("models", 1)]))
         jobs = TestGroups.plan(config, join(files, '+'))
