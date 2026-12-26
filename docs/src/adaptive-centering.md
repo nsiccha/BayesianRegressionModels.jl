@@ -74,6 +74,28 @@ language. An HSGP cell's log scale need not be rebuilt from its row:
 [`adaptive_centering_log_scale`](@ref) computes it from them, natively or in the
 source ReactiveKernels' `jax_source` and `cpp_source` emit.
 
+When two groupings vary the same coefficient, as in
+`mu ~ 1 + (1 | a) + (1 | b)`, a constant can move between the intercept and the
+mean of either grouping's effects without changing the predictor. No centering
+of a level removes that direction. The wrapper therefore samples the intercept
+plus the groupings' weighted means, each of those means, and the contrasts
+between levels. It does the same for a slope, on a covariate or a factor. This is
+a fixed change of coordinates with a Jacobian determinant of one: the model, its
+priors and the returned draws stay the same. The rows of such a grouping in
+`adaptive_centering_controls` have `level = :mean` or `(:contrast, level)`. Pass
+`block_means = false` for one cell per level instead, which is also what
+`adaptive_centering_cells` lists. `adaptive_centering_frame(rk; block_means = true)`
+describes the default (an `SBBRMI` also needs its `unc_names`).
+
+The sampler's positions are therefore not the model's coordinates. The returned
+draws are, but a position you pass as `init` is read in the sampler's coordinates.
+Map a model point, such as one of [`brm_start`](@ref), first:
+
+```julia
+to_sampler = WarmupHMC.InverseFunctions.inverse(WarmupHMC.reparametrizer(adaptive))
+init = [last(to_sampler(start)) for start in brm_start(rk; chains = 4)]
+```
+
 The wrapper exposes a grid from zero
 to one per supported cell. A position loss measures scale variation in
 candidate frames; a gradient loss measures position–gradient dependence.

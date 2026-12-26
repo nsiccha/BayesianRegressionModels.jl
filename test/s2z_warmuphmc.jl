@@ -75,7 +75,7 @@ println("S2Z_WHMC_COMPILED ", names0); flush(stdout)
         s2z_rho=0.4, total_groups=())
     @test_throws ArgumentError cells_of(interior, names0)
     @test_throws ArgumentError adaptive_centering_problem(interior, problem0,
-        AutoEnzyme(); unc_names=names0)
+        AutoEnzyme(); block_means=false, unc_names=names0)
     # Models without S2Z blocks contribute no cells.
     plain = SBBRMI(builder(data); mod=@__MODULE__, total_groups=())
     @test isempty(cells_of(plain, names0).indices)
@@ -86,7 +86,7 @@ end
 @testset "A contrasts-only model accepts centeredness = :midpoint" begin
     for (sb, problem) in ((sb0, problem0), (sbm, problemm))
         starts(; kwargs...) = WarmupHMC.reparam_sources(
-            adaptive_centering_problem(sb, problem, AutoEnzyme(); kwargs...))
+            adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, kwargs...))
         @test starts(; centeredness=:midpoint) == starts()
     end
 end
@@ -99,7 +99,7 @@ end
     ell = physical[cells.scales]
     n = length(cells.indices)
     for c in (0.0, 0.37, 1.0, collect(range(0, 1; length=n)))
-        rp = adaptive_centering_problem(sb, problem, AutoEnzyme(); centeredness=c)
+        rp = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, centeredness=c)
         ir = WarmupHMC.reparametrizer(rp)
         @test length(ir.pairs) == n
         _, source = WarmupHMC._inverse_with_logabsdet_jacobian(ir, physical)
@@ -151,7 +151,7 @@ end
     s2z = cells_of(sb, names)
     @test length(totals.indices) == 3 && length(s2z.indices) == J - 1
     c = collect(range(0.1, 0.9; length=length(totals.indices) + J - 1))
-    rp = adaptive_centering_problem(sb, problem, AutoEnzyme(); centeredness=c)
+    rp = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, centeredness=c)
     ir = WarmupHMC.reparametrizer(rp)
     # Mean-located totals and S2Z contrasts share one wrapper, totals first.
     @test ir.state.indices == vcat(totals.indices, s2z.indices)
@@ -189,7 +189,7 @@ end
     names = BridgeStan.param_unc_names(problem.model)
     physical, coords = physical_point(sb, names)
     physical[vec(coords.contrasts)] .= 0.0
-    rp = adaptive_centering_problem(sb, problem, AutoEnzyme())
+    rp = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false)
     _, initial = WarmupHMC._inverse_with_logabsdet_jacobian(WarmupHMC.reparametrizer(rp), physical)
     fit = adaptive_warmup_mcmc(Xoshiro(27), rp; init=initial, n_draws=2000,
         nonlinear_adapt=true, monitor_ess=false,
@@ -220,7 +220,7 @@ end
         @test selected.indices == cells_of(sb, names).indices
         @test size(selected.losses) == (K * (J - 1), 11)
         @test all(c -> 0 <= c <= 1, selected.centeredness)
-        fixed = adaptive_centering_problem(sb, problem, AutoEnzyme();
+        fixed = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false,
             centeredness=selected.centeredness)
         _, start = WarmupHMC._inverse_with_logabsdet_jacobian(
             WarmupHMC.reparametrizer(fixed), physical)
@@ -245,7 +245,7 @@ end
     problem = compile(sbn, :groups_ncp)
     names = BridgeStan.param_unc_names(problem.model)
     fits = map(((:groups, sbn, problem), (:contrasts, sb0, problem0))) do (tag, sb, p)
-        rp = adaptive_centering_problem(sb, p, AutoEnzyme())
+        rp = adaptive_centering_problem(sb, p, AutoEnzyme(); block_means=false)
         fit = adaptive_warmup_mcmc(Xoshiro(27), rp; n_draws=2000,
             nonlinear_adapt=true, monitor_ess=false)
         sources = [last(q).c for q in WarmupHMC.reparam_sources(rp)]
@@ -274,7 +274,7 @@ end
     problem = compile(sbr, :interior)
     names = BridgeStan.param_unc_names(problem.model)
     csource = reshape(collect(range(0.05, 0.95; length=J * K)), J, K)
-    rp = adaptive_centering_problem(sbr, problem, AutoEnzyme(); s2z_rule=:fisher,
+    rp = adaptive_centering_problem(sbr, problem, AutoEnzyme(); block_means=false, s2z_rule=:fisher,
         centeredness=[csource])
     ir = WarmupHMC.reparametrizer(rp)
     @test WarmupHMC.reparam_sources(rp) == [csource]
@@ -304,7 +304,7 @@ end
         (LogDensityProblems.logdensity(rp, x + h) - LogDensityProblems.logdensity(rp, x - h)) / 2e-5
     end
     @test g ≈ fd atol = 1e-6 rtol = 1e-6
-    @test_throws ArgumentError adaptive_centering_problem(sbg, problemg, AutoEnzyme();
+    @test_throws ArgumentError adaptive_centering_problem(sbg, problemg, AutoEnzyme(); block_means=false,
         s2z_rule=:fisher)
 end
 
@@ -373,7 +373,7 @@ end
     @test BRM._s2z_check_arguments([plan], n -> n === :lsig) == [plan]
     @test_throws r"reads `lsig`" BRM._s2z_check_arguments([plan], n -> false)
     problem = compile(sb, :computed)
-    rp = adaptive_centering_problem(sb, problem, AutoEnzyme(); s2z_rule=:fisher)
+    rp = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, s2z_rule=:fisher)
     ir = WarmupHMC.reparametrizer(rp)
     ext = Base.get_extension(BRM, :BayesianRegressionModelsWarmupHMCExt)
     n = length(BridgeStan.param_unc_names(problem.model))
@@ -391,7 +391,7 @@ end
 
 @testset "Per-window Sean rule on unbalanced groups ($evidence)" for evidence in
         (:linear_pool, :nuts_weighted)
-    rp = adaptive_centering_problem(sb0, problem0, AutoEnzyme(); s2z_rule=:fisher)
+    rp = adaptive_centering_problem(sb0, problem0, AutoEnzyme(); block_means=false, s2z_rule=:fisher)
     fit = adaptive_warmup_mcmc(Xoshiro(27), rp; n_draws=2000, nonlinear_adapt=true,
         monitor_ess=false, nonlinear_evidence=evidence)
     weights = only(WarmupHMC.reparam_sources(rp))

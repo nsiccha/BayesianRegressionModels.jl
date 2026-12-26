@@ -22,6 +22,7 @@ function _adaptive_containers_first!(blocks, locations)
         l isa _AdaptiveRanefLocations && !isnothing(l.containers) ?
             length(unique(Iterators.flatten((
                 (objectid(first(c)) for cs in l.containers for c in cs),
+                (objectid(first(c)) for cs in l.sums for c in cs),
                 (objectid(first(w)) for ws in l.walks for w in ws))))) : 0
     end
     sort!(blocks; by=count_containers, alg=Base.Sort.MergeSort)
@@ -42,9 +43,10 @@ function _adaptive_pair_blocks(blocks, walk_blocks, locations)
     ordinary, derived
 end
 
-function _adaptive_cell_blocks(model, names, walks)
+function _adaptive_cell_blocks(model, names, walks; means=nothing, held=blocks -> nothing)
     blocks = adaptive_centering_blocks(model, names)
-    locations = _adaptive_ranef_locations(model, blocks, names; walks)
+    locations = isnothing(means) ? _adaptive_ranef_locations(model, blocks, names; walks) :
+        _adaptive_ranef_locations(model, blocks, names; walks, means, held=held(blocks))
     ordinary, derived = _adaptive_pair_blocks(blocks, _adaptive_walk_blocks(walks), locations)
     ordinary, derived, locations
 end
@@ -173,8 +175,10 @@ _adaptive_cell_population(model, names) = _adaptive_population_cells(model, name
 function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
                                    hsgp=true, hsgp_levels=false, cdar_coordinates=:level,
                                    chart_only=nothing, population=true,
-                                   describe_frame=false, centeredness=nothing)
+                                   describe_frame=false, centeredness=nothing,
+                                   block_means=false)
     population isa Bool || throw(ArgumentError("population must be true or false"))
+    block_means isa Bool || throw(ArgumentError("block_means must be true or false"))
     cdar_coordinates in (:level, :innovations) || throw(ArgumentError(
         "cdar_coordinates must be :level or :innovations; got $(repr(cdar_coordinates))"))
     # Split the RK layout into member coordinates once for all families.
@@ -193,7 +197,17 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
         "adaptive_centering_cells and adaptive_centering_problem to describe and " *
         "build the per-innovation frame."))
     walks = _adaptive_cell_walks(model, layout)
-    ordinary, derived, locations = _adaptive_cell_blocks(model, layout, walks)
+    level_blocks = _adaptive_cell_hsgp_level_blocks(model, layout, hsgp_levels)
+    # A level chain reads its predictor's population coefficients unchanged.
+    car_blocks = _adaptive_cell_car_blocks(model, layout, fields)
+    pop = population ? _adaptive_population_wrapper_blocks(
+        _adaptive_cell_population(model, layout), car_blocks, level_blocks,
+        _adaptive_cdar_predictors(cdar_blocks, cdar_coordinates)) :
+        R2D2AdaptiveCenteringBlock[]
+    means = block_means ? _AdaptiveBlockMeans[] : nothing
+    ordinary, derived, locations = _adaptive_cell_blocks(model, layout, walks; means,
+        held=blocks -> _adaptive_held_coefficients(blocks, pop, level_blocks,
+            _adaptive_cdar_predictors(cdar_blocks, cdar_coordinates)))
     fixed = nothing
     if level_frame
         fixed = _adaptive_cdar_fixed_frame(model, layout, cdar_blocks,
@@ -203,13 +217,6 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
     end
     ordered = vcat(AbstractAdaptiveCenteringBlock[], ordinary, derived)
     margins = _adaptive_cell_margins(model, layout)
-    level_blocks = _adaptive_cell_hsgp_level_blocks(model, layout, hsgp_levels)
-    # A level chain reads its predictor's population coefficients unchanged.
-    car_blocks = _adaptive_cell_car_blocks(model, layout, fields)
-    pop = population ? _adaptive_population_wrapper_blocks(
-        _adaptive_cell_population(model, layout), car_blocks, level_blocks,
-        _adaptive_cdar_predictors(cdar_blocks, cdar_coordinates)) :
-        R2D2AdaptiveCenteringBlock[]
     blocks = NamedTuple[]
     cells = NamedTuple[]
     for b in pop
@@ -294,6 +301,18 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
                     push!(containers, a)
                 end
             end
+            sums = _AdaptiveCellWalk[]
+            if !isnothing(locs) && !isnothing(locs.sums)
+                for (container, level, weight) in locs.sums[k, g]
+                    a = lookup[container][1, level]
+                    a < q || error(
+                        "BRM adaptive centering cells: block `$(r.binding)` is centred " *
+                        "on the effects of block `$(container.ranef.binding)`, which " *
+                        "is mapped after it; containing blocks must come first.")
+                    push!(sums, (; cell=a, weight))
+                end
+            end
+            location = (; coefficient, terms, containers, walks)
             for j in Iterators.flatten((coefficient,
                     (t.coordinate for t in terms), (t.log_scale for t in terms)))
                 j == 0 || !(j in effects) || error(
@@ -306,7 +325,7 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
                 term=k, margin=margin[k], effect=b.effects[k, g],
                 name=names[b.effects[k, g]],
                 conditioning=[lookup[b][l, g] for l in 1:k-1],
-                location=(; coefficient, terms, containers, walks)))
+                location=isnothing(means) ? location : (; location..., sums)))
         end
     end
     # HSGP basis-weight cells next (`_joint_centering_state`): term by term, a
@@ -456,7 +475,21 @@ function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
     end
     tables = (; blocks=identity.(blocks), cells=identity.(cells))
     describe_frame || return tables
-    _adaptive_frame_rows(tables, fixed, names, centeredness, ordered, npop)
+    frame = _adaptive_frame_rows(tables, fixed, names, centeredness, ordered, npop)
+    isnothing(means) || isempty(means) ? frame : _adaptive_frame_means(frame, means)
+end
+
+# The frame of split cells: their levels are the mean and the contrasts, and the
+# means' map follows the frame's own fixed map. `fixed` changes its shape, so a
+# reader that knows only the walks' map fails instead of leaving the means out.
+function _adaptive_frame_means(frame, means)
+    kinds = _adaptive_split_kinds(means)
+    cells = map(frame.cells) do row
+        merge(row, (; level=_adaptive_split_level(kinds, row.effect, get(row, :level, nothing))))
+    end
+    (; frame.blocks, cells,
+       fixed=(; kind=:block_means, means=_adaptive_means_definition(means), inner=frame.fixed),
+       frame.chains, stages=isnothing(frame.fixed) ? (frame.stages..., :fixed) : frame.stages)
 end
 
 function _adaptive_frame_rows(tables, frame, names, centeredness, ordered, npop)
@@ -501,7 +534,9 @@ HSGP basis-weight cells (an RKBRMI's unless `hsgp = false`), grouped HSGP
 level cells (an RKBRMI's under `hsgp_levels = true`), exact totals and S2Z
 cells (SBBRMI only), and its areal `car` field cells and `cdar` walk cells
 (an RKBRMI's under `fields = true`),
-each set as its wrapper adapts it, described as plain data:
+each set as its wrapper adapts it under `block_means = false` (this table has no
+row for the fixed map that separates grouping means;
+[`adaptive_centering_frame`](@ref) describes it), described as plain data:
 numbers, symbols, strings, `nothing`, vectors and named tuples. Indices are
 positions of the unconstrained vector `unc_names` names: for an `RKBRMI`, by
 default, `rk_logdensity_problem(rk)`'s layout; for an `SBBRMI`, BridgeStan's
@@ -782,14 +817,17 @@ end
 """
     adaptive_centering_frame(rk::RKBRMI, unc_names=<the RK layout names>;
         fields=false, hsgp=true, hsgp_levels=false, population=true,
-        cdar_coordinates=:level, centeredness=nothing)
+        cdar_coordinates=:level, centeredness=nothing, block_means=false)
     adaptive_centering_frame(model, unc_names;
-        population=true, cdar_coordinates=:level, centeredness=nothing)
+        population=true, cdar_coordinates=:level, centeredness=nothing,
+        block_means=false)
 
 Describe the starting map of [`adaptive_centering_problem`](@ref) in
 declared random-effect order. The result is a named tuple
 `(; blocks, cells, fixed, chains, stages)` of plain data including matrices.
 It requires no WarmupHMC or fitted draws. Use the same options on the wrapper.
+`block_means` is the one option whose default differs: the wrapper's is `true`,
+and here `true` describes that map (see "Grouping means" below).
 
 - `blocks` and `cells` follow [`adaptive_centering_cells`](@ref). Each cell
   also gives its starting `c`. With no active level walk, including under
@@ -847,16 +885,38 @@ For each group take `w = exp(x[mixing]/2)` elementwise, or ones for empty
 row by `v*v'/(1+u[1]) - I`. Add `-terms * log(r)`. For target one also
 multiply each reflected column by `w[g] * C` and add that matrix's log
 determinant. The sum of the stage contributions adjusts the model log density.
+
+## Grouping means
+
+With `block_means=true`, a model whose groupings get a separate mean has
+`fixed = (; kind=:block_means, means, inner)`. `inner` is the walks' map above, or
+`nothing`; apply it first, then `means`. For each entry of `means`, `effects[l, i]`
+is the coordinate of term `l` at `levels[i]`, head first, `n` levels in all:
+
+1. Reflect every row `u` of every entry: `z[1] = sum(u) / sqrt(n)` and
+   `z[i] = u[i] - (sum(u) / sqrt(n) - u[1]) / (sqrt(n) - 1)` for `i > 1` (nothing to
+   do when `n == 1`).
+2. For every row `(; term, coefficient, weights)` of `shifts`, subtract
+   `sum(weights[i] * b[term, i])` from `x[coefficient]`: `b = z` when `target` is 1,
+   otherwise `b = C * z`, `C` being the diagonal matrix of the exponentiated
+   `log_scales` times the correlation Cholesky factor (`cholesky_free`, or the known
+   partial correlations `cpc`, as in the cell map).
+
+Both steps have log absolute determinant 0. A split block's cells have `level=:mean`
+or `level=(:contrast, level)`, and their locations are those of these coordinates.
+With `block_means=true` every random-effect `location` also has `sums`, rows
+`(; cell, weight)`: add `weight * e_a` for each listed cell `a`, with `e_a` its effect
+as in `containers`. Cells inside a split grouping's head level have them.
 """
 function adaptive_centering_frame(rk::RKBRMI, unc_names=_rk_layout_coordinate_names(rk);
         fields=false, hsgp=true, hsgp_levels=false, population=true,
-        cdar_coordinates=:level, centeredness=nothing)
+        cdar_coordinates=:level, centeredness=nothing, block_means=false)
     _adaptive_centering_cells(rk, String.(unc_names); fields, hsgp, hsgp_levels,
-        population, cdar_coordinates, centeredness, describe_frame=true)
+        population, cdar_coordinates, centeredness, describe_frame=true, block_means)
 end
 
 function adaptive_centering_frame(model, unc_names; population=true,
-        cdar_coordinates=:level, centeredness=nothing)
+        cdar_coordinates=:level, centeredness=nothing, block_means=false)
     _adaptive_centering_cells(model, String.(unc_names); population, cdar_coordinates,
-        centeredness, describe_frame=true)
+        centeredness, describe_frame=true, block_means)
 end

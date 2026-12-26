@@ -266,7 +266,7 @@ end
     cnames = BS.param_names(sm; include_tp=true, include_gq=false)
     effects_idx = indices_of(cnames, "car_mu_area_effects")
     sb = CAR_AC_SB[type]
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     state = ir.pairs[1][2].args[1].state
     block = only(state.blocks)
@@ -340,7 +340,7 @@ end); total_groups=(), mod=@__MODULE__)
     n_ranef = 2 * 2
     n_car = 8
 
-    wrapped = adaptive_centering_problem(CAR_AC_JOINT_SB, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(CAR_AC_JOINT_SB, problem, DI.AutoEnzyme(); block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     state = ir.pairs[1][2].args[1].state
     @test state isa CAR_AC_EXT.BRMJointAdaptiveCenteringState
@@ -381,7 +381,7 @@ end); total_groups=(), mod=@__MODULE__)
     @test all(r -> r.location !== nothing, rows[1:n_ranef])
 
     # Learned order: the car cells keep their per-cell maps inside it.
-    learned = adaptive_centering_problem(CAR_AC_JOINT_SB, problem, DI.AutoEnzyme();
+    learned = adaptive_centering_problem(CAR_AC_JOINT_SB, problem, DI.AutoEnzyme(); block_means=false,
                                          ranef_order=:learned)
     lir = WarmupHMC.reparametrizer(learned)
     @test lir isa CAR_AC_EXT.BRMOrderedCenteringReparametrization
@@ -415,7 +415,7 @@ end
 @testset "car scoring frames infer ($label)" for (label, sb) in (
         ("bym2", CAR_AC_SB[:bym2]), ("icar", CAR_AC_SB[:icar]), ("joint", CAR_AC_JOINT_SB))
     problem = car_ac_instantiate(sb)
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     plan = WarmupHMC.candidate_scoring_plan(wrapped)
     x = 0.3 .* randn(Xoshiro(5), LogDensityProblems.dimension(wrapped))
@@ -438,7 +438,7 @@ end
     mixed_problem = car_ac_instantiate(mixed)
     mixed_names = BS.param_unc_names(mixed_problem.model)
     walk = BRM._adaptive_cdar_centering_blocks(mixed, mixed_names)
-    wrapped = adaptive_centering_problem(mixed, mixed_problem, DI.AutoEnzyme();
+    wrapped = adaptive_centering_problem(mixed, mixed_problem, DI.AutoEnzyme(); block_means=false,
                                          cdar_coordinates=:innovations)
     ir = WarmupHMC.reparametrizer(wrapped)
     @test ir.pairs[1][2].args[1].state isa CAR_AC_EXT.BRMJointAdaptiveCenteringState
@@ -465,7 +465,7 @@ end
     names = BS.param_unc_names(problem.model)
     @test !any(startswith("car_mu_area_phi"), names)
     @test isempty(BRM._adaptive_car_centering_blocks(omitted, names))
-    @test_throws "car_mu_area" adaptive_centering_problem(omitted, problem, DI.AutoEnzyme())
+    @test_throws "car_mu_area" adaptive_centering_problem(omitted, problem, DI.AutoEnzyme(); block_means=false)
 end
 
 @testset "car online warmup on a data-rich field" begin
@@ -489,7 +489,7 @@ end
         y .~ Normal.(mu, sigma)
     end); mod=@__MODULE__)
     problem = car_ac_instantiate(sb)
-    online = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    online = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false)
     result = WarmupHMC.adaptive_warmup_mcmc(
         Xoshiro(0x20261023), online;
         n_draws=100,
@@ -544,7 +544,7 @@ end); mod=@__MODULE__)
         ljac -= c[8] * log(sigma)
         ljac, y
     end
-    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, problem, DI.AutoEnzyme(); block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     state = ir.pairs[1][2].args[1].state
     @test first.(ir.pairs) == vcat(phi_idx, theta_i)
@@ -597,7 +597,7 @@ println("adaptive_car_centering.jl: all testsets passed")
 include(joinpath(@__DIR__, "adaptive_scale_centering_checks.jl"))
 
 @testset "car cells score ScaleCentered sources and candidates ($type)" for type in (:bym2, :icar)
-    wrapped = adaptive_centering_problem(CAR_AC_SB[type], CAR_AC_PROBLEM[type], DI.AutoEnzyme())
+    wrapped = adaptive_centering_problem(CAR_AC_SB[type], CAR_AC_PROBLEM[type], DI.AutoEnzyme(); block_means=false)
     ir = WarmupHMC.reparametrizer(wrapped)
     x = 0.3 .* randn(Xoshiro(11), length(car_ac_names(type)))
     g = randn(Xoshiro(12), length(x))

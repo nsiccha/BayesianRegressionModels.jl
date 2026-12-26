@@ -50,8 +50,11 @@ function sample_quorum(sb, tag; n_chains, n_draws, seed, cache="brm-docs-fits",
     end
     target = adaptive_centering ? adaptive_centering_problem(sb, problem, AutoEnzyme()) : problem
     rng = Xoshiro(seed)
+    # The wrapper samples in its own coordinates; a start is a model point.
+    to_sampler = adaptive_centering ?
+        last ∘ WarmupHMC.InverseFunctions.inverse(WarmupHMC.reparametrizer(target)) : identity
     starts = isnothing(inits) ? (;) :
-        (; init=fill(brm_start(sb, problem.model, inits; base=:prior_median), n_chains))
+        (; init=fill(to_sampler(brm_start(sb, problem.model, inits; base=:prior_median)), n_chains))
     seconds = @elapsed out = try
         completion_warmup_mcmc(
             [Xoshiro(rand(rng, UInt64)) for _ in 1:n_chains], target;

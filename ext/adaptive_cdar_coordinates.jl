@@ -236,8 +236,8 @@ end
 # -Inf, instead of a NaN from dividing a level path by that scale. The scale
 # and persistence coordinates are hyperparameters no adaptive cell rewrites,
 # so the sampler position holds them in the fixed frame's meaning.
-function _outside_cdar_level_support(problem, x)
-    for block in problem.reparametrizer.fixed.frame.paths
+function _outside_cdar_level_support(problem, frame, x)
+    for block in frame.paths
         # Even with fixed sigma, persistence can drive the innovation SD to zero.
         iszero(block.sigma) || isfinite(x[block.sigma]) || continue
         ls, lq = BRM._adaptive_cdar_frame_scales(block, x)
@@ -252,14 +252,14 @@ function _outside_cdar_level_support(problem, x)
 end
 
 function LogDensityProblems.logdensity(problem::_CDARLevelProblem, x::AbstractVector)
-    _outside_cdar_level_support(problem, x) && return -Inf
+    _outside_cdar_level_support(problem, problem.reparametrizer.fixed.frame, x) && return -Inf
     invoke(LogDensityProblems.logdensity,
         Tuple{WarmupHMC.ReparametrizedProblem,AbstractVector}, problem, x)
 end
 
 function LogDensityProblems.logdensity_and_gradient(problem::_CDARLevelProblem,
         x::AbstractVector)
-    _outside_cdar_level_support(problem, x) &&
+    _outside_cdar_level_support(problem, problem.reparametrizer.fixed.frame, x) &&
         return (-Inf, zeros(eltype(x), length(x)))
     invoke(LogDensityProblems.logdensity_and_gradient,
         Tuple{WarmupHMC.ReparametrizedProblem,AbstractVector}, problem, x)

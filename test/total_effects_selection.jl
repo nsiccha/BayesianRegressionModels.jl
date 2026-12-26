@@ -206,7 +206,7 @@ end
     blocks = adaptive_centering_blocks(sb, names)
     # The three conventional blocks of `unit` stay ordinary adaptive cells.
     @test length(blocks) == 3
-    rp = adaptive_centering_problem(sb, problem, AutoEnzyme())
+    rp = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false)
     ir = WarmupHMC.reparametrizer(rp)
     # The totals sit beside the joint wrapper of the conventional blocks.
     @test ir isa Base.get_extension(BRM, :BayesianRegressionModelsWarmupHMCExt).BRMTotalsBesideCenteringReparametrization

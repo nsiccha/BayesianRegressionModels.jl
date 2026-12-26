@@ -173,7 +173,7 @@ end
     problem = PROBLEM
     physical = 0.2 .* randn(MersenneTwister(16), length(UNC))
     for c in (0.0, 1.0)
-        rp = adaptive_centering_problem(totals_sb, problem, AutoEnzyme(); centeredness = c)
+        rp = adaptive_centering_problem(totals_sb, problem, AutoEnzyme(); block_means=false, centeredness = c)
         ir = WarmupHMC.reparametrizer(rp)
         @test ir.state.indices == ir.columns.indices == vec(MU_COORDS.totals)
         _, source = WarmupHMC._inverse_with_logabsdet_jacobian(ir, physical)
@@ -197,7 +197,7 @@ end
     @test isempty(BRM._total_blocks_by_placement(mixed).sampled)
     mixed_problem = instantiate(mixed)
     mixed_names = BS.param_unc_names(mixed_problem.model)
-    rp = adaptive_centering_problem(mixed, mixed_problem, AutoEnzyme())
+    rp = adaptive_centering_problem(mixed, mixed_problem, AutoEnzyme(); block_means=false)
     ordinary = only(adaptive_centering_blocks(mixed, mixed_names))
     @test Set(index for (index, _) in WarmupHMC.reparametrizer(rp).pairs) ⊆
           Set(vec(ordinary.effects))

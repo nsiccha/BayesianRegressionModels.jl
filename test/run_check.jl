@@ -69,6 +69,25 @@ function run_toys(files...; filter="", failfast=false)
     end
 end
 
+@testset "a new file in test/ must be listed before any files run" begin
+    mktempdir() do dir
+        for name in ("run.jl", "groups.jl", "groups.toml")
+            cp(joinpath(@__DIR__, name), joinpath(dir, name))
+        end
+        first_file = joinpath(dir, "run_check.jl")
+        new_file = joinpath(dir, "new_test.jl")
+        write(first_file, "println(\"ran first\")")
+        write(new_file, "println(\"ran new\")")
+        cmd = `$(Base.julia_cmd()) --startup-file=no $(joinpath(dir, "run.jl"))`
+        out = IOBuffer()
+        @test !success(pipeline(`$cmd $first_file $new_file`; stdout=out, stderr=out))
+        text = String(take!(out))
+        @test !occursin("TEST_FILE", text)
+        @test occursin("test-new-test = [\"new_test.jl\"]", text)
+        @test occursin("ran first", read(`$cmd $first_file`, String))
+    end
+end
+
 @testset "each file's state goes out as it happens" begin
     run = run_toys("vegetable.jl", "red.jl", "throws.jl", "fruit.jl")
     @test !run.ok

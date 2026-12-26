@@ -3,6 +3,30 @@
 # RUN: julia --project=test test/syntax_harvest_tool.jl
 using Test
 
+@testset "a syntax report looks up its caller only once, and only if needed" begin
+    # Replace the same hook as the harvest tool in a separate process. Give
+    # each lookup a distinct line so a repeated stack walk is observable.
+    script = raw"""
+        import BayesianRegressionModels as BRM
+        @eval BRM begin
+            const lookups = Ref(0)
+            _brm_julia_caller() = ("driver.jl", lookups[] += 1)
+        end
+        issues = [BRM._BRMSyntaxIssue(:unread, key, "", "f(x)", "", "") for key in (:a, :b, :c)]
+        BRM._brm_julia_report(issues[1:1], ((:a, "model.jl", 7),))
+        BRM._brm_julia_report(issues, ())
+        BRM._brm_julia_report(issues[2:2], ())
+    """
+    mktempdir() do dir
+        report = joinpath(dir, "issues.tsv")
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $script`
+        run(addenv(cmd, "BRM_SYNTAX_REPORT" => report))
+        @test [split(row, '\t')[2:4] for row in readlines(report)] ==
+            [["model.jl", "7", "a"], ["driver.jl", "1", "b"], ["driver.jl", "1", "c"],
+             ["driver.jl", "2", "b"]]
+    end
+end
+
 @testset "the harvest names the models no file builds" begin
     mktempdir() do dir
         models = joinpath(dir, "models.jl")

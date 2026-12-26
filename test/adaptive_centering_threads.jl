@@ -283,8 +283,13 @@ function _located_problem(; joint=false, learned=false)
                   Tuple{Any,Int,Int}[] for k in 1:K, g in 1:G]
     walks = [k == 1 ? Tuple{Any,Int,Float64}[(walk, t, 1.0) for t in 1:mod(g, 5)] :
              Tuple{Any,Int,Float64}[(walk, 1, 0.5)] for k in 1:K, g in 1:G]
+    # Weighted sums of other bands' cells, as inside the head level of a split
+    # containing grouping.
+    sums = [k == 1 && g > 6 ? Tuple{Any,Int,Float64}[(band, mod1(g + 1, 3), 0.4)] :
+            Tuple{Any,Int,Float64}[] for k in 1:K, g in 1:G]
     locations = IdDict{Any,BRM._AdaptiveRanefLocations}(unit =>
-        BRM._AdaptiveRanefLocations([1, 2], factors, containers, weights, scales, walks))
+        BRM._AdaptiveRanefLocations([1, 2], factors, containers, weights, scales, walks,
+                                    sums))
     blocks = [walk, band, unit]
     joint || learned || return _with_controls(
         AC_EXT._adaptive_centering_reparametrizer(blocks, locations)..., o)
@@ -295,6 +300,19 @@ function _located_problem(; joint=false, learned=false)
     build = learned ? AC_EXT._adaptive_ordered_centering_reparametrizer :
         AC_EXT._adaptive_joint_centering_reparametrizer
     _with_controls(build(blocks, [hsgp]; locations)..., o + M + 2)
+end
+
+# Both ordinary blocks with the mean of their effects as a coordinate of its own:
+# the fixed map around the same cells. The last coordinates are the coefficients.
+function _block_means_problem()
+    blocks, d = _ordinary_blocks()
+    means = [begin
+        G = size(block.effects, 2)
+        BRM._AdaptiveBlockMeans(block, collect(1:G), block.effects,
+            [BRM._AdaptiveMeanShift(k, d + k, collect(1.0:G) ./ sum(1:G)) for k in 1:2])
+    end for block in blocks]
+    problem, d = _with_controls(AC_EXT._adaptive_centering_reparametrizer(blocks)..., d + 2)
+    AC_EXT._with_block_means(problem, means), d
 end
 
 # Scalar total / S2Z cells: twelve cells sharing three log-scale coordinates.
@@ -321,6 +339,7 @@ const _CASES = ("ordinary" => _ordinary_problem, "joint" => _joint_problem,
                 "learned_order_hsgp_levels" => () -> _joint_level_problem(; learned=true),
                 "located" => _located_problem,
                 "joint_located" => () -> _located_problem(; joint=true),
-                "learned_order_located" => () -> _located_problem(; learned=true))
+                "learned_order_located" => () -> _located_problem(; learned=true),
+                "block_means" => _block_means_problem)
 
 run_threaded_gradient_gate(@__FILE__, _CASES, _GRADIENTS_PER_WORKER)
