@@ -221,9 +221,13 @@ direct_callers(f) = [e for mi in compiled_calls(f) if isdefined(mi, :backedges)
     down = RKBRMI(PrepModels.downstream((; x=X, y=Y, c=zeros(length(X)))))
     explicit = brm_cut_family(u -> (; c=fill(u[1], length(X))), down, (; x=X, y=Y),
         upstream, U; ad_backend=AD)
-    # Its first replay tries older spellings of the stored program in a function
-    # that calls itself. Inferred inside its callers, that took this call 25
-    # minutes to compile in a fresh process; so nothing calls it directly.
+    # The comparison of a stored program with older spellings calls itself. This
+    # call does not run it, but Julia inferred it inside the callers, and that
+    # took 25 minutes in a fresh process; so nothing calls it directly. Opening a
+    # stored fit runs it, which shows that `compiled_calls` finds it.
+    stored = RKBRMI(PrepModels.downstream((; x=X, y=Y, c=zeros(length(X)))),
+        brm_fitted_state(down))
+    @test value_names(stored) == value_names(down)
     @test !isempty(compiled_calls(BRM._rk_checked_fitted_state))
     @test isempty(direct_callers(BRM._rk_checked_fitted_state))
     @test explicit.names == [:log_k, :sigma]
