@@ -124,10 +124,10 @@ _brmd_builtin_call(::StanBlocks.ValueFamily,c)=isempty(_brmd_coordinates(c)) ? n
     _brmd_coordinatewise_fragment(c)
 
 _brmd_builtin_call(::typeof(StanBlocks.stan.builtin.truncated),c) =
-    _brmd_truncation_fragment(c,_brmd_bounds_math(c,false)...)
+    _brmd_truncation_fragment(c)
 
 _brmd_builtin_call(::typeof(StanBlocks.stan.builtin.censored),c) =
-    _brmd_censoring_fragment(c,_brmd_bounds_math(c,false)...)
+    _brmd_censoring_fragment(c)
 
 # StanBlocks' combinators inside a cell: `weighted(family, w, args...)` and
 # `interval_censored(family, lower, upper, args...)`, or the same with a family

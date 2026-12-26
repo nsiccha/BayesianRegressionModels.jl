@@ -3042,9 +3042,11 @@ julia --project=test test/total_effects_group_predictors.jl
 observations use StanBlocks' `censored`, `truncated`, `weighted` and
 `interval_censored` combinators. A call-form family is an argument child; a
 token-form family is a `:family` child over the token's arguments, which a
-family hook sees by its actual callable. Bounds are keyword-only, so a token's
-arguments never render as bounds. The in-cell censoring prose matches the
-formula wrapper's. A combinator token in `weighted`'s family position takes
+family hook sees by its actual callable. Bounds are read from the keywords or,
+after a call-form family, from the positional arguments, as in
+`censored.(Normal.(m, s), lo, nothing)`. A token's arguments never render as
+bounds, and a call whose bounds are not read stays a coverage gap. The in-cell
+censoring prose matches the formula wrapper's. A combinator token in `weighted`'s family position takes
 `weighted`'s bounds, so `weighted(censored, w, normal, m, s; lower=lo)`
 describes the same censoring as the call form
 `weighted(censored(Normal(m, s); lower=lo), w)`. It runs under the test project:

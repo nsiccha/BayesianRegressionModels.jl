@@ -37,6 +37,15 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.169
+
+- `brm_description` states the bounds that a `@plate` cell gives by position,
+  as in `y[i] .~ censored.(Normal.(mu[i], s), lo[i], nothing)`, for `censored`
+  and `truncated`. It printed the density without bounds and called the
+  description complete. A bound given as `nothing`, in a cell or a formula, is
+  no longer printed as a limit. A call whose bounds it cannot read is now a
+  coverage gap.
+
 ## 0.3.168
 
 - A printed model names the members of a record collection. For

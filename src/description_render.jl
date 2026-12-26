@@ -571,27 +571,54 @@ function _brmd_builtin_call(::Type{<:LocationScale},c)
     BRMDescriptionFragment(prose=(prose,),equations=("Z\\sim{}"*_brmd_distribution_math(c,base),
         "p_Y(y)=\\frac{1}{"*s*"}f_Z\\left(\\frac{y-"*loc*"}{"*s*"}\\right)"),covers=(c.id,))
 end
+# A bound as a value where its spelling states one: an authored law carries
+# `nothing` and `Inf` as names, and `-Inf` as a call.
+_brmd_bound_value(x) = x
+_brmd_bound_value(x::BRMDescriptionReference) = x.name===:nothing ? nothing : x.name===:Inf ? Inf : x
+function _brmd_bound_value(x::BRMDescriptionComponent)
+    x.callable===(-) && length(x.arguments)==1 || return x
+    value=_brmd_bound_value(only(x.arguments))
+    value isa Real && isinf(value) ? -value : x
+end
 # A bound is a keyword or, when `position` is an index, that positional argument.
 function _brmd_bound_math(c,key,position,fallback)
     positional=!isnothing(position) && length(c.arguments)>=position
     haskey(c.keywords,key) || positional || return fallback
-    value=haskey(c.keywords,key) ? c.keywords[key] : c.arguments[position]
+    value=_brmd_bound_value(haskey(c.keywords,key) ? c.keywords[key] : c.arguments[position])
     value isa Real && isinf(value) && return value<0 ? "-\\infty" : "\\infty"
     value===nothing ? fallback : brm_description_math(c,value)
 end
-# The Distributions wrappers also take positional bounds; StanBlocks'
-# combinators take `lower=`/`upper=` keywords only.
-_brmd_bounds_math(c,positional) = (_brmd_bound_math(c,:lower,positional ? 2 : nothing,"-\\infty"),
-    _brmd_bound_math(c,:upper,positional ? 3 : nothing,"\\infty"))
-_brmd_builtin_call(::typeof(truncated),c) = _brmd_truncation_fragment(c,_brmd_bounds_math(c,true)...)
+# The bounds of a `truncated` or `censored` call, or `nothing` where they are not
+# read: the call then stays a coverage gap and is never described as unbounded.
+# They are the keywords `lower=` and `upper=`, or the arguments after the base
+# law, as in `censored.(Normal.(mu, s), lo, nothing)`. StanBlocks' combinators
+# take keywords only, but a `@plate` cell on either backend takes both spellings
+# (`_brm_cell_bound_arguments`). After a family token, as in
+# `censored(normal, mu, s; lower=lo)`, every argument belongs to the family.
+function _brmd_bounds_math(c)
+    token=!isempty(c.arguments) && _brmd_callable(first(c.arguments))
+    named=haskey(c.keywords,:lower) || haskey(c.keywords,:upper)
+    # Without the internal keywords of a latent through a bijection.
+    n=length(last(_brmd_cell_bijection(c)).arguments)
+    (token ? named : named ? n==1 : n in 2:3) || return nothing
+    lower,upper=named ? (nothing,nothing) : (2,3)
+    _brmd_bound_math(c,:lower,lower,"-\\infty"),_brmd_bound_math(c,:upper,upper,"\\infty")
+end
+_brmd_builtin_call(::typeof(truncated),c) = _brmd_truncation_fragment(c)
 
-function _brmd_truncation_fragment(c,lower,upper)
+function _brmd_truncation_fragment(c)
+    bounds=_brmd_bounds_math(c)
+    isnothing(bounds) && return nothing
+    lower,upper=bounds
     BRMDescriptionFragment(prose=(_brmd_text(c,:truncation),),
         equations=("p(y)=\\frac{f(y)\\,\\mathbf1\\{"*lower*"\\le y\\le "*upper*"\\}}{F("*upper*")-F("*lower*"^-)}",),covers=(c.id,))
 end
-_brmd_builtin_call(::typeof(censored),c) = _brmd_censoring_fragment(c,_brmd_bounds_math(c,true)...)
+_brmd_builtin_call(::typeof(censored),c) = _brmd_censoring_fragment(c)
 
-function _brmd_censoring_fragment(c,lower,upper)
+function _brmd_censoring_fragment(c)
+    bounds=_brmd_bounds_math(c)
+    isnothing(bounds) && return nothing
+    lower,upper=bounds
     rows=String[]
     lower!="-\\infty" && push!(rows,"F("*lower*")&y="*lower)
     condition=(lower=="-\\infty" ? "y" : lower*"<y")*(upper=="\\infty" ? "" : "<"*upper)
