@@ -1470,27 +1470,33 @@ function brm_descriptor(builder::Function, df;
                    name, operations, titles, highlights)
 end
 
-# The original positional SBBRMI and GenerativePlan constructors carried no
-# emission bindings. Supply those once when reflecting such a model. Even in
-# that case a constant must come from the fit.
+# Older plans can have population bindings without the predictor records
+# that say which direct factors they used. Restore only missing records on
+# reflection. Even a plan with no bindings must take constants from the fit.
 function _brm_restore_design_bindings(plan::GenerativePlan)
-    isempty(plan.bindings) || return plan
     entries = [e for e in _brm_population_effect_entries(plan.parent)
-               if !isnothing(_sb_population_formula(plan.parent, e.logical))]
+               if !haskey(get(plan.bindings, _brm_lp_emitted_name(e.logical, e.link), (;)),
+                          :categorical) && !isnothing(_sb_population_formula(plan.parent, e.logical))]
     isempty(entries) && return plan
     scratch = _sb_label_scratch(plan.preproc)
     # A constant used only to compute a column may have no Stan data field.
     # The bound formula still holds the value the builder recorded.
     formula = _brm_coefficient_formula(plan.parent; prefix="brm_descriptor", require_fitted=true,
         fitted=(key, source) -> _sb_fitted_constant(scratch, key, source))
-    bindings = Dict{Symbol,NamedTuple}()
+    bindings = Dict{Symbol,NamedTuple}(plan.bindings)
     for (; logical, link, block) in entries
         layout = _sb_coefficient_layout(formula, logical; frozen_preproc=plan.preproc)
         emitted = _brm_lp_emitted_name(logical, link)
         categorical = Tuple((; e.address, e.cellmeans) for e in layout.cats)
-        bindings[emitted] = (; role=:linear_predictor, logical, family=nothing, categorical)
-        isempty(layout.columns) || (bindings[block] = (; role=:population_effect,
-            logical, family=nothing, design_columns=Tuple(layout.columns)))
+        predictor = get(bindings, emitted, (; role=:linear_predictor, logical, family=nothing))
+        if haskey(bindings, block) && haskey(bindings[block], :population_columns)
+            # A split block records only the columns it owns.
+            predictor = merge((; full_design=Tuple(layout.columns)), predictor)
+        elseif !haskey(bindings, block) && !isempty(layout.columns)
+            bindings[block] = (; role=:population_effect, logical, family=nothing,
+                                design_columns=Tuple(layout.columns))
+        end
+        bindings[emitted] = (; predictor..., categorical)
     end
     GenerativePlan(plan.parent, plan.model, plan.data, plan.preproc, plan.declarations,
         plan.builder, plan.cv_groups, plan.held_out, bindings)
@@ -3355,9 +3361,14 @@ end
 # The fitted level order, including a recoded reference, belongs to the
 # preprocessing record. The predictor binding says which blocks it emitted
 # and which of them (if any) owns a cell mean for every level.
-function _sb_fitted_cats(plan::GenerativePlan, emitted::Symbol)
+function _sb_fitted_cats(plan::GenerativePlan, logical::Symbol, link)
+    emitted = _brm_lp_emitted_name(logical, link)
     binding = get(plan.bindings, emitted, (;))
-    map(get(binding, :categorical, ())) do cat
+    if !haskey(binding, :categorical)
+        isnothing(_sb_population_formula(plan.parent, logical)) && return ()
+        error("brm_descriptor: predictor `$logical` has no fitted factor record. Rebuild the model.")
+    end
+    map(binding.categorical) do cat
         address = cat.address
         key = Symbol(address, :_idx)
         record = get(plan.preproc, key, nothing)
@@ -3388,7 +3399,7 @@ function _sb_coefficient_layout(plan::GenerativePlan, lhs::Symbol)
     binding = get(plan.bindings, emitted, (;))
     columns = haskey(binding, :full_design) ? binding.full_design :
         something(_brm_population_design_columns(plan.bindings, Symbol(:pop_, emitted)), ())
-    (; columns, cats=_sb_fitted_cats(plan, emitted))
+    (; columns, cats=_sb_fitted_cats(plan, lhs, link))
 end
 
 _sb_effect_prior_overrides(plan::GenerativePlan; provenance=false) =
@@ -3399,8 +3410,7 @@ _brm_categorical_effect_entries(d::BRMDescriptor, logical::Symbol, link) =
     _brm_categorical_effect_entries(d.plan, logical, link)
 
 function _brm_categorical_effect_entries(plan::GenerativePlan, logical::Symbol, link)
-    emitted = _brm_lp_emitted_name(logical, link)
-    map(_sb_fitted_cats(plan, emitted)) do cat
+    map(_sb_fitted_cats(plan, logical, link)) do cat
         predictor = _sb_factor_source_column(cat.raw_ref)
         decoded = cat.raw_ref isa _SBFactorSource ?
             [_sb_factor_source_level(cat.raw_ref, level) for level in cat.levels] :
@@ -3678,8 +3688,7 @@ function brm_population_effect_coordinates(d::BRMDescriptor, logical::Symbol,
         "population-effect address.")
     entry = only(entries)
 
-    categorical = _sb_cat_address_map(_sb_fitted_cats(d.plan,
-        _brm_lp_emitted_name(logical, entry.link)))
+    categorical = _sb_cat_address_map(_sb_fitted_cats(d.plan, logical, entry.link))
     categorical_block = get(categorical, coefficient, nothing)
     if !isnothing(categorical_block)
         numeric_labels = _brm_population_labels(d.plan.bindings, entry.block)

@@ -213,6 +213,33 @@ recoded(k::AbstractVector) = copy(k)
     end
 end
 
+@testset "a plan missing just the predictor record keeps its factor prior" begin
+    data = (; y=[0.1, 0.3, 0.4, 0.6], code=[1, 2, 3, 1])
+    model = @brm data begin
+        site = copy(code)
+        shift ~ 1 + site
+        effect(shift, site) ~ Normal(0.7, 2.0)
+        y .~ Normal.(shift, 1.0)
+    end
+    sb = SBBRMI(model; mod=@__MODULE__)
+    partial = copy(sb.bindings)
+    delete!(partial, :shift)
+    earlier = SBBRMI(parent(sb), sb.model, sb.data, sb.preproc, sb.held_out, partial)
+    names = ["pop_shift_beta_pop.1", "cat_shift_site_beta.1", "cat_shift_site_beta.2",
+             ("y_likelihood.$i" for i in 1:4)...]
+    inputs = brm_powerscale_inputs(earlier, zeros(1, length(names)), names)
+    @test only(inputs.log_prior) ≈ logpdf(Normal(), 0.0) + 2 * logpdf(Normal(0.7, 2), 0.0)
+    d = inputs.descriptor
+    @test d.plan.bindings[:pop_shift] === partial[:pop_shift]
+    @test !haskey(partial, :shift)
+    @test brm_population_effect_coordinates(d, :shift, names; coefficient=:site).coordinates == [2, 3]
+    targets = Int[]
+    BayesianRegressionModels._brm_sb_start_prior_population!(earlier, d, names) do ids, _, label
+        label == "effect(shift, site)" && append!(targets, ids)
+    end
+    @test targets == [2, 3]
+end
+
 const coefficient_calls = Ref(0)
 const assignment_calls = Ref(0)
 function counted_origin(x)

@@ -10,7 +10,7 @@
 using Test
 using BayesianRegressionModels
 using StanBlocks
-using Distributions: Exponential, Normal
+using Distributions: Exponential, Normal, LogNormal
 
 const BRM = BayesianRegressionModels
 
@@ -183,6 +183,42 @@ end
     @test occursin("[1.0, 1.0, 2.5, 2.5, 2.5]'", StanBlocks.stan_code(sb))
     code(builder) = StanBlocks.stan_code(SBBRMI(builder(data); mod=@__MODULE__))
     @test code(each) == code(explicit)
+end
+
+@testset "wildcard priors can name completed and structured columns" begin
+    data = (; y=[0.1, 0.3, 0.4, 0.6], x=[1.0, -0.5, 0.1, 1.1],
+            t=[1.0, 2.0, 3.0, 4.0], z=[1.2, 1.1, 0.9, 2.2],
+            m=[1.0, missing, 0.5, 2.0], conc=[0.7, 0.25, 1.2, 0.4],
+            lloq=[0.25, 0.25, 0.4, 0.4])
+    complete = "mi(m) .~ LogNormal.(0, 0.5)"
+    for (declaration, term, label) in (
+            (complete, "m", :m),
+            (complete, "zscale(m)", :zscale_m),
+            (complete, "log(m)", :log_m),
+            (complete, "m & z", :int_m_x_z),
+            ("", "me(z, 0.5)", :me_z),
+            ("", "interval_censored(conc; upper=lloq)", :conc),
+            ("", "ar(t)", :ar_t))
+        @testset "$term" begin
+            model = BRM.brm(data, """
+                $declaration
+                mu ~ 1 + $term
+                shift ~ 1 + x
+                effect(:, x) ~ Normal(0, 2)
+                y .~ Normal.(mu .+ shift, 1)
+                """; mod=@__MODULE__)
+            sb = SBBRMI(model; mod=@__MODULE__)
+            d = brm_descriptor(sb)
+            for (lp, slope) in ((:mu, label), (:shift, :x))
+                output = only(brm_outputs(d; predictor=lp, role=:population_effect,
+                                          component=:coefficients))
+                @test popcoefnames(model, lp) == output.labels == [:Intercept, slope]
+            end
+            priors = BRM._sb_effect_prior_overrides(d.plan)
+            @test only(keys(priors)) === :shift
+            @test isnothing.(priors[:shift].pop) == [true, false]
+        end
+    end
 end
 
 @testset "a prior that needs an unnameable term reports it" begin

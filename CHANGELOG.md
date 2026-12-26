@@ -20,6 +20,8 @@ instead of failing at run time.
   block. Coefficient queries, start values and power scaling use the fitted
   columns. On text data, `effect(w, x & g)` reaches all the interaction
   columns in `w ~ 1 + x + x & factor(g)` for both `~` and `.~`.
+  Adaptive centring can still miss a computed column, which can slow
+  sampling without changing the model.
 
 - Code of `RKBRMI` that a package image holds, from the opt-in precompile
   workload or from a package's own, stays valid when StanBlocks loads and when
