@@ -1,0 +1,78 @@
+name: Test a commit
+on:
+  push:
+    branches: ['ci/**']
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    name: ${{ matrix.group }}
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        include:
+          - group: demech-repair
+            batches: rk_shape_scale_mixtures.jl
+    env:
+      BRM_PROFILE: models
+      TEST_THREADS: '1'
+      TEST_BATCHES: ${{ matrix.batches }}
+      BRM_JAX_REQUIRE: '1'
+      JULIA_LOAD_PATH: '@:@stdlib'
+      JULIA_CPU_TARGET: 'haswell,-rdrnd'
+      JULIA_PKG_PRECOMPILE_AUTO: '0'
+      JULIA_NUM_PRECOMPILE_TASKS: '4'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1.10.12'
+      - name: Build and verify Julia's system image
+        timeout-minutes: 15
+        run: time bash .github/ci/julia-image.sh
+      - name: Check the native tools
+        run: |
+          c++ --version
+          echo 'static_assert(__cplusplus >= 201703L);' | c++ -std=c++17 -x c++ -fsyntax-only -
+          node --version
+      - name: Resolve the pinned environment and install the verified native libraries
+        run: time julia -J "$BRM_SYSIMAGE" --startup-file=no .github/ci/model-env.jl "$RUNNER_TEMP/models"
+      - name: Precompile the test imports and check the repaired derivatives
+        run: |
+          jl=(julia -J "$BRM_SYSIMAGE" --startup-file=no --project="$RUNNER_TEMP/models")
+          "${jl[@]}" -e '
+            using Pkg
+            Pkg.precompile(["BayesianRegressionModels", "BridgeStan", "CategoricalArrays",
+              "DifferentiationInterface", "Distributions", "Enzyme", "KLU", "Krylov",
+              "KrylovKit", "LimitedLDLFactorizations", "MCMCDiagnosticTools", "MUMPS",
+              "ReactiveKernels", "ReactiveKernelsPPL", "SelectedInversion",
+              "SparseMatrixColorings", "StanBlocks"]; already_instantiated=true)'
+          "${jl[@]}" "$BRM_ENZYME_TOOLS/canaries.jl"
+      - name: Check the C++17 headers from the test environment
+        run: |
+          julia -J "$BRM_SYSIMAGE" --startup-file=no --project="$RUNNER_TEMP/models" -e '
+            import Eigen_jll, boost_jll
+            eigen = joinpath(Eigen_jll.artifact_dir, "include", "eigen3")
+            boost = joinpath(boost_jll.artifact_dir, "include")
+            headers = "#include <Eigen/Core>\n#include <boost/math/special_functions/gamma.hpp>\n"
+            run(pipeline(`c++ -std=c++17 -I$eigen -I$boost -x c++ -fsyntax-only -`; stdin=IOBuffer(headers)))'
+      - name: Run the selected files
+        shell: bash
+        run: |
+          jl=(julia --startup-file=no --threads="$TEST_THREADS")
+          jl+=(-J "$BRM_SYSIMAGE" --project="$RUNNER_TEMP/models" -L .github/ci/check-enzyme.jl)
+          read -ra batches <<< "$TEST_BATCHES"
+          (( ${#batches[@]} > 0 ))
+          status=0
+          for batch in "${batches[@]}"; do
+            IFS=+ read -ra files <<< "$batch"
+            "${jl[@]}" test/run.jl "${files[@]}" || status=1
+          done
+          exit "$status"
