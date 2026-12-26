@@ -14,6 +14,10 @@ instead of failing at run time.
 
 ## Unreleased
 
+- The table of effective priors that `brm_description_markdown` writes has its
+  third column, "Prior listing", only when `prior_anchors` gives at least one
+  prior a link. Without links the table has two columns. Before, the third
+  column was always there and could be empty in every row.
 - When RKBRMI refuses a fitted state because this version emits the model
   differently, the message now also says when to refit instead of exporting the
   state again. An RKBRMI fit from before 0.3.106 with
