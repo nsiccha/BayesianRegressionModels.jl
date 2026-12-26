@@ -128,6 +128,7 @@ end
     end
     @test length(members) == 2
     @test all(d -> DOC_NATIVE_BRM._brm_is_doc(d) && d.args[3] == "A record's level.", members)
+    @test count(d -> d.markdown == "A record's level.", brm_documentation(model)) == 2
     # A docstring is not part of what a stored fit or checkpoint is compared by:
     # the same component without one, as earlier versions emitted it.
     component = DocNativeMembers.documented

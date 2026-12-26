@@ -551,7 +551,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
         push!(args, renames[key])
     end
     entry = _rk_ast_fresh_name(string(target, "_component"), taken)
-    header = Tuple(doc for doc in _brm_component_own_documentation(component) if isempty(doc.path))
+    header = _brm_component_header(component)
     definition = Expr(:(=), Expr(:call, entry, params...), body)
     push!(definitions, _brm_documented_statement(definition, header))
     law = stated === nothing ? nothing : (; entry,
