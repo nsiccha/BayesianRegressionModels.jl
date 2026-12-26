@@ -1,7 +1,7 @@
 # test/rk_fitted_state_undotted_laws.jl — a fitted state of a model whose law has
 # no dots over a vector, or reads a list of vectors, still opens.
 #
-# Until 0.3.163 BRM accepted `y .~ Normal.(loc, addprop(loc, a, b))` over a list of
+# BRM 0.3.160 accepted `y .~ Normal.(loc, addprop(loc, a, b))` over a list of
 # vectors, and `y[i] ~ Normal(loc[i], addprop(loc[i], a, b))` over a vector in a
 # cell. Julia has neither law, and a back end of a new fit refuses them now. A fit
 # that was stored with such a declaration opens with that declaration.
@@ -133,7 +133,8 @@ const oracles = (;
         @test sort(names) == (name === :bounded ? [:log_k] : [:a, :b, :log_k])
         problem = rk_logdensity_problem(replay; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
         n = length(names)
-        for u in (zeros(n), collect(range(-0.4, 0.3; length=n)))
+        shifted = n == 1 ? [-0.4] : collect(range(-0.4, 0.3; length=n))
+        for u in (zeros(n), shifted)
             check_consumer_point(problem, u, v -> oracles[name](rows, NamedTuple{Tuple(names)}(Tuple(v))))
         end
         # The opened fit is stored again and opens again.
