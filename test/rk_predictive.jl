@@ -13,6 +13,7 @@
 using Test
 using BayesianRegressionModels, Distributions, Random
 using ReactiveKernels, ReactiveKernelsPPL
+include(joinpath(@__DIR__, "rk_graph_value.jl"))
 
 module PredictiveModels
 using BayesianRegressionModels, Distributions
@@ -61,15 +62,6 @@ point(rk) = collect(range(-0.6, 0.8; length=rk.model.layout.total))
 flat(v) = eltype(v) <: AbstractVector ? reduce(vcat, v) : v
 law_means(laws) = flat([mean.(l) for l in laws])
 law_scales(laws) = flat([std.(l) for l in laws])
-first_value(value) = value isa Tuple ? first(value) : value
-
-# The authored value `want` of `rk`'s graph at `u`, on its own bound data.
-function graph_value(rk, want, u)
-    bound = rk_bound_data(rk)
-    query = ReactiveKernels.prepare(rk.model.spec;
-        have=(:unconstrained, keys(bound)...), want=(want,), bound)
-    first_value(Base.invokelatest(query, u))
-end
 
 @testset "the fit's binding gives its responses' shapes and laws" begin
     rk = RKBRMI(PM.pk(PK))
@@ -112,7 +104,7 @@ end
         have=(:unconstrained, :b_p_subject, ports...),
         want=(predictive_node(replay.model), :conc))
     B = [0.1; -0.2;;]                                  # the new subjects' effects
-    value, conc = Base.invokelatest(cut, u, B, args...)
+    value, conc = cut(u, B, args...)
     laws = predictive_laws(value, targets)
     @test [length(l) for l in laws.y] == length.(design.t)
     @test law_means(laws.y) ≈ flat(conc) atol=1e-12 rtol=1e-12
@@ -123,9 +115,9 @@ end
     U = hcat(u, u .+ 0.1, u .- 0.1)
     BB = cat(B, B .+ 0.05, B .- 0.05; dims=3)
     reader = ReactiveKernels.vectorize(cut; batched=(:unconstrained, :b_p_subject))
-    stacked, _ = Base.invokelatest(reader, U, BB, args...)
+    stacked, _ = reader(U, BB, args...)
     for k in 1:3
-        _, conc_k = Base.invokelatest(cut, U[:, k], BB[:, :, k], args...)
+        _, conc_k = cut(U[:, k], BB[:, :, k], args...)
         laws_k = predictive_laws(stacked, targets; position=k)
         @test law_means(laws_k.y) ≈ flat(conc_k) atol=1e-12 rtol=1e-12
         @test length.(predictive_draws(stacked, targets, Xoshiro(k); position=k).y) ==

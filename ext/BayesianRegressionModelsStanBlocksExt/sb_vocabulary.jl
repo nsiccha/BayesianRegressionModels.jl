@@ -40,13 +40,14 @@ _brm_stan_observation_family_loaded(f::Function) =
 _brm_stan_family_support_loaded(f::Function, typed_args...) =
     StanBlocks.family_support(f, typed_args...)
 
-# StanBlocks refuses a call it cannot type.
+# A do-block occupies a function argument in the operator's signature. Keep
+# the source and its module together, without defining a Julia method for
+# each probe. Only the Stan emitter needs to lower the body and its captures.
+struct _StanInlineArgument <: Function
+    body::_BRMInlineBody
+end
 _brm_stan_probe_argument(x) = x
-# A do-block is a function-valued argument of the library operator. Construct
-# its authored function in its lexical module, without invoking it: the public
-# query reads the outer operator's signature, not the closure's captured values.
-_brm_stan_probe_argument(body::_BRMInlineBody) =
-    Core.eval(_brm_inline_scope(body), _brm_inline_expr(body))
+_brm_stan_probe_argument(body::_BRMInlineBody) = _StanInlineArgument(body)
 function _brm_stan_return_shape(f::Function, args::Tuple; kwargs...)
     typed_args = map(_brm_stan_probe_argument, args)
     typed_kwargs = map(_brm_stan_probe_argument, (; kwargs...))
