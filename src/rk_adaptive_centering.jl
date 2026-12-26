@@ -616,10 +616,16 @@ function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks;
         out[block] = _adaptive_block_locations(block, blocks, margins, rows, nested,
                                                projector, coefficient)
     end
-    isnothing(means) || _adaptive_split_means!(means, out, blocks, margins, nested,
-                                               projector, coefficient, held)
+    isnothing(means) || _adaptive_split_means!(means, out, blocks, margins,
+                                               projector, coefficient, held,
+                                               _rk_adaptive_column_name)
     out
 end
+
+# `_adaptive_column_name` for RK's margins, which name a level by its value.
+_rk_adaptive_column_name(column) = _brm_population_column_is_categorical(column) ?
+    Symbol(column.effect_block, :_dummy_, string(_brm_population_level_value(column))) :
+    column.label
 
 # Every categorical population term of `predictor` as the projected locations
 # read it (`_adaptive_categorical_columns` on SBBRMI): each row's level code

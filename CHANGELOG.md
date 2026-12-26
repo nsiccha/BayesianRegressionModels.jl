@@ -19,14 +19,21 @@ instead of failing at run time.
   SBBRMI. In `mu ~ 1 + (1 | a) + (1 | b)` a constant moves freely between the
   intercept and either grouping's effects, which no centring of a level removes.
   The sampler now moves in the intercept plus the groupings' weighted means, those
-  means and the contrasts between levels; the same holds for a slope, and for a
-  grouping beside another one compiled as sum-to-zero contrasts. The model,
-  its priors, start values and returned draws do not change. What changes is the
-  sampler's own coordinates: the wrapper's `reparametrizer` is a WarmupHMC
-  `ComposedReparametrization` around the cells, `adaptive_centering_controls` rows
-  of such a block have `level = :mean` or `(:contrast, level)`, and controls or
-  warm-up checkpoints recorded before are refused. Pass `block_means = false` for
-  the previous coordinates, for example to resume such a checkpoint.
+  means and the contrasts between levels; the same holds for a slope, on a
+  covariate or a factor, and for a grouping beside another one compiled as
+  sum-to-zero contrasts. The model, its priors and returned draws do not change.
+  What changes is the sampler's own coordinates:
+  - A position you pass as a sampler's `init` is read in those coordinates, and they
+    now differ from the model's at the default controls too. Map a model point, such
+    as one of `brm_start`, first: `last(WarmupHMC.InverseFunctions.inverse(
+    WarmupHMC.reparametrizer(adaptive))(start))`. Unmapped, the chain starts at
+    another point of the same model; its draws are valid.
+  - The wrapper's `reparametrizer` is a WarmupHMC `ComposedReparametrization` around
+    the cells, and `adaptive_centering_controls` rows of such a block have
+    `level = :mean` or `(:contrast, level)`.
+  - Controls or warm-up checkpoints recorded before are refused. Pass
+    `block_means = false` for the previous coordinates, for example to resume such a
+    checkpoint.
 - `adaptive_centering_frame(...; block_means = true)` describes that map as plain
   data. Its default, and `adaptive_centering_cells`, keep describing the wrapper
   under `block_means = false`.

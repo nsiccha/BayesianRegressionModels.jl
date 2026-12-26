@@ -40,7 +40,7 @@ function toy(; n=60, seed=1)
         (0.5 .+ [0.3, -0.2, 0.4, 0.0][ai]) .* x .+ 0.3 .* randn(rng, n)
     (; y, x, t, a, b, ab=string.(a, "_", b),
        f=string.("f", rand(rng, 1:3, n)), unit=string.("u", ai, "_", rand(rng, 1:2, n)),
-       s=string.("s", 1 .+ (ai .> 2)),
+       s=string.("s", 1 .+ (ai .> 2)), h=mod1.(1:n, 3) .+ 1,
        g1=string.("m", rand(rng, 1:4, n)), g2=string.("m", rand(rng, 1:4, n)),
        w1=0.5 .+ rand(rng, n), w2=0.5 .+ rand(rng, n))
 end
@@ -155,6 +155,101 @@ walked(df) = @brm df begin
     y .~ Normal.(mu, sigma)
 end
 
+# A grouping nested in one that varies another coefficient, in a correlated one
+# and in a stratified one: its levels are centred on no grouping's effects.
+nested_slope(df) = @brm df begin
+    mu ~ 1 + x + (0 + x | a) + (1 | unit) + (1 | b)
+    effect(mu, :) ~ Normal(0, 2)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+nested_correlated(df) = @brm df begin
+    mu ~ 1 + x + (1 + x | a) + (1 | unit)
+    effect(mu, :) ~ Normal(0, 2)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+nested_strata(df) = @brm df begin
+    mu ~ 1 + (1 | gr(a, by=s)) + (1 | unit)
+    effect(mu, Intercept) ~ Normal(0.5, 3)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+# Random slopes over a factor, in both codings and with another reference level.
+factor_slopes(df) = @brm df begin
+    mu ~ 1 + f + (1 + f | a) + (1 + f | b)
+    effect(mu, :) ~ Normal(0, 2)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+factor_cells(df) = @brm df begin
+    mu ~ 0 + f + (0 + f | a) + (0 + f | b)
+    effect(mu, :) ~ Normal(0, 2)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+# An integer factor whose values (2:4) are not its level numbers, with a chosen reference.
+factor_references(df) = @brm df begin
+    mu ~ 1 + factor(h; ref=3) + (1 + factor(h; ref=3) | a) + (1 | b)
+    effect(mu, :) ~ Normal(0, 2)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+# Two memberships over the same columns, told apart by `normalize` alone.
+twice(df) = @brm df begin
+    mu ~ 1 + (1 | mm(g1, g2; weights=(w1, w2))) +
+         (1 | mm(g1, g2; weights=(w1, w2), normalize=false))
+    effect(mu, Intercept) ~ Normal(0.5, 3)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+twice_reversed(df) = @brm df begin
+    mu ~ 1 + (1 | mm(g1, g2; weights=(w1, w2), normalize=false)) +
+         (1 | mm(g1, g2; weights=(w1, w2)))
+    effect(mu, Intercept) ~ Normal(0.5, 3)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+# A budget over the coefficients: `x` gets a population cell of its own.
+budgeted_coefficients(df) = @brm df begin
+    mu ~ 1 + x + (1 + x | p | a) + (1 + x | b)
+    sd(:, p) ~ r2d2(R2 = Beta(1, 1), include = (:population, :contrasts))
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+# One Stan model with a membership, uncorrelated slopes under a bounded scale, a
+# factor's slopes and those of a releveled factor, in every level, of a grouping
+# nested in one that does not vary them.
+mixed(df) = @brm df begin
+    mu ~ 1 + x + f + factor(h; ref=3) + (1 + x || a) + (1 + f | b) +
+         (0 + factor(h; ref=3) | unit) +
+         (1 | mm(g1, g2; weights=(w1, w2)))
+    effect(mu, :) ~ Normal(0, 2)
+    sd(:, a) ~ Uniform(0.1, 3.0)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+sloped(df) = @brm df begin
+    mu ~ 1 + x + (1 + x | a) + (1 + x | b)
+    effect(mu, :) ~ Normal(0, 2)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+# Sum-to-zero contrasts take one column per term.
+sloped_apart(df) = @brm df begin
+    mu ~ 1 + x + (1 + x || a) + (1 + x | b)
+    effect(mu, :) ~ Normal(0, 2)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+# `cdar` beside a correlated block, whose conditioning order can be learned.
+walked_correlated(df) = @brm df begin
+    mu ~ 1 + x + (1 | a) + (0 + x | b) + cdar(t; by=s)
+    log(sigma) ~ 1 + x + (1 + x | a)
+    effect(mu, Intercept) ~ Normal(0.5, 3)
+    y .~ Normal.(mu, sigma)
+end
+
 layout_names(rk) = String.(BRM._rk_layout_coordinate_names(rk))
 # The `k`-th population coefficient of `mu`; a lone intercept has its own name.
 coefficient(names, k) =
@@ -205,6 +300,12 @@ end
             ("nested", nested, ab), ("interaction", interaction, ab),
             ("three levels", deep, Set([(:s, :Intercept), (:b, :Intercept)])),
             ("strata", stratified, only_b),
+            ("nested, another coefficient", nested_slope,
+             Set([(:a, :x), (:unit, :Intercept), (:b, :Intercept)])),
+            ("nested in a correlated block", nested_correlated,
+             Set([(:a, :Intercept), (:a, :x), (:unit, :Intercept)])),
+            ("nested in strata", nested_strata, Set([(:unit, :Intercept)])),
+            ("two memberships", twice, Set([(mm, :Intercept)])),
             ("Student-t", student, only_b), ("R2D2 budget", budget, with_slope),
             ("bounded scale", bounded, ab), ("beside an HSGP", fielded, ab))
         @testset "$name" begin
@@ -250,6 +351,26 @@ end
     for controls in (nothing, rand(rng, length(rows)))
         check_exact(target, wrapped(; centeredness=controls), rng)
     end
+
+    # A learned order makes the cells one stage of an ordered map. Evaluating it
+    # reads that order; only an adaptation derives it.
+    rk = RKBRMI(walked_correlated(toy()))
+    target = rk_logdensity_problem(rk; ad_backend=AD)
+    learned = adaptive_centering_problem(rk, target, AD; fields=true, ranef_order=:learned)
+    check_exact(target, learned, rng)
+    @test LogDensityProblems.logdensity(learned, fill(800.0, LogDensityProblems.dimension(target))) == -Inf
+    derived = Ref(0)
+    stage = first(WarmupHMC.reparametrizer(learned).indexed.stages)
+    counted = WarmupHMC.AdaptiveStage(stage.map; coordinates=stage.coordinates,
+        selection_plan=WarmupHMC.WindowSelectionPlan(stage.selection_plan.select!;
+            synchronize! = ir -> (derived[] += 1; stage.selection_plan.synchronize!(ir))))
+    ir = WarmupHMC.reparametrizer(learned)
+    counting = WarmupHMC.ReparametrizedProblem(WarmupHMC.ComposedReparametrization(ir.fixed,
+        WarmupHMC.OrderedReparametrization(counted, ir.indexed.stages[2:end]...)), target, AD)
+    built, x = derived[], 0.3 .* randn(rng, LogDensityProblems.dimension(target))
+    @test LogDensityProblems.logdensity(counting, x) ≈ LogDensityProblems.logdensity(learned, x)
+    LogDensityProblems.logdensity_and_gradient(counting, x)
+    @test derived[] == built > 0
 end
 
 @stestset "a model without a shared coefficient keeps its wrapper" begin
@@ -311,6 +432,81 @@ end
         @test LogDensityProblems.logdensity(target, moved) - LogDensityProblems.logdensity(target, y) ≈
             prior(moved) - prior(y) atol=1e-8
     end
+end
+
+# Every coefficient that absorbs a mean, by coordinate name, and the blocks whose
+# mean it absorbs.
+function absorbed(rk; kw...)
+    names = layout_names(rk)
+    out = Dict{String,Set{Symbol}}()
+    for m in adaptive_centering_frame(rk; block_means=true, kw...).fixed.means, s in m.shifts
+        push!(get!(Set{Symbol}, out, names[s.coefficient]), m.binding)
+    end
+    out
+end
+
+@stestset "a factor's random slopes, and nested groupings without a centre" begin
+    df = toy()
+    # Codes and labels of `f` that sort differently from the rows' first levels.
+    relevelled = merge(df, (; f=replace(df.f, "f1" => "z", "f2" => "k", "f3" => "b")))
+    for (model, data, n_coefficients) in (
+            (factor_slopes, df, 3), (factor_slopes, relevelled, 3), (factor_cells, df, 3),
+            (factor_references, df, 3),
+            (nested_slope, df, 2), (nested_correlated, df, 2), (sloped, df, 2))
+        rk = RKBRMI(model(data))
+        target = rk_logdensity_problem(rk; ad_backend=AD)
+        adaptive = adaptive_centering_problem(rk, target, AD)
+        means = adaptive_centering_frame(rk; block_means=true).fixed.means
+        coefficients = unique(s.coefficient for m in means for s in m.shifts)
+        @test length(coefficients) == n_coefficients
+        @test all(m -> length(m.shifts) == size(m.effects, 1), means)
+        # The likelihood reads no mean: moving one changes `N(0, 2)` priors of
+        # coefficients and standard normals of effects alone.
+        standard = reduce(vcat, vec(m.effects) for m in means)
+        prior(v) = sum(logpdf(Normal(0, 2), v[j]) for j in coefficients) -
+            sum(abs2, v[standard]) / 2
+        x = 0.5 .* randn(Xoshiro(21), LogDensityProblems.dimension(target))
+        map = WarmupHMC.reparametrizer(adaptive)
+        y = last(map(x))
+        for m in means, j in m.effects[:, 1]
+            moved = last(map(x .+ 1.3 .* (eachindex(x) .== j)))
+            @test moved[coefficients] != y[coefficients]
+            @test LogDensityProblems.logdensity(target, moved) -
+                LogDensityProblems.logdensity(target, y) ≈ prior(moved) - prior(y) atol=1e-8
+        end
+        check_exact(target, adaptive, Xoshiro(22))
+    end
+end
+
+@stestset "what keeps a block's coordinates" begin
+    df = toy()
+    # Only the normalized one of two memberships over the same columns, in
+    # either order: a constant in the other's effects is none in the predictor.
+    for model in (twice, twice_reversed)
+        blocks = only(values(absorbed(RKBRMI(model(df)))))
+        @test length(blocks) == 1 && !endswith(String(only(blocks)), "raw")
+    end
+    # A coefficient with a population cell of its own.
+    rk = RKBRMI(budgeted_coefficients(df))
+    names = layout_names(rk)
+    cells = [r.index for r in adaptive_centering_controls(adaptive_centering_problem(rk,
+        rk_logdensity_problem(rk; ad_backend=AD), AD), rk) if r.family === :pop]
+    @test coefficient(names, 2) in cells
+    @test collect(keys(absorbed(rk))) == [names[coefficient(names, 1)]]
+    # A member no row gives weight keeps its standard normal coordinate, and the
+    # map stays exact.
+    padded = merge(df, (; g1=vcat("m9", df.g1[2:end]), w1=vcat(0.0, df.w1[2:end])))
+    rk = RKBRMI(membership(padded))
+    target = rk_logdensity_problem(rk; ad_backend=AD)
+    adaptive = adaptive_centering_problem(rk, target, AD)
+    block = only(b for b in adaptive_centering_blocks(rk) if b.ranef.group isa Tuple)
+    unread = block.effects[1, findfirst(==("m9"), block.ranef.levels)]
+    m = only(m for m in adaptive_centering_frame(rk; block_means=true).fixed.means
+             if m.binding === block.ranef.binding)
+    @test !(unread in m.effects) && length(m.effects) == length(block.effects) - 1
+    x = 0.5 .* randn(Xoshiro(23), LogDensityProblems.dimension(target))
+    @test last(WarmupHMC.reparametrizer(adaptive)(x))[unread] == x[unread]
+    check_exact(target, adaptive_centering_problem(rk, target, AD; centeredness=0.4), Xoshiro(24))
 end
 
 @stestset "membership weights are the rows' normalized shares" begin
@@ -489,6 +685,44 @@ end
     @test_throws ArgumentError WarmupHMC.restore_reparam_controls!(other, new)
 end
 
+@stestset "starts and resumed runs" begin
+    df = toy()
+    rk = RKBRMI(slopes(df))
+    target = rk_logdensity_problem(rk; ad_backend=AD)
+    # The documented way from a model point to the sampler's `init`.
+    start = 0.5 .* randn(Xoshiro(31), LogDensityProblems.dimension(target))
+    for options in ((;), (; block_means=false), (; ranef_order=:learned))
+        map = WarmupHMC.reparametrizer(adaptive_centering_problem(rk, target, AD; options...))
+        init = last(WarmupHMC.InverseFunctions.inverse(map)(start))
+        @test last(map(init)) ≈ start
+        @test (init ≈ start) == !get(options, :block_means, true)
+    end
+    for order in (:declared, :learned)
+        wrapped(; kw...) = adaptive_centering_problem(rk, target, AD; ranef_order=order, kw...)
+        settings(dir) = (; checkpoint_dir=dir, progress=nothing)
+        dir, old = mktempdir(), mktempdir()
+        WarmupHMC.adaptive_warmup_mcmc(Xoshiro(32), wrapped(); n_draws=20, settings(dir)...)
+        again = wrapped()
+        resumed = WarmupHMC.adaptive_warmup_mcmc(Xoshiro(1), again; n_draws=40, resume=true,
+                                                 settings(dir)...)
+        @test size(resumed.posterior_position, 2) >= 40
+        # Adaptation moved some control of the split cells, and the resume has it.
+        @test any(!=(0), r.c for r in adaptive_centering_controls(again, rk))
+        WarmupHMC.adaptive_warmup_mcmc(Xoshiro(33), wrapped(; block_means=false); n_draws=5,
+                                       settings(old)...)
+        refusal = try
+            WarmupHMC.adaptive_warmup_mcmc(Xoshiro(1), wrapped(); n_draws=10, resume=true,
+                                           settings(old)...)
+            nothing
+        catch e
+            e
+        end
+        @test refusal isa ArgumentError && occursin("block_means = false", refusal.msg)
+        @test size(WarmupHMC.adaptive_warmup_mcmc(Xoshiro(1), wrapped(; block_means=false);
+            n_draws=10, resume=true, settings(old)...).posterior_position, 2) >= 10
+    end
+end
+
 @stestset "SBBRMI: correlated and compiled-centred blocks" begin
     df = toy()
     sb = SBBRMI(slopes(df); mod=@__MODULE__, total_groups=(), centered_groups=[:b])
@@ -508,6 +742,23 @@ end
     @test split_margins(adaptive_centering_controls(adaptive, sb)) ==
         Set([(:a, :Intercept), (:b, :Intercept)])
     check_exact(target, adaptive_centering_problem(sb, target, AD; centeredness=0.6), rng)
+end
+
+@stestset "SBBRMI: memberships, uncorrelated and factor slopes" begin
+    sb = SBBRMI(mixed(toy()); mod=@__MODULE__, total_groups=())
+    target = Base.invokelatest(StanBlocks.stan_instantiate, sb.model)
+    rng = Xoshiro(14)
+    adaptive = adaptive_centering_problem(sb, target, AD)
+    rows = adaptive_centering_controls(adaptive, sb)
+    @test Set(r.group for r in rows if r.level === :mean) == Set([:a, :b, :unit, (:g1, :g2)])
+    frame = adaptive_centering_frame(sb,
+        BRM._brm_stan_param_unc_names(target.model); block_means=true)
+    # `unit` varies all three levels of `h`, the reference without a coefficient.
+    @test sum(m -> length(m.shifts), frame.fixed.means) == 2 + 3 + 2 + 1
+    @test length(unique(s.coefficient for m in frame.fixed.means for s in m.shifts)) == 6
+    for controls in (nothing, rand(rng, length(rows)))
+        check_exact(target, adaptive_centering_problem(sb, target, AD; centeredness=controls), rng)
+    end
 end
 
 # `controls` per conditioning order: totals make the generic gradient pass long
@@ -532,5 +783,7 @@ end
 # `a` as sum-to-zero contrasts: the coefficient absorbs the mean of `b` alone.
 @stestset "SBBRMI: beside sum-to-zero contrasts" begin
     check_beside(crossed, Set([(:b, :Intercept)]); orders=(:declared,),
+                 total_groups=(), s2z_groups=[:a], s2z_rho=1.0)
+    check_beside(sloped_apart, Set([(:b, :Intercept), (:b, :x)]); orders=(:declared,),
                  total_groups=(), s2z_groups=[:a], s2z_rho=1.0)
 end

@@ -123,19 +123,25 @@ struct _AdaptiveTermRows
     n_memberships::Int
 end
 
+# The coefficient name a block's margins give a column of the shared design. Both
+# backends name a factor's columns after its block (`h__ref_3` for `factor(h;
+# ref=3)`, which the shared label leaves out) and the level: SBBRMI by its number,
+# RKBRMI by its value (`_rk_adaptive_column_name`).
+_adaptive_column_name(column) = _brm_population_column_is_categorical(column) ?
+    Symbol(column.effect_block, :_dummy_, column.preprocess.const_.level) : column.label
+
 # Rows of term `coefficient` of `predictor` in block `ranef`, from BRM's shared
-# geometry. `nothing` when it cannot be read, `:unnormalized` for a
+# geometry. `column_name` gives the coefficient name the backend's margins have
+# for a design column. `nothing` when it cannot be read, `:unnormalized` for a
 # multi-membership term with `normalize = false`: its rows' weights do not sum
 # to one, so a constant in its effects is no constant in the predictor.
 function _adaptive_term_rows(p::_AdaptiveProjector, predictor::Symbol,
-                             coefficient::Symbol, ranef::RanefBlock)
+                             coefficient::Symbol, ranef::RanefBlock, column_name)
     context = _adaptive_projector_context(p)
     lookup = Dict{Any,Int}(_brm_transport_level(l) => g for (g, l) in enumerate(ranef.levels))
-    for (i, declaration) in enumerate(context.group_declarations)
-        declaration.predictor === predictor && declaration.id === ranef.id || continue
-        declaration.descriptor isa Tuple && continue
+    for i in _adaptive_term_declarations(context.group_declarations, predictor, ranef)
+        declaration = context.group_declarations[i]
         membership = declaration.raw_group isa MultiMembershipTerm
-        membership && _brm_mm_group_names(declaration.raw_group) != ranef.group && continue
         # Both contexts list the model's declarations in the same order.
         source = membership ? _adaptive_member_context(p) : context
         chosen = source.group_declarations[i]
@@ -144,7 +150,7 @@ function _adaptive_term_rows(p::_AdaptiveProjector, predictor::Symbol,
         for plan in something(plans, ())
             isnothing(plan.by) || continue
             membership || plan.group === ranef.group || continue
-            column = findfirst(c -> c.label === coefficient, collect(plan.columns))
+            column = findfirst(c -> column_name(c) === coefficient, collect(plan.columns))
             isnothing(column) && continue
             membership && !plan.normalize && return :unnormalized
             M = membership ? plan.n_memberships : 1
@@ -159,6 +165,45 @@ function _adaptive_term_rows(p::_AdaptiveProjector, predictor::Symbol,
         end
     end
     nothing
+end
+
+# The declarations that can hold a term of block `ranef` on `predictor`. Two
+# `mm(...)` blocks over the same columns differ in their weights or in
+# `normalize`, which a block keeps in its name alone.
+function _adaptive_term_declarations(declarations, predictor, ranef)
+    member(d) = d.raw_group isa MultiMembershipTerm
+    at = findall(collect(declarations)) do d
+        d.predictor === predictor && d.id === ranef.id && !(d.descriptor isa Tuple) &&
+            (!member(d) || _brm_mm_group_names(d.raw_group) == ranef.group)
+    end
+    suffix(i) = _brm_mm_suffix(declarations[i].raw_group)
+    allequal(suffix(i) for i in at if member(declarations[i])) && return at
+    filter(i -> !member(declarations[i]) ||
+                endswith(String(ranef.binding), String(suffix(i))), at)
+end
+
+# The sampled coefficient with the term's own design column, 0 for none. A factor's
+# levels have other names as coefficients than as random slopes and may be coded
+# from another reference, so the columns themselves are compared: with the levels
+# of every factor that is a coefficient block, and with the population design,
+# which holds a plain string column's indicators on SBBRMI.
+_adaptive_column_coefficient(projector, predictor, ::Nothing) = 0
+function _adaptive_column_coefficient(p::_AdaptiveProjector, predictor,
+                                      rows::_AdaptiveTermRows)
+    at = findfirst(!iszero, rows.values)
+    isnothing(at) && return 0
+    for cat in p.categorical(predictor)
+        length(cat.codes) == length(rows.values) || continue
+        code = cat.codes[at]
+        all(((c, v),) -> v == (c == code), zip(cat.codes, rows.values)) &&
+            return get(cat.coordinates, code, 0)
+    end
+    for column in _adaptive_numeric_columns(p.brmi, _adaptive_projector_context(p),
+            predictor, length(rows.values), label -> p.coordinate(predictor, label);
+            row_source=rows.values)
+        column.values == rows.values && return column.coordinate
+    end
+    0
 end
 
 # `p[g]` over all `G` levels, or `nothing` without rows that inform the term.
@@ -178,12 +223,14 @@ end
 # - inside a stratified grouping (`gr(g, by = b)`) or a Student-t block: levels
 #   have scales of their own, so no fixed rotation of the standardized effects
 #   holds their common mean;
-# - when a coarser grouping holds its levels: they are centred on that
-#   grouping's effects, one level each, not on one shared coefficient;
+# - when its levels are centred on the effects of a coarser grouping holding
+#   them (`containers`), one level each, not on one shared coefficient. A
+#   grouping nested in one that does not carry the term, or that cannot be read
+#   as a container, has no such centre and is split like any other;
 # - when the fixed frame of a `cdar` level walk already reflects it.
 # `containing` says that another block's cells are centred on this block's.
-function _adaptive_block_means(block, locations, margins, nested, projector,
-                               coefficient_of, held, containing=false)
+function _adaptive_block_means(block, locations, margins, projector,
+                               coefficient_of, held, column_name, containing=false)
     ranef = block.ranef
     K, G = ranef.n_terms, ranef.n_groups
     isnothing(ranef.by) && !_adaptive_level_scaled(block) || return nothing
@@ -195,11 +242,12 @@ function _adaptive_block_means(block, locations, margins, nested, projector,
     shifts = Tuple{Int,Int,Vector{Float64}}[]
     for k in 1:K
         (; predictor, coefficient) = labels[k]
-        (ranef.binding, predictor) in nested && continue
         j = coefficient_of(predictor, coefficient)
-        (j == 0 || j in held.coordinates) && continue
-        rows = _adaptive_term_rows(projector, predictor, coefficient, ranef)
+        j == 0 && coefficient === :Intercept && continue
+        rows = _adaptive_term_rows(projector, predictor, coefficient, ranef, column_name)
         rows === :unnormalized && continue
+        j == 0 && (j = _adaptive_column_coefficient(projector, predictor, rows))
+        (j == 0 || j in held.coordinates) && continue
         push!(shifts, (k, j, something(_adaptive_mean_weights(rows, G), fill(1 / G, G))))
     end
     isempty(shifts) && return nothing
@@ -220,8 +268,8 @@ end
 # Split every block of one scope that can be, recording each in `means` and
 # replacing its entry of `out` by the locations of its reflected cells, and the
 # entries of the cells that read them.
-function _adaptive_split_means!(means, out, blocks, margins, nested, projector,
-                                coefficient_of, held)
+function _adaptive_split_means!(means, out, blocks, margins, projector,
+                                coefficient_of, held, column_name=_adaptive_column_name)
     containing = Base.IdSet{Any}()
     for block in blocks
         cells = out[block].containers
@@ -231,8 +279,9 @@ function _adaptive_split_means!(means, out, blocks, margins, nested, projector,
         end
     end
     for block in blocks
-        split = _adaptive_block_means(block, out[block], margins, nested, projector,
-                                      coefficient_of, held, block in containing)
+        split = _adaptive_block_means(block, out[block], margins, projector,
+                                      coefficient_of, held, column_name,
+                                      block in containing)
         isnothing(split) && continue
         push!(means, split)
         if block in containing

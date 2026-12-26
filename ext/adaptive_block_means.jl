@@ -121,8 +121,8 @@ end
 
 # The wrapper without the split: BRM's own gradient passes and its guards
 # against scales outside the floating-point range dispatch on that map's type,
-# so the composition evaluates through it around `_BlockMeansTarget`. Building
-# it runs no synchronization, because it carries no scoring plan.
+# so the composition evaluates through it around `_BlockMeansTarget`. The map is
+# an indexed one or BRM's own, so building the wrapper synchronizes nothing.
 _split_map(ir::_BlockMeansReparametrization) = _split_map(ir.fixed.inner, ir.indexed)
 _split_map(::Nothing, ir) = ir
 _split_map(::Nothing, ir::WarmupHMC.OrderedReparametrization{<:Tuple{WarmupHMC.AdaptiveStage}}) =
@@ -138,9 +138,28 @@ LogDensityProblems.logdensity(p::_BlockMeansProblem, x::AbstractVector) =
 LogDensityProblems.logdensity_and_gradient(p::_BlockMeansProblem, x::AbstractVector) =
     LogDensityProblems.logdensity_and_gradient(_split_problem(p), x)
 
+# With a `cdar` level frame inside, the map is ordered and constructing a wrapper
+# would derive its learned conditioning order anew on every evaluation. No pass
+# of BRM's own dispatches on it, so WarmupHMC evaluates the composition itself,
+# behind the frame's guard.
+const _WalkedMeansProblem = WarmupHMC.ReparametrizedProblem{
+    <:WarmupHMC.ComposedReparametrization{<:_BRMBlockMeansMap{<:_BRMCDARFixedMap}}}
+
+function LogDensityProblems.logdensity(p::_WalkedMeansProblem, x::AbstractVector)
+    _outside_cdar_level_support(p, p.reparametrizer.fixed.inner.frame, x) && return -Inf
+    invoke(LogDensityProblems.logdensity,
+        Tuple{WarmupHMC.ReparametrizedProblem,AbstractVector}, p, x)
+end
+function LogDensityProblems.logdensity_and_gradient(p::_WalkedMeansProblem, x::AbstractVector)
+    _outside_cdar_level_support(p, p.reparametrizer.fixed.inner.frame, x) &&
+        return (-Inf, zeros(eltype(x), length(x)))
+    invoke(LogDensityProblems.logdensity_and_gradient,
+        Tuple{WarmupHMC.ReparametrizedProblem,AbstractVector}, p, x)
+end
+
 # ---- Checkpoints and the controls report ----------------------------------------
 
-function WarmupHMC.restore_reparam_controls!(ir::_BlockMeansReparametrization, controls)
+function _check_split_controls(controls)
     fixed = controls isa NamedTuple ? get(controls, :fixed, nothing) : nothing
     fixed isa NamedTuple && get(fixed, :definition, nothing) === _BLOCK_MEANS_DEFINITION ||
         throw(ArgumentError(
@@ -148,8 +167,21 @@ function WarmupHMC.restore_reparam_controls!(ir::_BlockMeansReparametrization, c
             "grouping means. Build the wrapper with " *
             "`adaptive_centering_problem(...; block_means = false)` to use them; a vector " *
             "of starting values goes to its `centeredness` keyword"))
-    invoke(WarmupHMC.restore_reparam_controls!,
+end
+
+# Every restore passes here: a resumed run, back-transformation, re-scoring and
+# `restore_reparam_controls!`.
+function WarmupHMC._load_reparam_controls!(ir::_BlockMeansReparametrization, controls)
+    _check_split_controls(controls)
+    invoke(WarmupHMC._load_reparam_controls!,
            Tuple{WarmupHMC.ComposedReparametrization,Any}, ir, controls)
+end
+
+# A resume compares the kinds of scoring plan first. The map without the split
+# may have another kind (a learned order's own), so say what differs before that.
+function WarmupHMC._check_candidate_scoring_compatible(p, lpdf::_BlockMeansProblem)
+    _check_split_controls(get(p, :reparam_sources, nothing))
+    invoke(WarmupHMC._check_candidate_scoring_compatible, Tuple{Any,Any}, p, lpdf)
 end
 
 _reported_map(ir) = ir
