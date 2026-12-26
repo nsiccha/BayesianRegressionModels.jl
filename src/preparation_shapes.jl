@@ -402,6 +402,8 @@ function _brm_probe_call(f, args, kwargs)
     inline = any(arg -> arg isa _BRMInlineBody, args) ||
         any(arg -> arg isa _BRMInlineBody, values(kwargs))
     callable && !inline && return Base.invokelatest(f, args...; kwargs...)
+    # Loading the weak Stan backend can add the shape method after the
+    # caller started. Enter that world once for the signature query.
     shape = Base.invokelatest(_brm_stan_return_shape, f, args; kwargs...)
     shape isa Tuple || throw(MethodError(f, args))
     isempty(shape) ? _BRM_PROBE_PLACEHOLDER : fill(_BRM_PROBE_PLACEHOLDER, shape)

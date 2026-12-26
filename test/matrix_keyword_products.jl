@@ -124,6 +124,39 @@ const patch_data = merge(keyword_data, (; R=vcat(keyword_data.R, 0.9 .* keyword_
 const redistributed_data = merge(patch_data, (; flows=[0.0 0.6; 1.0 0.0],
     share=[0.1, 0.2, 0.3, 0.4, 0.5, 0.3, 0.3, 0.2, 0.2, 0.1]))
 
+# Both construction steps probe the operator. Read the result in the same
+# function, before returning to top level could make a new method visible.
+function build_function_product(data)
+    world = Base.get_world_counter()
+    model = function_product(data)
+    @test Base.get_world_counter() == world
+    sb = SBBRMI(model; mod=@__MODULE__)
+    @test Base.get_world_counter() == world
+    (; code=stan_code(sb), data=StanBlocks.stan_data(sb.model))
+end
+
+@testset "a function argument needs no new method to size a matrix product" begin
+    first_build = build_function_product(keyword_data)
+    @test first_build == build_function_product(keyword_data)
+    @test first_build.data[:gen] == keyword_data.gen
+    # An unknown shape would defer this error until evaluation.
+    @test_throws "a right operand with 4 rows" function_product(
+        merge(keyword_data, (; X=zeros(3, 4))))
+
+    # A function can also occupy a keyword slot. The vector and matrix
+    # overloads size their result from R, without calling the captured rule.
+    for (rates, past, body) in (
+            (keyword_data.R, keyword_data.past, :((x, used, day) -> x * gain)),
+            (reshape(patch_data.R, :, 2), patch_data.past, :((x, used, day, g) -> x * gain[g])))
+        rule = BayesianRegressionModels._BRMInlineBody(body, @__MODULE__)
+        world = Base.get_world_counter()
+        dims = BayesianRegressionModels._brm_stan_return_shape(
+            renewal, (keyword_data.gen, rates, past); infect=rule)
+        @test Base.get_world_counter() == world
+        @test dims == size(rates)
+    end
+end
+
 seed_series(a, d) = vcat(exp(a + 2), renewal_reference(d.gen, d.R, [exp(a + 2)], d.N))
 scaled_series(a, d) = exp(a) .* renewal_reference(d.gen, d.R, d.past, d.N)
 renewal_series(a, d) = renewal_reference(d.gen, d.R .* exp(a), d.past, d.N)
