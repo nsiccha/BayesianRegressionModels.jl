@@ -6,7 +6,7 @@
 # later), and a padded record's lengths as a tuple with `None` for a number
 # field. Such columns differ in shape, so `np.shape` of the whole tuple raises
 # `ValueError: ... inhomogeneous shape` (BRM snag `jax-module-drive-2c1ee23a`,
-# hit by Bruno's `web-pkpd/test/brm_jax_status.jl`). The driver records each
+# hit by a downstream consumer's own JAX check). The driver records each
 # array's shape in the value's own structure and evaluates the functions. A
 # `StaticInt` (RK's shape-setting `int`, a pytree node with no children) is a
 # leaf of shape `[]`, not its value.
