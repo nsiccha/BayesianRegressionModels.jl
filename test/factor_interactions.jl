@@ -133,6 +133,24 @@ end
     @test_throws "`0 + k2 & h`" built("k2 = g .+ 0", "mu ~ 1 + k2 & h")
 end
 
+@testset "ordinal thresholds supply the intercept for factors and products" begin
+    data = (; x=DATA.x, period=DATA.g, y=repeat(1:3, 8))
+    model = @brm data begin
+        eta ~ 0 + period + x + x & period
+        y .~ Ordinal.(Cumulative(), ProbitLink(), eta)
+    end
+    sb = SBBRMI(model; mod=@__MODULE__)
+    labels = [:x, :int_x_x_period_lvl_2, :int_x_x_period_lvl_3]
+    @test popcoefnames(model, :eta) == labels
+    @test [c.label for c in sb.bindings[:pop_eta].design_columns] == labels
+    @test !only(BRM._sb_cat_entries(model, :eta)).cellmeans
+    @test !only(sb.bindings[:eta].categorical).cellmeans
+    predictor = only(BRM._rk_regression(BRM._brm_rk_plan(model)).predictors)
+    @test predictor.coefficient_order == labels
+    @test only(t.options.labels for t in predictor.terms if t.kind === :factor) ==
+        (:period_lvl_2, :period_lvl_3)
+end
+
 @testset "a prior for the product reaches every coefficient" begin
     for (formula, products) in (("0 + g & h", pairs_of(1:3, 1:2)),
                                 ("1 + g + h + g & h", pairs_of(2:3, 2:2)))

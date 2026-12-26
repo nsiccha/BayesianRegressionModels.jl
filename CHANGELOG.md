@@ -14,6 +14,13 @@ instead of failing at run time.
 
 ## Unreleased
 
+- `popcoefnames` and `effect` priors recognize columns computed from data
+  in a model body. For example, `diet = copy(code)` gives `mo(diet)` the
+  label `:mo_diet`, and a computed integer factor keeps its own contrast
+  block. Coefficient queries, start values and power scaling use the fitted
+  columns. On text data, `effect(w, x & g)` reaches all the interaction
+  columns in `w ~ 1 + x + x & factor(g)` for both `~` and `.~`.
+
 - Code of `RKBRMI` that a package image holds, from the opt-in precompile
   workload or from a package's own, stays valid when StanBlocks loads and when
   a model defines `_rk_observation_source!`, `_rk_callable_source!` or

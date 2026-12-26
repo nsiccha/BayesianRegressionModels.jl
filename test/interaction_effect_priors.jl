@@ -155,6 +155,56 @@ end
     @test occursin("[1.0, 1.0, 1.0, 1.0, 2.5, 1.0]'", code)
 end
 
+@testset "text factor interactions share the design's labels and priors" begin
+    data = (; y=[0.4, 1.3, -0.2, 2.1, 0.9, 1.7], g=["a", "b", "c", "d", "a", "c"],
+            x=[-1.0, -0.4, 0.1, 0.6, 1.2, -0.7], scales=[0.3, 0.5, 0.7])
+    common = @brm begin
+        w ~ 1 + x + x & factor(g)
+        effect(w, x & g) ~ Normal(0.0, 2.5)
+        y .~ Normal.(w, 1.0)
+    end
+    each = @brm begin
+        w ~ 1 + x + x & factor(g)
+        effect(w, x & g) .~ Normal.(0.0, scales)
+        y .~ Normal.(w, 1.0)
+    end
+    explicit = @brm begin
+        w ~ 1 + x + x & factor(g)
+        effect(w, int_x_x_g_lvl_2) ~ Normal(0.0, scales[1])
+        effect(w, int_x_x_g_lvl_3) ~ Normal(0.0, scales[2])
+        effect(w, int_x_x_g_lvl_4) ~ Normal(0.0, scales[3])
+        y .~ Normal.(w, 1.0)
+    end
+    model = common(data)
+    expected = [:Intercept, :x, :int_x_x_g_lvl_2, :int_x_x_g_lvl_3, :int_x_x_g_lvl_4]
+    @test popcoefnames(model, :w) == expected
+    sb = SBBRMI(model; mod=@__MODULE__)
+    @test [c.label for c in sb.bindings[:pop_w].design_columns] == expected
+    @test occursin("[1.0, 1.0, 2.5, 2.5, 2.5]'", StanBlocks.stan_code(sb))
+    code(builder) = StanBlocks.stan_code(SBBRMI(builder(data); mod=@__MODULE__))
+    @test code(each) == code(explicit)
+end
+
+@testset "a prior that needs an unnameable term reports it" begin
+    data = (; x=[1.0, 3.0, 2.0], y=[0.1, 0.3, 0.2])
+    # A sampled shift keeps the result out of the data. mo needs data.
+    with_prior(prior) = BRM.brm(data, """
+        shift ~ Normal(0, 1)
+        adjusted = x .- shift
+        bad ~ 1 + mo(adjusted)
+        good ~ 1 + x
+        $prior
+        y .~ Normal.(good .+ bad, 1.0)
+        """; mod=@__MODULE__)
+    good = with_prior("effect(good, x) ~ Normal(0, 2)")
+    @test only(keys(BRM._sb_effect_prior_overrides(good))) === :good
+    for prior in ("effect(:, x) ~ Normal(0, 2)", "effect(bad, :) ~ Horseshoe()")
+        @test_throws "mo(adjusted)" BRM._sb_effect_prior_overrides(with_prior(prior))
+    end
+    bad = with_prior("effect(bad, :) ~ r2d2()")
+    @test_throws "mo(adjusted)" BRM._sb_r2d2_overrides(bad, (), Dict())
+end
+
 @testset "SBBRMI: cont×cat fan-out + per-level refinement" begin
     df = (; daysabs=INT_DAYSABS, gcode=INT_GCODE, mathz=INT_MATHZ)
     brmi = (@brm begin

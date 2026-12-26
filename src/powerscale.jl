@@ -296,15 +296,11 @@ function _brm_powerscale_log_prior(brmi::BRMI, d::BRMDescriptor,
             acc[i] += (x < lower || x > upper) ? -Inf : logpdf(dist, x)
         end
     end
-    effect_overrides = _sb_effect_prior_overrides(brmi)
+    effect_overrides = _sb_effect_prior_overrides(d.plan)
     for entry in _brm_population_effect_entries(brmi)
         lp = entry.logical
-        labels = try
-            popcoefnames(brmi, lp)
-        catch err
-            error("brm_powerscale_inputs: cannot name the population " *
-                  "columns of `$lp`: $(sprint(showerror, err))")
-        end
+        layout = _sb_coefficient_layout(d.plan, lp)
+        labels = _sb_layout_labels(layout)
         isnothing(labels) && error(
             "brm_powerscale_inputs: `$lp` has no population columns " *
             "(internal coverage error)")
@@ -327,14 +323,11 @@ function _brm_powerscale_log_prior(brmi::BRMI, d::BRMDescriptor,
             acc .+= logpdf.(Normal(loc, scale),
                             @view draws[:, only(res.coordinates)])
         end
-        cat_map = try
-            _sb_cat_address_map(brmi, lp)
-        catch err
-            error("brm_powerscale_inputs: cannot map the categorical blocks " *
-                  "of `$lp`: $(sprint(showerror, err))")
-        end
+        # Count each fitted block once, even when a recoded factor also
+        # answers to the original column name.
         block_overrides = _sb_cat_effect_overrides(effect_overrides, lp)
-        for (col, block) in cat_map
+        for cat in layout.cats
+            col, block = cat.address, cat.emitted
             res = brm_population_effect_coordinates(d, lp, names; coefficient=col)
             priors = _brm_powerscale_cat_priors(
                 get(block_overrides, block, nothing),
