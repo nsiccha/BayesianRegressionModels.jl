@@ -108,11 +108,19 @@ out, so a stopped run still shows which files had ended. The packages that every
 chosen file imports before its first test load ahead of the first file, whose
 time then holds its own tests only. `run_check.jl` checks the runner on toy files.
 
-To run one part of a file, name its `@stestset` blocks after a colon:
+To run one part of a file, name its `@stestset` blocks after a colon.
 `"rk_fitted_state:a design binds,smooth"` runs that file's sets whose names
-contain either text, beside other files that run whole. A file's filter that
-matches nothing fails that file. `BRM_TEST_FILTER` applies to every file and
-skips those without a match.
+contain either text. The comma-separated names in `BRM_TEST_FILTER` add to
+each file's filters. If nothing matches, the file fails when named with a
+filter and is skipped when only the environment supplied filters. Files
+without `@stestset` ignore the environment filter and run whole.
+
+Immediately before each timed pass or failure, the runner prints
+`TEST_FILE scope <path> full` for a whole-file attempt or
+`TEST_FILE scope <path> partial` when filters were active. Only whole-file
+timings inform time-limit warnings. Skipped files have no timing or scope.
+If a file fails before the runner can tell whether a filter applied, the
+runner reports the failure and time without a scope.
 
 The
 `test/<file>.jl` commands below still run one file alone. Use that, or a

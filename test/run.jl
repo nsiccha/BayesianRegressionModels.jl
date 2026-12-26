@@ -58,12 +58,13 @@ empty!(ARGS)
 
 _shown_path(path) = replace(relpath(path, dirname(@__DIR__)), '\\' => '/')
 
-# The KB's compute tool reads these lines, the same in all of our packages:
-# `TEST_FILE <queued|start|passed|failed|skipped> <path>[ <seconds> s]`. Processes
-# can share a log, so a line goes out in one piece; it starts with a newline, since
-# a test's output may end in the middle of one.
-function _report(state, path, seconds=nothing)
-    print(stdout, string("\nTEST_FILE ", state, " ", _shown_path(path),
+# The timing reader needs the scope and timed result in one write. Start on a
+# fresh line even if the last test printed only part of one.
+function _report(state, path, seconds=nothing; scope=nothing)
+    name = _shown_path(path)
+    write(stdout, string("\n",
+        scope === nothing ? "" : "TEST_FILE scope $name $scope\n",
+        "TEST_FILE ", state, " ", name,
         seconds === nothing ? "" : string(" ", round(seconds; digits=1), " s"), "\n"))
     flush(stdout)
 end
@@ -118,6 +119,18 @@ _run_module(name) = Core.eval(Main, :(module $name end))
 _unmatched(mod) = isdefined(mod, :_stestset_count) &&
     !isempty(getfield(mod, :_STESTSET_FILTERS)) && getfield(mod, :_stestset_count)[] == 0
 
+# The file's own helper combines ARGS and BRM_TEST_FILTER. A file that ran
+# without the helper ignored the environment filter. If loading failed first,
+# we cannot tell whether the file would have applied a requested filter.
+function _timing_scope(mod, state, requested)
+    state == "skipped" && return nothing
+    if isdefined(mod, :_STESTSET_FILTERS)
+        return isempty(getfield(mod, :_STESTSET_FILTERS)) ? "full" : "partial"
+    end
+    state == "failed" && requested && return nothing
+    "full"
+end
+
 # The file's failed sets, after which its other sets still ran.
 _failed_sets(mod) = isdefined(mod, :_stestset_failed) ? getfield(mod, :_stestset_failed) : String[]
 
@@ -126,6 +139,7 @@ for (i, file) in enumerate(_RUN_FILES)
     _report("start", file.path)
     mod = _run_module(Symbol(:TestFile, i))
     append!(empty!(ARGS), file.filters)
+    requested = !isempty(file.filters) || occursin(r"[^,\s]", get(ENV, "BRM_TEST_FILTER", ""))
     started = time()
     state = try
         Base.include(mod, file.path)
@@ -149,7 +163,8 @@ for (i, file) in enumerate(_RUN_FILES)
     end
     seconds = time() - started
     empty!(ARGS)
-    _report(state, file.path, state == "skipped" ? nothing : seconds)
+    scope = Base.invokelatest(_timing_scope, mod, state, requested)
+    _report(state, file.path, state == "skipped" ? nothing : seconds; scope)
     push!(_RUN_RESULTS, (basename(file.path), seconds, state))
 end
 
