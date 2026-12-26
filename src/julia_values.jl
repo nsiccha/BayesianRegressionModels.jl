@@ -1199,8 +1199,8 @@ function _brm_julia_report(issues, locations)
     path = get(ENV, "BRM_SYNTAX_REPORT", "")
     isempty(path) && return nothing
     clean(text) = replace(text, '\t' => ' ', '\n' => ' ')
-    caller = nothing
     open(path, "a") do io
+        caller = nothing
         for issue in issues
             # One listing per report file: a new file starts over.
             what = hash((path, issue.kind, issue.key, issue.written, issue.replacement))
@@ -1209,7 +1209,7 @@ function _brm_julia_report(issues, locations)
                 _brm_julia_read_again(issue) && what in _BRM_JULIA_REPORTED && continue
                 # A statement no block locates (`@brm y ~ ...` on one line, a
                 # model put together by a program): the caller's line.
-                caller = something(caller, _brm_julia_caller())
+                caller === nothing && (caller = _brm_julia_caller())
                 file, line = caller
             else
                 push!(_BRM_JULIA_REPORTED, what)
