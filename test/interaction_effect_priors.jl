@@ -185,11 +185,37 @@ end
     @test code(each) == code(explicit)
 end
 
+# These callables have no scalar methods. Asking for a label must not call
+# either emitter or try to evaluate the submodel on a column of the data.
+function custom_mean end
+const custom_mean_calls = Ref(0)
+const custom_mean_cell = StanBlocks.@slic begin
+    delta ~ normal(0, 1)
+    return input + delta
+end
+function BRM._sb_submodel_rhs!(stmts, data, target::Symbol, ::typeof(custom_mean), rhs)
+    custom_mean_calls[] += 1
+    column = only(getargs(rhs))
+    key = name(column)
+    data[key] = collect(parent(parent(column)))
+    push!(stmts, :($target ~ $custom_mean_cell(; input=$key)))
+    :done
+end
+function native_mean end
+BRM._rk_submodel_rhs!(defs, stmts, data, bindings, target::Symbol, ::typeof(native_mean), rhs) =
+    error("naming a submodel must not emit it")
+
 @testset "wildcard priors can name completed and structured columns" begin
     data = (; y=[0.1, 0.3, 0.4, 0.6], x=[1.0, -0.5, 0.1, 1.1],
             t=[1.0, 2.0, 3.0, 4.0], z=[1.2, 1.1, 0.9, 2.2],
             m=[1.0, missing, 0.5, 2.0], conc=[0.7, 0.25, 1.2, 0.4],
-            lloq=[0.25, 0.25, 0.4, 0.4])
+            lloq=[0.25, 0.25, 0.4, 0.4], g=["a", "a", "b", "b"])
+    native = @brm data begin
+        mu ~ native_mean(z)
+        y .~ Normal.(mu, 1.0)
+    end
+    @test isnothing(popcoefnames(native, :mu))
+    custom_mean_calls[] = 0
     complete = "mi(m) .~ LogNormal.(0, 0.5)"
     for (declaration, term, label) in (
             (complete, "m", :m),
@@ -198,27 +224,43 @@ end
             (complete, "m & z", :int_m_x_z),
             ("", "me(z, 0.5)", :me_z),
             ("", "interval_censored(conc; upper=lloq)", :conc),
-            ("", "ar(t)", :ar_t))
+            ("", "ar(t)", :ar_t),
+            ("", "custom_mean(z)", nothing),
+            ("", "sb_group_demo(g)", nothing))
         @testset "$term" begin
+            rhs = isnothing(label) ? term : "1 + $term"
             model = BRM.brm(data, """
                 $declaration
-                mu ~ 1 + $term
+                mu ~ $rhs
                 shift ~ 1 + x
                 effect(:, x) ~ Normal(0, 2)
                 y .~ Normal.(mu .+ shift, 1)
                 """; mod=@__MODULE__)
+            if isnothing(label)
+                @test only(keys(BRM._sb_effect_prior_overrides(model))) === :shift
+            end
             sb = SBBRMI(model; mod=@__MODULE__)
             d = brm_descriptor(sb)
             for (lp, slope) in ((:mu, label), (:shift, :x))
-                output = only(brm_outputs(d; predictor=lp, role=:population_effect,
-                                          component=:coefficients))
-                @test popcoefnames(model, lp) == output.labels == [:Intercept, slope]
+                outputs = brm_outputs(d; predictor=lp, role=:population_effect,
+                                      component=:coefficients)
+                if isnothing(slope)
+                    @test isnothing(popcoefnames(model, lp))
+                    @test isempty(outputs)
+                    @test isnothing(BRM._sb_coefficient_layout(d.plan, lp))
+                    head = first(split(term, '('))
+                    @test_throws "predictor `mu` uses submodel `$head`" brm_powerscale_inputs(
+                        sb, zeros(1, 0), String[])
+                else
+                    @test popcoefnames(model, lp) == only(outputs).labels == [:Intercept, slope]
+                end
             end
             priors = BRM._sb_effect_prior_overrides(d.plan)
             @test only(keys(priors)) === :shift
             @test isnothing.(priors[:shift].pop) == [true, false]
         end
     end
+    @test custom_mean_calls[] == 1
 end
 
 @testset "a prior that needs an unnameable term reports it" begin

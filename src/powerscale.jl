@@ -83,7 +83,7 @@ _brm_powerscale_head_name(h) =
 # and anything the Julia evaluator below cannot price errors by NAME. An
 # accepted model has a provably complete joint prior; the BridgeStan identity
 # battery in `test/powerscale.jl` proves it per admitted shape.
-function _brm_powerscale_gate!(brmi::BRMI)
+function _brm_powerscale_gate!(brmi::BRMI; fitted=nothing)
     for spec in r2d2_priors(brmi)
         error("brm_powerscale_inputs: `$(spec.predictor)` carries an `r2d2` " *
               "variance decomposition, whose joint prior the Julia evaluator " *
@@ -122,6 +122,11 @@ function _brm_powerscale_gate!(brmi::BRMI)
             _brm_powerscale_gate_scalar!(key, lhs, rhs)
         else
             _brm_powerscale_gate_predictor!(key, rhs)
+            if rhs isa ExprColumn && isnothing(_sb_population_formula(brmi, key; fitted))
+                error("brm_powerscale_inputs: predictor `$key` uses submodel ",
+                      "`$(_brm_powerscale_head_name(getf(rhs)))`, whose priors the ",
+                      "Julia evaluator does not cover. Use the refit comparison instead.")
+            end
         end
     end
     nothing
@@ -411,7 +416,7 @@ and `descriptor` the `brm_descriptor(sb)` the assembly ran through.
 SAME transformed-parameter / generated-quantity settings, and the fit MUST
 have saved generated quantities (the pointwise log-likelihood twins live
 there). Models outside the covered surface in `src/powerscale.jl` (random
-effects, GPs, smooths, R2D2, non-Normal/non-Exponential priors, …) error by
+effects, GPs, smooths, submodels, R2D2, non-Normal/non-Exponential priors, …) error by
 name — a silently incomplete joint prior would be a wrong sensitivity, so
 there is no partial credit. Pair with the refit comparison from brm-use for
 those models.
@@ -420,7 +425,7 @@ function brm_powerscale_inputs(sb::SBBRMI, constrained_draws::AbstractMatrix,
                                constrained_names)
     _brm_check_draw_names(constrained_draws, constrained_names)
     brmi = sb.parent
-    _brm_powerscale_gate!(brmi)
+    _brm_powerscale_gate!(brmi; fitted=sb)
     d = brm_descriptor(sb)
     log_prior = _brm_powerscale_log_prior(brmi, d, constrained_draws,
                                           constrained_names)

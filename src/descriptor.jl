@@ -1476,7 +1476,8 @@ end
 function _brm_restore_design_bindings(plan::GenerativePlan)
     entries = [e for e in _brm_population_effect_entries(plan.parent)
                if !haskey(get(plan.bindings, _brm_lp_emitted_name(e.logical, e.link), (;)),
-                          :categorical) && !isnothing(_sb_population_formula(plan.parent, e.logical))]
+                          :categorical) &&
+                  !isnothing(_sb_population_formula(plan.parent, e.logical; fitted=plan))]
     isempty(entries) && return plan
     scratch = _sb_label_scratch(plan.preproc)
     # A constant used only to compute a column may have no Stan data field.
@@ -3365,7 +3366,7 @@ function _sb_fitted_cats(plan::GenerativePlan, logical::Symbol, link)
     emitted = _brm_lp_emitted_name(logical, link)
     binding = get(plan.bindings, emitted, (;))
     if !haskey(binding, :categorical)
-        isnothing(_sb_population_formula(plan.parent, logical)) && return ()
+        isnothing(_sb_population_formula(plan.parent, logical; fitted=plan)) && return ()
         error("brm_descriptor: predictor `$logical` has no fitted factor record. Rebuild the model.")
     end
     map(binding.categorical) do cat
@@ -3392,7 +3393,7 @@ function _sb_fitted_cats(plan::GenerativePlan, logical::Symbol, link)
 end
 
 function _sb_coefficient_layout(plan::GenerativePlan, lhs::Symbol)
-    op = _sb_population_formula(plan.parent, lhs)
+    op = _sb_population_formula(plan.parent, lhs; fitted=plan)
     isnothing(op) && return nothing
     link, _ = _peel_lp_lhs(first(getargs(op, 2)))
     emitted = _brm_lp_emitted_name(lhs, link)
@@ -3403,8 +3404,7 @@ function _sb_coefficient_layout(plan::GenerativePlan, lhs::Symbol)
 end
 
 _sb_effect_prior_overrides(plan::GenerativePlan; provenance=false) =
-    _sb_effect_prior_overrides(plan.parent; provenance,
-        layout=lp -> _sb_coefficient_layout(plan, lp))
+    _sb_effect_prior_overrides(plan.parent; provenance, fitted=plan)
 
 _brm_categorical_effect_entries(d::BRMDescriptor, logical::Symbol, link) =
     _brm_categorical_effect_entries(d.plan, logical, link)

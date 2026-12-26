@@ -1390,17 +1390,17 @@ priors_of(sb::SBBRMI)    = priors_of(parent(sb))
 # caller, even for a wildcard prior.
 function _sb_effect_prior_overrides(brmi::BRMI; frozen_preproc=nothing,
                                     provenance::Bool=false, prepared=false,
-                                    layout=nothing)
+                                    fitted=nothing)
     specs = effect_priors(brmi)
     isempty(specs) && return Dict{Symbol,Any}()
 
-    lp_names = _sb_population_names(brmi)
-    formula = (prepared || !isnothing(layout)) ? brmi : _brm_coefficient_formula(brmi)
+    lp_names = _sb_population_names(brmi; fitted)
+    formula = (prepared || !isnothing(fitted)) ? brmi : _brm_coefficient_formula(brmi)
     resolved = Dict{Symbol,NamedTuple}()
     function addresses(lp)
         get!(resolved, lp) do
-            design = isnothing(layout) ?
-                _sb_coefficient_layout(formula, lp; frozen_preproc) : layout(lp)
+            design = isnothing(fitted) ?
+                _sb_coefficient_layout(formula, lp; frozen_preproc) : _sb_coefficient_layout(fitted, lp)
             columns = isnothing(design) ? () : design.columns
             cats = isnothing(design) ? () : design.cats
             (; labels=_sb_layout_labels(design), cats=_sb_cat_address_map(cats),
@@ -6925,13 +6925,20 @@ end
 # also answers for every other named `~`/`=` binding, and the emitter claims
 # those before `_sb_linear_predictor!`: declared parameters (`log_F ~
 # Normal(0, 0.5)`), assignments and observations by their semantic role, and a
-# `kernel(...)` binding through its submodel hook. Walking their RHS as a
-# formula used to throw on the distribution or `kernel` call.
-_popcoef_formula(op, rhs) =
-    _brm_operation_role(op) === :predictor && !_popcoef_submodel(rhs)
+# submodel supplying the entire right-hand side through its hook. Inspect
+# methods with the argument types the two back ends supply. Calling either
+# hook here would run the user's emitter and write data just to ask for a name.
 _popcoef_submodel(_) = false
-_popcoef_submodel(rhs::ExprColumn) = getf(rhs) isa BRMComponent
-_popcoef_submodel(::ExprColumn{typeof(kernel)}) = true
+function _popcoef_submodel(@nospecialize(rhs::ExprColumn))
+    f = getf(rhs)
+    f === kernel || f isa BRMComponent || !isnothing(_sb_term_group_block(f, rhs)) ||
+        which(_sb_submodel_rhs!, Tuple{Vector{Any},Dict{Symbol,Any},Symbol,
+                                       Core.Typeof(f),typeof(rhs)}) !==
+            which(_sb_submodel_rhs!, Tuple{Any,Any,Any,Any,Any}) ||
+        which(_rk_submodel_rhs!, Tuple{Vector{Expr},Vector{Expr},Dict{Symbol,Any},
+                                       Vector{Pair{Symbol,Any}},Symbol,Core.Typeof(f),typeof(rhs)}) !==
+            which(_rk_submodel_rhs!, Tuple{Any,Any,Any,Any,Any,Any,Any})
+end
 
 """
     popcoefnames(brmi::BRMI, lhs::Symbol) -> Union{Vector{Symbol}, Nothing}
@@ -6982,14 +6989,14 @@ Assignments that read a sampled parameter remain model expressions.
 For a fitted model use the descriptor's recorded labels or
 `brm_population_effect_draws` on RK to retain the fit's values and order.
 
-Returns `Symbol[]`
-when `lhs` has no population columns (e.g. `loc ~ (1 | g)`), and `nothing`
-when `lhs` names no population formula of `brmi`: an unknown name, or a
-binding sbimpl emits as its own declaration rather than a `beta_pop` design —
-a declared parameter (`lhs ~ Normal(0, 1)`), an assignment (`lhs = …`), an
-observation, or a `kernel(...)` submodel binding. `linear_predictors` lists
-declared parameters and `kernel(...)` bindings too, and an `entry` of it reads
-as its `name`, so a scan passes each entry as it comes and needs no filtering:
+Returns `Symbol[]` when a predictor has no population columns, as in
+`loc ~ (1 | g)`. Returns `nothing` for an unknown name, a declared parameter
+(`lhs ~ Normal(0, 1)`), an assignment (`lhs = …`), an observation or a
+submodel that supplies the entire right-hand side. This includes `kernel(...)`
+and calls for which a package defines a submodel method or declares a group block.
+
+`linear_predictors` lists declared parameters and submodels too. Each entry
+can be passed directly to `popcoefnames`, so a scan needs no filtering.
 `Dict(lp.name => popcoefnames(brmi, lp) for lp in linear_predictors(brmi))`.
 
 These are the labels the `effect(lhs, label) ~ Normal(...)` prior address
@@ -7025,15 +7032,23 @@ function _brm_coefficient_formula(brmi::BRMI; prefix="popcoefnames", kwargs...)
     first(_brm_resolve_data_assignments(resolved; prefix))
 end
 
-function _sb_population_formula(brmi::BRMI, lhs::Symbol)
+function _sb_population_formula(brmi::BRMI, lhs::Symbol; fitted=nothing)
     op = linear_predictor_op(brmi, lhs)
     isnothing(op) && return nothing
-    _, rhs = getargs(op, 2)
-    _popcoef_formula(op, rhs) ? op : nothing
+    _brm_operation_role(op) === :predictor || return nothing
+    left, rhs = getargs(op, 2)
+    if !isnothing(fitted)
+        # A hook may decline a call. Its replay record or the emitted
+        # predictor binding tells us which path the fit actually took.
+        haskey(fitted.preproc, _sb_submodel_hook_key(lhs)) && return nothing
+        emitted = _brm_lp_emitted_name(lhs, first(_peel_lp_lhs(left)))
+        haskey(get(fitted.bindings, emitted, (;)), :categorical) && return op
+    end
+    _popcoef_submodel(rhs) ? nothing : op
 end
 
-_sb_population_names(brmi) = Symbol[x.name for x in linear_predictors(brmi)
-    if !isnothing(_sb_population_formula(brmi, x.name))]
+_sb_population_names(brmi; fitted=nothing) = Symbol[x.name for x in linear_predictors(brmi)
+    if !isnothing(_sb_population_formula(brmi, x.name; fitted))]
 
 function _sb_coefficient_layout(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
     op = _sb_population_formula(brmi, lhs)
