@@ -79,7 +79,7 @@ jobs:
             extra+=("https://files.pythonhosted.org/packages/ef/92/9ae7feac5d317e3b936ac61ff1695634df8dc28f928486e1490f74dcbab6/numpyro-0.22.0-py3-none-any.whl#sha256=0bbcd8e5319876306eaea595bc78c09201cbcde89bd5856f2867ab65e1dab0a5")
           fi
           python -m pip install -q scipy "${extra[@]}" \
-            "jax @ git+https://github.com/nsiccha/jax@cd740566dccdd2befd055aa40ec86f64ab3681a1" \
+            "jax @ git+https://github.com/nsiccha/jax@d9060efacb6acdeebb650b6a57f6eb9b34c3f1e4" \
             "https://github.com/nsiccha/jax/releases/download/jaxlib-v0.12.2-nsiccha.zeta2/jaxlib-0.12.2%2Bnsiccha.zeta2-cp314-cp314-manylinux_2_27_x86_64.whl#sha256=1ca082007767dc0759af4297edf0a59422709f35f86614ea6b6fd7fd8c1c2ccb"
           python -c 'import jax, jaxlib, scipy; from jax.experimental import checkify; checkify.Error.has_error; print(jax.__version__, jaxlib.__version__, scipy.__version__)'
           if [[ "$BRM_PROFILE" == inference ]]; then
