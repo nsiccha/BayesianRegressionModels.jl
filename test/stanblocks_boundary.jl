@@ -132,13 +132,23 @@ end
         brmi = model((; x=[0.0, 1.0], y=[0.1, 0.9]))
         message = try SBBRMI(brmi); "no error" catch err sprint(showerror, err) end
         println("NAMES ", occursin("needs StanBlocks", message) && occursin("using StanBlocks", message))
-        @eval using StanBlocks
+        # Enter this function before the extension adds its signature method.
+        function late_shape()
+            @eval using StanBlocks
+            shift = @eval begin
+                StanBlocks.@deffun late_shift(x::vector[n], a::real)::vector[n] = x + a
+                late_shift
+            end
+            size(BRM._brm_probe_call(shift, ([1.0, 2.0], 0.5), (;)))
+        end
+        println("LATE ", late_shape() == (2,))
         println("EXT ", Base.get_extension(BRM, :BayesianRegressionModelsStanBlocksExt) !== nothing)
         sb = Base.invokelatest(SBBRMI, brmi)
         println("BUILT ", sb isa SBBRMI)
         """)
     @test lines["EAGER"] == ""
     @test lines["NAMES"] == "true"
+    @test lines["LATE"] == "true"
     @test lines["EXT"] == "true"
     @test lines["BUILT"] == "true"
 end

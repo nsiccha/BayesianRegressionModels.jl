@@ -160,10 +160,10 @@ described(builder) = (brmi = builder(TERM_DATA);
 
     # One term each; `log(sigma)` names its terms by the link-scale name, and a
     # value held fixed is a point mass.
-    location(term) = @eval @brm begin
+    location(term) = brm(quote
         mu ~ 1 + $term
         y .~ Normal.(mu, 1.0)
-    end
+    end; mod=@__MODULE__)
     fixed = @brm begin
         mu ~ 1 + s(x)
         log(sigma) ~ 1 + s(x) + car(area; edges=(from, to), type=:icar)

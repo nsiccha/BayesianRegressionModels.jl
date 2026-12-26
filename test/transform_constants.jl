@@ -14,6 +14,7 @@ using Test
 using BayesianRegressionModels, Distributions, Statistics, Random
 using StanBlocks
 using ReactiveKernels, ReactiveKernelsPPL
+include(joinpath(@__DIR__, "rk_graph_value.jl"))
 const BRM = BayesianRegressionModels
 
 Random.seed!(20261021)
@@ -39,15 +40,6 @@ const AGE_MISSING = let a = Vector{Union{Missing,Float64}}(TRAIN.age)
 end
 
 record_by_source(records, source) = only(filter(r -> r.source == source, collect(records)))
-
-# An authored value of `rk`'s graph on its own bound data (test/rk_reprocess.jl).
-function graph_value(rk, want)
-    bound = rk_bound_data(rk)
-    query = ReactiveKernels.prepare(rk.model.spec;
-        have=(:unconstrained, keys(bound)...), want=(want,), bound)
-    value = Base.invokelatest(query, zeros(rk.model.layout.total))
-    value isa Tuple ? only(value) : value
-end
 
 @testset "SBBRMI records reproduce the transformed Stan data" begin
     sb = SBBRMI(plain(TRAIN); mod=@__MODULE__)
