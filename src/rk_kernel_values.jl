@@ -1622,7 +1622,8 @@ _rk_kernel_inv_logit(x::AbstractArray) = logistic.(x)
 # cell that calls one through its StanBlocks binding runs its Julia equivalent
 # on RK (the table is in the ReactiveKernels extension); every other callable
 # runs as bound. `_rk_kernel_function_arguments` names the positional
-# arguments a builtin takes as functions.
+# arguments a builtin takes as functions. Both are asked through `invokelatest`,
+# because StanBlocks' extension adds methods (see src/stan_vocabulary.jl).
 _rk_kernel_stan_builtin(callable) = callable
 _rk_kernel_function_arguments(callable) = ()
 _rk_kernel_named(value) = value isa Symbol || value isa GlobalRef || Meta.isexpr(value, :.)
@@ -1776,10 +1777,11 @@ function _rk_kernel_bind_calls(value, scope, bindings, taken; index=false, julia
             args[1] = head
         elseif _rk_kernel_named(head)
             callable = _rk_kernel_binding(scope, head)
-            args[1] = _rk_value_callee!(bindings, _rk_kernel_stan_builtin(callable), taken)
+            args[1] = _rk_value_callee!(bindings,
+                Base.invokelatest(_rk_kernel_stan_builtin, callable), taken)
             # A function passed by name (an ODE right-hand side) is bound as a
             # callable, not read as a value of the program.
-            for position in _rk_kernel_function_arguments(callable)
+            for position in Base.invokelatest(_rk_kernel_function_arguments, callable)::Tuple
                 position + 1 <= length(args) &&
                     !any(arg -> Meta.isexpr(arg, :...), args[2:position + 1]) &&
                     _rk_kernel_named(args[position + 1]) || continue

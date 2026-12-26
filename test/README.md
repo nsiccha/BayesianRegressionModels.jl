@@ -2089,7 +2089,11 @@ environment that switched the workload on fails to build its image.
 loads LLVM.jl and JSON.jl and checks that the compiled code is still valid. A
 copy of part of a vector with an abstract element type makes it fail, and so
 does `x[2:end]` on a value of unknown type. It checks BayesianRegressionModels'
-own part always, and the whole lowering from ReactiveKernels 0.2.236 on.
+own part always, and the whole lowering from ReactiveKernels 0.2.236 on. It
+then adds methods to the functions a model or BRM's StanBlocks extension
+extends (`_rk_observation_source!`, `_rk_callable_source!`, the `_loaded`
+functions of `src/stan_vocabulary.jl`), one at a time. A caller that does not
+go through `Base.invokelatest` makes it fail, naming the function.
 
 ## NLME estimators
 
