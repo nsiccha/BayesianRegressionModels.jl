@@ -28,6 +28,8 @@ instead of failing at run time.
   Adaptive centring can still miss a computed column, which can slow
   sampling without changing the model.
 
+- Model descriptions omit unused equations for bounded vector priors.
+
 - Code of `RKBRMI` that a package image holds, from the opt-in precompile
   workload or from a package's own, stays valid when StanBlocks loads and when
   a model defines `_rk_observation_source!`, `_rk_callable_source!` or

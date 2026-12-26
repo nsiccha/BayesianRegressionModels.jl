@@ -379,6 +379,10 @@ _brmd_law_prose(c,::Val{L}) where L = _brmd_text(c,:law_declared;law=L)
 _brmd_coordinates(x::BRMDescriptionComponent) = Tuple(child for child in x.children
     if length(child.id)==length(x.id)+2 && child.id[1:length(x.id)]==x.id && child.id[end-1]===:coordinate)
 
+# A coordinatewise law prints its children. Abbreviating the raw arguments
+# would emit definitions that the displayed equation never uses.
+_brmd_has_coordinates(x) = x isa BRMDescriptionComponent && !isempty(_brmd_coordinates(x))
+
 function _brmd_distribution_math(c,x::BRMDescriptionComponent)
     coordinates=_brmd_coordinates(x)
     isempty(coordinates) || return _brmd_coordinate_math(c,x,coordinates)
@@ -1197,7 +1201,7 @@ function _brmd_builtin_kind(::Val{:observation},c)
     law=rhs isa BRMDescriptionComponent ? _brmd_law(rhs.callable) : nothing
     isnothing(law) || (prose*=" "*_brmd_law_prose(c,Val(law)))
     equation=brm_description_math(c,lhs)*"\\sim{}"*_brmd_distribution_math(c,rhs)
-    if length(equation)<=160
+    if length(equation)<=160 || _brmd_has_coordinates(rhs)
         return BRMDescriptionFragment(prose=(prose,),equations=(equation,),covers=(c.id,))
     end
     definitions=String[]; notes=NamedTuple[]; counter=Ref(0)
@@ -1552,7 +1556,8 @@ function _brmd_prior_definition(p,label)
     definitions=String[]; notes=NamedTuple[]; counter=Ref(0)
     context=_brmd_render_context(c;provenance=merge(c.provenance,
         (;description_expression_scope=label)))
-    reduced=_brmd_compact_expression(context,c,definitions,notes,counter;root=true)
+    reduced=_brmd_has_coordinates(c) ? c :
+        _brmd_compact_expression(context,c,definitions,notes,counter;root=true)
     support=map(Tuple(pairs(p.support))) do (k,v)
         value=_brmd_compact_expression(context,v,definitions,notes,counter;root=true)
         localcontext=_brmd_render_context(context;notation=(context.notation...,notes...))
