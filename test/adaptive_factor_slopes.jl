@@ -331,34 +331,74 @@ function check_means()
     end
 end
 
+# Independently of either backend's slope names: margin `k` has the scale
+# `sigma * sqrt(phi[k] * R2 / (1 - R2))` and multiplies column `k` of `Z`.
+function check_r2d2_scales(rk, df, Z, X, coefficients)
+    names = layout(rk)
+    at(key) = only(findall(==(key), names))
+    stem = chopsuffix(only(filter(endswith("_r2d2_1_R2"), names)), "_r2d2_1_R2")
+    K, groups = size(Z, 2), sort(unique(df.a))
+    block = only(adaptive_centering_blocks(rk))
+    @test block isa R2D2AdaptiveCenteringBlock
+    @test [only(s.simplex).entry for s in block.scales] == 1:K
+    x = 0.7 .* randn(Xoshiro(3), length(names))
+    read = (:mu, :sigma, Symbol.(stem, ("_tau", "_r2d2_1_phi", "_r2d2_1_R2", ".L"))...)
+    query = ReactiveKernelsPPL.prepare_query(rk.model,
+        BayesianRegressionModels.rk_bound_plan(rk), read; exemplars=(x,))
+    mu, sigma, tau, phi, R2, L = Base.invokelatest(query, x)
+    @test allunique(phi)
+    scales = sigma .* sqrt.(phi .* R2 ./ (1 - R2))
+    @test tau ≈ scales
+    z = [x[at("$stem.z.$g.$k")] for g in eachindex(groups), k in 1:K]
+    effects = (z * (Diagonal(scales) * L)')[indexin(df.a, groups), :]
+    @test mu ≈ X * x[at.(coefficients)] .+ vec(sum(Z .* effects; dims=2))
+    (; names, x, mu, sigma, tau, phi, R2, L, z)
+end
+
 function check_r2d2_checkpoint()
-    model = @brm data begin
-        mu ~ 1 + factor(h) + (1 + factor(h) | a)
+    allocated(formula) = Core.eval(@__MODULE__, BayesianRegressionModels._brm("""
+        mu ~ $formula
         sigma ~ Exponential(1.0)
         sd(:, a) ~ r2d2(reference_scale=sigma)
         y .~ Normal.(mu, sigma)
+        """))
+    # `g` has the levels of `h`, so a level alone does not name a slope.
+    df = merge(data, (; g=mod1.(cld.(1:n, 3), 3) .+ 1))
+    h(level) = df.h .== level
+    f(level) = df.f .== level
+    g(level) = df.g .== level
+    one = ones(n)
+    for (formula, Z, coefficients) in (
+            ("1 + factor(h) + (1 + factor(h) | a)", hcat(one, h(3), h(4)), ["mu_h.1", "mu_h.2"]),
+            ("1 + f + (1 + f | a)", hcat(one, f("f2"), f("f3")), ["mu_f.1", "mu_f.2"]),
+            ("1 + factor(h; ref=3) + (1 + factor(h; ref=3) | a)", hcat(one, h(2), h(4)),
+                ["mu_h.1", "mu_h.2"]),
+            ("1 + factor(h) + factor(g) + (1 + factor(h) + factor(g) | a)",
+                hcat(one, h(3), h(4), g(3), g(4)), ["mu_h.1", "mu_h.2", "mu_g.1", "mu_g.2"]))
+        rk = RKBRMI(allocated(formula)(df))
+        point = check_r2d2_scales(rk, df, Z, Z, ["mu_Intercept"; coefficients])
+        check_checkpoint(rk, Coordinates(length(point.names)), point.names)
     end
-    # RK compares fitted values to column numbers in the R2D2 order check.
-    # Catch only this refusal outside @test_broken so other errors fail.
-    built = try
-        RKBRMI(model)
-        true
-    catch err
-        err isa ErrorException &&
-            err.msg == "RK backend: R2D2 margin order differs from the shared allocation" ||
-            rethrow()
-        false
+
+    # The shares go by position. Margins that are not the block's, in its
+    # order, would give a slope another slope's scale.
+    check = BayesianRegressionModels._rk_check_r2d2_margins
+    slope(source, column, level) = (; predictor=:mu,
+        coefficient=Symbol(source, :_dummy_, column), level, source)
+    design = [(; predictor=:mu, coefficient=:Intercept, level=nothing, source=nothing),
+        slope(:h, 2, 3), slope(:h, 3, 4), slope(:g, 2, 3)]
+    shares = [(; m.predictor, m.coefficient, m.level) for m in design]
+    @test isnothing(check(design, design, shares; prefix="block"))
+    for wrong in ([1, 3, 2, 4], [1, 4, 3, 2], [1, 2, 3], [1, 2, 2, 4])
+        @test_throws "R2D2 margin order" check(design[wrong], design, shares; prefix="block")
+        @test_throws "other margins than its block" check(design, design, shares[wrong];
+            prefix="block")
     end
-    @test_broken built
 
     # An explicit reference exposes the old Stan slope lookup, so the
     # checkpoint must carry the factor-slope tag even with derived scales.
-    sb = SBBRMI(@brm(data, begin
-        mu ~ 1 + factor(h; ref=3) + (1 + factor(h; ref=3) | a)
-        sigma ~ Exponential(1.0)
-        sd(:, a) ~ r2d2(reference_scale=sigma)
-        y .~ Normal.(mu, sigma)
-    end); mod=@__MODULE__)
+    model = allocated("1 + factor(h; ref=3) + (1 + factor(h; ref=3) | a)")(data)
+    sb = SBBRMI(model; mod=@__MODULE__)
     target = Base.invokelatest(StanBlocks.stan_instantiate, sb.model)
     names = BS.param_unc_names(target.model)
     block = only(adaptive_centering_blocks(sb, names))
@@ -366,6 +406,35 @@ function check_r2d2_checkpoint()
     @test block.ranef.n_terms == 3
     @test [only(s.simplex).entry for s in block.scales] == [1, 2, 3]
     check_checkpoint(sb, target, names)
+
+    # Both backends at the same parameter values. RK calls the last slope
+    # `h__ref_3_dummy_4` and Stan calls it `h__ref_3_dummy_3`.
+    rk = RKBRMI(model)
+    slopes(cells) = unique(c.margin.coefficient for c in cells.cells)
+    @test last(slopes(adaptive_centering_cells(rk))) === :h__ref_3_dummy_4
+    @test last(slopes(adaptive_centering_cells(sb, names))) === :h__ref_3_dummy_3
+    p = check_r2d2_scales(rk, df, hcat(one, h(2), h(4)), hcat(one, h(2), h(4)),
+        ["mu_Intercept", "mu_h.1", "mu_h.2"])
+    coefficient(key) = p.x[only(findall(==(key), p.names))]
+    stem = "b_mu__a_a"
+    values = Dict("sigma" => p.sigma, "$(stem)_r2d2_1_R2" => p.R2,
+        "pop_mu_beta_pop.1" => coefficient("mu_Intercept"),
+        ("cat_mu_h__ref_3_beta.$k" => coefficient("mu_h.$k") for k in 1:2)...,
+        ("$(stem)_r2d2_1_phi.$k" => p.phi[k] for k in 1:3)...,
+        ("$(stem)_L.$i.$j" => p.L[i, j] for i in 1:3, j in 1:3)...,
+        ("$(stem)_z_flat.$(3 * (g - 1) + k)" => p.z[g, k] for g in 1:4, k in 1:3)...)
+    parameters = BS.param_names(target.model)
+    @test Set(keys(values)) == Set(parameters)
+    u = BS.param_unconstrain(target.model, [values[name] for name in parameters])
+    outputs = BS.param_names(target.model; include_tp=true)
+    constrained = BS.param_constrain(target.model, u; include_tp=true)
+    of(name) = constrained[findall(startswith(name * "."), outputs)]
+    @test of("$(stem)_r2d2_tau") ≈ p.tau
+    @test of("mu") ≈ p.mu
+    plan = BayesianRegressionModels.rk_bound_plan(rk)
+    density(part) = Base.invokelatest(ReactiveKernelsPPL.prepare_query(rk.model, plan, part), p.x)
+    @test density(:prior) + sum(density(:pointwise).y) ≈
+        BS.log_density(target.model, u; propto=false, jacobian=false)
 end
 
 function check_resume()
