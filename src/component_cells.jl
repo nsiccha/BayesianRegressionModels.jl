@@ -129,6 +129,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     if isnothing(calls)
         claimed = _rk_submodel_rhs!(defs, statements, columns, bound, lhs, component, rhs)
         law = claimed.law
+        called = (claimed.component.plan,)
         merge!(input_labels, claimed.labels)
     else
         member_programs() = map(eachindex(calls)) do i
@@ -164,7 +165,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         # Centering needs each member's own levels, scales and predictor geometry.
         records = _rk_strip_adaptive_records!(copy(head.coordinates))
         level_records = head.levels
-        plans = Tuple(p.plan for p in programs)
+        plans = called = Tuple(p.plan for p in programs)
         project = any(r -> r.kind in (:ranef, :stratified_ranef, :r2d2_ranef), head.coordinates)
         if project || any(r -> r.kind === :hsgp, records)
             for p in programs
@@ -203,9 +204,12 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     # component and then over the plate. Keep the actual names at both steps.
     fitted_names = isempty(adaptive) ? Dict{Symbol,Symbol}() :
         Dict(key => fields[name] for (key, name) in head.fitted_names)
+    # A design's values are checked against the levels of a random slope
+    # (`_rk_plan_slope_levels`), and here they stand in each cell's own rows.
+    sloped = any(plan -> !isempty(_rk_plan_slope_levels(plan)), called)
     (; defs, statement=last(statements), preparations, bound, fields, sliced, fits, labels,
         coordinates=records, plans, adaptive, fitted_names, transforms, observed=responses, levels,
-        law=_rk_canonical_component_law(law))
+        sloped, law=_rk_canonical_component_law(law))
 end
 
 # Lift the member's existing fitted recipes over its input cells. Each named

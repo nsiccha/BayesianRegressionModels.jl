@@ -13,7 +13,7 @@ function _brm_rk_start_scopes!(scopes, source, records, values, path=())
         locals = filter(r -> _rk_record_in_layout(r, keys(local_values)), metadata.coordinates)
         scopes[address] = (; source=metadata.source, call,
             definition=metadata.definition, metadata.formals, constants=(;), records=locals,
-            plan=metadata.plan)
+            plan=metadata.plan, metadata.replay)
         _brm_rk_start_scopes!(scopes, metadata.source, locals, local_values, address)
     end
     scopes
@@ -30,6 +30,14 @@ function _brm_sb_start_scopes!(scopes, sb, path=())
         _brm_sb_start_scopes!(scopes, replay.fitted, address)
     end
     scopes
+end
+
+# `f(source, args...)` on a call's own model, for a reader of its coefficient names.
+# A replay's rows can lack a level that names one, so they are read with the fit's.
+function _brm_on_start_source(f, scope, args...)
+    replay = get(scope, :replay, nothing)
+    replay === nothing ? f(scope.source, args...) :
+        _brm_with_frozen_replay(() -> f(scope.source, args...), replay)
 end
 
 _brm_component_start_pairs(inits) = inits
@@ -60,13 +68,13 @@ function _brm_component_start_inits(scopes, inits)
             "brm_start: component_inits repeats scope $(repr(path))"))
         values isa NamedTuple || throw(ArgumentError(
             "brm_start: component $(repr(path)) takes a NamedTuple of local parameter values"))
-        source = scopes[path].source
+        scope = scopes[path]
         # A key naming one of the call's own linear predictors or `|ID|`
         # blocks takes the top-level `inits` grammar; `_brm_start_targets`
         # parses it against the call's model.
         result[path] = NamedTuple{keys(values)}(map(keys(values)) do key
             value = getproperty(values, key)
-            _brm_component_formula_key(source, key) ? value :
+            _brm_on_start_source(_brm_component_formula_key, scope, key) ? value :
                 _brm_component_start_value(path, value)
         end)
     end
@@ -183,9 +191,9 @@ function _brm_rk_start_components!(writes, effects, rk, records, values, inits,
         for (path, scope) in scopes)
     for (path, scope) in scopes
         explicit = get(starts, path, (;))
-        (; formula) = _brm_component_split_inits(scope.source, explicit)
+        (; formula) = _brm_on_start_source(_brm_component_split_inits, scope, explicit)
         _brm_component_start_context(path) do
-            for target in _brm_component_formula_targets(scope.source, formula)
+            for target in _brm_on_start_source(_brm_component_formula_targets, scope, formula)
                 _brm_rk_start_writes!(writes, Val(target.kind), target, scoped[path], values)
                 target.kind === :ranef && !isnothing(target.effects) || continue
                 entry = (; target, owner=_brm_rk_scope_owner(scope),
@@ -200,7 +208,7 @@ function _brm_rk_start_components!(writes, effects, rk, records, values, inits,
     for (path, scope) in scopes
         parameters = Dict(r.declaration => r for r in scope.records
             if r.kind in (:scalar, :vector, :lkj_cholesky))
-        explicit = _brm_component_split_inits(scope.source, get(starts, path, (;))).locals
+        explicit = _brm_on_start_source(_brm_component_split_inits, scope, get(starts, path, (;))).locals
         for (name, value) in pairs(explicit)
             haskey(parameters, name) || throw(ArgumentError(
                 "brm_start: $(repr(path)) has no sampled local parameter `$name`"))
@@ -306,11 +314,11 @@ function _brm_sb_start_components!(writes, deferred, sb, d, names, inits, compon
     scoped(path) = get!(() -> _brm_sb_component_scope(scopes[path], path, names, d),
         locals, path)
     for (path, scope) in scopes
-        (; formula) = _brm_component_split_inits(scope.source, get(starts, path, (;)))
+        (; formula) = _brm_on_start_source(_brm_component_split_inits, scope, get(starts, path, (;)))
         isempty(formula) && continue
         own = scoped(path)
         _brm_component_start_context(path) do
-            for target in _brm_component_formula_targets(scope.source, formula)
+            for target in _brm_on_start_source(_brm_component_formula_targets, scope, formula)
                 local_deferred = (; absorbed=Dict{Symbol,Vector{Pair{Symbol,Float64}}}(),
                     s2z=Dict{Symbol,Vector{Pair{Symbol,Float64}}}(),
                     claimed=Dict{Tuple{Symbol,Int},NamedTuple}(), blocks=NamedTuple[])
@@ -331,7 +339,7 @@ function _brm_sb_start_components!(writes, deferred, sb, d, names, inits, compon
     end
     for (path, scope) in scopes
         local_output = _brm_sb_component_start_outputs(d, submodels[path], output_names, model_names)
-        explicit = _brm_component_split_inits(scope.source, get(starts, path, (;))).locals
+        explicit = _brm_on_start_source(_brm_component_split_inits, scope, get(starts, path, (;))).locals
         for (name, value) in pairs(explicit)
             _brm_is_prior_declaration(scope.source, name) || throw(ArgumentError(
                 "brm_start: component $(repr(path)) `$name` is not a sampled local parameter"))

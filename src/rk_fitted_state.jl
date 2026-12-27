@@ -1303,8 +1303,13 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     for ((tag, name), T) in state.fits
         tag === :omitted_response && (absent[name] = _BRMAbsentResponse{T}(name, true))
     end
-    rebound = _brm_rebind_brmi(_rk_declare_scalars(_brm_resolve_optional_priors(template),
-        state.scalars), _BRMReplayData(new_data, absent))
+    training = merge(state.scalars, _rk_kept_joint_groups(template, state, groups))
+    # An optional prior stays if the fit has its address, also where the new rows
+    # lack the level it names.
+    resolved = _brm_with_frozen_replay(() -> _brm_resolve_optional_priors(template),
+        _BRMFrozenReplay(training, groups, state.fits, nothing))
+    rebound = _brm_rebind_brmi(_rk_declare_scalars(resolved, state.scalars),
+        _BRMReplayData(new_data, absent))
     # Earlier partial exports lack the element type of an omitted response.
     # Refuse a new data binding for it. Some response names are internal
     # likelihood inputs, so check the rebound model before refusing.
@@ -1317,7 +1322,6 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
             "record of that response column. Reopen without `$name` and export " *
             "the fitted state again with `brm_fitted_state`."))
     end
-    training = merge(state.scalars, _rk_kept_joint_groups(template, state, groups))
     retained = _rk_frozen_subset(state, _rk_resampled_fit_inputs(state, groups))
     fits = _rk_replay_prior_arguments(state, retained.values, _brm_collection_axes(rebound))
     frozen = _BRMFrozenReplay(training, groups, fits, record)
@@ -2065,6 +2069,17 @@ end
 Base.@nospecializeinfer _rk_fitted_state(@nospecialize(rk::RKBRMI)) =
     rk.fitted === nothing ? nothing : rk.fitted.state
 
+# The model a backend retains, its prior addresses resolved. A data-free replay
+# holds its own rows, and they can lack a level an address names: the fit's
+# levels say what the address reaches.
+_rk_resolved_parent(parent, fitted, rows) = _brm_resolve_prior_addresses(parent)
+_rk_resolved_parent(parent, fitted::_RKFittedReplay, rows::_RKReplayRows) =
+    _brm_with_frozen_replay(() -> _brm_resolve_prior_addresses(parent), rows.frozen)
+
+# `f(parent(rk))`, for a reader of the model's coefficient names.
+_rk_on_named_parent(f, rk::RKBRMI) = rk.fitted === nothing || rk.replay_rows === nothing ?
+    f(parent(rk)) : _brm_with_frozen_replay(() -> f(parent(rk)), rk.replay_rows.frozen)
+
 # The fit-role inputs a resampled grouping's values are refitted from.
 _rk_resampled_fit_inputs(state::BRMFittedState, groups) =
     Set{Symbol}(input for (input, column) in state.fit_twins if column in groups)
@@ -2165,7 +2180,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     program, bound, model = _rk_fitted_build(emitted, plan, frozen, previous;
         declaration=state.declaration)
     model_plan = previous !== nothing && model === previous.model ? previous.model_plan : plan
-    backend = RKBRMI(_brm_resolve_optional_priors(template), plan, model;
+    backend = RKBRMI(template, plan, model;
         program, bound, source=template, fitted=_RKFittedReplay(state, frozen, groups), model_plan,
         replay_rows,
         draw_binding=previous !== nothing && isempty(groups) &&

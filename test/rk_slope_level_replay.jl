@@ -17,14 +17,24 @@ const fit_rows = (; h=levels, t=texts, c=CA.categorical(texts; levels=["top", "n
     y=[0.4sin(2.1i) for i in 1:n])
 take(d, I) = map(v -> v[I], d)
 
+# A component call plans its body on its own rows.
+@brm function sloped(h, a, x)
+    eta ~ 1 + x + (1 + factor(h) | p | a)
+    sd(eta, p, h_dummy_3) ~ Exponential(0.3)
+    return eta
+end
+
 const models = (;
+    # The priors name a level's slope by the grouping column.
     correlated=@brm(begin
         mu ~ 1 + x + (1 + factor(h) | a)
+        sd(mu, a, h_dummy_3) ~ Exponential(0.3)
+        cor(:, a) ~ LKJCholesky(3, 2)
         sigma ~ Exponential(1)
         y .~ Normal.(mu, sigma)
     end),
     independent=@brm(begin
-        mu ~ 1 + factor(h; ref=3) + x + (1 + factor(h) || a)
+        mu ~ 1 + factor(h; ref=3) + x + (1 + factor(h; ref=3) || a)
         sigma ~ Exponential(1)
         y .~ Normal.(mu, sigma)
     end),
@@ -37,6 +47,7 @@ const models = (;
     addressed=@brm(begin
         mu ~ 1 + x + (1 + factor(h; ref=3) | p | a)
         sd(mu, p, h__ref_3_dummy_3) ~ Exponential(0.3)
+        optional(sd(mu, p, h__ref_3_dummy_4)) ~ Exponential(0.2)
         sigma ~ Exponential(1)
         y .~ Normal.(mu, sigma)
     end),
@@ -59,6 +70,11 @@ const models = (;
     end),
     integer_categorical=@brm(begin
         mu ~ 1 + x + (1 + factor(k) | a)
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+    end),
+    component=@brm(begin
+        mu ~ sloped(h, a, x)
         sigma ~ Exponential(1)
         y .~ Normal.(mu, sigma)
     end))
@@ -96,6 +112,109 @@ for (label, model) in pairs(models)
             c=CA.categorical(["lo", "new"]), k=CA.categorical([2, 9])))
         @test_throws r"value `(9|new)` is not a training level" reprocess(fit, unseen)
         @test_throws r"value `(9|new)` is not a training level" RKBRMI(model(unseen), state)
+        # The binder replans the first design of a kind, and only checks the next.
+        binder = rk_design_binder(fit)
+        binder(take(fit_rows, 1:2))
+        @test_throws r"value `(9|new)` is not a training level" binder(unseen)
+    end
+end
+
+@stestset "slope levels: start values of a replay" begin
+    block = (; p=(; sd=[0.5, 0.6, 0.7]))
+    for (model, start) in (models.addressed => rk -> brm_start(rk, block),
+            models.component => rk -> brm_start(rk, (;); component_inits=[:mu => block]))
+        fit = RKBRMI(model(fit_rows))
+        design = take(fit_rows, [1])
+        for replay in (reprocess(fit, design), RKBRMI(model(design), brm_fitted_state(fit)))
+            @test start(replay) == start(fit)
+        end
+    end
+end
+
+# Every fitted row holds the reference, so the fit has no slope of `c`. Another
+# level must not pass as the reference.
+@stestset "slope levels: a fit of one level" begin
+    pool = ["top", "lo"]
+    one = merge(fit_rows, (; c=CA.categorical(fill("top", n); levels=pool)))
+    other = merge(take(fit_rows, 1:2), (; c=CA.categorical(["top", "lo"]; levels=pool)))
+    fit = RKBRMI(models.categorical(one))
+    @test length(layout(reprocess(fit, take(one, [1])))) == length(layout(fit))
+    @test_throws "value `lo` is not a training level" reprocess(fit, other)
+    @test_throws "value `lo` is not a training level" RKBRMI(models.categorical(other),
+        brm_fitted_state(fit))
+    binder = rk_design_binder(fit)
+    binder(take(one, 1:2))
+    @test_throws "value `lo` is not a training level" binder(other)
+end
+
+# The binder checks a component's slope by the column the caller passes. It replans
+# a design whose values it cannot trace to a column.
+@brm function nested(h, a, x)
+    inner ~ sloped(h, a, x)
+    return inner
+end
+@brm function shifted(h, a, x)
+    h = h .+ 1
+    eta ~ 1 + x + (1 + factor(h) | p | a)
+    return eta
+end
+@brm function member(r)
+    eta ~ 1 + (1 + factor(r.h) | p | r.a)
+    return sum(eta)
+end
+@stestset "slope levels: components in the design binder" begin
+    calls = (@brm(begin
+        mu ~ nested(h, a, x)
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+    end), @brm(begin
+        mu ~ shifted(h, a, x)
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+    end))
+    for model in calls
+        binder = rk_design_binder(RKBRMI(model(fit_rows)))
+        binder(take(fit_rows, 1:2))
+        @test binder(take(fit_rows, 2:3)) isa NamedTuple
+        @test_throws r"value `(9|10)` is not a training level" binder(
+            merge(take(fit_rows, 1:2), (; h=[2, 9])))
+    end
+    records(last) = (; y=[0.1, 0.2], records=[(; id="u", h=[2, 3, 4, 2], a=["a", "b", "a", "b"]),
+        (; id="v", h=[3, 4, 2, last], a=["a", "b", "a", "b"])])
+    model = @brm begin
+        for r in records
+            z[r.id] ~ member(r)
+        end
+        sigma ~ Exponential(1)
+        y .~ Normal.(z, sigma)
+    end
+    binder = rk_design_binder(RKBRMI(model(records(2))))
+    binder(records(2))
+    @test binder(records(3)) isa NamedTuple
+    @test_throws "value `9` is not a training level" binder(records(9))
+end
+
+@stestset "slope levels: a categorical column is bound as given" begin
+    rows = merge(fit_rows, (; c=CA.compress(fit_rows.c)))
+    fit = RKBRMI(models.categorical(rows))
+    # A column of the fit's type reuses its graph, and the binder finds it.
+    @test reprocess(fit, take(rows, 1:6)).model === fit.model
+    binder = rk_design_binder(fit)
+    binder(take(rows, 1:6))
+    @test !BRM._rk_design_planned(only(values(binder.classes)))
+end
+
+# Which declared levels the rows hold, and in which order, is data: a slice or
+# window with the same coefficients keeps the preprocessing of the last one.
+@stestset "slope levels: a slice of the rows" begin
+    fit = RKBRMI(models.categorical(fit_rows))
+    state = brm_fitted_state(fit)
+    @test state.fits[(:observed_levels, :c)] == ["top", "lo", "mid"]
+    without_reference = findall(!=("top"), texts)
+    for rows in (n:-1:1, without_reference)
+        slice = RKBRMI(models.categorical(take(fit_rows, rows)))
+        @test layout(slice) == layout(fit)
+        @test isnothing(BRM._brm_svi_check_preprocessing(slice, state, ()))
     end
 end
 

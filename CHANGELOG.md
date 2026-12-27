@@ -66,7 +66,13 @@ instead of failing at run time.
   "the new data changes the fitted RK program" or "has a single observed level".
   The replay keeps the fit's coordinates, and its predictions are those of the
   same rows inside a larger replay. A level the fit never saw is refused, and the
-  message names it. `SBBRMI` already replayed such rows.
+  message names it. `SBBRMI` already replayed such rows. `brm_start` on a replay
+  takes the fit's block scales, also inside a component call.
+- `rk_design_binder(rk)` now refuses a level the fit never saw in the column of a
+  random factor slope, also inside a component call. From the second design of a
+  kind on, it read such a level as the reference level without a message. Check
+  the predictions of a binder that may have been given such rows. `reprocess`
+  already refused them.
 - A saved state from an earlier version replays such rows too, except with a slope
   over a `CategoricalVector` of text: it does not say which declared levels the
   fit observed. It still replays rows that hold every level. For other rows,

@@ -799,6 +799,31 @@ function _rk_plan_component_labels(plan::_RKValuePlan)
     end
     labels
 end
+
+# Every random slope's categorical column and the levels it may take, a component
+# call's by the column the caller passes. `nothing` stands for a column the design
+# does not hold: one the call or the component computes, or a record member's.
+_rk_plan_slope_levels(plan) = Pair{Union{Nothing,Symbol},AbstractVector}[
+    source => levels for (source, levels) in _rk_regression(plan).slope_levels]
+function _rk_plan_slope_levels(plan::_RKValuePlan)
+    slopes = _rk_plan_slope_levels(plan.regression)
+    for assignment in _brm_statements(plan.assignments)
+        if assignment isa _RKPreparedSubmodelAssignment
+            call = assignment.component
+            call === nothing && continue
+            for (source, levels) in _rk_plan_slope_levels(call.plan)
+                push!(slopes, get(call.inputs, source, nothing) => levels)
+            end
+        elseif assignment isa _RKPreparedKernelAssignment
+            for statement in assignment.body
+                _rk_is_cell_component(statement) || continue
+                _rk_prepared_cell_component(statement).sloped && push!(slopes, nothing => Any[])
+            end
+        end
+    end
+    slopes
+end
+
 function _rk_fit_inputs(derived)
     inputs = Dict{Symbol,Symbol}()
     for spec in derived
@@ -1023,6 +1048,14 @@ Base.@nospecializeinfer function _rk_design_checks(binder::RKDesignBinder, plan,
             add(design -> _brm_car_row_idx(nodes,
                 _brm_car_labels(_brm_df_column(design, source), "area")), (source,))
         end
+    end
+    for (source, levels) in _rk_plan_slope_levels(plan)
+        if !has(source)
+            push!(derived, Symbol(something(source, :component), "#slope_levels"))
+            continue
+        end
+        add(design -> _brm_apply_fitted_levels(levels,
+            _brm_df_column(design, source); prefix="RK reprocess"), (source,))
     end
     for kernel in _rk_plan_kernels(plan)
         _rk_design_cell_check!(add, kernel, has)

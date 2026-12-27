@@ -3747,8 +3747,10 @@ transformed column, and a saved state from before the variances were kept.
 factor needs no row of every fitted level. On rows without a level, and on one
 row of each level, its coordinates, prior density and predictions are the fit's,
 from the fit and from its saved state. It covers correlated and independent
-slopes, one effect per level, a changed reference, an addressed scale prior, and
-integer, text and categorical columns. A level the fit never saw is refused.
+slopes, one effect per level, a changed reference, priors that name a level,
+integer, text and categorical columns, and a component call. A level the fit
+never saw is refused, also by `rk_design_binder` on a later design and where the
+fit saw one level alone. Start values address a replay's blocks as the fit's.
 
 `rk_coordinate_transport.jl` checks the public complete semantic RK/Stan
 coordinate map: scalar and population coefficients, categorical reference and
