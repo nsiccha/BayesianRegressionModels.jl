@@ -536,7 +536,9 @@ the Stan density with [`brm_stan_logdensity_to_rk`](@ref). Confirm the
 physical agreement at concrete points with
 [`brm_check_coordinate_transport`](@ref).
 
-For an already retained artifact build, use `RKBRMI(brmi, artifact.plan, built)`
+To save the fit's coordinates, pass `rk = RKBRMI(brmi)` to
+`BayesianRegressionModels.emit_rk_artifact(rk; case_id)`. For an already
+retained artifact build, use `RKBRMI(brmi, artifact.plan, built)`
 with the original `brmi`, artifact plan and `built = build_kernel(bound)`.
 That constructor wraps the exact values without translating or building again.
 Use the full fit for coordinate transport. Known coverage boundaries
@@ -969,7 +971,7 @@ end
 # block's ordered `margins`.
 function _brm_transport_sb_margins(record, block, margins)
     K = length(record.margins)
-    K == block.n_terms || error(
+    K == block.n_terms || _brm_transport_error(:parameterization_mismatch,
         "brm_coordinate_transport: random-effect block `$(block.binding)` has " *
         "$K RK and $(block.n_terms) SB margins")
     positions = _brm_ranef_positions(record.margin_keys, _brm_ranef_margin_key.(margins),
