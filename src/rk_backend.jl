@@ -764,8 +764,11 @@ to SBBRMI's field through the separation's exact linear map.
 
 The three-argument constructor wraps an existing artifact build without
 planning, translation or kernel construction.
-Pass the original `brmi`, `artifact.plan` from `emit_rk_artifact(brmi; case_id)`,
-and that artifact's `built = build_kernel(rk_translate_artifact(artifact))`.
+Pass the original `brmi`, `artifact.plan` and that artifact's
+`built = build_kernel(rk_translate_artifact(artifact))`. For the fit's
+coordinates, save `artifact = BayesianRegressionModels.emit_rk_artifact(rk; case_id)`
+from `rk = RKBRMI(brmi)`. The source-only form on `brmi` precedes the
+decision to split shared effects between fitted and generated predictors.
 The wrapper retains these exact values; the caller must preserve their common
 provenance. Retain the bound program separately for
 queries. This constructor supports coordinate transport and its physical check

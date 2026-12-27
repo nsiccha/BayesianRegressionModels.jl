@@ -3556,7 +3556,12 @@ what it reads:
 
 ## Chunking heavy suites
 
-`rk_retained_transport.jl` attaches `RKBRMI(brmi, artifact.plan, built)` to
+`rk_artifact.jl` checks export from both the original model and its fit,
+including callable names that change on each emission and a joint population
+block split by predictor activity. `rk_retained_transport.jl` saves and
+reopens the fit of a shared subject block with one response absent, checks
+its coordinates against Stan, and also covers both responses observed.
+It attaches `RKBRMI(brmi, artifact.plan, built)` to
 the artifact route's existing build. It checks normalized compiled Stan
 densities, every ordinary Reverse coordinate and the physical-check return
 schema. A replay without one response also checks coordinate transport against

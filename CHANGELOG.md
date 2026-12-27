@@ -58,6 +58,17 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.178
+
+- `BayesianRegressionModels.emit_rk_artifact(rk; case_id)` saves the final
+  plan and source of `rk = RKBRMI(brmi)`. Use it to replay a fit or compare
+  its coordinates with Stan. The existing call on `brmi` captures source
+  before activity analysis, when effects shared with an absent response
+  can still be in the sampled block.
+- When a random-effect block has different numbers of margins in RK and
+  Stan, `brm_coordinate_transport` now throws `BRMCoordinateTransportError`
+  with reason `:parameterization_mismatch`. The message keeps both counts.
+
 ## 0.3.177
 
 - `rk_centering_cells` now covers random-effect blocks with factor slopes,
