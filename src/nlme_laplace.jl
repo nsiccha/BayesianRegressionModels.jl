@@ -787,9 +787,11 @@ effects are drawn from its Laplace approximation, the Gaussian at its
 conditional mode with covariance (−H_i)⁻¹, or, with `conditional = K > 0`, from
 its exact conditional posterior by importance resampling: `K` proposals per
 unit from that Gaussian, weighted by the model's conditional density, one
-resampled. All units' `k`-th proposals are scored by one model evaluation. A
-proposal at which an ODE solve fails or the density is not finite has weight
-zero; where a unit has no other proposal, the call is an error.
+resampled. One model evaluation scores all units' `k`-th proposals together.
+A failed ODE solve can prevent scoring the other units in that evaluation.
+If a unit has no finite log weight, BRM scores its `K` proposals again with
+the other units at their modes. A failed solve or nonfinite density gives
+the proposal zero weight. If no proposal is usable, the call raises an error.
 
 - `draws` — the model's packed unconstrained coordinates (rows, the order of
   `rk_restore_draws`) × draws; its population rows are `P`. Pass it to
