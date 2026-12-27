@@ -3391,6 +3391,8 @@ function _rk_fit_twin!(derived::Vector{_RKDerivedSpec},
     label = _rk_fit_label(vname)
     for spec in derived
         spec.label === label && return spec.name
+        # A fitted anchor's input (`standardize(x)` reads one) is its own twin.
+        spec.name === vname && _rk_fit_twinned(spec.label) !== nothing && return vname
     end
     haskey(data, vname) && return _rk_fit_input!(derived, columns, taken, vname,
         _brm_fit_input_source(vname, data[vname]))
@@ -6546,6 +6548,16 @@ Base.@nospecializeinfer function _rk_horseshoe_priors(@nospecialize(brmi::BRMI),
     priors
 end
 
+# An R2D2 budget's column variances read fit-role copies of the `terms`' columns,
+# so a frozen `reprocess` keeps the training variances (`_rk_fit_twin!`).
+function _rk_fit_variance_columns!(derived, columns, taken, data, terms)
+    for term in terms, column in term.columns
+        term.kind in (:continuous, :factor) && column isa Symbol &&
+            (haskey(data, column) || any(d -> d.name === column, derived)) &&
+            _rk_fit_twin!(derived, columns, taken, data, column)
+    end
+end
+
 # Flat whole-predictor R2D2 (SB `_sb_emit_r2d2_params!` /
 # `_sb_emit_r2d2_popefs!` mirror): the shared `_BRMR2D2Plan` (R2 prior,
 # share indices, alpha, tau literal-or-nothing) becomes an
@@ -6561,13 +6573,7 @@ Base.@nospecializeinfer function _rk_plan_r2d2_prior(@nospecialize(brmi::BRMI), 
         taken::Set{Symbol}, columns::Dict{Symbol,AbstractVector};
         data::AbstractDict, derived::Vector{_RKDerivedSpec})
     prefix = "RK backend"
-    # The budget's column variances read fit-role copies of the columns, so a
-    # frozen `reprocess` keeps the training variances (`_rk_fit_twin!`).
-    for term in terms, column in term.columns
-        term.kind in (:continuous, :factor) && column isa Symbol &&
-            (haskey(data, column) || any(d -> d.name === column, derived)) &&
-            _rk_fit_twin!(derived, columns, taken, data, column)
-    end
+    _rk_fit_variance_columns!(derived, columns, taken, data, terms)
     for term in terms
         # The mo contrast is parameter-derived, so no data variance
         # exists (the thin layer rejects it too); gp latents have no
@@ -6722,14 +6728,9 @@ end
 
 # The joint `sd(:, ID) ~ r2d2(...; include=(:population, ...))` budget
 # allocates `target`'s population columns by their sample variances too
-# (`_rk_ast_r2d2m2_population!`). A model built on its own data refuses a
-# constant allocated column (`_brm_check_r2d2_column_variances`); a frozen
-# replay evaluates the fit's draws on other rows and is not checked. The
-# allocation names the predictor's coefficient labels; a label without a
-# materialized design column of that name is not checked here.
-function _rk_check_joint_r2d2_variances(design, ranef_buckets, target::Symbol; prefix)
-    _brm_frozen_replay() === nothing || return nothing
-    labels = Symbol[c.label for c in design.columns]
+# (`_rk_ast_r2d2m2_population!`): `target`'s allocation in each such budget.
+function _rk_joint_r2d2_allocations(ranef_buckets, target::Symbol)
+    allocations = NamedTuple[]
     seen = Set{UInt}()
     for ((predictor, _, _), bucket) in ranef_buckets
         predictor === target && bucket !== nothing || continue
@@ -6741,6 +6742,33 @@ function _rk_check_joint_r2d2_variances(design, ranef_buckets, target::Symbol; p
         allocation === nothing && continue
         objectid(bucket) in seen && continue
         push!(seen, objectid(bucket))
+        push!(allocations, allocation)
+    end
+    allocations
+end
+
+# The fit-role copies of the columns a joint budget allocates by.
+function _rk_fit_joint_r2d2_columns!(derived, columns, taken, data, terms, ranef_buckets,
+        target::Symbol)
+    for allocation in _rk_joint_r2d2_allocations(ranef_buckets, target)
+        names = Set{Symbol}(label for (label, share) in
+            zip(allocation.labels, allocation.share_idx) if share != 0)
+        union!(names, (c.address for c in allocation.cats))
+        _rk_fit_variance_columns!(derived, columns, taken, data,
+            filter(t -> t.addressee in names ||
+                any(in(names), get(t.options, :labels, ())), terms))
+    end
+end
+
+# A model built on its own data refuses a constant allocated column
+# (`_brm_check_r2d2_column_variances`); a frozen replay evaluates the fit's
+# draws on other rows and is not checked. The allocation names the predictor's
+# coefficient labels; a label without a materialized design column of that name
+# is not checked here.
+function _rk_check_joint_r2d2_variances(design, ranef_buckets, target::Symbol; prefix)
+    _brm_frozen_replay() === nothing || return nothing
+    labels = Symbol[c.label for c in design.columns]
+    for allocation in _rk_joint_r2d2_allocations(ranef_buckets, target)
         values = Any[let i = findfirst(==(Symbol(label)), labels)
                 i === nothing ? nothing : design.columns[i].values
             end for label in allocation.labels]

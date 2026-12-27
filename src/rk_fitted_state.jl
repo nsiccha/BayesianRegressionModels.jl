@@ -1347,10 +1347,12 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     emitted = _rk_emit_ast(plan; documentation, coordinates=records)
     # The roles RKPPL finds in a candidate program, lowered once with the state's
     # fitted values. A program of another spelling than the state's does not
-    # define the names those values freeze, so it has no roles to read here.
+    # define the names those values freeze, or reads a value the state does not
+    # hold, so it has no roles to read here.
     known_roles = IdDict{Any,Any}()
     roles(candidate, candidate_plan) = get!(known_roles, candidate) do
-        _rk_defines_frozen(candidate, retained) ?
+        _rk_defines_frozen(candidate, retained) &&
+            _rk_reads_only_held(candidate, candidate_plan, state) ?
             _rk_emitted_roles(candidate, candidate_plan, retained) : nothing
     end
     # The model stated whole, in this spelling or an earlier one, is the stored
@@ -1922,6 +1924,18 @@ function _rk_defines_frozen(emitted, frozen)
     defined = Set{Symbol}()
     foreach(statement -> _rk_source_assignments!(defined, statement), emitted.main.args)
     all(in(defined), keys(frozen.values))
+end
+
+# Whether `state` holds every fitted value that a statement of `emitted` reads.
+# One from a version that kept fewer of them does not.
+function _rk_reads_only_held(emitted, plan, state)
+    fitted = _rk_fitted_definitions(emitted, plan,
+        Set{Symbol}(keys(_rk_plan_fit_inputs(plan))))
+    held = keys(state.fitted.values)
+    all(_rk_statement_reads(emitted, plan)) do (statement, reads)
+        _rk_fitted_definition(statement, fitted) !== nothing ||
+            all(name -> !haskey(fitted, name) || name in held, reads)
+    end
 end
 
 # Of two (stored, replay) pairs, the one whose replay agrees longer with the

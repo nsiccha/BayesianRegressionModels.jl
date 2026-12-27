@@ -199,7 +199,8 @@ rk-laws-2 = [
     "rk_observation_events.jl", "rk_observation_source_arity.jl",
     "rk_observation_source_names.jl", "rk_observed_callable_law.jl", "rk_observed_graph_law.jl",
     "rk_observed_response_terms.jl", "rk_prior_regimes.jl", "rk_prior_spellings.jl",
-    "rk_r2d2_priors.jl", "rk_restricted_prior_regimes.jl", "rk_shape_scale_mixtures.jl",
+    "rk_r2d2_priors.jl", "rk_r2d2_replay.jl", "rk_restricted_prior_regimes.jl",
+    "rk_shape_scale_mixtures.jl",
 ]
 rk-laws-3 = [
     "rk_stan_priors.jl", "rk_studentt_scale_priors.jl", "rk_term_prior_scalars.jl",

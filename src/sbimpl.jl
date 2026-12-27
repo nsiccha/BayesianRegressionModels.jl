@@ -7227,15 +7227,29 @@ function _sb_cat_entries(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
         record = isnothing(frozen_preproc) ? nothing :
             get(frozen_preproc, Symbol(name(t), :_idx), nothing)
         frozen = !isnothing(record) && record.kind === :factor
-        n_levels = frozen ? length(record.const_) :
-            first(_brm_level_index(_sb_cat_levels(t)))
         # The fitted level order, reference first: `_sb_emit_cat!`'s coefficients.
-        levels = frozen ? record.const_ : _brm_fit_levels(_sb_cat_levels(t))
+        levels = frozen ? record.const_ : _sb_replayed_cat_levels(rhs, t)
+        n_levels = length(levels)
         push!(entries, (; address=name(t),
                           emitted=_sb_cat_block_name(emitted_lp, name(t)),
                           term=t, cellmeans, n_levels, levels))
     end
     entries
+end
+
+# The levels of the categorical term `t` of the formula `rhs`. A releveled factor
+# carries its fitted ones. RKBRMI's frozen replay codes any other term as the
+# shared design does, by the fit's levels.
+function _sb_replayed_cat_levels(rhs, t)
+    raw = _sb_cat_levels(t)
+    (raw isa _SBLeveledVector || isnothing(_brm_frozen_replay())) && return _brm_fit_levels(raw)
+    for term in _brm_additive_terms(rhs)
+        _brm_categorical_term_block(term) === name(t) || continue
+        columns = _brm_population_columns(term; cellmeans=true)
+        isnothing(columns) || isempty(columns) ||
+            return first(columns).preprocess.const_.levels
+    end
+    _brm_fit_levels(raw)
 end
 
 # Per-level addresses of a predictor's cell-mean block: `<c>_lvl_<k>` ->
@@ -11413,7 +11427,8 @@ function _sb_string_factor_column(term, inner, data::AbstractVector)
     any(ismissing, values) && error(
         "sbimpl: `factor($(name(inner)))` has missing values; a categorical " *
         "predictor needs a level on every row")
-    fit = _brm_fit_levels(values)
+    fit = _sb_named_fit(raw -> _brm_fit_levels(_brm_factor_values(raw)), :factor_levels,
+        name(inner), data, training -> get(training, name(inner), data))
     isempty(fit) && error("sbimpl: `factor($(name(inner)))` observes no level")
     ref = get(getkwargs(term), :ref, first(fit))
     levels = _sb_string_factor_levels(fit, ref, name(inner))
@@ -12990,6 +13005,18 @@ _sb_predictor_term!(stmts, data, ::typeof(car), t;
         submodel, term_overrides, t; data, stem=col_name, keys_...)))
     col_name
 end
+
+# `fit(values)`, where RKBRMI resolves a formula's coefficient names here. On its
+# frozen replay (`_brm_frozen_replay`) this is the fit the shared design reads
+# under the same key, since the replay's rows can be too few or lack a level.
+# Nothing is recorded, and a state without that fit reads the rows.
+function _sb_named_fit(fit, tag::Symbol, source::Symbol, values, training)
+    replay = _brm_frozen_replay()
+    (isnothing(replay) || source in replay.resample) && return fit(values)
+    isnothing(replay.fits) && return fit(training(replay.training))
+    haskey(replay.fits, (tag, source)) ? replay.fits[(tag, source)] : fit(values)
+end
+
 # Vector-wise wrapper predictors: `zscale`, `standardize`, and `center`
 # need the whole inner column to compute (mean / sd are not element-wise),
 # so the generic broadcast-based fallback in `_sb_materialize_vec` won't
@@ -13020,7 +13047,9 @@ for (fn, kind, fitf, applyf) in (
         _sb_claim_generated_name!(data, cn, $(QuoteNode(kind)), inner)
         frozen = _sb_frozen_preproc_entry(data, cn, $(QuoteNode(kind)), inner)
         v = _sb_term_rows(_sb_materialize_vec(inner), inner)
-        c = isnothing(frozen) ? $fitf(v) : frozen.const_
+        c = isnothing(frozen) ? _sb_named_fit($fitf, $(QuoteNode(kind)), cn, v,
+            training -> collect(Float64, _brm_replay_expression(inner, training))) :
+            frozen.const_
         v_t = $applyf(c, v)
         data[cn] = v_t
         _sb_record_preproc!(data, cn, PreprocEntry($(QuoteNode(kind)), c, inner, false))

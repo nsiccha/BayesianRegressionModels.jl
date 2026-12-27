@@ -3732,6 +3732,12 @@ factor design columns, sampled latent references, partial per-margin ICCs and
 conflicting allocation statements. The two original synthetic formulas retain
 their separate active sampled reference scales.
 
+`rk_r2d2_replay.jl` checks that a frozen replay of an R2D2 budget, from the fit
+or its saved state, keeps the fit's column variances: its prior density and its
+predictions are the fit's on fewer rows, on one row, on constant columns and
+without a fitted level. It also covers redrawn groups, a budget over a
+transformed column, and a saved state from before the variances were kept.
+
 `rk_coordinate_transport.jl` checks the public complete semantic RK/Stan
 coordinate map: scalar and population coefficients, categorical reference and
 cell-mean coding, grouping levels, random-effect scales and standardized draws,

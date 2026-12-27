@@ -293,10 +293,16 @@ end
             (:left, 2, [2,3], (; left=["D","B","D"], right=["B","C"], ya=zeros(3), yb=zeros(2))),
             (:right, 1, [1,2], (; left=["A","B"], right=["D","A","D"], ya=zeros(2), yb=zeros(3))))
         binder = rk_design_binder(fit; resample_groups=group)
-        @test_throws "random-effect R2D2M2 budget" binder(design)
         block = only(keys(binder.level_inputs))
         read = prepare_query(fit.model, rk_bound_plan(fit), (block,))
-        actual = rk_new_population_effects(binder, design, U; seed=28)[block]
+        effects = rk_new_population_effects(binder, design, U; seed=28)
+        actual = effects[block]
+        # The whole design binds too: each row reads its label's effect.
+        a, b = joined_values(fit, binder, design, U, effects)
+        labels = sort(unique([design.left; design.right]))
+        rows(column) = indexin(column, labels)
+        @test a ≈ actual[rows(design.left), 1, :]
+        @test b ≈ actual[rows(design.right), 2, :]
         for j in axes(U, 2)
             old = unwrap_one(Base.invokelatest(read, U[:, j]))
             @test actual[1:2, retained, j] == old[old_rows, retained]

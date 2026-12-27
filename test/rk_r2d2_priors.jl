@@ -106,11 +106,11 @@ end
             # them before the executable recipes. Their names and values
             # remain available through the public bound-data surface.
             bound = rk_bound_data(backend)
+            @test bound[:x_fit_var] ≈ var(data.x)
             for predictor in (:mu_a, :mu_b)
-                @test bound[Symbol(predictor, "_x_r2d2_variance")] ≈ var(data.x)
                 if categorical
                     for (index, level) in enumerate((2, 3))
-                        name = Symbol(predictor, "_c_r2d2_", index, "_variance")
+                        name = Symbol(predictor, "_c_r2d2_", index, "_indicator_var")
                         @test bound[name] ≈ var(data.c .== level)
                     end
                 end
