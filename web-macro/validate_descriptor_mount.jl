@@ -126,7 +126,8 @@ end # module SmokeModel
     @test occursin(d.id, summary_md)
 
     # Reflection nodes carry the descriptor's own facts.
-    @test occursin("y ~", repr("text/plain", mount_formula_node(d)))
+    response = "y .~ Normal.(mu, sigma)"
+    @test occursin(response, repr("text/plain", mount_formula_node(d)))
     schema_md = repr("text/markdown", mount_schema_node(d))
     @test occursin("stan_inputs", schema_md)
     @test occursin("x", schema_md)
@@ -213,7 +214,7 @@ end # module SmokeModel
         formula = drive("/mount/formula"; headers=htmx_headers)
         @test formula.status == 200
         formula_body = String(formula.body)
-        @test occursin("y ~", formula_body)
+        @test occursin(response, formula_body)
         @test occursin("Model quantities", formula_body)
         @test occursin("Data · response", formula_body)
         @test occursin("Carrier details", formula_body)
