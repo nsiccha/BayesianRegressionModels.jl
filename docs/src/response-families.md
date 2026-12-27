@@ -28,6 +28,13 @@ Stan's rate convention when emitting Stan. `NormalCanon(eta, lambda)` uses
 precision, `NegativeBinomial2(mu, phi)` has variance `mu + mu^2 / phi`, and
 the scale in a Student-t model is not its standard deviation.
 
+For a probit regression, write `norminvcdf(p) ~ 1 + x` and
+`y .~ Bernoulli.(p)` or `k .~ Binomial.(n, p)`. On `RKBRMI` the likelihood
+uses the linear predictor directly. At a predictor of 9, `p` rounds to 1 in
+double precision, but an observed Bernoulli zero still contributes about
+−43.63 to the log likelihood. Other expressions that read `p` receive the
+probability.
+
 This model uses one covariate in a real-valued measurement and a positive
 waiting time. Each response has its own distributional predictors.
 

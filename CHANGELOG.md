@@ -14,6 +14,11 @@ instead of failing at run time.
 
 ## 0.3.188
 
+- `RKBRMI` scores Bernoulli and Binomial responses with a probit link
+  from the linear predictor. At a predictor of 9, an observed Bernoulli
+  zero now contributes about −43.63 to the log density. Previously the
+  probability rounded to 1 and the contribution was `-Inf`. Saved programs
+  keep the same inverse-link name.
 - **Breaking:** the RK backend now requires ReactiveKernels 0.2.340,
   ReactiveKernelsDistributionKernels 0.1.51 and ReactiveKernelsPPL 0.2.156.
   When installing ReactiveKernels 0.2.404 or later from Git, use

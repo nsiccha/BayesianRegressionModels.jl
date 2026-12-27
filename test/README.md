@@ -4497,11 +4497,12 @@ sum cells, only the affected component backtracks. The test also checks the
 sequential fallback, conditional stationarity, marginal gradients and repeated
 evaluations.
 
-`rk_binary_link_tails.jl` checks RKBRMI's Bernoulli and Binomial densities and
-gradients under a cloglog link against log probabilities written out in log
-space, at predictors where the probability rounds to 1. It also checks C++
-source generation for both sampler densities. Run it with
-`julia --project=test test/rk_binary_link_tails.jl`.
+`rk_binary_link_tails.jl` checks RKBRMI's Bernoulli and Binomial densities
+and first derivatives under cloglog and probit links, including an observed
+zero where the probability rounds to 1. It also tests saved programs, a
+gathered probability, a direct probability read, C++ emission and JAX parity.
+Set `RK_JAX_PYTHON` to a Python with JAX and run
+`BRM_JAX_REQUIRE=1 julia --project=test test/rk_binary_link_tails.jl`.
 
 `rk_fused_negation.jl` checks that RKBRMI writes a model value's unary negation
 as the fused broadcast `(-).(x)`: the printed program parses back to the one
