@@ -92,6 +92,23 @@ instead of failing at run time.
 
 ## Unreleased
 
+- Fixed: `hsgp(x, z; domain = ((x_lo, x_hi), (z_lo, z_hi)))` accepts data fields as the
+  bounds, as one axis did (`domain = (lo, hi)`). It stopped with "expects one
+  `(lower, upper)` pair per axis". A frozen replay checks each bound against the fit's,
+  as it does for one axis.
+- Fixed: the members of a keyed collection (`name[record.key] ~ component(record)`) keep
+  the docstring of their component in the emitted program and in `jax_source`. The
+  densities BRM writes for a censored delay and for a `weighted` observation of a
+  family with its own density now have one too. The models and their stored fits are
+  unchanged.
+- Fixed: `brm_svi_resume` continues a checkpoint of BRM 0.3.166 or earlier whose table
+  held one array for several rows of a column, such as `x = fill(grid, n)`. Since
+  0.3.167 a model copies each row, and the checkpoint was refused with "its bound data
+  or frozen preprocessing (x)".
+- Fixed: `brm_cut_family(inputs, downstream, data, upstream, U)` could take 25 minutes
+  to compile when it was the first call of a Julia process that replays a fit. Julia
+  analysed the comparison with older spellings of a stored program again for every way
+  the spellings nest.
 - **Breaking** for Stan models whose ordinal location predictor contains a
   bare text factor. With three levels, `eta ~ 0 + period + x` now fits two
   contrasts for `period`. The thresholds supply the intercept. The model

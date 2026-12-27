@@ -111,9 +111,18 @@ end
 function _rk_observation_source!(definitions, bindings, entry, ::typeof(brm_censored_delay))
     law = Symbol(entry, :_law)
     push!(bindings, law => _brm_censored_delay_logpdf)
-    push!(definitions, :(ReactiveKernels.@kernel function $entry(value, fam, p_lo, p_hi,
-            lower, upper, interval, a, b)
-        return $law(value, fam, p_lo, p_hi, lower, upper, interval, a, b)
-    end))
+    doc = @_rk_definition_doc """
+        Log density of one censored delay report, observed at `value`.
+
+        The primary event is uniform on `[p_lo, p_hi]`. The delay from it to the secondary
+        event has parameters `a` and `b` in family `fam`: 1 lognormal (log mean, log sd),
+        2 gamma (shape, scale), 3 Weibull (shape, scale). The secondary event is known to
+        lie in `[value, value + interval]`, or at `value` when `interval` is 0, given that
+        it lies in `[lower, upper]`."""
+    push!(definitions, _rk_documented_definition(
+        :(ReactiveKernels.@kernel function $entry(value, fam, p_lo, p_hi,
+                lower, upper, interval, a, b)
+            return $law(value, fam, p_lo, p_hi, lower, upper, interval, a, b)
+        end), doc))
     :done
 end

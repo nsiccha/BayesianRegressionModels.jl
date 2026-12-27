@@ -49,6 +49,17 @@ println("TOTAL_WHMC_COMPILED");flush(stdout)
     end
 end
 
+# A fit that samples as the exact gradient lets it. The draws after a seed differ
+# between processors, so no count is exact. Over 12 seeds and four settings, 2,000
+# draws took 9,900 to 22,400 gradients without a divergence. A gradient of the log
+# scale that is zero or has the wrong sign gives no divergence either: every
+# trajectory then runs to the depth limit, 2,046,000 gradients in all. Errors of
+# a few per cent show only in the exact gradient checks above.
+function check_sampling(fit)
+    @test fit.n_divergent_samples <= 20
+    @test fit.sampling_evaluation_counter < 100_000
+end
+
 @testset "Automatic online and post-hoc total WHMC fits" begin
     rp = adaptive_centering_problem(sb,problem,AutoEnzyme();centeredness=0.)
     _,initial = WarmupHMC._inverse_with_logabsdet_jacobian(WarmupHMC.reparametrizer(rp),physical)
@@ -59,7 +70,7 @@ end
         end)
     @test size(fit.posterior_position,2) >= 2000
     @test all(isfinite,fit.posterior_position)
-    @test fit.n_divergent_samples == 0
+    check_sampling(fit)
     @test all(c->0<=c<=1,WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(rp)))
     @test abs(mean(fit.posterior_position[coords.totals[1,1],:])-0.5) < 0.4
     println("TOTAL_ONLINE_COMPLETE sampling_gradients=",fit.sampling_evaluation_counter)
@@ -73,7 +84,7 @@ end
             nonlinear_adapt=false,monitor_ess=false)
         @test size(refit.posterior_position,2)>=2000
         @test all(isfinite,refit.posterior_position)
-        @test refit.n_divergent_samples==0
+        check_sampling(refit)
         @test abs(mean(refit.posterior_position[coords.totals[1,1],:])-0.5)<0.4
         println("TOTAL_POSTHOC_COMPLETE criterion=",criterion," sampling_gradients=",refit.sampling_evaluation_counter);flush(stdout)
     end

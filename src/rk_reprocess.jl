@@ -1739,22 +1739,28 @@ _brm_rk_is_binding(rk, tag, id) = any(formula -> _brm_rk_binding_identity(rk, ta
 # The same identity by component, callables by name and data by column, so a
 # difference can be named. Format 2 (0.2.228) digests the program without its
 # macro calls' places; parts without `format` hold the digest with them.
+# A model copies each row of a ragged column. Through 0.3.166 it read the caller's
+# rows, and a digest told rows that are one array from equal ones:
+# `data_as_one` holds the digests of the columns whose equal rows would read so.
 function _brm_rk_binding_parts(rk)
     emitted = _rk_retained_program(rk)
-    digests(entries) = Pair{Symbol,String}[name => _brm_value_digest(_brm_stable_value(value))
-        for (name, value) in entries]
+    digests(entries, digest=_brm_value_digest) = Pair{Symbol,String}[
+        name => digest(_brm_stable_value(value)) for (name, value) in entries]
+    data = digests(pairs(_rk_identity_data(rk)))
     (; format=2, program=_brm_value_digest(_rk_identity_program(emitted, rk.plan)),
        callables=digests(emitted.bindings),
-       data=digests(pairs(_rk_identity_data(rk))),
+       data, data_as_one=setdiff(digests(pairs(_rk_identity_data(rk)), _brm_equal_value_digest), data),
        coordinates=_brm_value_digest(_rk_bound_coordinate_names(rk)))
 end
 
 function _brm_rk_binding_differences(current, saved)
     named(label, a, b) = (names = unique!(sort!(first.(symdiff(a, b))));
         isempty(names) ? String[] : ["$label ($(join(names, ", ")))"])
+    as_one = intersect(get(current, :data_as_one, Pair{Symbol,String}[]), saved.data)
+    data = [filter(entry -> !(first(entry) in first.(as_one)), current.data); as_one]
     String[(current.program == saved.program ? String[] : ["its emitted program"])...,
         named("its callables", current.callables, saved.callables)...,
-        named("its bound data or frozen preprocessing", current.data, saved.data)...,
+        named("its bound data or frozen preprocessing", data, saved.data)...,
         (current.coordinates == saved.coordinates ? String[] : ["its packed coordinates"])...]
 end
 

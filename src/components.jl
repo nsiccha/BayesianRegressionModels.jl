@@ -28,6 +28,10 @@ struct BRMComponent <: Function
     # local result name.
     result::Union{Symbol,NamedTuple}
     scope::Module
+    # The docstrings of the component a collection's member was cut from
+    # (`_brm_variant_component`). They stay out of `source`, whose text a fitted
+    # state stores and compares.
+    header::Tuple{Vararg{BRMDocumentation}}
 end
 
 const _SB_COMPONENT_NAMES_KEY = :__brm_component_names__
@@ -167,10 +171,11 @@ function _brm_component_attach_documentation(component::BRMComponent, docs)
             LineNumberNode(doc.line, something(doc.file, :none)), doc.markdown, source)
     end
     BRMComponent(component.name, component.inputs, component.keywords,
-        component.defaults, source, component.builder, component.result, component.scope)
+        component.defaults, source, component.builder, component.result, component.scope,
+        component.header)
 end
 
-function _brm_component(source::Expr, scope::Module)
+function _brm_component(source::Expr, scope::Module; header=())
     _brm_refuse_observe(source; calls=false)
     (; name, inputs, keywords, defaults, body, located, value) = _brm_component_parts(source)
     source = _brm_normalize_docs(source)
@@ -202,7 +207,7 @@ function _brm_component(source::Expr, scope::Module)
     else
         brm(statements; mod=scope)
     end
-    BRMComponent(name, inputs, keywords, defaults, source, builder, result, scope)
+    BRMComponent(name, inputs, keywords, defaults, source, builder, result, scope, header)
 end
 
 Base.nameof(component::BRMComponent) = component.name
@@ -218,10 +223,11 @@ Base.deepcopy_internal(component::BRMComponent, ::IdDict) = component
 brm_source(component::BRMComponent) = deepcopy(component.source)
 brm_columns(component::BRMComponent) = component.inputs
 
+_brm_component_header(component::BRMComponent) = (component.header...,
+    (BRMDocumentation((), component.name, doc.markdown, doc.statement, doc.file, doc.line)
+        for doc in _brm_source_documentation(brm_source(component)))...)
 function _brm_component_own_documentation(component::BRMComponent, body=nothing)
-    header = Tuple(BRMDocumentation((), component.name, doc.markdown,
-        doc.statement, doc.file, doc.line) for doc in _brm_source_documentation(brm_source(component)))
-    (header..., (isnothing(body) ? _brm_documentation(component.builder) : body)...)
+    (_brm_component_header(component)..., (isnothing(body) ? _brm_documentation(component.builder) : body)...)
 end
 Base.@nospecializeinfer function _brm_component_documentation(@nospecialize(model))
     selected = Dict((axis.collection,k) => axis.documentation for axis in
