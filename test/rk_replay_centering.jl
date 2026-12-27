@@ -61,7 +61,16 @@ end
 
 const models = (; numeric, population_factor, factor_slopes, releveled, two_groupings, walk)
 
+struct Coordinates
+    n::Int
+end
+LogDensityProblems.dimension(p::Coordinates) = p.n
+
 layout(rk) = String.(BRM._rk_layout_coordinate_names(rk))
+# `replay` as BRM through 0.3.179 located it: on the fitted rows.
+located_before(replay) = RKBRMI(parent(replay), replay.plan, replay.model;
+    program=replay.program, bound=replay.bound, source=brm_source(replay),
+    model_plan=replay.model_plan, generated_design=replay.generated_design)
 # Each cell's location as weights by coordinate name, by term and level.
 function locations(rk)
     names = layout(rk)
@@ -175,6 +184,44 @@ end
     @test isempty(rk_centering_cells(replay).skipped)
 end
 
+@brm function scaled_member(config)
+    base ~ 1 + standardize(config.x) + (1 | q | config.unit)
+    return sum(base)
+end
+const scaled_members = @brm begin
+    for e in records
+        curves[e.id] ~ scaled_member(e)
+    end
+    y .~ Normal.(curves, 1)
+end
+
+@stestset "a record component's replay keeps each member's scale" begin
+    records = [(; id=:a, unit=["u1", "u2", "u3", "u1"], x=[0.5, -1.0, 2.0, 1.5]),
+               (; id=:b, unit=["v1", "v2", "v1"], x=[1.0, 0.5, -0.25])]
+    y = [0.2, -0.1]
+    rk = RKBRMI(scaled_members((; records, y)))
+    state = brm_fitted_state(rk)
+    other_x = [merge(records[1], (; x=[0.25, 3.0, 1.0, 5.0])), records[2]]
+    controls(b) = WH.reparam_controls(WH.reparametrizer(adaptive_centering_problem(b,
+        Coordinates(length(layout(b))), nothing; unc_names=layout(b), centeredness=0.5,
+        block_means=false)))
+    # One row fits no scale of its own.
+    one_row = [(; id=:a, unit=["u2"], x=[3.0]), records[2]]
+    for new in (other_x, one_row), replay in (reprocess(rk, (; records=new, y)),
+                                              RKBRMI(scaled_members((; records=new, y)), state))
+        for c in adaptive_centering_cells(replay).cells
+            fitted, x = records[c.block].x, new[c.block].x[new[c.block].unit .== c.level]
+            @test c.location.coefficient != 0
+            @test [t.weight for t in c.location.terms] ≈
+                (isempty(x) ? Float64[] : [(mean(x) - mean(fitted)) / std(fitted)])
+        end
+        @test isempty(rk_centering_cells(replay).skipped)
+        # Before, these rows were scaled anew, or not at all.
+        @test controls(replay).factor_slopes === :brm_replay_rows_v1
+    end
+    @test controls(reprocess(rk, (; records, y))) == controls(rk)
+end
+
 const intercept_only = @brm begin
     mu ~ 1 + (1 | a)
     sigma ~ Exponential(1.0)
@@ -232,15 +279,43 @@ end
     end
 end
 
+const three_groupings = @brm begin
+    mu ~ 1 + x + (1 | a) + (1 | b) + (1 | c)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+
+@stestset "groupings that nest only on the replay's rows" begin
+    # Crossed in the fit, where `c` has the most levels. On the new rows `a` nests
+    # in `b` and `b` in `c`.
+    crossed = (; fit_rows.y, fit_rows.x, a=["a$(1 + mod(i, 4))" for i in 1:n],
+        b=["b$(1 + mod(i, 3))" for i in 1:n], c=["c$(1 + mod(div(i, 2), 6))" for i in 1:n])
+    nested = (; y=zeros(5), x=[0.5, -1.0, 2.0, 1.5, 0.25], a=["a1", "a2", "a3", "a4", "a4"],
+        b=["b1", "b1", "b2", "b3", "b3"], c=["c1", "c1", "c1", "c2", "c2"])
+    problem(rk, order) = adaptive_centering_problem(rk, Coordinates(length(layout(rk))),
+        nothing; unc_names=layout(rk), centeredness=0.5, ranef_order=order)
+    # Each present level's containing cells, by margin and level.
+    function containers(rk)
+        cells = adaptive_centering_cells(rk).cells
+        Dict((c.group, c.level) => [(cells[i].group, cells[i].level) for i in c.location.containers]
+            for c in cells)
+    end
+    rk = RKBRMI(three_groupings(crossed))
+    expected = containers(RKBRMI(three_groupings(nested)))
+    for replay in (reprocess(rk, nested), RKBRMI(three_groupings(nested), brm_fitted_state(rk)))
+        actual = containers(replay)
+        @test all(actual[k] == v for (k, v) in expected)
+        @test all(isempty(v) for (k, v) in actual if !haskey(expected, k))
+        for order in (:declared, :learned)
+            @test problem(replay, order) isa WH.ReparametrizedProblem
+        end
+    end
+end
+
 @stestset "the chart covers a slope a group cannot identify" begin
     zero_slope = merge(fit_rows, (; x=ifelse.(fit_rows.a .== "a2", 0.0, fit_rows.x)))
     @test isempty(rk_centering_cells(RKBRMI(numeric(zero_slope))).skipped)
 end
-
-struct Coordinates
-    n::Int
-end
-LogDensityProblems.dimension(p::Coordinates) = p.n
 
 @stestset "saved controls name the rows a replay's locations follow" begin
     function saved(rk; order=:declared)
@@ -291,6 +366,29 @@ LogDensityProblems.dimension(p::Coordinates) = p.n
     end
 end
 
+@stestset "an older replay's controls open where nothing moved" begin
+    for model in (numeric, factor_slopes, population_factor),
+            new in (sparse_groups, fit_rows), block_means in (true, false),
+            ranef_order in (:declared, :learned)
+        replay = reprocess(RKBRMI(model(fit_rows)), new)
+        map_of(b) = WH.reparametrizer(adaptive_centering_problem(b,
+            Coordinates(length(layout(b))), nothing; unc_names=layout(b), centeredness=0.5,
+            block_means, ranef_order))
+        before = located_before(replay)
+        saved, ir = WH.reparam_controls(map_of(before)), map_of(replay)
+        # Block means weigh each group by its rows, also where no cell moved.
+        rows_moved = new !== fit_rows
+        cells_moved = locations(before) != locations(replay)
+        @test rows_moved || !cells_moved
+        if cells_moved || block_means && rows_moved
+            @test_throws "differ" WH.restore_reparam_controls!(ir, saved)
+        else
+            WH.restore_reparam_controls!(ir, saved)
+            @test WH.reparam_controls(ir) == saved
+        end
+    end
+end
+
 const level_walk = @brm begin
     mu ~ 1 + x + cdar(t; by=u) + (1 | b)
     sigma ~ Exponential(1.0)
@@ -314,12 +412,9 @@ end
 
     problem(b) = adaptive_centering_problem(b, Coordinates(length(layout(b))), nothing;
         unc_names=layout(b), centeredness=0.5, fields=true)
-    # As BRM located a replay before: on the fitted rows, which took as many new rows.
+    # The older frame took as many new rows as the fit has.
     replay = reprocess(rk, moved(rows))
-    before = RKBRMI(parent(replay), replay.plan, replay.model; program=replay.program,
-        bound=replay.bound, source=brm_source(replay), model_plan=replay.model_plan,
-        generated_design=replay.generated_design)
-    saved = WH.reparam_controls(WH.reparametrizer(problem(before)))
+    saved = WH.reparam_controls(WH.reparametrizer(problem(located_before(replay))))
     @test_throws "fixed map's compatibility description differs" begin
         WH.restore_reparam_controls!(WH.reparametrizer(problem(replay)), saved)
     end

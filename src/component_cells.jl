@@ -140,7 +140,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
             end
             (; defs, body, data, bindings, member.fits, member.labels, member.coordinates, member.transforms,
                 member.observed, member.plan, member.levels, member.law,
-                member.source, member.fitted_names)
+                member.source, member.replay, member.fitted_names)
         end
         shared(programs) = (head = first(programs); all(p -> p.defs == head.defs &&
             p.body == head.body && keys(p.data) == keys(head.data) &&
@@ -168,7 +168,8 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         project = any(r -> r.kind in (:ranef, :stratified_ranef, :r2d2_ranef), head.coordinates)
         if project || any(r -> r.kind === :hsgp, records)
             for p in programs
-                push!(adaptive, (; source=project ? p.source : nothing, p.coordinates))
+                push!(adaptive, (; source=project ? p.source : nothing,
+                    replay=project ? p.replay : nothing, p.coordinates))
             end
         end
         observed = head.observed

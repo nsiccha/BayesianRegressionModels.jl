@@ -22,6 +22,8 @@ struct _RKAdaptiveMember
     index::Int
     plan::_RKValuePlan
     parent::Any
+    # What a replay reads `parent`'s rows with (`_rk_member_replay`), or `nothing`.
+    replay::Union{Nothing,_BRMFrozenReplay}
     records::Vector{Any}
     pos::Dict{String,Int}
     fitted_names::Dict{Symbol,Symbol}
@@ -69,7 +71,7 @@ function _rk_adaptive_members(rk, pos=nothing)
         for (i, own) in pairs(r.member_adaptive)
             records = _rk_adaptive_member_records(own.coordinates, tables, i)
             push!(members, _RKAdaptiveMember(r.declaration, i, r.member_plans[i],
-                own.source, records, Dict{String,Int}(), r.member_fits, fitted, rk))
+                own.source, own.replay, records, Dict{String,Int}(), r.member_fits, fitted, rk))
         end
         ranges[r.declaration] = first_member:length(members)
     end
@@ -621,8 +623,9 @@ function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks;
     _rk_on_own_rows(brmi -> locate!(out, brmi, rows, walks, own), rk)
     isnothing(means) || append!(means, own)
     replayed || return out
-    # Up to 0.3.178 a replay's cells read the fitted rows, and nothing on a block
-    # whose last level had no rows. Saved controls of such a replay belong to other
+    # Up to 0.3.179 a replay's cells read the fitted rows, those of a record member
+    # the new ones without the fit's scales, and nothing on a block whose last
+    # level had no rows. Saved controls of such a replay belong to other
     # coordinates wherever the locations differ.
     function previous()
         before = IdDict{Any,_AdaptiveRanefLocations}()
@@ -631,7 +634,7 @@ function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks;
             _rk_fitted_walk_rows(rk, walks), split)
         before, split
     end
-    before, split = _rk_replays_state(rk) ? _rk_if_located(previous) : previous()
+    before, split = _rk_keeps_fitted_rows(rk) ? previous() : _rk_if_located(previous)
     same_means = isnothing(means) || !isnothing(split) && length(own) == length(split) &&
         all(_adaptive_same_split(a, b) for (a, b) in zip(own, split))
     for b in blocks
@@ -642,11 +645,12 @@ function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks;
     out
 end
 
-# A replay of a saved state has no fitted rows. Its cells read the new rows with
-# levels and scales of their own, and raised where the rows gave none, as a
-# constant column does to `standardize`. No controls were saved then.
-_rk_replays_state(rk::RKBRMI) = rk.fitted !== nothing
-_rk_replays_state(member::_RKAdaptiveMember) = _rk_replays_state(member.backend)
+# Whether `parent` holds the fitted rows. That of a saved state's replay, and that of
+# a record member, holds the new ones. Its cells read them with levels and scales of
+# their own, and raised where the rows gave none, as a constant column does to
+# `standardize`. No controls were saved then.
+_rk_keeps_fitted_rows(rk::RKBRMI) = rk.fitted === nothing
+_rk_keeps_fitted_rows(::_RKAdaptiveMember) = false
 _rk_if_located(previous) = try
     previous()
 catch err
@@ -663,7 +667,8 @@ _adaptive_same_split(a::_AdaptiveBlockMeans, b::_AdaptiveBlockMeans) =
 # the fitted rows, a record member's to the replay's.
 _rk_is_replay(rk::RKBRMI) = rk.replay_rows !== nothing
 _rk_is_replay(member::_RKAdaptiveMember) = _rk_is_replay(member.backend)
-_rk_on_own_rows(f, member::_RKAdaptiveMember) = f(member.parent)
+_rk_on_own_rows(f, member::_RKAdaptiveMember) = member.replay === nothing ?
+    f(member.parent) : _brm_with_frozen_replay(() -> f(member.parent), member.replay)
 
 # `walks` with the steps of the fitted rows in place of the replay's.
 function _rk_fitted_walk_rows(rk, walks)

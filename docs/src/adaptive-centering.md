@@ -103,9 +103,10 @@ standardization and constants. A fitted group without rows in the replay
 keeps its coordinates, and its cells are centred on their matched population
 coefficients alone. `rk_centering_cells` covers these replays.
 
-Through 0.3.178 these cells read the fitted rows instead. Where that changes
-a location, WarmupHMC also rejects the controls of a run on such a replay.
-Runs on the fitted data are not affected.
+Through 0.3.179 these cells read the fitted rows instead, and those inside a
+record component standardized the new rows anew. Where that changes a location,
+WarmupHMC also rejects the controls of a run on such a replay. Runs on the
+fitted data are not affected.
 
 When two groupings vary the same coefficient, as in
 `mu ~ 1 + (1 | a) + (1 | b)`, a constant can move between the intercept and the

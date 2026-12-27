@@ -37,13 +37,14 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
-## 0.3.179
+## 0.3.180
 
 - **Breaking:** adaptive centering of a replayed `RKBRMI`, from
   `reprocess(rk, new_data)` or `RKBRMI(model, state)`, now follows the
   replay's own rows, with the fit's levels, standardization and constants. It
   used to read the fitted rows, or no projection at all when the two had
-  different numbers of rows. Posterior draws in model coordinates are not
+  different numbers of rows. Inside a record component it read the new rows,
+  but standardized them anew. Posterior draws in model coordinates are not
   affected. Where a location moved, the saved controls of a run on such a
   replay are refused: resume it with the original version, or start a fresh
   run. Controls of runs on the fitted data stay valid.
@@ -58,7 +59,7 @@ instead of failing at run time.
   cannot identify a slope, such as a group whose `x` is always 0. It used to
   list the whole block in `skipped`.
 
-## 0.3.178
+## 0.3.179
 
 - `rk_centering_cells` now covers a record component's random effects when
   their predictor also has a population factor, as in

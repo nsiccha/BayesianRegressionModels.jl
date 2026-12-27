@@ -2934,7 +2934,7 @@ struct _AdaptiveRanefLocations <: AbstractVector{Int}
     location_rule::Int
 end
 # Factor slopes read their fitted level's coefficient (0.3.175), and a replay's
-# cells the replay's own rows (0.3.179). The later rule includes the earlier.
+# cells the replay's own rows (0.3.180). The later rule includes the earlier.
 const _ADAPTIVE_FACTOR_SLOPES = 1
 const _ADAPTIVE_REPLAY_ROWS = 2
 _adaptive_with_rule(l::_AdaptiveRanefLocations, rule) =
@@ -3111,8 +3111,9 @@ end
 # carry a cell for `coefficient`: `(container, term, parent)` per grouping,
 # `parent[g]` the container level holding level `g` (0 for a level without rows),
 # coarsest grouping first
-# (a strictly coarser container has fewer levels, so this is an order in which
-# every container comes after the containers holding it). `nothing` when a
+# (a strictly coarser container has fewer levels on the rows, so this is an order
+# in which every container comes after the containers holding it; a replay's rows
+# can leave out fitted levels, which `n_groups` counts). `nothing` when a
 # grouping holds `block`'s levels but cannot be read as a container: its cell
 # for that term is not a scalar one, or it is an R2D2 block around an ordinary
 # one (the extension maps ordinary cells first), or `block`'s row codes are
@@ -3142,7 +3143,8 @@ function _adaptive_containers(block, predictor, coefficient, blocks, margins, ro
         end
         push!(out, (other, term, parent))
     end
-    sort!(out; by=container -> first(container).ranef.n_groups)
+    # Every level of a container on the rows is the parent of one of `block`'s.
+    sort!(out; by=container -> length(unique(filter(!iszero, last(container)))))
 end
 
 # Every categorical population term of `predictor`, as the projected locations

@@ -580,8 +580,9 @@ Pass a testset substring to the file or set `BRM_TEST_FILTER` in the shared runn
 and factor slopes, relevelled factors, two groupings, a walk and a
 standardized column. It covers groups with few rows, groups the replay leaves
 out or resamples, a walk's missing steps, a record component, a replay without
-a response, with one row or without a fitted factor level, a `cdar` level frame,
-the RK chart of each replay, and which saved controls a replay accepts.
+a response, with one row or without a fitted factor level, groupings that nest
+only on its rows, a `cdar` level frame, the RK chart of each replay, and which
+saved controls a replay accepts.
 
 `rk_adaptive_centering.jl` checks `adaptive_centering_problem(rk, problem,
 backend)` on RKBRMI random effects: the blocks name the RK layout's draws, scales
