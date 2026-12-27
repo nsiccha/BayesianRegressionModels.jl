@@ -108,11 +108,25 @@ out, so a stopped run still shows which files had ended. The packages that every
 chosen file imports before its first test load ahead of the first file, whose
 time then holds its own tests only. `run_check.jl` checks the runner on toy files.
 
-To run one part of a file, name its `@stestset` blocks after a colon:
+All modules in one file share its count of matching `@stestset` blocks and
+its list of failures. A failed set in a nested module makes the file fail
+even if later sets pass. Each attempt starts with a fresh count and list.
+Use the matching `testset_filter.jl` with the runner. A file that declares
+selectable sets and sends no report fails.
+
+To run one part of a file, name its `@stestset` blocks after a colon.
 `"rk_fitted_state:a design binds,smooth"` runs that file's sets whose names
-contain either text, beside other files that run whole. A file's filter that
-matches nothing fails that file. `BRM_TEST_FILTER` applies to every file and
-skips those without a match.
+contain either text. The comma-separated names in `BRM_TEST_FILTER` add to
+each file's filters. If nothing matches, the file fails when named with a
+filter and is skipped when only the environment supplied filters. Files
+without `@stestset` ignore the environment filter and run whole.
+
+Immediately before each timed pass or failure, the runner prints
+`TEST_FILE scope <path> full` for a whole-file attempt or
+`TEST_FILE scope <path> partial` when filters were active. Only whole-file
+timings inform time-limit warnings. Skipped files have no timing or scope.
+If a file fails before the runner can tell whether a filter applied, the
+runner reports the failure and time without a scope.
 
 The
 `test/<file>.jl` commands below still run one file alone. Use that, or a
@@ -550,6 +564,16 @@ record what they give for its name, on a formula predictor, a linked one and a
 declared parameter, and the documented `popcoefnames` scan needs no filtering.
 It builds no backend; run it with `julia --startup-file=no --project=.
 test/linear_predictor_entries.jl`.
+
+`adaptive_factor_slopes.jl` compares factor-slope locations on RK and Stan
+with independent within-group fits, including shifted and string levels,
+different reference levels, missing levels and a model without an intercept.
+It checks the control order, inverse and checkpoint compatibility for both
+declared and learned order, with and without separate grouping means. It
+compares full centering against compiled Stan predictions.
+It compares the RK chart for explicit indicator columns to the native factor
+locations. The direct factor-slope chart is a known gap (todo `1h6j53v`).
+Pass a testset substring to the file or set `BRM_TEST_FILTER` in the shared runner.
 
 `rk_adaptive_centering.jl` checks `adaptive_centering_problem(rk, problem,
 backend)` on RKBRMI random effects: the blocks name the RK layout's draws, scales

@@ -9,6 +9,7 @@ using StanBlocks
 
 const TERM_DATA = (; x=collect(range(0.0, 6.0; length=14)), w=collect(range(-1.0, 1.0; length=14)),
     y=sin.(range(0.0, 6.0; length=14)), g=repeat(["a", "b", "c", "b", "a", "c", "a"], 2),
+    log_dose=collect(range(-5.29831, -4.30133; length=14)),
     year=collect(2000.0:2013.0), kernel=3, used=[i > 4 for i in 1:14], dose=fill(2.0, 14))
 
 stan_report(brmi; kwargs...) =
@@ -33,15 +34,35 @@ predictor_equation(report, name="mu") =
         mu ~ 1 + hsgp(year; k=4, c=1.5)
         y .~ Normal.(mu, 1.0)
     end
+    # The axis from -5.29831 to -4.30133: center -4.79982, half-width 0.747735.
+    narrow = @brm TERM_DATA begin
+        mu ~ 1 + hsgp(log_dose; k=5, c=1.5)
+        y .~ Normal.(mu, 1.0)
+    end
     for report in (stan_report, rk_report)
-        # Far from 0 a center keeps the digits its half-width has.
-        @test occursin("c = 2006.5 and half-width L = 9.75",
-            only(sentence(report(late), "approximation domain has center")))
+        # Far from 0 a center keeps the digits its half-width has, and says so.
+        domain(model; kwargs...) = only(sentence(report(model; kwargs...), "approximation domain has center"))
+        same_place = "The center is rounded to the same decimal place as the half-width."
+        @test occursin("c = 2006.5 and half-width L = 9.75", domain(late))
+        @test endswith(domain(late), same_place)
+        # `digits` counts the half-width's digits and sets the center's place.
+        @test occursin("c = -4.7998 and half-width L = 0.7477, with 5", domain(narrow))
+        @test endswith(domain(narrow), same_place)
+        @test occursin("c = -4.79982 and half-width L = 0.747735, with 5", domain(narrow; digits=6))
+        # -4.8 is the center to two significant digits as well.
+        @test occursin("c = -4.8 and half-width L = 0.75, with 5", domain(narrow; digits=2))
+        @test !occursin("rounded", domain(narrow; digits=2))
+        @test !occursin("rounded", domain(narrow; digits=nothing))
+        # Digits before the decimal point are all kept.
+        @test occursin("c = 2006 and half-width L = 10, with 4", domain(late; digits=1))
+        @test endswith(only(sentence(report(narrow; texts=description_texts(:de)), "das Zentrum c = -4.7998")),
+            "Das Zentrum ist auf dieselbe Dezimalstelle gerundet wie die halbe Breite.")
         # x runs from 0 to 6: center 3, half-width 1.5 * 3.
         r = report(one)
         @test r.complete
         text = only(sentence(r, "approximation domain has center"))
         @test occursin("center c = 3 and half-width L = 4.5, with 7 sine functions", text)
+        @test !occursin("rounded", text)
         @test occursin("mit 7 Sinusfunktionen",
             only(sentence(report(one; texts=description_texts(:de)), "das Zentrum c = 3")))
         r = report(two)

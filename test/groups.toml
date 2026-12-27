@@ -132,7 +132,7 @@ estimators-5 = [
     "nlme_two_stage.jl", "nlme_units_panel_fit.jl", "rk_cdar_fit.jl",
 ]
 adaptive-means = [
-    "adaptive_block_means.jl",
+    "adaptive_block_means.jl", "adaptive_factor_slopes.jl",
 ]
 adaptive-cdar = [
     "adaptive_cdar_centering.jl", "adaptive_cdar_composition.jl",
@@ -844,8 +844,8 @@ files = [
     "nlme_svi_streaming_fixture.jl", "nlme_svi_streaming_process.jl", "nlme_unit_checks.jl",
     "online_centering_fixture.jl", "rk_append_worker.jl", "rk_bounded_fixtures.jl",
     "rk_cdar_fixture.jl", "rk_constrained_scalars.jl", "rk_consumer_support.jl",
-    "rk_cpp_fixture.jl", "rk_density.jl", "rk_fitted_image_checks.jl", "rk_jax_parity.jl",
-    "rk_law_cell_fixture.jl", "rk_program_text.jl", "rk_replay_support.jl",
+    "rk_cpp_fixture.jl", "rk_density.jl", "rk_fitted_image_checks.jl", "rk_graph_value.jl",
+    "rk_jax_parity.jl", "rk_law_cell_fixture.jl", "rk_program_text.jl", "rk_replay_support.jl",
     "rk_smooth_replay_models.jl", "rk_source_roundtrip.jl", "rk_structured_fixture.jl",
     "rkppl_delay_models.jl", "run.jl", "run_group.jl", "sb_sweep_common.jl",
     "sb_sweep_s_models.jl", "setup_env.jl", "smc_adaptive_checkpoint_process.jl",

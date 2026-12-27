@@ -14,6 +14,11 @@ instead of failing at run time.
 
 ## Unreleased
 
+- `brm_description` writes the domain of an `hsgp` with the page's `digits`:
+  the half-width gets that many significant digits, and the center is rounded
+  to the same decimal place. The text says so where the center has other digits
+  than the rest of the page. Before, both had five digits whatever `digits`
+  said (`c = -4.79982` where four digits give `c = -4.7998`).
 - Code of `RKBRMI` that a package image holds, from the opt-in precompile
   workload or from a package's own, stays valid when StanBlocks loads and when
   a model defines `_rk_observation_source!`, `_rk_callable_source!` or
@@ -37,7 +42,7 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
-## 0.3.174
+## 0.3.178
 
 - **Breaking:** use [nsiccha/jax commit `d9060efac`](https://github.com/nsiccha/jax/commit/d9060efacb6acdeebb650b6a57f6eb9b34c3f1e4)
   on `jax-v0.12.2-fleet-repairs` for exported models that check response
@@ -100,6 +105,27 @@ instead of failing at run time.
   building the library directly from Stan code.
 - In the web app, a click on an example reloads the tab that is open. It always
   went back to the first tab.
+
+## 0.3.175
+
+- Adaptive centering now projects each factor slope onto the correct fitted
+  level on both backends. A slope could miss its population coefficient or
+  read another level's coefficient, especially after changing the reference.
+  **Breaking:** If this changes a location, resume an older WarmupHMC
+  checkpoint with the original BRM version or start a fresh run. The new
+  wrapper rejects incompatible saved controls. Both settings of `block_means`
+  use the correction. Completed model draws remain valid.
+  The separate `rk_centering_cells` chart still skips groupings
+  with factor slopes. Check its `skipped` rows for coverage.
+
+## 0.3.174
+
+- `brm_population_effect_draws` for `RKBRMI` now returns `columns[i]` with the
+  coefficient name, term, fitted category (`level`) and `reference_level` for
+  `draws[:, i]`, including after selection by term or name. Existing names and
+  draws are unchanged. **Breaking:** Code that requires the exact five-field
+  named tuple should read the fields it needs by name or accept the sixth
+  field, `columns`.
 
 ## 0.3.173
 
