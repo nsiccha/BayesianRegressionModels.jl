@@ -26,10 +26,11 @@ end
 
 function _adaptive_cdar_level_terms(model, names, blocks)
     d = model isa BRMDescriptor ? model : brm_descriptor(model)
-    context = _brm_backend_context(d.plan.parent)
+    formula = _adaptive_formula(d)
+    context = _brm_backend_context(formula)
     out = _CDARLevelTerm[]
     for block in blocks
-        entry = only(e for e in _brm_term_coordinate_entries(d.plan.parent, block.logical)
+        entry = only(e for e in _brm_term_coordinate_entries(formula, block.logical)
                      if e.term === block.term)
         prepared = _brm_prepare_term(entry.value, block.logical, context)
         st = prepared.state
@@ -112,10 +113,12 @@ end
 
 function _adaptive_cdar_projection_inputs(brmi, context, term::_CDARLevelTerm,
         walks, coordinate, categorical; names=popcoefnames(brmi, term.block.logical))
+    formula = _adaptive_formula(brmi)
+    formula === brmi || (context = _brm_backend_context(formula))
     n = length(term.row_groups)
     # The walk's grouping column is on the predictor's rows, which sizes an
     # intercept-only predictor that no observed response reads directly.
-    numeric = _adaptive_numeric_columns(brmi, context, term.block.logical, n, coordinate;
+    numeric = _adaptive_numeric_columns(formula, context, term.block.logical, n, coordinate;
                                         row_source=term.group)
     cats = filter(c -> length(c.codes) == n, categorical)
     # A population coefficient missing from the level would leave the ridge
@@ -135,8 +138,9 @@ end
 
 function _adaptive_cdar_columns(model, names, terms, walks)
     d = model isa BRMDescriptor ? model : brm_descriptor(model)
-    context = _brm_backend_context(d.plan.parent)
-    [_adaptive_cdar_projection_inputs(d.plan.parent, context, term, walks,
+    formula = _adaptive_formula(d)
+    context = _brm_backend_context(formula)
+    [_adaptive_cdar_projection_inputs(formula, context, term, walks,
         label -> _adaptive_population_coordinate(d, term.block.logical, label, names),
         _adaptive_categorical_columns(d, term.block.logical, names)) for term in terms]
 end

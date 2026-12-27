@@ -132,7 +132,8 @@ estimators-5 = [
     "nlme_two_stage.jl", "nlme_units_panel_fit.jl", "rk_cdar_fit.jl",
 ]
 adaptive-means = [
-    "adaptive_block_means.jl", "adaptive_factor_slopes.jl", "rk_replay_centering.jl",
+    "adaptive_block_means.jl", "adaptive_computed_columns.jl", "adaptive_factor_slopes.jl",
+    "rk_replay_centering.jl",
 ]
 adaptive-cdar = [
     "adaptive_cdar_centering.jl", "adaptive_cdar_composition.jl",

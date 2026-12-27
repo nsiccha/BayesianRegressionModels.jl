@@ -25,8 +25,13 @@ instead of failing at run time.
   block. Coefficient queries, start values and power scaling use the fitted
   columns. On text data, `effect(w, x & g)` reaches all the interaction
   columns in `w ~ 1 + x + x & factor(g)` for both `~` and `.~`.
-  Adaptive centring can still miss a computed column, which can slow
-  sampling without changing the model.
+
+- Adaptive centring reads a column computed from data in the model body like
+  one supplied as data. With `h = copy(g)`, `(1 | h)` no longer raises in
+  `adaptive_centering_cells` and `adaptive_centering_problem`. A computed
+  covariate, factor or text column, and an interaction with a text factor on
+  `SBBRMI`, now enters the location its group effects are centred on. Before,
+  it was left out, which could slow sampling without changing the model.
 
 - Model descriptions omit unused equations for bounded vector priors.
 

@@ -102,7 +102,7 @@ emitted declaration raises.
 function _adaptive_walk_terms(model, unc_names)
     descriptor = model isa BRMDescriptor ? model : brm_descriptor(model)
     plan = descriptor.plan
-    brmi = plan.parent
+    brmi = _adaptive_formula(descriptor)
     out = _AdaptiveWalkTerm[]
     context = nothing
     for predictor in linear_predictors(brmi)
@@ -234,10 +234,20 @@ function _adaptive_grouping_designs(column_name, brmi, context, predictor)
     out
 end
 
+# The formula adaptive centring reads the design from. A column the model
+# computes (`x = f(z)`) is data there, as it is for the emitter, so a cell reads
+# it like a supplied one. Bind it once and pass it on: a bound formula comes back
+# unchanged, and binding evaluates every assignment again.
+_adaptive_formula(brmi::BRMI) =
+    _brm_coefficient_formula(brmi; prefix="BRM adaptive centering")
+_adaptive_formula(d::BRMDescriptor) =
+    _brm_fitted_formula(d.plan; prefix="BRM adaptive centering")
+
 # The numeric population columns of `predictor` its cells read: every column of
 # the shared population design whose label is a population coefficient that
 # `coordinate(label)` resolves to a sampled, unbounded coordinate (0 otherwise),
-# on `n` rows.
+# on `n` rows. `brmi` is a bound formula (`_adaptive_formula`) and `context` its
+# backend context.
 # `row_source` names a data column on the predictor's rows, for a caller that
 # knows them when no population column or observed response does: an
 # intercept-only predictor read only inside a `@plate` likelihood.
@@ -399,7 +409,7 @@ end
 # Projected entries by `(predictor, grouping)`, computed on first use.
 struct _AdaptiveProjector
     column_name::Any      # shared design column -> this backend's margin
-    brmi::Any
+    brmi::Any             # the bound formula (`_adaptive_formula`)
     context::Base.RefValue{Any}
     walks::Vector{_AdaptiveWalkTerm}
     coordinate::Any       # (predictor, label) -> coordinate, 0 for none
@@ -411,8 +421,8 @@ struct _AdaptiveProjector
 end
 
 _AdaptiveProjector(column_name, brmi, walks, coordinate, categorical) =
-    _AdaptiveProjector(column_name, brmi, Ref{Any}(nothing), walks, coordinate, categorical,
-                       Dict{Symbol,Any}(), Dict{Tuple{Symbol,Symbol},Any}(),
+    _AdaptiveProjector(column_name, _adaptive_formula(brmi), Ref{Any}(nothing), walks,
+                       coordinate, categorical, Dict{Symbol,Any}(), Dict{Tuple{Symbol,Symbol},Any}(),
                        Ref{Any}(nothing))
 
 function _adaptive_projector_context(p::_AdaptiveProjector)

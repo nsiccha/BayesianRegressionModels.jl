@@ -2837,7 +2837,8 @@ _adaptive_car_intercept(descriptor, logical, unc_names) =
 # coefficient is skipped before the lookup, which refuses an S2Z-absorbed one
 # when `unc_names` carries no generated quantities.
 function _adaptive_population_coordinate(descriptor, logical, coefficient, unc_names)
-    coefficient in popcoefnames(descriptor.plan.parent, logical) || return 0
+    labels = _sb_layout_labels(_sb_coefficient_layout(descriptor.plan, logical))
+    coefficient in something(labels, ()) || return 0
     any(b -> coefficient in b.population_columns,
         _brm_absorbing_blocks(descriptor, logical)) && return 0
     resolved = brm_population_effect_coordinates(descriptor, logical, unc_names;
@@ -2974,7 +2975,7 @@ function _adaptive_ranef_locations(model, blocks, unc_names;
     index = _adaptive_group_index(d.plan, blocks)
     rows = _adaptive_group_rows(index, blocks)
     nested = _adaptive_nested_bindings(index, margins)
-    projector = _AdaptiveProjector(_adaptive_column_name, d.plan.parent, walks,
+    projector = _AdaptiveProjector(_adaptive_column_name, _adaptive_formula(d), walks,
         (predictor, label) -> _adaptive_population_coordinate(d, predictor, label,
                                                               unc_names),
         predictor -> _adaptive_categorical_columns(d, predictor, unc_names))
@@ -3156,11 +3157,7 @@ end
 # rule of decision 1wxltaq); any other enters by its within-level projection.
 function _adaptive_categorical_columns(d, predictor, unc_names)
     out = _AdaptiveCategoricalColumns[]
-    # On the formula as written: a computed factor stays out of the locations, as
-    # its numeric columns do, so saved controls keep the coordinates they name.
-    entries = _sb_layout_cats(_sb_coefficient_layout(d.plan.parent, predictor))
-    isnothing(entries) && return out
-    for e in entries
+    for e in something(_sb_layout_cats(_sb_coefficient_layout(d.plan, predictor)), ())
         codes = get(d.plan.data, Symbol(e.address, :_idx), nothing)
         codes isa AbstractVector{<:Integer} || continue
         resolved = brm_population_effect_coordinates(d, predictor, unc_names;
