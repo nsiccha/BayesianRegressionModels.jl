@@ -575,6 +575,7 @@ families-1 = [
 families-2 = [
     "mixture_membership.jl", "mixture_responses.jl", "mixture_weights.jl",
     "model_family_composition.jl", "normal_cdf_location_scale.jl", "omitted_custom_family.jl",
+    "open_response_bounds.jl",
     "ordinal_forecast.jl", "ordinal_links.jl", "rkbrmi_logit_probability.jl",
     "string_categorical_coordinates.jl", "total_coordinates_generated.jl",
     "zero_element_coordinates.jl",

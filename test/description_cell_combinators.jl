@@ -307,7 +307,7 @@ end
     @test fragment((SB.normal, 0.5, 0.3)) === nothing
 
     # An infinite bound leaves its side open, as `nothing` does. A law carries
-    # `Inf` as a name and `-Inf` as a call; StanBlocks refuses both in a cell.
+    # `Inf` as a name and `-Inf` as a call before BRM lowers the cell to Stan.
     infinite = BRMDescriptionReference(:Inf, :local)
     negative = BRMDescriptionContext((c.id..., :negative), :call, -, (infinite,), (;), (), (),
         (), (), (), c.provenance, (), ())

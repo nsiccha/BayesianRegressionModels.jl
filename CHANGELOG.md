@@ -56,6 +56,21 @@ instead of failing at run time.
 - Error messages now show positional bounds for dotted cell laws and
   identify the lists used in wrappers and computed arguments. For a flat
   response they suggest concatenating groups with `reduce(vcat, loc)`.
+- **Wrong result repaired.** `RKBRMI` could silently drop an impossible
+  bound on a Gaussian, Poisson or Student-t response. For example, it fitted
+  `y .~ truncated.(Normal.(mu, s), Inf, nothing)` as `y .~ Normal.(mu, s)`.
+  The formula check now rejects a lower `Inf` or an upper `-Inf` in
+  `truncated` and `censored` and names the offending side. Rebuilding a
+  stored fit with such a bound also fails. Correct the bound and refit.
+- `SBBRMI` now accepts a lower `-Inf` or an upper `Inf` as an open side of
+  `truncated` and `censored`, just like `nothing`. This works by position
+  and by keyword, in a formula and in a `@plate` cell. `RKBRMI` now also
+  accepts a literal lower `-Inf` in a formula.
+- `brm_description` now states a declared parameter's truncated prior once
+  on `RKBRMI`. On both backends the prior's support includes positional
+  bounds and omits open sides such as `upper=Inf`. This also applies to
+  `effect`, `sd` and length scale priors. A `family_by` prior's description
+  no longer repeats the declaration.
 
 ## 0.3.187
 

@@ -5906,9 +5906,7 @@ function _sb_emit_family_by_scalar!(stmts, data, target, law)
         call = (; name=rhs.args[1], args=rhs.args[2:end])
         lower = isnothing(c.lower) ? nothing : _sb_effect_prior_arg(c.lower)
         upper = isnothing(c.upper) ? nothing : _sb_effect_prior_arg(c.upper)
-        # An infinite bound is an open end, as in `Distributions.truncated`.
-        lower isa Real && lower == -Inf && (lower = nothing)
-        upper isa Real && upper == Inf && (upper = nothing)
+        lower, upper = _sb_open_bounds(lower, upper)
         truncation = c.kind === :truncated ? (!isnothing(lower), !isnothing(upper)) :
             (false, false)
         push!(descriptions, (; family=_sb_mixture_component_selector(c.base, call),
@@ -14430,12 +14428,18 @@ function _sb_composed_family(wrapper, args)
     (; distribution=base, kind=_sb_cdf_support_kind(last(shape)))
 end
 
+# An infinite bound on its own side is an open end, as in
+# `Distributions.truncated`: a lower `-Inf` and an upper `Inf` are `nothing`. The
+# other infinity (a lower bound of `Inf`) leaves no values and stays a bound.
+_sb_open_bounds(lower, upper) = (_brm_open_endpoint(lower, -Inf) ? nothing : lower,
+                                 _brm_open_endpoint(upper, Inf) ? nothing : upper)
+
 function _sb_wrapper_bounds(wrapper, args, kwargs::NamedTuple)
     plan = _brm_response_modifier_plan(
         wrapper, args, kwargs; prefix="sbimpl")
     isnothing(plan) && error(
         "sbimpl: internal unsupported response modifier `$wrapper`")
-    plan.lower, plan.upper
+    _sb_open_bounds(plan.lower, plan.upper)
 end
 
 _sb_bound_data(x::Real, _data) = x
@@ -14610,8 +14614,10 @@ function _sb_lik_composed!(stmts, target, wrapper, producer,
     base.kind === :continuous && _sb_real_response!(data, target)
     lower, upper = _sb_wrapper_bounds(wrapper, args, kwargs)
 
-    isnothing(lower) && isnothing(upper) && error(
-        "sbimpl: `$wrapper` needs at least one non-`nothing` bound")
+    # `truncated(D, -Inf, Inf)` and `censored(D, -Inf, Inf)` are `D`. The modifier
+    # plan has refused a law that names no bound at all.
+    isnothing(lower) && isnothing(upper) &&
+        return _sb_likelihood!(stmts, target, base.distribution, data)
 
     validation_lower, validation_upper = wrapper === :censored ?
         (_sb_censored_validation_bound(lower, target, data),

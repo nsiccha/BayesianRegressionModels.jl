@@ -5259,6 +5259,11 @@ function _brm_open_endpoint(value::ExprColumn{F}, endpoint) where {F<:Union{type
     args = getargs(value)
     length(args) == 1 && _brm_open_endpoint(only(args), getf(value)(endpoint))
 end
+# A `@plate` cell's law is syntax: `Inf` is the symbol and `-Inf` a call on it.
+_brm_open_endpoint(value::Symbol, endpoint) = value === :Inf && endpoint == Inf
+_brm_open_endpoint(value::Expr, endpoint) = Meta.isexpr(value, :call, 2) &&
+    (first(value.args) === :- ? _brm_open_endpoint(last(value.args), -endpoint) :
+     first(value.args) === :+ && _brm_open_endpoint(last(value.args), endpoint))
 
 Base.@nospecializeinfer function _expand_nested_predictor_formulas(
         @nospecialize(operations::NamedTuple))
