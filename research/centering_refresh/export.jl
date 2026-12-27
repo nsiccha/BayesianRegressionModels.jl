@@ -49,7 +49,7 @@ function export_refresh()
     for arm in filter(a->haskey(fits,a),ARMS)
         fit = fits[arm]; positions = fit.posterior_position
         checkpoint = deserialize(joinpath(ROOT,arm,"checkpoints","cp_latest.jls"))
-        adaptive = adaptive_centering_problem(stan.sb,stan.density,ENZYME_BACKEND)
+        adaptive = adaptive_centering_problem(stan.sb,stan.density,ENZYME_BACKEND; block_means=false)
         WarmupHMC.restore_reparam_sources!(adaptive,fit.controls)
         for draw in (1,5000,10000)
             source = checkpoint.posterior_position[:,draw]

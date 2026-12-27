@@ -101,11 +101,13 @@ end
 """
     brm_predictive_draws(descriptor, unconstrained_draws; problem, seed, data=nothing)
 
-Run the descriptor's native predictive operation once per posterior draw and
+Run the descriptor's predictive operation on the posterior draws and
 return one draws × response-elements matrix per logical response. Input rows
 are draws. This simulates new response values conditional on fitted parameter
 draws; it does not fit a model. `seed` is passed to the first draw, with successive
 integer seeds for subsequent draws. Multiple responses share each execution.
+The native Stan operation takes all draws in one call. A supplied `:predict`
+operation receives one vector of coordinates and one integer seed per call.
 
 The columns are in the program's order, which for a plate over
 `groups(g; order=t)` is group by group. With `data`, the data the descriptor's
@@ -122,19 +124,26 @@ function brm_predictive_draws(d::BRMDescriptor, draws::AbstractMatrix;
     outputs, logical = _brm_predictive_responses(d)
     data_rows = isnothing(data) ? nothing :
         [_brm_response_rows(d, o, y, data) for (o, y) in zip(outputs, logical)]
-    values = [brm_execute(d, :predict; problem, draws=collect(q),
-                         seed=Base.checked_add(seed, i - 1))
+    predict = brm_operation(d, :predict).run
+    matrices = _brm_predictive_matrices(predict, d, draws, problem, seed, outputs)
+    isnothing(data_rows) || (matrices = map(_brm_in_row_order, matrices, data_rows, logical))
+    NamedTuple{Tuple(logical)}(Tuple(matrices))
+end
+
+function _brm_predictive_matrices(predict, d, draws, problem, seed, outputs)
+    values = [predict(d; problem, draws=collect(q), seed=Base.checked_add(seed, i - 1))
               for (i, q) in enumerate(eachrow(draws))]
-    matrices = map(outputs) do output
+    map(outputs) do output
         rows = [vec(collect(_brm_diagnostic_vector(getproperty(v, output.name))))
                 for v in values]
         all(row -> length(row) == length(first(rows)), rows) || error(
             "Predictive output $(output.name) changed shape between draws")
         permutedims(reduce(hcat, rows))
     end
-    isnothing(data_rows) || (matrices = map(_brm_in_row_order, matrices, data_rows, logical))
-    NamedTuple{Tuple(logical)}(Tuple(matrices))
 end
+
+_brm_diagnostic_vector(x::Number) = (x,)
+_brm_diagnostic_vector(x::AbstractArray) = x
 
 # Column `j` of the program's order belongs to row `rows[j]` of the data.
 function _brm_in_row_order(matrix, rows, response)
@@ -144,9 +153,6 @@ function _brm_in_row_order(matrix, rows, response)
         "built or replayed on")
     matrix[:, invperm(rows)]
 end
-
-_brm_diagnostic_vector(x::Number) = (x,)
-_brm_diagnostic_vector(x::AbstractArray) = x
 
 # Draws × values of one term hyperparameter role (`:length_scale`, `:sd`, …):
 # its constrained draws, or, held at a known value by `=` on its address

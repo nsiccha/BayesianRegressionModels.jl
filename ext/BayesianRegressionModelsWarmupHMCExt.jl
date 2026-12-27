@@ -41,9 +41,13 @@ mutable struct BRMAdaptiveCenteringState{N} <: _BRMRanefCenteringState{N}
     pair_walk_start::Vector{Int}
     pair_walks::Vector{Int}
     pair_walk_weights::Vector{Float64}
+    pair_sum_start::Vector{Int}
+    pair_sums::Vector{Int}
+    pair_sum_weights::Vector{Float64}
     extended::Bool
     pair_offset::Vector{Float64}
     location_cells::Vector{Int}
+    location_rule::Int
 end
 
 # Pairs are block-major, then group-major, then term-major. `pair_mixing[p]`
@@ -97,7 +101,9 @@ function _ranef_pair_layout(blocks, locations=nothing, originals=blocks)
      # cells) and a location reads the population cell's source before it is
      # written.
      containers[end] || any(!iszero, pair_offset) || !isempty(location_cells),
-     pair_offset, location_cells)
+     pair_offset, location_cells,
+     isnothing(locations) ? 0 : maximum(l -> l isa BRM._AdaptiveRanefLocations ?
+                                             l.location_rule : 0, locations; init=0))
 end
 
 # `location_cells[j]` is the pair of the population cell (`:pop` block,
@@ -143,6 +149,9 @@ function _ranef_container_layout(blocks, locations, originals, pair_blocks, pair
     walk_start = ones(Int, n + 1)
     walks = Int[]
     walk_weights = Float64[]
+    sum_start = ones(Int, n + 1)
+    sums = Int[]
+    sum_weights = Float64[]
     for p in 1:n
         bi, k, g = pair_blocks[p], pair_terms[p], pair_groups[p]
         locs = isnothing(locations) ? nothing : locations[bi]
@@ -180,6 +189,24 @@ function _ranef_container_layout(blocks, locations, originals, pair_blocks, pair
                     "is mapped after it; containing blocks must come first.")
                 push!(containers, q)
             end
+            for (block, group, weight) in locs.sums[k, g]
+                ci = findfirst(o -> o === block, originals)
+                isnothing(ci) && error(
+                    "BRM adaptive centering: block `$(blocks[bi].ranef.binding)` is " *
+                    "centred on the effects of block `$(block.ranef.binding)`, which " *
+                    "this wrapper does not map; refusing an inexact transform.")
+                q = pair_lookup[ci][1, group]
+                q < p || error(
+                    "BRM adaptive centering: block `$(blocks[bi].ranef.binding)` is " *
+                    "centred on the effects of block `$(block.ranef.binding)`, which " *
+                    "is mapped after it; containing blocks must come first.")
+                container_start[q] == container_start[q + 1] &&
+                    sum_start[q] == sum_start[q + 1] || error(
+                    "BRM adaptive centering: block `$(block.ranef.binding)` is split " *
+                    "and sits in another grouping; refusing an inexact transform.")
+                push!(sums, q)
+                push!(sum_weights, weight)
+            end
             entries = first_entry:length(containers)
             length(entries) <= _MAX_LOCATION_CONTAINERS || error(
                 "BRM adaptive centering: a cell of block " *
@@ -205,10 +232,11 @@ function _ranef_container_layout(blocks, locations, originals, pair_blocks, pair
         factor_start[p + 1] = length(factors) + 1
         container_start[p + 1] = length(containers) + 1
         walk_start[p + 1] = length(walks) + 1
+        sum_start[p + 1] = length(sums) + 1
     end
     (factor_start, factors, container_start, containers, mask, factor_weights,
-     factor_scales, walk_start, walks, walk_weights,
-     !isempty(factors) || !isempty(containers) || !isempty(walks))
+     factor_scales, walk_start, walks, walk_weights, sum_start, sums, sum_weights,
+     !isempty(factors) || !isempty(containers) || !isempty(walks) || !isempty(sums))
 end
 
 BRMAdaptiveCenteringState(blocks, locations=nothing) =
@@ -242,6 +270,7 @@ _population_location(state, j) =
     state.extended && (state.pair_factor_start[p] < state.pair_factor_start[p + 1] ||
                        state.pair_container_start[p] < state.pair_container_start[p + 1] ||
                        state.pair_walk_start[p] < state.pair_walk_start[p + 1] ||
+                       state.pair_sum_start[p] < state.pair_sum_start[p + 1] ||
                        state.pair_offset[p] != 0)
 
 # Factor entry `f` of a location: `w * x[j]`, times `exp(x[k])` for an entry
@@ -316,6 +345,69 @@ end
     acc + scale * inner
 end
 
+# The weighted cells of split containing groupings in pair `p`'s location
+# (`BRM._AdaptiveRanefLocations.sums`), at a model-frame `x`: as the walk
+# entries above, one scale per grouping, which is 1 for a grouping compiled
+# centred. A split grouping has scalar cells, no mixing weights and no containing
+# grouping of its own.
+@inline function _sum_model_terms(x, state, p)
+    T = eltype(x)
+    acc = zero(T)
+    inner = zero(T)
+    scale = zero(T)
+    current = 0
+    for e in state.pair_sum_start[p]:state.pair_sum_start[p + 1] - 1
+        a = state.pair_sums[e]
+        b = state.pair_blocks[a]
+        if b != current
+            acc += scale * inner
+            inner = zero(T)
+            current = b
+            scale = state.blocks[b].target_c == 0 ?
+                _block_cholesky_entry(x, state.blocks[b], 1, 1) : one(T)
+        end
+        inner += state.pair_sum_weights[e] *
+            x[state.blocks[b].effects[1, state.pair_groups[a]]]
+    end
+    acc + scale * inner
+end
+
+# The same at a source-frame `x`: each cell's compiled value is first rebuilt
+# from its own source, control and location, as `_contained_source_location`
+# rebuilds a containing cell.
+@inline function _sum_source_terms(x, src, state, p, reader)
+    T = promote_type(eltype(x), eltype(src))
+    acc = zero(T)
+    inner = zero(T)
+    scale = zero(eltype(x))
+    log_scale = zero(eltype(x))
+    t = 0.0
+    current = 0
+    for e in state.pair_sum_start[p]:state.pair_sum_start[p + 1] - 1
+        a = state.pair_sums[e]
+        b = state.pair_blocks[a]
+        if b != current
+            acc += (t == 0 ? scale : one(scale)) * inner
+            inner = zero(T)
+            current = b
+            t = state.blocks[b].target_c
+            scale = _block_cholesky_entry(x, state.blocks[b], 1, 1)
+            log_scale = _log_cell_scale(scale, x, state.blocks[b], 1, zero(eltype(x)))
+        end
+        j = state.pair_location[a]
+        L = j == 0 ? zero(T) : convert(T, _location_coordinate(x, src, state, j, reader))
+        for f in state.pair_factor_start[a]:state.pair_factor_start[a + 1] - 1
+            L += _factor_source_term(x, src, state, f, reader)
+        end
+        L += _walk_source_terms(x, src, state, a, reader)
+        u = src[state.blocks[b].effects[1, state.pair_groups[a]]]
+        c = _centering_c(reader, state, a, log_scale)
+        inner += state.pair_sum_weights[e] *
+            (t * L + (u - c * L) * exp(log_scale * (t - c)))
+    end
+    acc + (t == 0 ? scale : one(scale)) * inner
+end
+
 # Pair `p`'s location as its accessor returns it: the conditional mean `m` plus,
 # for a pair centred on a population coefficient, that coefficient's value, plus
 # (`_contained_location`) the factor levels and containing cells its level sits
@@ -351,6 +443,7 @@ end
         acc += _factor_term(x, state, f)
     end
     acc += _walk_model_terms(x, state, p)
+    acc += _sum_model_terms(x, state, p)
     for e in state.pair_container_start[p]:state.pair_container_start[p + 1] - 1
         a = state.pair_containers[e]
         block = state.blocks[state.pair_blocks[a]]
@@ -468,6 +561,7 @@ end
         acc += _factor_source_term(x, src, state, f, reader)
     end
     acc += _walk_source_terms(x, src, state, p, reader)
+    acc += _sum_source_terms(x, src, state, p, reader)
     lo = state.pair_container_start[p]
     buffer = ntuple(_ -> zero(T), Val(_MAX_LOCATION_CONTAINERS))
     for e in lo:state.pair_container_start[p + 1] - 1
@@ -478,6 +572,7 @@ end
             L += _factor_source_term(x, src, state, f, reader)
         end
         L += _walk_source_terms(x, src, state, a, reader)
+        L += _sum_source_terms(x, src, state, a, reader)
         bits = state.pair_container_mask[e]
         for i in 1:e - lo
             (bits >> (i - 1)) & 0x01 == 0x01 && (L += buffer[i])
@@ -521,9 +616,13 @@ mutable struct BRMR2D2AdaptiveCenteringState{N} <: _BRMRanefCenteringState{N}
     pair_walk_start::Vector{Int}
     pair_walks::Vector{Int}
     pair_walk_weights::Vector{Float64}
+    pair_sum_start::Vector{Int}
+    pair_sums::Vector{Int}
+    pair_sum_weights::Vector{Float64}
     extended::Bool
     pair_offset::Vector{Float64}
     location_cells::Vector{Int}
+    location_rule::Int
 end
 
 BRMR2D2AdaptiveCenteringState(blocks, locations=nothing) =
@@ -2765,12 +2864,11 @@ WarmupHMC.InverseFunctions.inverse(ir::BRMOrderedCenteringReparametrization) =
         ir.starts, ir.groups, ir.block_orders, ir.positions, ir.rows, ir.kinds,
         -ir.direction)
 
-WarmupHMC.reparam_controls(ir::BRMOrderedCenteringReparametrization) =
+_cell_controls(ir::BRMOrderedCenteringReparametrization) =
     vcat(ir.state.ranef.sources, ir.state.hsgp.sources, ir.state.level.sources,
          ir.state.scalar.sources, ir.state.car.sources, ir.state.cdar.sources)
 
-function WarmupHMC.restore_reparam_controls!(ir::BRMOrderedCenteringReparametrization,
-                                             controls)
+function _set_cell_controls!(ir::BRMOrderedCenteringReparametrization, controls)
     s = ir.state
     sources = (s.ranef.sources, s.hsgp.sources, s.level.sources, s.scalar.sources,
                s.car.sources, s.cdar.sources)
@@ -2817,17 +2915,17 @@ const _CENTERING_CANDIDATES = range(0.0, 1.0; length=11)
 function _ordered_select!(ir::BRMOrderedCenteringReparametrization, positions,
                           gradients)
     size(positions, 2) > 2 || return false
-    old = WarmupHMC.reparam_controls(ir)
+    old = _cell_controls(ir)
     new = _window_select(old, positions, gradients,
         (Q, G, x, g) -> _frame_candidates!(Q, G, _ordered_frame(ir, x, g)))
     new == old && return false
-    WarmupHMC.restore_reparam_controls!(ir, new)
+    _set_cell_controls!(ir, new)
     true
 end
 
 function _ordered_centering_problem(ir, problem, ad_backend, centeredness)
-    controls = _initial_controls(centeredness, length(WarmupHMC.reparam_controls(ir)))
-    isnothing(controls) || WarmupHMC.restore_reparam_controls!(ir, controls)
+    controls = _initial_controls(centeredness, length(_cell_controls(ir)))
+    isnothing(controls) || _set_cell_controls!(ir, controls)
     plan = WarmupHMC.WindowSelectionPlan(_ordered_select!; synchronize! = _derive_orders!)
     WarmupHMC.ReparametrizedProblem(ir, problem, ad_backend; scoring_plan=plan)
 end
@@ -2866,7 +2964,7 @@ _primary_state(ir::WarmupHMC.IndexedReparametrization) = _centering_state(ir)
 _primary_state(ir::BRMOrderedCenteringReparametrization) = ir.state
 _primary_controls(ir::WarmupHMC.IndexedReparametrization) =
     [Float64(last(p).source.c) for p in ir.pairs]
-_primary_controls(ir::BRMOrderedCenteringReparametrization) = WarmupHMC.reparam_controls(ir)
+_primary_controls(ir::BRMOrderedCenteringReparametrization) = _cell_controls(ir)
 _primary_targets(ir::WarmupHMC.IndexedReparametrization) =
     [Float64(last(p).target.c) for p in ir.pairs]
 _primary_targets(ir::BRMOrderedCenteringReparametrization) = ir.targets
@@ -2878,7 +2976,7 @@ function _restore_primary!(ir::WarmupHMC.IndexedReparametrization, controls)
     _sync_sources!(_centering_state(ir), ir)
 end
 _restore_primary!(ir::BRMOrderedCenteringReparametrization, controls) =
-    WarmupHMC.restore_reparam_controls!(ir, controls)
+    _set_cell_controls!(ir, controls)
 
 _primary_synchronize!(ir::WarmupHMC.IndexedReparametrization) =
     _sync_sources!(_centering_state(ir), ir)
@@ -2899,13 +2997,12 @@ end
 _primary_select!(ir::BRMOrderedCenteringReparametrization, positions, gradients) =
     _ordered_select!(ir, positions, gradients)
 
-function WarmupHMC.reparam_controls(ir::BRMTotalsBesideCenteringReparametrization)
+function _cell_controls(ir::BRMTotalsBesideCenteringReparametrization)
     p = _primary_controls(ir.primary)
     vcat(p[1:ir.split], WarmupHMC.reparam_controls(ir.totals), p[ir.split+1:end])
 end
 
-function WarmupHMC.restore_reparam_controls!(ir::BRMTotalsBesideCenteringReparametrization,
-                                             controls)
+function _set_cell_controls!(ir::BRMTotalsBesideCenteringReparametrization, controls)
     np, nt = length(_primary_controls(ir.primary)), length(ir.totals.state.sources)
     controls isa AbstractVector && length(controls) == np + nt || throw(ArgumentError(
         "BRM centering controls must be one value per adaptive cell ($(np + nt)), in " *
@@ -2950,9 +3047,9 @@ function _totals_beside_centering_problem(model, problem, ad_backend, names, cen
     # Random-effect pairs lead both the joint order and this wrapper's, so
     # `:midpoint` moves exactly them; totals keep their compiled start.
     controls = _initial_controls(
-        _start_controls(centeredness, state, WarmupHMC.reparam_controls(ir)),
-        length(WarmupHMC.reparam_controls(ir)))
-    isnothing(controls) || WarmupHMC.restore_reparam_controls!(ir, controls)
+        _start_controls(centeredness, state, _cell_controls(ir)),
+        length(_cell_controls(ir)))
+    isnothing(controls) || _set_cell_controls!(ir, controls)
     WarmupHMC.ReparametrizedProblem(ir, problem, ad_backend;
         scoring_plan=WarmupHMC.WindowSelectionPlan(_totals_beside_select!;
             synchronize! = _totals_beside_synchronize!))
@@ -3377,10 +3474,20 @@ _population_cells(cells, car_blocks, level_blocks, cdar_logicals) =
 _check_population(population) = population isa Bool ||
     throw(ArgumentError("population must be true or false"))
 
+_check_block_means(block_means) = block_means isa Bool ||
+    throw(ArgumentError("block_means must be true or false"))
+
+# What `BRM._adaptive_ranef_locations` needs to split the blocks' means: where to
+# record them (`nothing` for `block_means = false`) and what keeps its coordinate.
+_split_request(block_means, blocks, population_blocks, level_blocks, predictors) =
+    block_means ? BRM._AdaptiveBlockMeans[] : nothing,
+    BRM._adaptive_held_coefficients(blocks, population_blocks, level_blocks, predictors)
+
 """
     adaptive_centering_problem(model, problem, ad_backend;
         unc_names=nothing, centeredness=nothing, s2z_rule=:cells,
-        ranef_order=:declared, cdar_coordinates=:level, population=true)
+        ranef_order=:declared, cdar_coordinates=:level, population=true,
+        block_means=true)
 
 Wrap a compiled BRM log-density in WarmupHMC's strictly-online adaptive
 centering for exact total-coefficient blocks, S2Z free contrasts, ordinary
@@ -3441,6 +3548,51 @@ cannot be read as a containing cell, when its block groups by multi-membership,
 and when its block is compiled centred (`centered_groups`, whose `c=1` stays the
 model-scale effect). [`adaptive_centering_controls`](@ref) reports each cell's
 `location`, with every weight.
+
+With `block_means = true` (the default) the mean of a grouping's effects is a
+coordinate of its own. In `mu ~ 1 + (1 | a) + (1 | b)` a constant moves freely
+between the intercept and the mean of either grouping's effects, and no centring
+of a level removes that direction. So for every term of a block with a matching
+sampled, unbounded population coefficient (for a factor's random slopes, the
+coefficient of the same level), the sampler moves in the coefficient plus the
+block's weighted mean effect, in that mean, and in the contrasts between the
+block's levels. The weights are the coefficient's own row weights (a level's
+share of the rows for an intercept, `sum(x^2)` within the level for a slope),
+read from the design, or equal ones where BRM cannot read it; a grouping that
+contains another one uses fixed weights instead, with which the finer levels stay
+centred on one level each. Beside a grouping compiled as sum-to-zero contrasts,
+the coefficient is the sampled `s2z_theta`, which already includes that
+grouping's mean. The contrasts are centred on the projections above without the
+coefficient, and the mean on 0.
+
+This is a fixed, volume-preserving change of coordinates before the centring. The
+model, its priors and the returned draws are the same, but the sampler's positions
+are not the model's coordinates, also at control 0. WarmupHMC reads a position
+passed as `init` in the sampler's coordinates, so map a model point, such as one
+of [`brm_start`](@ref), first:
+
+```julia
+to_sampler = WarmupHMC.InverseFunctions.inverse(WarmupHMC.reparametrizer(adaptive))
+init = [last(to_sampler(start)) for start in brm_start(rk; chains = 4)]
+```
+
+The coordinates of a block stay as they are when no term has such a coefficient, and
+- when the coefficient has its own population cell, or a scale reads it: that
+  cell or scale needs the coefficient itself;
+- when its levels are centred on the effects of a coarser grouping (above), one
+  each: the coarser grouping is split instead, unless another entry here keeps it;
+- for `mm(...; normalize = false)`: a row's weights do not sum to one, so a
+  constant in the effects is none in the predictor;
+- for strata (`gr(g, by = b)`) and Student-t blocks: their levels have different
+  scales, so no fixed rotation of the standardized effects has their common mean
+  as one coordinate;
+- when a `cdar` level walk's frame already separates its means.
+
+`block_means = false` keeps every block's coordinates. Controls recorded that
+way, such as a warm-up checkpoint from an earlier BRM version, belong to that
+wrapper and are refused by the other. Both settings use fitted factor levels.
+If a factor slope's location has changed, use the original BRM version to
+resume or back-transform the old checkpoint, or start a fresh run.
 
 For exact totals, `c=1` is the sampled group total. Each total is centred on
 its column's own location: the least-squares fit of that column's totals on the group-level
@@ -3692,9 +3844,10 @@ the wrapped density and Jacobian still represent the original BRM prior exactly.
 function BRM.adaptive_centering_problem(model, problem, ad_backend; unc_names=nothing,
                                        centeredness=nothing, s2z_rule=:cells,
                                        ranef_order=:declared, cdar_coordinates=:level,
-                                       population=true)
+                                       population=true, block_means=true)
     names = isnothing(unc_names) ? _problem_unc_names(problem) : unc_names
     _check_population(population)
+    _check_block_means(block_means)
     s2z_rule in (:cells, :fisher) ||
         throw(ArgumentError("s2z_rule must be :cells or :fisher"))
     ranef_order in (:declared, :learned) ||
@@ -3724,9 +3877,6 @@ function BRM.adaptive_centering_problem(model, problem, ad_backend; unc_names=no
     # adaptive-centrin-647119ba).
     walks = BRM._adaptive_walk_terms(model, names)
     walk_blocks = BRM._adaptive_walk_blocks(walks)
-    # Hierarchical centring: each eligible cell's population coefficient, plus
-    # the projection of the predictor's other summands on the level's design.
-    locations = BRM._adaptive_ranef_locations(model, blocks, names; walks)
     hsgp_blocks = BRM._adaptive_hsgp_centering_blocks(model, names)
     level_blocks = BRM._adaptive_hsgp_level_centering_blocks(model, names)
     cdar_blocks = BRM._adaptive_cdar_centering_blocks(model, names)
@@ -3767,23 +3917,31 @@ function BRM.adaptive_centering_problem(model, problem, ad_backend; unc_names=no
             "re-draws those, so there is nothing to adapt; bind the response " *
             "that reads them, or sample this model without adaptive centering."))
     end
+    # Hierarchical centring: each eligible cell's population coefficient, plus
+    # the projection of the predictor's other summands on the level's design.
+    means, held = _split_request(block_means, blocks, population_blocks, level_blocks,
+        BRM._adaptive_cdar_predictors(cdar_blocks, cdar_coordinates))
+    locations = BRM._adaptive_ranef_locations(model, blocks, names; walks, means, held)
     # Walk cells first: the random-effect cells read them at their model values.
     ordinary, r2d2_blocks = BRM._adaptive_pair_blocks(blocks, walk_blocks, locations)
     # Totals beside other cells: mean-located totals next to the wrapper the
     # other cells would have without them.
-    isempty(total_blocks) || return _totals_beside_centering_problem(model, problem,
-        ad_backend, names, centeredness, ordinary, hsgp_blocks, r2d2_blocks, car_blocks,
-        ranef_order === :learned && any(b -> b.ranef.n_terms > 1, blocks); locations,
-        level_blocks, population_blocks)
+    isempty(total_blocks) || return _with_block_means(
+        _totals_beside_centering_problem(model, problem,
+            ad_backend, names, centeredness, ordinary, hsgp_blocks, r2d2_blocks, car_blocks,
+            ranef_order === :learned && any(b -> b.ranef.n_terms > 1, blocks); locations,
+            level_blocks, population_blocks), means)
     # Totals and S2Z cells beside cdar walks were refused above.
     cdar_coordinates === :level && !isempty(cdar_blocks) &&
-        return _cdar_level_cells_problem(model, problem, ad_backend, names, ordinary,
-            r2d2_blocks, hsgp_blocks, level_blocks, cdar_blocks, car_blocks, locations;
-            walks, centeredness, ranef_order, population_blocks)
-    _cells_centering_problem(problem, ad_backend, ordinary, r2d2_blocks, hsgp_blocks,
-        level_blocks, cdar_blocks, car_blocks, locations,
-        scalar ? _scalar_centering_cells(model, names) : _NO_SCALAR_CELLS;
-        centeredness, ranef_order, population_blocks)
+        return _with_block_means(
+            _cdar_level_cells_problem(model, problem, ad_backend, names, ordinary,
+                r2d2_blocks, hsgp_blocks, level_blocks, cdar_blocks, car_blocks, locations;
+                walks, centeredness, ranef_order, population_blocks), means)
+    _with_block_means(
+        _cells_centering_problem(problem, ad_backend, ordinary, r2d2_blocks, hsgp_blocks,
+            level_blocks, cdar_blocks, car_blocks, locations,
+            scalar ? _scalar_centering_cells(model, names) : _NO_SCALAR_CELLS;
+            centeredness, ranef_order, population_blocks), means)
 end
 
 # The wrapper over a model's resolved cells, without exact totals: the learned-
@@ -3801,7 +3959,7 @@ function _cells_centering_problem(problem, ad_backend, ordinary, r2d2_blocks,
             r2d2_blocks, scalar_cells, car_blocks; locations, level_blocks, cdar_blocks,
             population_blocks)
         return _ordered_centering_problem(ir, problem, ad_backend,
-            _start_controls(centeredness, ir.state, WarmupHMC.reparam_controls(ir)))
+            _start_controls(centeredness, ir.state, _cell_controls(ir)))
     end
     # Population cells are derived-scale cells: like R2D2 cells, they live in
     # the joint wrapper.
@@ -3858,7 +4016,8 @@ _rk_problem_layout(rk, target::BRM.BRMSparseLaplaceProblem, names) =
 """
     adaptive_centering_problem(rk::RKBRMI, problem, ad_backend;
         unc_names=nothing, centeredness=nothing, ranef_order=:declared, hsgp=true,
-        hsgp_levels=false, fields=false, cdar_coordinates=:level, population=true)
+        hsgp_levels=false, fields=false, cdar_coordinates=:level, population=true,
+        block_means=true)
 
 A sparse `target = brm_laplace_problem(rk; ad_backend, integrate)` can be
 wrapped with `adaptive_centering_problem(rk, target, ad_backend)`. Cells and
@@ -3897,6 +4056,9 @@ its `raw` draw. RKBRMI takes only a literal or data scale in `Normal(m, s)`, so
 no `Normal` coefficient has a sampled scale there. Random-effect locations use
 the model values of coefficients under joint and whole-predictor R2D2 budgets
 even with `population = false`, which omits the separate population cells.
+`block_means = true` (the default) gives the mean of a grouping's effects a
+coordinate of its own, apart from the population coefficient it trades off with,
+as on SBBRMI; `block_means = false` keeps every block's coordinates.
 Every other coordinate (population coefficients with constant scales,
 scales, mixing weights, correlation factors, car/cdar/gmrf fields, cell
 latents, completions) passes through unchanged, and returned draws stay in the
@@ -3956,8 +4118,10 @@ with no cell to adapt raises.
 """
 function BRM.adaptive_centering_problem(model::BRM.RKBRMI, problem, ad_backend;
         unc_names=nothing, centeredness=nothing, ranef_order=:declared, hsgp=true,
-        hsgp_levels=false, fields=false, cdar_coordinates=:level, population=true)
+        hsgp_levels=false, fields=false, cdar_coordinates=:level, population=true,
+        block_means=true)
     _check_population(population)
+    _check_block_means(block_means)
     layout = _rk_problem_layout(model, problem, unc_names)
     ranef_order in (:declared, :learned) ||
         throw(ArgumentError("ranef_order must be :declared or :learned"))
@@ -4002,18 +4166,73 @@ function BRM.adaptive_centering_problem(model::BRM.RKBRMI, problem, ad_backend;
               (held ? "; its `car` fields or `cdar` walks adapt only with `fields = true` " *
                       "(off by default: see the docstring)." : "."))
     end
-    locations = BRM._adaptive_ranef_locations(model, blocks, layout; walks)
+    means, held = _split_request(block_means, blocks, population_blocks, level_blocks,
+        BRM._adaptive_cdar_predictors(cdar_blocks, cdar_coordinates))
+    locations = BRM._adaptive_ranef_locations(model, blocks, layout; walks, means, held)
     # Walk cells first: the random-effect cells read them at their model values.
     ordinary, r2d2_blocks = BRM._adaptive_pair_blocks(blocks, walk_blocks, locations)
     cdar_coordinates === :level && !isempty(cdar_blocks) &&
-        return _cdar_level_cells_problem(model, problem, ad_backend, layout, ordinary,
-            r2d2_blocks, hsgp_blocks, level_blocks, cdar_blocks, car_blocks, locations;
-            walks, centeredness, ranef_order, population_blocks)
-    _cells_centering_problem(problem, ad_backend, ordinary, r2d2_blocks,
-        hsgp_blocks, level_blocks, cdar_blocks,
-        car_blocks, locations, _NO_SCALAR_CELLS; centeredness, ranef_order,
-        population_blocks)
+        return _with_block_means(
+            _cdar_level_cells_problem(model, problem, ad_backend, layout, ordinary,
+                r2d2_blocks, hsgp_blocks, level_blocks, cdar_blocks, car_blocks, locations;
+                walks, centeredness, ranef_order, population_blocks), means)
+    _with_block_means(
+        _cells_centering_problem(problem, ad_backend, ordinary, r2d2_blocks,
+            hsgp_blocks, level_blocks, cdar_blocks,
+            car_blocks, locations, _NO_SCALAR_CELLS; centeredness, ranef_order,
+            population_blocks), means)
 end
+
+# Checkpoint controls are distinct from the numerical values that initialize
+# and adapt the cells. WarmupHMC loads indexed controls on a private snapshot,
+# also inside ordered stages and compositions. Keep its pair and chain checks.
+const _RanefLocation = Union{BRMAdaptiveCenteringArgument{:location},
+                             BRMR2D2AdaptiveCenteringArgument{:location},
+                             BRMJointAdaptiveCenteringArgument{:location}}
+const _RanefReader = Union{_RanefLocation,_CDARMarginalAccessor{<:_RanefLocation}}
+const _RanefCell = WarmupHMC.Reparametrization{T,S,A} where {T,S,A<:Tuple{_RanefReader,Any}}
+const _RanefMap = WarmupHMC.IndexedReparametrization{<:AbstractVector{<:Pair{Int,<:_RanefCell}}}
+const _WindowMap = Union{BRMOrderedCenteringReparametrization,
+                         BRMTotalsBesideCenteringReparametrization}
+
+_location_rule(s::_BRMRanefCenteringState) = s.location_rule
+_location_rule(s::BRMJointAdaptiveCenteringState) = _location_rule(s.ranef)
+_location_rule(ir::_RanefMap) = isempty(ir.pairs) ? 0 :
+    _location_rule(_accessor_state(last(first(ir.pairs)).args[1]))
+_location_rule(ir::BRMOrderedCenteringReparametrization) = _location_rule(ir.state)
+_location_rule(ir::BRMTotalsBesideCenteringReparametrization) = _location_rule(ir.primary)
+
+# By rule (`BRM._AdaptiveRanefLocations`), what the saved controls carry, and what
+# differs. Checkpoints hold the field name `factor_slopes` since 0.3.175.
+const _LOCATION_RULES = ((:brm_factor_slopes_v1, "factor-slope locations"),
+                         (:brm_replay_rows_v1, "locations on this replay's rows"),
+                         (:brm_computed_columns_v1, "locations that read a computed column"))
+function _checkpoint_controls(ir, values)
+    rule = _location_rule(ir)
+    rule == 0 ? values : (; factor_slopes=first(_LOCATION_RULES[rule]), values)
+end
+
+function _checked_controls(ir, controls)
+    rule = _location_rule(ir)
+    tagged = controls isa NamedTuple && keys(controls) == (:factor_slopes, :values)
+    saved = tagged ? something(findfirst(r -> first(r) === controls.factor_slopes,
+                                         _LOCATION_RULES), -1) : 0
+    rule == saved || throw(ArgumentError(
+        "BRM $(last(_LOCATION_RULES[max(rule, saved, 1)])) differ from the checkpoint. " *
+        "Resume with the original BRM version or start a fresh run. Supply initial " *
+        "values via centeredness."))
+    tagged ? controls.values : controls
+end
+
+WarmupHMC.reparam_controls(ir::_RanefMap) = _checkpoint_controls(ir,
+    invoke(WarmupHMC.reparam_controls, Tuple{WarmupHMC.IndexedReparametrization}, ir))
+WarmupHMC._load_reparam_controls!(ir::_RanefMap, controls) =
+    invoke(WarmupHMC._load_reparam_controls!, Tuple{WarmupHMC.IndexedReparametrization,Any},
+           ir, _checked_controls(ir, controls))
+
+WarmupHMC.reparam_controls(ir::_WindowMap) = _checkpoint_controls(ir, _cell_controls(ir))
+WarmupHMC.restore_reparam_controls!(ir::_WindowMap, controls) =
+    _set_cell_controls!(ir, _checked_controls(ir, controls))
 
 # ---- Controls report --------------------------------------------------------
 
@@ -4036,12 +4255,12 @@ _centering_orders(ir::BRMTotalsBesideCenteringReparametrization) =
 _centering_values(ir::WarmupHMC.IndexedReparametrization) =
     ([last(p).source.c for p in ir.pairs], [last(p).target.c for p in ir.pairs])
 _centering_values(ir::BRMOrderedCenteringReparametrization) =
-    (WarmupHMC.reparam_controls(ir), ir.targets)
+    (_cell_controls(ir), ir.targets)
 _centering_values(ir::BRMMeanTotalsCenteringReparametrization) =
     (WarmupHMC.reparam_controls(ir), ir.targets)
 function _centering_values(ir::BRMTotalsBesideCenteringReparametrization)
     t = _primary_targets(ir.primary)
-    (WarmupHMC.reparam_controls(ir), vcat(t[1:ir.split], ir.totals.targets, t[ir.split+1:end]))
+    (_cell_controls(ir), vcat(t[1:ir.split], ir.totals.targets, t[ir.split+1:end]))
 end
 
 _control_row(cell, index, names, family; binding=nothing, group=nothing,
@@ -4053,8 +4272,8 @@ _control_row(cell, index, names, family; binding=nothing, group=nothing,
 # The coordinates a cell's location reads: its population coefficient, the factor
 # levels and covariates its level sits in (weight-prefixed when not 1, a
 # sum-to-zero walk's path entry also by `exp(<log SD>)`), the coordinate of each
-# containing cell (whose effect is added), and of each walk cell it reads
-# (weight-prefixed), joined by ` + `; `nothing` for a cell centred on 0.
+# containing cell (whose effect is added), and of each walk cell and each cell of
+# a split containing grouping it reads (weight-prefixed), joined by ` + `; `nothing` for a cell centred on 0.
 _weighted_label(w, name) = w == 1 ? name : string(round(w; sigdigits=6), "*", name)
 
 function _location_label(state, p, names)
@@ -4073,6 +4292,10 @@ function _location_label(state, p, names)
     for e in state.pair_walk_start[p]:state.pair_walk_start[p + 1] - 1
         push!(parts, _weighted_label(state.pair_walk_weights[e],
                                      names[_pair_index(state, state.pair_walks[e])]))
+    end
+    for e in state.pair_sum_start[p]:state.pair_sum_start[p + 1] - 1
+        push!(parts, _weighted_label(state.pair_sum_weights[e],
+                                     names[_pair_index(state, state.pair_sums[e])]))
     end
     isempty(parts) ? nothing : join(parts, " + ")
 end
@@ -4218,14 +4441,16 @@ _control_names(_, problem) = _problem_unc_names(problem)
 
 function BRM.adaptive_centering_controls(adaptive::WarmupHMC.ReparametrizedProblem,
                                          model; unc_names=nothing)
-    ir = adaptive.reparametrizer
+    ir = _reported_map(adaptive.reparametrizer)
     state = _centering_state(ir)
     rows = NamedTuple[]
     isnothing(state) && return rows
     names = _control_names(model, adaptive.problem, unc_names)
     _control_rows!(rows, state, _centering_orders(ir), 0, _centering_values(ir), names,
                    _control_margins(model))
-    rows
+    _label_split_cells(rows, adaptive.reparametrizer)
 end
+
+include("adaptive_block_means.jl")
 
 end # module

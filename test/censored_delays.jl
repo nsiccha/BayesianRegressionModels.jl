@@ -13,6 +13,7 @@ using StanBlocks, BridgeStan, LogDensityProblems, ReactiveKernels, ReactiveKerne
 using ReactiveKernelsJAX, ReactiveKernelsCpp
 using ReactiveKernelsDistributionKernels: DistributionKernelSources
 using DifferentiationInterface: AutoEnzyme
+include("rkppl_delay_models.jl")
 
 # Tanh-sinh (double-exponential) quadrature, generic in the number type (the
 # oracle). It converges geometrically also for the endpoint power behaviour of
@@ -682,7 +683,7 @@ oracle_mass(dist, l, u, w) =
                 @test g ≈ [fd(x, 1), fd(x, 2)] rtol = 1e-6
             end
             # `cpp_source` asks source providers from ReactiveKernels 0.1.601
-            # on (the JAX module's parity: test/rk_jax_models.jl).
+            # on (the JAX module's parity: test/rk_jax_delays.jl).
             plan = rk_bound_plan(rk_ln_obj)
             @test jax_source(rk_ln_obj.model, plan) isa ReactiveKernels.JAXSource
             if pkgversion(ReactiveKernels) >= v"0.1.601"
@@ -1059,61 +1060,17 @@ oracle_mass(dist, l, u, w) =
 
             # Hand-written `@rkppl` models: reporter's program for LogNormal, Gamma,
             # and Weibull, plus shifted/drop_zero/primary_window and a bound law variable.
-            y_ln = censored_pmf(LogNormal(1.6, 0.4); D=15) .+ 0.002 .* sin.(1:15)
-            y_gm = censored_pmf(Gamma(2.5, 1.6); D=15) .+ 0.002 .* cos.(1:15)
-            y_wb = censored_pmf(Weibull(1.5, 5.0); D=15) .+ 0.002 .* sin.(1:15)
-            y_sh = censored_pmf(Gamma(2.262, 1 / 0.126); D=20, drop_zero=true,
-                primary_window=2.0, shift=-6) .+ 0.001 .* sin.(1:19)
-            rkppl_ln = @rkppl begin
-                mu ~ Normal(1.5, 0.5)
-                sigma ~ LogNormal(-0.9, 0.3)
-                pmf = censored_pmf(LogNormal(mu, sigma); D=15)
-                y .~ Normal.(pmf, 0.01)
-            end
-            rkppl_gm = @rkppl begin
-                shape ~ LogNormal(0.9, 0.3)
-                scale ~ LogNormal(0.5, 0.3)
-                pmf = censored_pmf(Gamma(shape, scale); D=15)
-                y .~ Normal.(pmf, 0.01)
-            end
-            rkppl_wb = @rkppl begin
-                shape ~ LogNormal(0.4, 0.3)
-                scale ~ LogNormal(1.6, 0.3)
-                pmf = censored_pmf(Weibull(shape, scale); D=15)
-                y .~ Normal.(pmf, 0.01)
-            end
-            rkppl_sh = @rkppl begin
-                shape ~ LogNormal(0.8, 0.2)
-                scale ~ LogNormal(2.1, 0.2)
-                d = Gamma(shape, scale)
-                pmf = censored_pmf(d; D=20, drop_zero=true, primary_window=2.0, shift=-6)
-                y .~ Normal.(pmf, 0.01)
-            end
-            rkppl_cases = (
-                (:rkppl_cd_ln, rkppl_ln, y_ln, [1.6, log(0.4)],
-                 u -> censored_pmf(LogNormal(u[1], exp(u[2])); D=15),
-                 u -> sum(logpdf.(Normal.(censored_pmf(LogNormal(u[1], exp(u[2])); D=15), 0.01), y_ln)) +
-                      logpdf(Normal(1.5, 0.5), u[1]) + logpdf(Normal(-0.9, 0.3), u[2])),
-                (:rkppl_cd_gm, rkppl_gm, y_gm, [log(2.5), log(1.6)],
-                 u -> censored_pmf(Gamma(exp(u[1]), exp(u[2])); D=15),
-                 u -> sum(logpdf.(Normal.(censored_pmf(Gamma(exp(u[1]), exp(u[2])); D=15), 0.01), y_gm)) +
-                      logpdf(Normal(0.9, 0.3), u[1]) + logpdf(Normal(0.5, 0.3), u[2])),
-                (:rkppl_cd_wb, rkppl_wb, y_wb, [log(1.5), log(5.0)],
-                 u -> censored_pmf(Weibull(exp(u[1]), exp(u[2])); D=15),
-                 u -> sum(logpdf.(Normal.(censored_pmf(Weibull(exp(u[1]), exp(u[2])); D=15), 0.01), y_wb)) +
-                      logpdf(Normal(0.4, 0.3), u[1]) + logpdf(Normal(1.6, 0.3), u[2])),
-                (:rkppl_cd_sh, rkppl_sh, y_sh, [log(2.262), log(1 / 0.126)],
-                 u -> censored_pmf(Gamma(exp(u[1]), exp(u[2])); D=20, drop_zero=true,
-                     primary_window=2.0, shift=-6),
-                 u -> sum(logpdf.(Normal.(censored_pmf(Gamma(exp(u[1]), exp(u[2])); D=20,
-                     drop_zero=true, primary_window=2.0, shift=-6), 0.01), y_sh)) +
-                      logpdf(Normal(0.8, 0.2), u[1]) + logpdf(Normal(2.1, 0.2), u[2])),
-            )
+            rkppl_cases = ((:rkppl_cd_ln, RKPPL_DELAYS.lognormal), (:rkppl_cd_gm, RKPPL_DELAYS.gamma),
+                (:rkppl_cd_wb, RKPPL_DELAYS.weibull), (:rkppl_cd_sh, RKPPL_DELAYS.shifted_gamma))
             cpp_sources = String[]
-            for (cname, model, y_obs, u, ref_pmf, ref_lp) in rkppl_cases
-                bound = model() | (; y=y_obs)
+            rkppl_lp(case, u) = sum(logpdf.(Normal.(case.pmf(u), 0.01), case.y)) +
+                sum(logpdf.(case.priors, u))
+            for (cname, case) in rkppl_cases
+                (; u, pmf) = case
+                ref_lp(u) = rkppl_lp(case, u)
+                bound = case.model() | (; case.y)
                 built = build_kernel(bound)
-                @test prepare_query(built, bound, (:pmf,))(u) ≈ ref_pmf(u) rtol = 1e-12
+                @test prepare_query(built, bound, (:pmf,))(u) ≈ pmf(u) rtol = 1e-12
                 @test prepare_query(built, bound, :sampler)(u) ≈ ref_lp(u) rtol = 1e-12
                 sampler = prepare_sampler(built, bound, u;
                     backend=AutoEnzyme(; mode=Enzyme.Reverse))
@@ -1139,12 +1096,12 @@ oracle_mass(dist, l, u, w) =
                     run(`$compiler -std=c++17 -O1 -fPIC -shared -fno-exceptions $src_file -o $lib_file`)
                     handle = _Libdl.dlopen(lib_file)
                     try
-                        for (cname, _, y_obs, u, _, ref_lp) in rkppl_cases
+                        for (cname, case) in rkppl_cases
                             out = Ref(NaN)
                             @test ccall(_Libdl.dlsym(handle, cname), Cint,
                                 (Ptr{Cdouble}, Int64, Ptr{Cdouble}, Int64, Ref{Cdouble}),
-                                u, length(u), y_obs, length(y_obs), out) == 0
-                            @test out[] ≈ ref_lp(u) rtol = 1e-12
+                                case.u, length(case.u), case.y, length(case.y), out) == 0
+                            @test out[] ≈ rkppl_lp(case, case.u) rtol = 1e-12
                         end
                     finally
                         _Libdl.dlclose(handle)

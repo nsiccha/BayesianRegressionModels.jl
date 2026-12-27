@@ -6,9 +6,8 @@
 # closeout-appends): v5 artifact emit → serialize → read (RK-free),
 # artifact → bound-plan translation through the production route
 # (behavioral equivalence with the live RKBRMI path), the Layer-2 plan
-# dump, the explicit SB name-map machinery (pure), and the SB Stan
-# codegen level (no BridgeStan compile — the heavy Stan leg runs at
-# fusion under a compute token; see test/rk_append_worker.jl).
+# dump and the explicit SB name-map machinery (pure). The heavy Stan leg runs
+# at fusion under a compute token; see test/rk_append_worker.jl.
 
 using Test
 using BayesianRegressionModels
@@ -127,11 +126,24 @@ end
 @testset "artifact retains gensym provider bindings from its source emission" begin
     data = (; x=[-0.5, 0.25, 0.75], y=[-0.2, 0.4, 1.1])
     brmi = @brm data begin
+        "Location shift."
         offset ~ Normal(0, 1)
         mu = ArtifactGensymBindingSource.original_affine(x, offset)
         y .~ Normal.(mu, 0.5)
     end
-    artifact = BRM.emit_rk_artifact(brmi; case_id="gensym-provider-binding")
+    live = BRM.RKBRMI(brmi)
+    retained = BRM._rk_retained_program(live)
+    artifact = BRM.emit_rk_artifact(live; case_id="gensym-provider-binding",
+        provenance="provider", brm_pin="test-pin")
+    @test artifact.plan === live.plan
+    @test artifact.ast === retained.main
+    @test artifact.defs === retained.defs
+    @test artifact.bindings === retained.bindings
+    @test artifact.laws === retained.laws
+    @test artifact.meta.provenance == "provider"
+    @test artifact.meta.brm_pin == "test-pin"
+    @test only(brm_documentation(artifact)).markdown == "Location shift."
+    @test_throws ErrorException BRM.emit_rk_artifact(live; case_id="")
     # Emission also retains distribution constructors. Select the provider's
     # leaf by callable identity, independently of other bindings and their order.
     stored_bindings = filter(binding ->
@@ -140,7 +152,7 @@ end
     stored_name = first(only(stored_bindings))
     @test (:Normal => Normal) in artifact.bindings
     @test stored_name in BRM._rk_source_symbols!(Set{Symbol}(), artifact.defs)
-    fresh = BRM._rk_emit_ast(artifact.plan)
+    fresh = BRM.emit_rk_artifact(brmi; case_id="independent-source")
     fresh_bindings = filter(binding ->
         last(binding) === ArtifactGensymBindingSource.native_affine, fresh.bindings)
     @test length(fresh_bindings) == 1
@@ -156,9 +168,7 @@ end
     @test roundtripped.defs == artifact.defs
     translated = BRM.rk_translate_artifact(roundtripped)
     model = build_kernel(translated)
-    # A new emission has a different leaf name. Its density and gradient
-    # must still agree with the law saved in the artifact.
-    live = BRM.RKBRMI(brmi)
+    # The saved program and the original build use the very same leaf name.
     problem = BRM.rk_logdensity_problem(live;
         ad_backend=AutoEnzyme(; mode=Enzyme.Reverse), u0=zeros(1))
     for u in ([0.0], [0.3], [-0.4])
@@ -169,6 +179,36 @@ end
         density, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
         @test density ≈ value atol=1e-12
         @test only(gradient) ≈ sum(data.y .- data.x .- only(u)) / 0.5^2 - only(u) atol=1e-12
+    end
+end
+
+@testset "fit artifact splits a joint population block by predictor activity" begin
+    brmi = @brm _DF begin
+        mu ~ 1 + x
+        nu ~ 1 + x
+        y .~ Normal.(mu, 1)
+        z .~ Normal.(nu, 1)
+    end
+    fit = RKBRMI(brmi)
+    artifact = BRM.emit_rk_artifact(fit; case_id="population")
+    bound = rk_translate_artifact(artifact)
+    built = build_kernel(bound)
+    @test built.layout.total == fit.model.layout.total == 2
+    @test coordinate_names(built.layout) == coordinate_names(fit.model.layout)
+    u = [0.2, -0.3]
+    @test _spec_posterior(built, bound, u) ==
+        _spec_posterior(fit.model, rk_bound_plan(fit), u)
+end
+
+@testset "artifact needs a self-contained binding" begin
+    model = @brm begin
+        mu ~ 1 + center(x)
+        y .~ Normal.(mu, 1)
+    end
+    fit = RKBRMI(model(_DF))
+    data = (; x=_DF.x[1:3], y=_DF.y[1:3])
+    for replay in (reprocess(fit, data), RKBRMI(model(data), brm_fitted_state(fit)))
+        @test_throws ArgumentError BRM.emit_rk_artifact(replay; case_id="replay")
     end
 end
 
@@ -292,20 +332,9 @@ end
     @test_throws ErrorException BRM.unmap_sb_grad([1.0, 2.0], perm)
 end
 
-@testset "SB Stan codegen level (no compile)" begin
-    brmi = _gaussian_brmi()
-    sb = SBBRMI(brmi; mod=@__MODULE__)
-    code = StanBlocks.stan_code(sb.model)
-    @test code isa AbstractString
-    @test length(code) > 1000
-    @test occursin("normal_id_glm", code)
-end
-
 # ---------------------------------------------------------------- worker
-# The worker script is includable (main() runs only as a script); its
-# pure machinery is fixture-tested here, and the end-to-end path adapts:
-# full outputs when the twin's transpile_report_v3 has landed, else the
-# loud missing-v3 error (never a silent skip).
+# The worker script is includable (main() runs only as a script): its pure
+# machinery is fixture-tested here, and one case runs end to end.
 
 include("rk_append_worker.jl")
 
@@ -441,36 +470,24 @@ end
         println(io, "manifest = \"fixture\"")
     end
     outdir = joinpath(dir, "out")
-    try
-        ret = _run_case(spec_path, outdir; no_sb=true, print_coords=false)
-        @test ret == 0
-        # Full path: all three outputs, machine
-        # readable, posterior finite.
-        for f in ("artifact.jls", "sections.md", "numbers.toml")
-            @test isfile(joinpath(outdir, f))
-        end
-        sections = read(joinpath(outdir, "sections.md"), String)
-        for h in ("## Layer 1", "## Layer 2", "## Layer 3",
-                "## Boundary", "## Layer 4", "## Verification")
-            @test occursin(h, sections)
-        end
-        @test !occursin("## Layer SB", sections)
-        @test occursin("mu ~ 1 + x", sections)
-        nums = TOML.parsefile(joinpath(outdir, "numbers.toml"))
-        @test length(nums["probe"]) == 1
-        @test isfinite(nums["probe"][1]["posterior"])
-        @test nums["probe"][1]["grad"] == "PASS"
-        println("ARTIFACT_REPORTER posterior=", nums["probe"][1]["posterior"],
-            " gradient=", nums["probe"][1]["grad"])
-    catch e
-        # Pre-landing seam: the worker must fail closed LOUDLY on the
-        # missing reporter v2 interface (never a silent or divergent render), and
-        # the RK-free prefix (emit) must already have produced the
-        # artifact. The backtrace prints so a non-seam failure is
-        # diagnosable from the log.
-        showerror(stderr, e, catch_backtrace())
-        println(stderr)
-        @test occursin("transpile_report_v2", sprint(showerror, e))
-        @test isfile(joinpath(outdir, "artifact.jls"))
+    ret = _run_case(spec_path, outdir; no_sb=true, print_coords=false)
+    @test ret == 0
+    # Full path: all three outputs, machine
+    # readable, posterior finite.
+    for f in ("artifact.jls", "sections.md", "numbers.toml")
+        @test isfile(joinpath(outdir, f))
     end
+    sections = read(joinpath(outdir, "sections.md"), String)
+    for h in ("## Layer 1", "## Layer 2", "## Layer 3",
+            "## Boundary", "## Layer 4", "## Verification")
+        @test occursin(h, sections)
+    end
+    @test !occursin("## Layer SB", sections)
+    @test occursin("mu ~ 1 + x", sections)
+    nums = TOML.parsefile(joinpath(outdir, "numbers.toml"))
+    @test length(nums["probe"]) == 1
+    @test isfinite(nums["probe"][1]["posterior"])
+    @test nums["probe"][1]["grad"] == "PASS"
+    println("ARTIFACT_REPORTER posterior=", nums["probe"][1]["posterior"],
+        " gradient=", nums["probe"][1]["grad"])
 end

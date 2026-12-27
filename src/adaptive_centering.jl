@@ -2837,7 +2837,8 @@ _adaptive_car_intercept(descriptor, logical, unc_names) =
 # coefficient is skipped before the lookup, which refuses an S2Z-absorbed one
 # when `unc_names` carries no generated quantities.
 function _adaptive_population_coordinate(descriptor, logical, coefficient, unc_names)
-    coefficient in popcoefnames(descriptor.plan.parent, logical) || return 0
+    labels = _sb_layout_labels(_sb_coefficient_layout(descriptor.plan, logical))
+    coefficient in something(labels, ()) || return 0
     any(b -> coefficient in b.population_columns,
         _brm_absorbing_blocks(descriptor, logical)) && return 0
     resolved = brm_population_effect_coordinates(descriptor, logical, unc_names;
@@ -2923,7 +2924,34 @@ struct _AdaptiveRanefLocations <: AbstractVector{Int}
     # The zero-start walk cells each level reads, `(walk block, step, weight)`,
     # at their model values (the cells' effect `sigma * z`).
     walks::Union{Nothing,Matrix{Vector{Tuple{Any,Int,Float64}}}}
+    # Weighted effects of a containing grouping's cells, `(block, group, weight)`:
+    # what a level reads in place of its one containing cell when that grouping
+    # is split and the level sits in its head level
+    # (`src/adaptive_centering_means.jl`). Empty without a split.
+    sums::Union{Nothing,Matrix{Vector{Tuple{Any,Int,Float64}}}}
+    # What the sampler's coordinates follow where an older BRM's differ: 0 for no
+    # difference, else one of the rules below. Only a difference in the resulting
+    # location changes sampler coordinates.
+    location_rule::Int
 end
+# Factor slopes read their fitted level's coefficient (0.3.175), and a replay's
+# cells the replay's own rows (0.3.180). Then a location reads the columns the
+# model computes from data. A later rule includes the earlier ones.
+const _ADAPTIVE_FACTOR_SLOPES = 1
+const _ADAPTIVE_REPLAY_ROWS = 2
+const _ADAPTIVE_COMPUTED_COLUMNS = 3
+_adaptive_with_rule(l::_AdaptiveRanefLocations, rule) =
+    _AdaptiveRanefLocations(l.coefficient, l.factors, l.containers, l.factor_weights,
+        l.factor_scales, l.walks, l.sums, rule)
+_adaptive_same_location(a::_AdaptiveRanefLocations, b::_AdaptiveRanefLocations) =
+    a.coefficient == b.coefficient && a.factors == b.factors &&
+    a.containers == b.containers && a.factor_weights == b.factor_weights &&
+    a.factor_scales == b.factor_scales && a.walks == b.walks
+_AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks, sums) =
+    _AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks, sums, 0)
+_AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks) =
+    _AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks,
+        isnothing(factors) ? nothing : map(_ -> Tuple{Any,Int,Float64}[], factors))
 _AdaptiveRanefLocations(coefficient, factors, containers) = _AdaptiveRanefLocations(
     coefficient, factors, containers,
     isnothing(factors) ? nothing : map(f -> ones(length(f)), factors),
@@ -2934,9 +2962,14 @@ Base.getindex(locations::_AdaptiveRanefLocations, k::Int) = locations.coefficien
 
 # `walks` are `_adaptive_walk_terms(model, unc_names)`: a walk's cells are only
 # read when the caller maps the same blocks (`_adaptive_walk_blocks(walks)`)
-# before these. The default reads none.
+# before these. The default reads none. `means`, a vector of
+# `_AdaptiveBlockMeans`, asks for the split of `src/adaptive_centering_means.jl`:
+# it receives every block whose mean gets a coordinate of its own, and the
+# locations returned are those of the split cells. `held` are the coefficients
+# that keep theirs.
 function _adaptive_ranef_locations(model, blocks, unc_names;
-                                   walks=_AdaptiveWalkTerm[])
+                                   walks=_AdaptiveWalkTerm[], means=nothing,
+                                   held=_AdaptiveHeldCoefficients())
     out = IdDict{Any,_AdaptiveRanefLocations}()
     isempty(blocks) && return out
     d = model isa BRMDescriptor ? model : brm_descriptor(model)
@@ -2944,23 +2977,72 @@ function _adaptive_ranef_locations(model, blocks, unc_names;
     index = _adaptive_group_index(d.plan, blocks)
     rows = _adaptive_group_rows(index, blocks)
     nested = _adaptive_nested_bindings(index, margins)
-    projector = _AdaptiveProjector(d.plan.parent, walks,
+    projector = _AdaptiveProjector(_adaptive_column_name, _adaptive_formula(d), walks,
         (predictor, label) -> _adaptive_population_coordinate(d, predictor, label,
                                                               unc_names),
-        predictor -> _adaptive_categorical_columns(d, predictor, unc_names))
-    for block in blocks
-        out[block] = _adaptive_block_locations(block, blocks, margins, rows, nested,
-            projector, (predictor, coefficient) ->
-                _adaptive_population_coordinate(d, predictor, coefficient, unc_names))
+        predictor -> _adaptive_categorical_columns(d, predictor, unc_names);
+        written=d.plan.parent, written_categorical=predictor ->
+            _adaptive_categorical_columns(d, predictor, unc_names;
+                cats=_sb_layout_cats(_sb_coefficient_layout(d.plan.parent, predictor))))
+    absorbing(predictor, label) = _adaptive_absorbing_coordinate(d, predictor, label,
+        projector.coordinate(predictor, label), unc_names)
+    _adaptive_scope_locations!(out, blocks, margins, rows, nested, projector, means, held,
+                                absorbing)
+end
+
+# One scope's locations (both backends), with their rules. A block whose location
+# differs from the one the formula as written gives on the same rows reads a
+# computed column. Where that formula gave none (a computed grouping raised), no
+# controls were saved.
+function _adaptive_scope_locations!(out, blocks, margins, rows, nested, projector,
+                                    means, held, absorbing)
+    locate!(out, projector, means) = _adaptive_locate_scope!(out, blocks, margins, rows,
+        nested, projector, means, held, absorbing)
+    isnothing(projector.written) && return locate!(out, projector, means)
+    own = isnothing(means) ? nothing : empty(means)
+    locate!(out, projector, own)
+    before, split = _rk_if_located() do
+        old = isnothing(means) ? nothing : empty(means)
+        locate!(IdDict{Any,_AdaptiveRanefLocations}(), projector.written, old), old
+    end
+    same_means = isnothing(means) || !isnothing(split) && length(own) == length(split) &&
+        all(_adaptive_same_split(a, b) for (a, b) in zip(own, split))
+    isnothing(means) || append!(means, own)
+    for b in blocks
+        out[b] = _adaptive_with_rule(out[b], !isnothing(before) && same_means &&
+            _adaptive_same_location(out[b], before[b]) ? before[b].location_rule :
+                                                         _ADAPTIVE_COMPUTED_COLUMNS)
+    end
+    out
+end
+
+# Compare the actual locations, after any grouping-mean split. A change
+# common to every level cancels in the contrasts. Only a renamed design
+# needs the previous lookup, which shares the fit and the split plan.
+function _adaptive_locate_scope!(out, blocks, margins, rows, nested, projector,
+                                 means, held, absorbing)
+    locate(b, previous) = _adaptive_block_locations(b, blocks, margins, rows, nested,
+                                                    projector, previous)
+    for b in blocks
+        out[b] = locate(b, false)
+    end
+    renamed = any(e -> !isnothing(e) && e.previous !== e.projected, values(projector.entries))
+    previous = renamed ? IdDict(b => locate(b, true) for b in blocks) : nothing
+    isnothing(means) || _adaptive_split_means!(means, out, blocks, margins, projector,
+                                               absorbing, held, previous)
+    isnothing(previous) && return out
+    for b in blocks
+        loc, old = out[b], previous[b]
+        _adaptive_same_location(loc, old) && continue
+        out[b] = _adaptive_with_rule(loc, _ADAPTIVE_FACTOR_SLOPES)
     end
     out
 end
 
 # One block's locations (both backends): per term, its matched coefficient
-# (`coefficient(predictor, label)`), its projected entries and its containing
+# (`projector.coordinate(predictor, label)`), its projected entries and its containing
 # cells; see the comment above `_AdaptiveRanefLocations`.
-function _adaptive_block_locations(block, blocks, margins, rows, nested, projector,
-                                   coefficient_of)
+function _adaptive_block_locations(block, blocks, margins, rows, nested, projector, previous)
     K = block.ranef.n_terms
     G = block.ranef.n_groups
     binding = block.ranef.binding
@@ -2979,10 +3061,10 @@ function _adaptive_block_locations(block, blocks, margins, rows, nested, project
             if isnothing(outer) && (binding, predictor) in nested
                 continue
             end
-            locs[k] = coefficient_of(predictor, coefficient)
+            locs[k] = projector.coordinate(predictor, coefficient)
             isnothing(outer) && continue
             projected = _adaptive_projected_term(projector, predictor,
-                block.ranef.group, coefficient, rows[binding], G)
+                block.ranef.group, coefficient, rows[binding], G, previous)
             has_projected = !isnothing(projected) &&
                 (any(!isempty, projected[1]) || any(!isempty, projected[2]))
             isempty(outer) && !has_projected && continue
@@ -3003,7 +3085,8 @@ function _adaptive_block_locations(block, blocks, margins, rows, nested, project
                     append!(walks[k, g], projected[2][g])
                 end
                 for (container, term, parent) in outer
-                    push!(containers[k, g], (container, term, parent[g]))
+                    # A fitted level without rows is in no container.
+                    parent[g] == 0 || push!(containers[k, g], (container, term, parent[g]))
                 end
             end
         end
@@ -3058,9 +3141,11 @@ end
 
 # The coarser groupings of `predictor` that hold every level of `block` and
 # carry a cell for `coefficient`: `(container, term, parent)` per grouping,
-# `parent[g]` the container level holding level `g`, coarsest grouping first
-# (a strictly coarser container has fewer levels, so this is an order in which
-# every container comes after the containers holding it). `nothing` when a
+# `parent[g]` the container level holding level `g` (0 for a level without rows),
+# coarsest grouping first
+# (a strictly coarser container has fewer levels on the rows, so this is an order
+# in which every container comes after the containers holding it; a replay's rows
+# can leave out fitted levels, which `n_groups` counts). `nothing` when a
 # grouping holds `block`'s levels but cannot be read as a container: its cell
 # for that term is not a scalar one, or it is an R2D2 block around an ordinary
 # one (the extension maps ordinary cells first), or `block`'s row codes are
@@ -3090,7 +3175,8 @@ function _adaptive_containers(block, predictor, coefficient, blocks, margins, ro
         end
         push!(out, (other, term, parent))
     end
-    sort!(out; by=container -> first(container).ranef.n_groups)
+    # Every level of a container on the rows is the parent of one of `block`'s.
+    sort!(out; by=container -> length(unique(filter(!iszero, last(container)))))
 end
 
 # Every categorical population term of `predictor`, as the projected locations
@@ -3100,11 +3186,10 @@ end
 # `c - 1` of a contrast carrier, whatever `ref=` relevelled. A level constant
 # within a grouping level enters that level's intercept cell with weight 1 (the
 # rule of decision 1wxltaq); any other enters by its within-level projection.
-function _adaptive_categorical_columns(d, predictor, unc_names)
+function _adaptive_categorical_columns(d, predictor, unc_names;
+        cats=_sb_layout_cats(_sb_coefficient_layout(d.plan, predictor)))
     out = _AdaptiveCategoricalColumns[]
-    entries = _sb_cat_entries(d.plan.parent, predictor)
-    isnothing(entries) && return out
-    for e in entries
+    for e in something(cats, ())
         codes = get(d.plan.data, Symbol(e.address, :_idx), nothing)
         codes isa AbstractVector{<:Integer} || continue
         resolved = brm_population_effect_coordinates(d, predictor, unc_names;
@@ -3288,6 +3373,11 @@ the basis column's triangular map). Car rows carry `binding`, `margin`, `level`
 (the area's label) and `term`: 1 for an `:icar` area's structured `phi` cell, 2
 for a `:bym2` area's unstructured `theta` cell. Fields that do not apply are
 `nothing`.
+
+Under `block_means = true` (the default) a block whose mean has a coordinate of its
+own has no level cells: `level` is `:mean` for the mean and `(:contrast, level)` for
+the contrast at `level`, and `location` is what that contrast is centred on. `name`
+is the coordinate's name in the compiled model.
 
 Under `cdar_coordinates = :level` (the default) the pair rows come first, then
 one `:cdar` row per walk state, path by path, group by group, step by step: the

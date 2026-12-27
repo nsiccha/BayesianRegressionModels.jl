@@ -16,22 +16,6 @@ end
 pathfinder_start(problem, init; rng, n_draws=200, kwargs...) =
     only(WarmupHMC.pathfinder_starts([rng], [problem]; init, n_draws, parallel=false, kwargs...))
 
-# Param-constrain each column of `unc_draws` (dim × n) with `include_tp=true,
-# include_gq=true`, returning an (m × n) matrix where `m = length(param_names(instance; include_tp=true, include_gq=true))`.
-constrain_draws(unc_draws, instance; rng_seed) = begin
-    rng = BridgeStan.StanRNG(instance, rng_seed)
-    m = length(BridgeStan.param_names(instance; include_tp=true, include_gq=true))
-    n = size(unc_draws, 2)
-    mat = Matrix{Float64}(undef, m, n)
-    for i in 1:n
-        mat[:, i] = BridgeStan.param_constrain(
-            instance, collect(view(unc_draws, :, i));
-            include_tp=true, include_gq=true, rng=rng,
-        )
-    end
-    mat
-end
-
 # Split each Stan name at its first `.` into its parameter and its position
 # there: 0 for a scalar, `i` for `v.i`, and the running position in Stan's
 # column-major order for a matrix element `L.i.j`, so every element has its own.

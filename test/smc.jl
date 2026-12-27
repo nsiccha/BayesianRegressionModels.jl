@@ -3,6 +3,7 @@ include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, Distributions, ReactiveKernels, ReactiveKernelsPPL
 using Enzyme, ADTypes, DifferentiationInterface, SequentialMonteCarlo, WarmupHMC
 using Random, Statistics, Serialization, LogDensityProblems, Treebars
+include(joinpath(@__DIR__, "rk_density.jl"))
 const BRM = BayesianRegressionModels
 const PPL = ReactiveKernelsPPL
 
@@ -115,7 +116,12 @@ weighted_variance(s) = vec((s.positions .- weighted_mean(s)).^2 * s.weights)
     @test_throws ArgumentError brm_smc_resume(rk, next_cp; data=later)
     replay = brm_smc_resume(rk, next_cp; data=later, previous_data=data)
     @test brm_smc_fit(replay).state.positions == brm_smc_fit(next).state.positions
+    # The model holds its own copy of the data, so a change to the caller's array
+    # reaches no fit, and the fit continues.
     first_data.y[1] += 1
+    @test brm_smc_fit(initial).state.positions == fit.state.positions
+    # A change to the model's own data is refused.
+    rk_bound_data(initial.template).y[1] += 1
     @test_throws ArgumentError brm_smc_fit(initial)
 end
 
@@ -152,11 +158,10 @@ end
     update = brm_smc_update(fit, cumulative; stages=0)
     expected = reprocess(fit.template, cumulative)
     fresh = RKBRMI(scaled_model(cumulative))
-    backend = AutoEnzyme(; mode=Enzyme.Reverse)
     u = fill(0.3, size(update.state.positions, 1))
-    density(rk) = LogDensityProblems.logdensity(rk_logdensity_problem(rk; ad_backend=backend), u)
-    @test density(update.backend) ≈ density(expected)
-    @test !isapprox(density(update.backend), density(fresh); atol=1e-6)
+    updated = rk_density(update.backend, u)
+    @test updated ≈ rk_density(expected, u)
+    @test !isapprox(updated, rk_density(fresh, u); atol=1e-6)
     g = (; subject=["a", "b", "a", "b"], y=[0.2, 0.3, 0.1, 0.5])
     gf = brm_smc_fit(grouped_model(g); rng=Xoshiro(17), particles=64, options)
     error = try
@@ -187,12 +192,11 @@ end
     update = brm_smc_fit(brm_smc_update(fit, revealed; stages=0))
     @test update.state.temperature == 1
     @test sum(update.state.weights) ≈ 1
-    backend = AutoEnzyme(; mode=Enzyme.Reverse)
     u = fill(0.3, size(update.state.positions, 1))
-    density(rk) = LogDensityProblems.logdensity(rk_logdensity_problem(rk; ad_backend=backend), u)
+    updated = rk_density(update.backend, u)
     # The same calendar, so a fit to the revealed data has the update's target.
-    @test density(update.backend) ≈ density(RKBRMI(walk_rating_model(revealed))) rtol=1e-12
-    @test !isapprox(density(update.backend), density(fit.backend); atol=1e-6)
+    @test updated ≈ rk_density(RKBRMI(walk_rating_model(revealed)), u) rtol=1e-12
+    @test !isapprox(updated, rk_density(fit.backend, u); atol=1e-6)
     # A day the first fit did not have is refused, not appended.
     later = (; day=collect(1.0:5.0), id=fill("A", 5), y=[1, 2, 1, 1, 1],
         hi=[1, 2, 3, 3, 3], cuts=[-0.8, 0.6])

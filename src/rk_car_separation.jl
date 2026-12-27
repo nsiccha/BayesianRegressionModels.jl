@@ -49,7 +49,7 @@ function _rk_separate_car_fields(plan::_RKStructuralPlan, units;
             _RKTermSpec(term.kind, term.columns, separated, term.addressee, term.label)
         end
         _RKPredictorSpec(predictor.name, predictor.link, terms, predictor.label,
-            predictor.row_source)
+            predictor.row_source, predictor.coefficient_order)
     end
     added === nothing || merge!(added, columns)
     _RKStructuralPlan(plan.responses, predictors, plan.population_priors,

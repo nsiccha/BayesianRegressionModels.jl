@@ -9,9 +9,10 @@ using StanBlocks
 const DATA = (; subject=[1,1,2,2,3,3], x=[-0.6,0.2,0.4,0.8,0.3,1.0],
     ya=[0.2,-0.1,0.4,0.3,-0.2,0.6], yb=[-0.3,0.2,0.1,0.5,0.4,-0.1])
 function build(data=DATA; joint=false, categorical=false, latent=false, partial=false,
-        design=false, extra_prior="")
+        design=false, relevel=false, extra_prior="")
     extra = joint ? ", include=(:population, :contrasts)" : ""
-    covariate = categorical ? (design ? " + factor(c)" : " + c") : ""
+    covariate = categorical ? (relevel ? " + factor(c; ref=3)" :
+        design ? " + factor(c)" : " + c") : ""
     reference = latent ? "" : ", reference_scale=scale_a"
     budget = partial ? "sd(mu_a, shared)" : "sd(:, shared)"
     override = latent || partial ? "" :
@@ -73,19 +74,22 @@ function r2d2_components(u, names; nphi, latent=false, partial=false)
 end
 
 @stestset "shared R2D2M2 original laws and allocation controls" begin
-    modes = (:margins, :joint, :contrasts, :design, :latent, :partial)
+    modes = (:margins, :joint, :contrasts, :design, :relevel, :latent, :partial)
     requested = split(get(ENV, "BRM_R2D2_CASES", ""), ','); filter!(!isempty, requested)
     isempty(requested) || all(s -> Symbol(s) in modes, requested) ||
         error("unknown BRM_R2D2_CASES selection: $requested")
     for mode in modes
         isempty(requested) || string(mode) in requested || continue
-        joint = mode in (:joint, :contrasts, :design, :latent)
-        categorical = mode in (:contrasts, :design)
-        design = mode === :design
+        joint = mode in (:joint, :contrasts, :design, :relevel, :latent)
+        categorical = mode in (:contrasts, :design, :relevel)
+        design, relevel = mode === :design, mode === :relevel
+        # The fitted level of each contrast. A reference swaps places with level 1.
+        contrast_levels = relevel ? (2, 1) : (2, 3)
+        block = relevel ? "c__ref_3" : "c"
         latent, partial = mode === :latent, mode === :partial
         data = categorical ? merge(PublicR2D2.DATA,(;c=[1,1,1,2,2,3])) : PublicR2D2.DATA
         saved = deepcopy(data)
-        brmi = PublicR2D2.build(data; joint, categorical, design, latent, partial)
+        brmi = PublicR2D2.build(data; joint, categorical, design, relevel, latent, partial)
         backend, problem = consumer_problem(brmi)
         names = coordinate_names(backend.model.layout)
         nphi = categorical ? 8 : joint ? 4 : partial ? 1 : 2
@@ -106,11 +110,11 @@ end
             # them before the executable recipes. Their names and values
             # remain available through the public bound-data surface.
             bound = rk_bound_data(backend)
+            @test bound[:x_fit_var] ≈ var(data.x)
             for predictor in (:mu_a, :mu_b)
-                @test bound[Symbol(predictor, "_x_r2d2_variance")] ≈ var(data.x)
                 if categorical
-                    for (index, level) in enumerate((2, 3))
-                        name = Symbol(predictor, "_c_r2d2_", index, "_variance")
+                    for (index, level) in enumerate(contrast_levels)
+                        name = Symbol(predictor, "_", block, "_r2d2_", index, "_indicator_var")
                         @test bound[name] ≈ var(data.c .== level)
                     end
                 end
@@ -129,11 +133,14 @@ end
                     for j in 1:2, k in 1:2]
                 # Unequal level counts make using population variance instead
                 # of sample variance observably wrong in the normalized prior.
-                dummy_variances = [2*4/(6*5), 1*5/(6*5)]
+                dummy_variances = [count(==(l), data.c)*count(!=(l), data.c)/(6*5)
+                    for l in contrast_levels]
                 contrast_sd = [c.reference[j]*sqrt(c.phi[j==1 ? 3+k : 6+k]*c.r2/
                     ((1-c.r2)*dummy_variances[k])) for j in 1:2, k in 1:2]
-                mu_a .+= [k==1 ? 0. : contrasts[1,k-1] for k in data.c]
-                mu_b .+= [k==1 ? 0. : contrasts[2,k-1] for k in data.c]
+                for (k, level) in enumerate(contrast_levels)
+                    mu_a .+= contrasts[1,k] .* (data.c .== level)
+                    mu_b .+= contrasts[2,k] .* (data.c .== level)
+                end
             end
             (; c..., mu_a, mu_b, slope_sd, contrasts, contrast_sd)
         end
@@ -178,7 +185,7 @@ end
             end
             if categorical
                 for j in 1:2, k in 1:2
-                    name = "cat_mu_$(j==1 ? "a" : "b")_c_beta.$k"
+                    name = "cat_mu_$(j==1 ? "a" : "b")_$(block)_beta.$k"
                     values[name] = c.contrasts[j,k]
                 end
             end

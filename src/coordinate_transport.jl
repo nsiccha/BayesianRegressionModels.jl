@@ -151,11 +151,20 @@ function _rk_ranef_record_levels(rk, record)
         all(!isnothing, fitted) && return haskey(record, :joint_columns) ?
             _rk_grouping_levels(brm_joint_fit_levels(fitted...)) : collect(only(fitted))
     end
-    # Fresh, or resampled: a block that resamples any of its columns refits its
-    # (joint) level table from the replayed columns.
+    # Else the levels are fitted from the columns' fit-role copies, which hold the
+    # training values on a `reprocess` replay, and the replayed ones of a column
+    # it resamples.
+    fit_columns = _rk_fit_role_columns(rk.plan, columns)
     _rk_grouping_levels(haskey(record, :joint_columns) ?
-        brm_joint_fit_levels((rk.plan.columns[c] for c in record.joint_columns)...) :
-        rk.plan.columns[record.group])
+        brm_joint_fit_levels(fit_columns...) : only(fit_columns))
+end
+
+# The values `columns` are fitted from: their fit-role copies where the plan
+# registered them (`_rk_fit_twin!`), else their own.
+function _rk_fit_role_columns(plan, columns)
+    regression = _rk_regression(plan)
+    sources = _rk_fit_sources(regression.derived)
+    [haskey(sources, c) ? regression.columns[sources[c]] : plan.columns[c] for c in columns]
 end
 
 # Implemented by `BayesianRegressionModelsReactiveKernelsExt`: the built
@@ -527,7 +536,9 @@ the Stan density with [`brm_stan_logdensity_to_rk`](@ref). Confirm the
 physical agreement at concrete points with
 [`brm_check_coordinate_transport`](@ref).
 
-For an already retained artifact build, use `RKBRMI(brmi, artifact.plan, built)`
+To save the fit's coordinates, pass `rk = RKBRMI(brmi)` to
+`BayesianRegressionModels.emit_rk_artifact(rk; case_id)`. For an already
+retained artifact build, use `RKBRMI(brmi, artifact.plan, built)`
 with the original `brmi`, artifact plan and `built = build_kernel(bound)`.
 That constructor wraps the exact values without translating or building again.
 Use the full fit for coordinate transport. Known coverage boundaries
@@ -960,7 +971,7 @@ end
 # block's ordered `margins`.
 function _brm_transport_sb_margins(record, block, margins)
     K = length(record.margins)
-    K == block.n_terms || error(
+    K == block.n_terms || _brm_transport_error(:parameterization_mismatch,
         "brm_coordinate_transport: random-effect block `$(block.binding)` has " *
         "$K RK and $(block.n_terms) SB margins")
     positions = _brm_ranef_positions(record.margin_keys, _brm_ranef_margin_key.(margins),
@@ -2190,9 +2201,8 @@ function _brm_transport_member_blocks!(pairs, record, d, stan)
     nothing
 end
 
-# As at SB emission, a local alias of a record field is a data column.
-# Use the resolved formula to identify the blocks and the member's original
-# fit for the levels and coding. RK addresses a factor by its source column.
+# The member's fit records each block and its coding, including factors
+# computed from record fields. RK addresses a factor by its source column.
 function _brm_transport_member_factors(plan, rk_plan, factors, scope)
     predictors = Set(r.predictor for r in factors)
     options = Dict{Tuple{Symbol,Symbol},NamedTuple}()
@@ -2203,11 +2213,10 @@ function _brm_transport_member_factors(plan, rk_plan, factors, scope)
             "brm_coordinate_transport: member $scope has multiple RK factors for $key")
         options[key] = term.options
     end
-    formula, _ = _brm_resolve_data_assignments(plan.parent; prefix="brm_coordinate_transport")
     blocks = Dict{Tuple{Symbol,Symbol},NamedTuple}()
-    for entry in _brm_population_effect_entries(formula)
+    for entry in _brm_population_effect_entries(plan.parent)
         entry.logical in predictors || continue
-        for fitted in _brm_categorical_effect_entries(plan, entry.logical, entry.link; formula)
+        for fitted in _brm_categorical_effect_entries(plan, entry.logical, entry.link)
             key = (entry.logical, fitted.predictor)
             haskey(blocks, key) && error(
                 "brm_coordinate_transport: member $scope has multiple categorical blocks for $key")

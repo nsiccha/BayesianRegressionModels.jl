@@ -144,11 +144,7 @@ const SR = SharedIdRowSets
 stan_block(code, name) = (k = findfirst("\n" * name * " {", code);
     code[k[1]+1:findnext("\n}", code, k[1] + 1)[end]])
 
-function stan_problem(sb, name)
-    path = joinpath(tempdir(), "brm-shared-id-row-sets", name * ".stan")
-    mkpath(dirname(path))
-    StanBlocks.stan_instantiate(sb; path)
-end
+stan_problem(sb, name) = build_stan(sb, "shared-id-" * name)
 
 @stestset "SB: one block over the joint levels, equal to the weight-0 twin" begin
     sb = SBBRMI(SR.joint(SR.JOINT); mod=SR, total_groups=())
@@ -566,7 +562,7 @@ end
     @test size(entry.effects) == (1, 5, 3)
     ac = only(adaptive_centering_blocks(sb, unc))
     @test (ac.ranef.n_terms, ac.ranef.n_groups) == (3, 5)
-    wrapped = adaptive_centering_problem(sb, stan, AutoEnzyme())
+    wrapped = adaptive_centering_problem(sb, stan, AutoEnzyme(); block_means=false)
     lp, g = LogDensityProblems.logdensity_and_gradient(stan, q)
     lpw, gw = LogDensityProblems.logdensity_and_gradient(wrapped, q)
     @test lpw ≈ lp atol=1e-10

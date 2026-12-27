@@ -167,7 +167,7 @@ function _brm_start_targets(brmi::BRMI, inits::NamedTuple)
         margins = _sb_ranefcoefnames(_sb_collect_id_buckets(brmi), key;
             margin=_sb_ranef_design_margin)
         if !isnothing(margins)
-            isnothing(popcoefnames(brmi, key)) || error(
+            isnothing(_sb_population_formula(brmi, key)) || error(
                 "brm_start: `$key` names both an `|ID|` random-effect block and a " *
                 "linear predictor; the address is ambiguous")
             target = _brm_start_ranef_target(key,

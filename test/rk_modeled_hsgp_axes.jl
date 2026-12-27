@@ -213,6 +213,8 @@ end
         end
         @test isequal(data, saved)
     end
+    # The order of the rows is data.
+    @test same_stan_program("modeled-hsgp-axis-1", "modeled-hsgp-axis-2")
 end
 
 @stestset "model-derived and raw HSGP axes match compiled Stan and independent laws" begin
@@ -305,5 +307,8 @@ end
             check_consumer_stan(problem, stan, mapping, backend, u)
         end
     end
+    # On a raw axis the domain is data too: the basis, its frequencies and the floor.
+    @test same_stan_program("modeled-hsgp-control-raw-automatic", "modeled-hsgp-control-raw-domain")
+    @test !same_stan_program("modeled-hsgp-control-raw-domain", "modeled-hsgp-control-link-predictor")
     @test isequal(data, saved)
 end

@@ -160,10 +160,10 @@ described(builder) = (brmi = builder(TERM_DATA);
 
     # One term each; `log(sigma)` names its terms by the link-scale name, and a
     # value held fixed is a point mass.
-    location(term) = @eval @brm begin
+    location(term) = brm(quote
         mu ~ 1 + $term
         y .~ Normal.(mu, 1.0)
-    end
+    end; mod=@__MODULE__)
     fixed = @brm begin
         mu ~ 1 + s(x)
         log(sigma) ~ 1 + s(x) + car(area; edges=(from, to), type=:icar)
@@ -217,6 +217,10 @@ end
             mu ~ 1 + x
             y .~ truncated.(Normal.(mu, 1.0), 0.5, nothing)
         end),
+        truncated_below_inf=(@brm begin
+            mu ~ 1 + x
+            y .~ truncated.(Normal.(mu, 1.0), 0.5, Inf)
+        end),
         half_normal_effect=(@brm begin
             mu ~ 1 + x
             effect(mu, x) ~ truncated(Normal(0, 2), 0, Inf)
@@ -230,6 +234,21 @@ end
         @test ids(report) == ids(stan)
         @test [p.support for p in report.priors] == [p.support for p in stan.priors]
         @test undeclared(report)
+    end
+
+    @testset "half_normal" begin
+        report, stan = described(@brm begin
+            sigma ~ truncated(Normal(0, 1), 0, Inf)
+            mu ~ 1 + x
+            y .~ Normal.(mu, sigma)
+        end)
+        @test report.complete && undeclared(report)
+        @test report.prose == stan.prose
+        @test report.equations == stan.equations
+        @test count(contains(raw"\mathbf1\{0\le y\le "), report.equations) == 1
+        @test ids(report) == ids(stan)
+        @test [p.support for p in report.priors] == [p.support for p in stan.priors]
+        @test only(p.support for p in report.priors if p.id == (:parameter, :sigma)) == (; lower=0)
     end
 
     # On Stan the prior of an addressed length scale is its emitted call
@@ -247,13 +266,6 @@ end
     @test ids(report) == ids(stan)
     floor = only(p.support for p in report.priors if last(p.id) === :rho_iso)
     @test keys(floor) == (:lower,) && string(floor.lower) == "length_scale_floor"
-
-    # SBBRMI refuses `Inf` as a response bound, so this one is on RK alone.
-    report = brm_description(RKBRMI((@brm begin
-        mu ~ 1 + x
-        y .~ truncated.(Normal.(mu, 1.0), 0.5, Inf)
-    end)(TERM_DATA)))
-    @test report.complete && undeclared(report)
 end
 
 # A truncation is stated once, and the support has its bounds however they are
@@ -285,7 +297,6 @@ end
     @testset "declared parameter: $law" for (law, bounds) in (
             :(truncated(Normal(0, 1), 0, 5)) => (; lower=0, upper=5),
             :(truncated(Normal(0, 1); lower=0, upper=5)) => (; lower=0, upper=5),
-            :(truncated(Normal(0, 1), 0, Inf)) => (; lower=0),
             :(truncated(Normal(0, 1); lower=0, upper=Inf)) => (; lower=0),
             :(truncated(Normal(0, 1), 0.5, nothing)) => (; lower=0.5),
             :(truncated(LogNormal(0, 1), nothing, 3)) => (; upper=3))

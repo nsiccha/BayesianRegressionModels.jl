@@ -9,8 +9,10 @@
 # controls it reproduces the wrapper's map and log-Jacobian
 # (`WarmupHMC.reparametrizer(adaptive)`), its log density, and that density's
 # gradient (central finite differences of the public density against the
-# wrapper's gradient). The rows are plain data and follow the wrapper's cell
-# order, which `adaptive_centering_controls` reports.
+# wrapper's gradient; not here for the RKBRMI shapes whose wrapped gradient
+# test/rk_adaptive_centering.jl or test/rk_adaptive_hsgp_centering.jl checks).
+# The rows are plain data and follow the wrapper's cell order, which
+# `adaptive_centering_controls` reports.
 #
 # Covered: on RKBRMI, scalar `||` blocks, a correlated K = 2 block, K = 3, a unit
 # nested in a band (containing cells), a cdar walk and car fields (0.2.316), and the
@@ -116,7 +118,7 @@ function scalar_cell(c, x)
     sigma = hyper(c.scale.sigma, x)
     if c.family === :car
         rho = c.scale.rho.coordinate == 0 ? zero(T) : constrain(c.scale.rho, x)
-        log_s = log(sigma) + (c.scale.share ? log1p(-rho) / 2 : zero(T))
+        log_s = log(sigma) + (c.scale.share ? log1p(-rho) / 2 : zero(T)) + c.scale.log_scale_shift
         loc = c.location.intercept == 0 ? zero(T) : x[c.location.intercept]
         c.location.phi == 0 ||
             (loc += sigma * sqrt(rho * exp(c.location.log_inv_scale)) * x[c.location.phi])
@@ -350,8 +352,9 @@ function check_rows(plan, rows, names)
 end
 
 # `fields` and `hsgp` are the RKBRMI wrapper's keywords (its car and cdar cells,
-# its HSGP cells); `nothing` passes none, as for an SBBRMI.
-function check_parity(model, problem, names; trials=2, rng=Xoshiro(7), fd=true,
+# its HSGP cells); `nothing` passes none, as for an SBBRMI. `gradient = false` compares
+# the rows, the map, the log-Jacobian and the density, for a `problem` without a gradient.
+function check_parity(model, problem, names; trials=2, rng=Xoshiro(7), gradient=true,
                       fields=nothing, hsgp=nothing, hsgp_levels=nothing)
     kw = isnothing(fields) ? (;) : (; fields)
     isnothing(hsgp) || (kw = merge(kw, (; hsgp)))
@@ -363,12 +366,12 @@ function check_parity(model, problem, names; trials=2, rng=Xoshiro(7), fd=true,
     wkw = kw
     n = length(plan.cells)
     check_rows(plan, adaptive_centering_controls(
-        adaptive_centering_problem(model, problem, AD; unc_names=names, wkw...), model;
+        adaptive_centering_problem(model, problem, AD; block_means=false, unc_names=names, wkw...), model;
         unc_names=names), names)
     d = length(names)
     for controls in (rand(rng, [0.0, 0.3, 0.7, 1.0], n),
                      [rand(rng, 0:0.1:1) for _ in 1:n])[1:trials]
-        adaptive = adaptive_centering_problem(model, problem, AD; unc_names=names,
+        adaptive = adaptive_centering_problem(model, problem, AD; block_means=false, unc_names=names,
                                               centeredness=controls, wkw...)
         x = 0.3 .* randn(rng, d)
         ljac, y = WarmupHMC.reparametrizer(adaptive)(copy(x))
@@ -377,9 +380,12 @@ function check_parity(model, problem, names; trials=2, rng=Xoshiro(7), fd=true,
         @test pljac ≈ ljac rtol=1e-12 atol=1e-12
         density(v) = (r = public_map(v, plan, controls);
                       r[1] + LogDensityProblems.logdensity(problem, r[2]))
-        value, gradient = LogDensityProblems.logdensity_and_gradient(adaptive, x)
+        if !gradient
+            @test LogDensityProblems.logdensity(adaptive, x) ≈ density(x) rtol=1e-10
+            continue
+        end
+        value, slope = LogDensityProblems.logdensity_and_gradient(adaptive, x)
         @test value ≈ density(x) rtol=1e-10
-        fd || continue
         h = 1e-6
         numeric = map(1:d) do j
             p, m = copy(x), copy(x)
@@ -388,7 +394,7 @@ function check_parity(model, problem, names; trials=2, rng=Xoshiro(7), fd=true,
         end
         # Central differences of a density of magnitude ~1e6 carry round-off
         # near 1e-5 per entry; the norm-wise tolerance is test/rk_adaptive_centering.jl's.
-        @test gradient ≈ numeric rtol=1e-5 atol=1e-5
+        @test slope ≈ numeric rtol=1e-5 atol=1e-5
     end
     plan
 end
@@ -416,27 +422,33 @@ function nested_panel(; seed=2)
        unit=categorical(string.("u", lpad.(unit, 2, '0'))))
 end
 
-function rk_parity(brmi; fields=false, hsgp=true, hsgp_levels=false)
+# `gradient = false` marks a model whose wrapped gradient is compared with central
+# differences in test/rk_adaptive_centering.jl (`check_exact`, `check_scalar_cells`)
+# or test/rk_adaptive_hsgp_centering.jl (`check_hsgp_cells`): here none is compiled.
+# The returned `rk` and `problem` serve a second call with other keywords.
+function rk_parity(brmi; gradient=true, kwargs...)
     rk = RKBRMI(brmi)
-    problem = rk_logdensity_problem(rk; ad_backend=AD)
+    rk_parity(rk, rk_logdensity_problem(rk; ad_backend=gradient ? AD : nothing); gradient, kwargs...)
+end
+function rk_parity(rk::RKBRMI, problem; gradient=true, fields=false, hsgp=true, hsgp_levels=false)
     # The RK layout's coordinate names (brm-use, "RK readers").
     names = String.(ReactiveKernelsPPL.coordinate_names(rk.model.layout))
     # The default `unc_names` of the RKBRMI method is that layout.
     default = adaptive_centering_cells(rk; fields, hsgp, hsgp_levels,
                                        cdar_coordinates=:innovations)
-    plan = check_parity(rk, problem, names; fields, hsgp, hsgp_levels)
+    plan = check_parity(rk, problem, names; gradient, fields, hsgp, hsgp_levels)
     @test default == plan
-    rk, plan, names
+    rk, plan, names, problem
 end
 
 @stestset "RKBRMI: scalar || blocks" begin
     df = panel()
-    rk, plan, names = rk_parity(@brm df begin
+    rk, plan, names = rk_parity(@brm(df, begin
         mu ~ 1 + t + (1 + t || g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
         y .~ Normal.(mu, se)
-    end)
+    end); gradient=false)
     @test length(plan.blocks) == 2 && length(plan.cells) == 24
     @test all(b -> b.target == 0.0 && b.n_terms == 1 && isempty(b.mixing) &&
                    isempty(b.correlation.free) && b.levels == levels(df.g), plan.blocks)
@@ -452,12 +464,12 @@ end
 
 @stestset "RKBRMI: correlated K = 2 and K = 3" begin
     df = panel(; seed=5)
-    rk, plan, names = rk_parity(@brm df begin
+    rk, plan, names = rk_parity(@brm(df, begin
         mu ~ 1 + t + (1 + t | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
         y .~ Normal.(mu, se)
-    end)
+    end); gradient=false)
     b = only(plan.blocks)
     @test b.n_terms == 2 && length(b.correlation.free) == 1 && isempty(b.correlation.cpc)
     @test names[only(b.correlation.free)] == "$(b.binding).L.1"
@@ -475,12 +487,12 @@ end
 
 @stestset "RKBRMI: a unit nested in a band reads its band's cell" begin
     df = nested_panel()
-    rk, plan, names = rk_parity(@brm df begin
+    rk, plan, names = rk_parity(@brm(df, begin
         mu ~ 1 + (1 | band) + (1 | unit)
         effect(mu, Intercept) ~ Normal(50, 20)
         sigma ~ Exponential(1.0)
         y .~ Normal.(mu, sigma)
-    end)
+    end); gradient=false)
     @test [b.group for b in plan.blocks] == [:band, :unit]   # containers first
     band = [c for c in plan.cells if c.group === :band]
     for c in plan.cells
@@ -503,9 +515,9 @@ end
         y .~ Normal.(mu, se)
     end
     # By default the walk passes through.
-    _, plan, _ = rk_parity(brmi)
+    rk, plan, _, problem = rk_parity(brmi)
     @test length(plan.cells) == 12 && all(c -> c.family === :ranef, plan.cells)
-    rk, plan, names = rk_parity(brmi; fields=true)
+    _, plan, names = rk_parity(rk, problem; fields=true)
     ranef = [c for c in plan.cells if c.family === :ranef]
     walk = [c for c in plan.cells if c.family === :cdar]
     @test length(ranef) == 12 && length(walk) == 60
@@ -533,7 +545,7 @@ car_data() = (; area=["a", "b", "c", "d", "e", "f", "g", "a", "e"],
     rk, plan, names = rk_parity(@brm(data, begin
         mu ~ 1 + car(area; edges=(from, to), type=:bym2)
         y .~ Normal.(mu, 1.0)
-    end); fields=true)
+    end); fields=true, gradient=false)
     cells = [c for c in plan.cells if c.family === :car]
     @test length(cells) == 8 && all(c -> c.term == 2, cells)
     @test [c.level for c in cells] == ["a", "b", "c", "d", "e", "f", "g", "h"]
@@ -544,20 +556,20 @@ car_data() = (; area=["a", "b", "c", "d", "e", "f", "g", "a", "e"],
     _, plan, _ = rk_parity(@brm(data, begin
         mu ~ 1 + car(area; edges=(from, to), type=:icar)
         y .~ Normal.(mu, 1.0)
-    end); fields=true)
+    end); fields=true, gradient=false)
     cells = [c for c in plan.cells if c.family === :car]
     @test length(cells) == 7 && all(c -> c.term == 1 && c.location.intercept == 0, cells)
 end
 
 @stestset "RKBRMI: Student-t blocks carry their levels' mixing coordinates" begin
     df = panel(; seed=13)
-    _, plan, names = rk_parity(@brm df begin
+    _, plan, names = rk_parity(@brm(df, begin
         mu ~ 1 + t + (1 + t | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
         ranef(:, g) ~ TDist(4.0)
         y .~ Normal.(mu, se)
-    end)
+    end); gradient=false)
     b = only(plan.blocks)
     @test [names[j] for j in b.mixing] == ["$(b.binding).w.$g" for g in 1:12]
     @test names[only(b.correlation.free)] == "$(b.binding).L.1"
@@ -565,35 +577,35 @@ end
 
 @stestset "RKBRMI: known scales and a known correlation" begin
     df = panel(; seed=16)
-    _, partly, _ = rk_parity(@brm df begin
+    _, partly, _ = rk_parity(@brm(df, begin
         mu ~ 1 + t + (1 + t | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(mu, g, Intercept) ~ Exponential(30.0)
         sd(mu, g, t) = 0.5
         y .~ Normal.(mu, se)
-    end)
+    end); gradient=false)
     s = only(partly.blocks).log_scales
     @test s[2].constant == log(0.5) && isempty(s[2].linear) && length(s[1].linear) == 1
-    _, known, _ = rk_parity(@brm df begin
+    _, known, _ = rk_parity(@brm(df, begin
         mu ~ 1 + t + (1 + t | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
         cor(:, g) = [1 0.3; 0.3 1]
         y .~ Normal.(mu, se)
-    end)
+    end); gradient=false)
     c = only(known.blocks).correlation
     @test isempty(c.free) && only(c.cpc) ≈ 0.3
 end
 
 @stestset "RKBRMI: bounded scales are bounded atoms" begin
     df = panel(; seed=18)
-    _, plan, _ = rk_parity(@brm df begin
+    _, plan, _ = rk_parity(@brm(df, begin
         mu ~ 1 + t + (1 + t || g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(mu, g, Intercept) ~ Uniform(0.0, 100.0)
         sd(mu, g, t) ~ truncated(Normal(0.0, 5.0); lower=0.1)
         y .~ Normal.(mu, se)
-    end)
+    end); gradient=false)
     atoms = [only(only(b.log_scales).bounded) for b in plan.blocks]
     @test sort([(a.lower, a.upper) for a in atoms]) == [(0.0, 100.0), (0.1, Inf)]
 end
@@ -602,13 +614,13 @@ end
     df = panel(; seed=20)
     stratum_of(v) = "s" * string(cld(parse(Int, String(v)[2:end]), 4))
     data = merge(df, (; b=categorical(stratum_of.(df.g))))
-    _, plan, _ = rk_parity(@brm data begin
+    _, plan, _ = rk_parity(@brm(data, begin
         mu ~ 1 + t + (1 + t | gr(g, by=b))
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(mu, g, Intercept) ~ Exponential(30.0)
         sd(mu, g, t) ~ Exponential(2.0)
         y .~ Normal.(mu, se)
-    end)
+    end); gradient=false)
     @test length(plan.blocks) == 3 && all(b -> b.by === :b && b.n_levels == 4, plan.blocks)
 end
 
@@ -616,12 +628,12 @@ end
     df = panel(; seed=22)
     level_of(v) = "f" * string(mod1(parse(Int, String(v)[2:end]), 3))
     data = merge(df, (; f=categorical(level_of.(df.g))))
-    _, plan, _ = rk_parity(@brm data begin
+    _, plan, _ = rk_parity(@brm(data, begin
         mu ~ 1 + t + factor(f) + (1 | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ Exponential(30.0)
         y .~ Normal.(mu, se)
-    end)
+    end); gradient=false)
     @test any(c -> !isempty(c.location.terms), plan.cells)
     @test all(c -> length(c.location.terms) <= 1 && c.location.coefficient != 0,
               plan.cells)
@@ -776,7 +788,9 @@ end
 function check_level_frame(builder, backend; centered_groups=())
     model, problem, names, options = if backend === :rk
         rk = RKBRMI(builder)
-        rk, rk_logdensity_problem(rk; ad_backend=AD),
+        # The maps and the density are read here; test/adaptive_cdar_level_policy.jl
+        # checks the level frame's gradient on both backends.
+        rk, rk_logdensity_problem(rk; ad_backend=nothing),
             String.(ReactiveKernelsPPL.coordinate_names(rk.model.layout)), (; fields=true)
     else
         sb = SBBRMI(builder; mod=@__MODULE__, total_groups=(), centered_groups)
@@ -796,7 +810,7 @@ function check_level_frame(builder, backend; centered_groups=())
     rng = Xoshiro(49)
     for centeredness in (nothing, :midpoint, 0.0, range(0.1, 0.9; length=n))
         desc = adaptive_centering_frame(model, names; options..., centeredness)
-        wrapped = adaptive_centering_problem(model, problem, AD;
+        wrapped = adaptive_centering_problem(model, problem, AD; block_means=false,
             options..., unc_names=names, centeredness)
         rows = adaptive_centering_controls(wrapped, model; unc_names=names)
         @test [(r.index, r.name, r.c) for r in rows] ==
@@ -914,7 +928,7 @@ end
     x[only(only(d.fixed.locations).coordinates)] = 1.0
     j = first(d.chains).effect
     x[j] = 1e-22
-    native = WarmupHMC.reparametrizer(adaptive_centering_problem(rk, problem, AD;
+    native = WarmupHMC.reparametrizer(adaptive_centering_problem(rk, problem, AD; block_means=false,
         fields=true, centeredness=0.0))
     @test last(public_level_map(x, d))[j] ≈ last(native(copy(x)))[j] ≈ x[j]
     _, _, sb = check_level_frame(@brm(data, begin
@@ -1045,11 +1059,11 @@ end
     df = panel(; seed=25)
     shift(v) = "g" * lpad(mod1(parse(Int, String(v)[2:end]) + 1, 12), 2, '0')
     data = merge(df, (; g=string.(df.g), h=shift.(string.(df.g)), x=0.5 .* df.t))
-    _, plan, _ = rk_parity(@brm data begin
+    _, plan, _ = rk_parity(@brm(data, begin
         mu ~ 1 + t + x + (1 + x | mm(g, h))
         effect(mu, Intercept) ~ Normal(100, 50)
         y .~ Normal.(mu, se)
-    end)
+    end); gradient=false)
     b = only(plan.blocks)
     @test b.group == (:g, :h) && b.n_terms == 2 && length(b.correlation.free) == 1
     @test all(c -> c.location.coefficient == 0 && isempty(c.location.containers),
@@ -1059,13 +1073,13 @@ end
 @stestset "RKBRMI: R2D2-scaled blocks read Stan-transform simplex shares" begin
     df = panel(; seed=27)
     data = merge(df, (; x=0.5 .* df.t))
-    _, plan, names = rk_parity(@brm data begin
+    _, plan, names = rk_parity(@brm(data, begin
         sigma ~ Exponential(1.0)
         mu ~ 1 + x + (1 + x | g)
         effect(mu, Intercept) ~ Normal(100, 50)
         sd(:, g) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=sigma)
         y .~ Normal.(mu, se)
-    end)
+    end); gradient=false)
     b = only(plan.blocks)
     for s in b.log_scales
         @test names[only(s.linear).coordinate] == "sigma"
@@ -1086,6 +1100,7 @@ end
 
 @stestset "RKBRMI: HSGP basis-weight cells, every spectrum and grouping" begin
     data = hsgp_data()
+    plans = []
     # A spatial × periodic term reads one row per location, and each row's location.
     places = merge(data, (; east=[-0.8, 0.1, 0.9], north=[0.2, -0.6, 0.7],
         place=mod1.(eachindex(data.y), 3)))
@@ -1114,7 +1129,9 @@ end
                               domain=((-2.0, 2.0), (-2.0, 2.0)), at=place)
                 y .~ Normal.(mu, 0.2)
             end), 8, :space_periodic))
-        _, plan, _ = rk_parity(brmi)
+        # rk_adaptive_hsgp_centering.jl checks the wrapped gradient of the first three.
+        _, plan, _ = rk_parity(brmi; gradient=length(plans) >= 3)
+        push!(plans, plan)
         @test length(plan.cells) == n_cells
         @test all(c -> c.family === :hsgp && c.scale.spectrum === spectrum, plan.cells)
         @test all(c -> c.target == 0.0, plan.cells)
@@ -1130,19 +1147,10 @@ end
               plan.cells)
     @test sort(unique(c.scale.harmonic for c in plan.cells)) == [1.0, 2.0]
     # A grouped term is one block per level, in the grouping's level order.
-    _, plan, _ = rk_parity(@brm data begin
-        mu ~ 1 + hsgp(x; k=3, by=g)
-        y .~ Normal.(mu, 0.2)
-    end)
-    @test [b.level_index for b in plan.blocks] == 1:3
+    @test [b.level_index for b in plans[2].blocks] == 1:3
     # A known length scale is coordinate 0 at both bounds.
-    _, plan, _ = rk_parity(@brm data begin
-        mu ~ 1 + hsgp(x; k=4)
-        length_scale(mu, hsgp(x)) = 0.8
-        y .~ Normal.(mu, 0.2)
-    end)
     @test all(c -> only(c.scale.length_scales) == (; coordinate=0, lower=0.8, upper=0.8),
-              plan.cells)
+              plans[4].cells)
 end
 
 @stestset "RKBRMI: HSGP cells after a random-effect block's; hsgp = false drops them" begin
@@ -1152,9 +1160,9 @@ end
         sigma ~ Exponential(1.0)
         y .~ Normal.(mu, sigma)
     end
-    _, plan, _ = rk_parity(brmi)
+    rk, plan, _, problem = rk_parity(brmi)
     @test [c.family for c in plan.cells] == vcat(fill(:ranef, 5), fill(:hsgp, 4))
-    _, plan, _ = rk_parity(brmi; hsgp=false)
+    _, plan, _ = rk_parity(rk, problem; hsgp=false)
     @test all(c -> c.family === :ranef, plan.cells) && length(plan.cells) == 5
     # A term mapped across its levels has cells only under hsgp_levels=true.
     rk = RKBRMI(@brm data begin
@@ -1483,16 +1491,17 @@ function check_level_rows(plan)
 end
 
 @stestset "RKBRMI: grouped HSGP level rows" begin
-    for brmi in level_models()
-        _, plan, _ = rk_parity(brmi; hsgp_levels=true)
+    models = map(level_models()) do brmi
+        rk, plan, _, problem = rk_parity(brmi; hsgp_levels=true)
         check_level_rows(plan)
+        rk, problem
     end
     # Both predictors of the covariate model carry its slope.
     _, plan, _ = rk_parity(last(level_models()); hsgp_levels=true)
     @test all(c -> haskey(c.scale.sigma, :slopes) &&
                    haskey(only(c.scale.length_scales), :slopes), plan.cells)
     # The level switch is independent of the basis switch.
-    _, plan, _ = rk_parity(first(level_models()); hsgp=false, hsgp_levels=true)
+    _, plan, _ = rk_parity(first(models)...; hsgp=false, hsgp_levels=true)
     @test any(c -> c.family === :hsgp, plan.cells)
     @test all(b -> b.family !== :hsgp || b.kind === :levels, plan.blocks)
 end

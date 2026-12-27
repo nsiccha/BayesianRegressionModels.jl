@@ -1,7 +1,6 @@
-# test/stanblocks_reexports.jl — `using StanBlocks` beside `using
-# BayesianRegressionModels`: every name both export is one binding, so
-# `stan_code`, `stan_model` and `stan_instantiate` stay usable unqualified,
-# and BRM's methods for its own types extend StanBlocks' functions.
+# Since BRM 0.2.444, StanBlocks exports the three Stan entry points and
+# BRM's extension adds methods to them. With both packages loaded, these
+# functions and BRM's stan_data must be usable unqualified.
 #
 # Run: julia --startup-file=no --project=test test/stanblocks_reexports.jl
 
@@ -11,10 +10,15 @@ using BayesianRegressionModels
 import LogDensityProblems
 const BRM = BayesianRegressionModels
 
-@testset "names both packages export are one binding" begin
-    shared = intersect(names(StanBlocks), names(BRM))
-    @test issubset((:stan_code, :stan_model, :stan_instantiate), shared)
-    for name in shared
+@testset "Stan entry points are unambiguous with both packages loaded" begin
+    entries = (:stan_code, :stan_model, :stan_instantiate)
+    @test issubset(entries, names(StanBlocks))
+    @test isdisjoint(entries, names(BRM))
+    @test stan_code === StanBlocks.stan_code
+    @test stan_model === StanBlocks.stan_model
+    @test stan_instantiate === StanBlocks.stan_instantiate
+    @test stan_data === BRM.stan_data
+    for name in intersect(names(StanBlocks), names(BRM))
         @test getfield(BRM, name) === getfield(StanBlocks, name)
     end
 end

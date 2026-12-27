@@ -34,11 +34,12 @@ const OrdinaryPairs{N} = Vector{Pair{Int,WarmupHMC.Reparametrization{
 const ENZYME_TANH_PULLBACK_FROM_PRIMAL = pkgversion(Enzyme) >= v"0.13.200"
 
 # Whether a location of the plan reads another cell: a containing grouping's
-# cell (snag brm-zone-8-adapt-1b407672) or an `rw` walk's cells (snag
+# cell or cells (snag brm-zone-8-adapt-1b407672) or an `rw` walk's cells (snag
 # adaptive-centrin-647119ba). The hand-written K <= 2 pass below does not cover
 # those; it does cover a location's weighted read-only coordinates.
 _small_plan_reads_cells(state) =
-    !isempty(state.pair_containers) || !isempty(state.pair_walks)
+    !isempty(state.pair_containers) || !isempty(state.pair_walks) ||
+    !isempty(state.pair_sums)
 
 # The weighted read-only coordinates of pair `p`'s location: the factor levels,
 # numeric population columns and sum-to-zero walk levels its level's rows pin

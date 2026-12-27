@@ -4954,7 +4954,9 @@ end
         y .~ Normal.(mu, s)
     end)
     @test BRM._rk_grouping_levels(plan.columns[:g]) == ["b", "a", "c"]
-    @test plan.columns[:g] === catdf.g
+    # The model's own copy of the column, with its type and values.
+    @test typeof(plan.columns[:g]) === typeof(catdf.g)
+    @test plan.columns[:g] == catdf.g && plan.columns[:g] !== catdf.g
 end
 
 @stestset "ranef categorical grouping retains observed labels" begin
@@ -4968,7 +4970,8 @@ end
     bucket = only(plan.ranef_buckets)
     @test bucket.group === :g
     @test plan.columns[:g] == ["b", "b", "a", "a", "c", "c"]
-    @test plan.columns[:g] === catdf.g
+    @test typeof(plan.columns[:g]) === typeof(catdf.g)
+    @test BRM._rk_grouping_levels(plan.columns[:g]) == BRM._rk_grouping_levels(catdf.g)
     @test !haskey(plan.columns, :g_idx)
     @test bucket.label === :bucket_ID_g
     gather = only(plan.predictors).terms[end]

@@ -46,7 +46,12 @@ _rk_input_bindings(plan::_RKValuePlan) = _rk_input_bindings(plan.regression)
 _rk_generated_input_entries(plan::_RKValuePlan) = _rk_generated_input_entries(plan.regression)
 
 brm_invprobit(x) = 0.5erfc(-x / sqrt(2))
-brm_invcloglog(x) = -expm1(-exp(x))
+# The inverse link of `cloglog`, under the name emitted programs call it by.
+# RKPPL recognises an inverse link by the function itself, so this is the very
+# function it knows, not a copy: a Bernoulli or Binomial is then scored from the
+# linear predictor. Scored from the probability, an observed 0 has log density
+# -Inf once `1 - exp(-exp(eta))` rounds to 1, from `eta = 3.7`.
+const brm_invcloglog = LogExpFunctions.cexpexp
 
 # Only for comparing a saved program or checkpoint that captured the
 # inverse link as a Julia function.
@@ -257,7 +262,7 @@ _rk_bucket_eta(bucket) = something(bucket.eta_input, bucket.lkj_eta)
 function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindings;
         level_indices, level_sources=Dict{Symbol,Symbol}(), predictors=(),
         population_priors=Dict(), coordinates=nothing, columns=(;), collection_cell=false,
-        laws=nothing, completed=nothing, r2d2s=Dict())
+        laws=nothing, completed=nothing, r2d2s=Dict(), fitted=nothing, fit_sources=Dict())
     grouping = bucket.grouping
     K = length(bucket.margins)
     group = first(grouping.columns)
@@ -349,7 +354,7 @@ function _rk_ast_value_bucket(definitions, bucket, draws, effects, taken, bindin
         residual = bucket.decomposition === nothing
         r2d2 = residual ? _rk_ast_residual_scales!(stmts, bucket, tau, r2d2s) :
             _rk_ast_ranef_r2d2!(definitions, stmts, bucket, tau, bindings, taken,
-                predictors, population_priors; stem_base=draws)
+                predictors, population_priors, fitted, fit_sources; stem_base=draws)
         _rk_ast_group_component!(definitions, stmts, taken, draws, levels_of, K,
             _rk_bucket_eta(bucket), (); scale_value=tau, fitted_levels,
             laws)
@@ -1200,6 +1205,8 @@ Base.@nospecializeinfer function _rk_predictor_components(@nospecialize(brmi::BR
             brmi, context, target, available, columns, derived,
             taken, lookup, me_sources; tolerant_default=true, matched_defaults)
         push!(predictors, spec)
+        _rk_fit_joint_r2d2_columns!(derived, columns, taken, context.data, spec.terms,
+            lookup, target)
         append!(priors, term_priors)
         append!(horseshoe_priors, hs)
         # Structured latent coefficients use dedicated prior cells rather

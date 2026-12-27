@@ -76,9 +76,9 @@ The checks:
   sampler's status 1, and a grouped column whose length differs from its
   grouping column's a nonzero status of the compiled data entry.
 
-Without a compiler the compiled checks skip. Without Boost.Math headers, which
-the laws' special functions need (set `RK_CPP_BOOST_INCLUDE` when they are
-outside the compiler's include path), the compiled sampler checks skip. Eigen's
+Without a compiler the compiled checks skip. Boost.Math's headers, which the
+laws' special functions need, come from `boost_jll`; `RK_CPP_BOOST_INCLUDE` names
+another folder, and one without the headers is an error (`cpp_boost.jl`). Eigen's
 headers, which a design matrix's product includes, come from `Eigen_jll`.
 
 Run `julia --project=test test/setup_env.jl` once, then run a set of files in
@@ -99,7 +99,36 @@ Each file runs in a fresh module of its own, but BRM, ReactiveKernels, Enzyme
 and the other shared packages load and compile once for the whole set. Running
 each file as its own `julia --project=test test/<file>.jl` compiles them again
 for every file. A failing file is reported and the run goes on; the process
-exits 1 if any file failed, after a timed PASS/FAIL line per file. The
+exits 1 if any file failed, after a timed PASS/FAIL line per file. Within a file
+the `@stestset` blocks after a failed one still run, until three have failed; set
+`JULIA_TEST_FAILFAST=true` to stop at the first failed check, for example when a
+run only has to show that a new set fails on the old code. As each file
+starts and ends, a line such as `TEST_FILE passed test/changelog.jl 12.0 s` goes
+out, so a stopped run still shows which files had ended. The packages that every
+chosen file imports before its first test load ahead of the first file, whose
+time then holds its own tests only. `run_check.jl` checks the runner on toy files.
+
+All modules in one file share its count of matching `@stestset` blocks and
+its list of failures. A failed set in a nested module makes the file fail
+even if later sets pass. Each attempt starts with a fresh count and list.
+Use the matching `testset_filter.jl` with the runner. A file that declares
+selectable sets and sends no report fails.
+
+To run one part of a file, name its `@stestset` blocks after a colon.
+`"rk_fitted_state:a design binds,smooth"` runs that file's sets whose names
+contain either text. The comma-separated names in `BRM_TEST_FILTER` add to
+each file's filters. If nothing matches, the file fails when named with a
+filter and is skipped when only the environment supplied filters. Files
+without `@stestset` ignore the environment filter and run whole.
+
+Immediately before each timed pass or failure, the runner prints
+`TEST_FILE scope <path> full` for a whole-file attempt or
+`TEST_FILE scope <path> partial` when filters were active. Only whole-file
+timings inform time-limit warnings. Skipped files have no timing or scope.
+If a file fails before the runner can tell whether a filter applied, the
+runner reports the failure and time without a scope.
+
+The
 `test/<file>.jl` commands below still run one file alone. Use that, or a
 second `test/run.jl` process, for a file that checks a weak dependency being
 absent (StanBlocks, for example) once an earlier file has loaded it, or that
@@ -109,6 +138,64 @@ Verify a change by running each affected file once on the commit you hand in.
 A warm `kb-julia-session` that loaded that commit and applied no source edit
 counts: its results stand for the commit, and a fresh-process rerun repeats
 them. After a source fix, rerun only the files the fix can affect.
+
+### Running groups on GitHub
+
+Choose only the affected files under `[groups]` in [groups.toml](groups.toml).
+The **Test a commit** workflow takes group names and individual filenames
+joined by `+`. Once the workflow is on the default branch and the KB supports
+file selection, for example, run
+
+```sh
+kb-ci-test cpp+adaptive_centering.jl+rk_fitted_state.jl
+```
+
+This runs every file in `cpp` and just the two other files named. Use the
+basename with `.jl`. A blank request, unknown name, repeated file (including
+overlap with a group), host test or helper stops the plan before model jobs
+start. A push alone supplies no selection. Only an explicit `all` requests
+the entire GitHub suite.
+
+For `all`, the planner leaves out a separate run of a script that a test
+with the same environment and thread count already includes in full.
+It recognizes top-level `include("file.jl")` and
+`include(joinpath(@__DIR__, "file.jl"))`. Conditional or partial includes
+leave the script in the plan. A named file or group always runs as requested.
+If several tests include the same script, each still runs its own include.
+
+Groups with the same environment and thread count share machines, aiming
+for about 150 minutes of tests per job. Each group runs its selected files
+in the listed order in a fresh Julia process. A failed process leaves the
+other groups running and makes the job fail at the end. GitHub runs at most
+ten jobs at a time and queues any further jobs. To inspect the jobs without
+submitting, run this from the repository root.
+
+```sh
+julia --project=@stdlib -e 'include("test/groups.jl")
+    foreach(println, TestGroups.plan(TestGroups.read_groups(), only(ARGS)))' \
+    cpp+adaptive_centering.jl+rk_fitted_state.jl
+```
+
+To check the list locally, run `julia --project=@stdlib test/groups_check.jl`.
+To run one group in a prepared environment, use e.g.
+`julia --project=test test/run_group.jl cpp`. Unset `BRM_TEST_FILTER` first.
+Check `[threads]` and `[environment]` for extra requirements. For JAX,
+set `RK_JAX_PYTHON` to the interpreter with the pinned JAX fork. GitHub sets up
+the requested tools and verifies the repaired Julia 1.10.12 image and
+loaded Enzyme libraries before model tests. Check the per-file summaries
+for broken or skipped checks before counting a result.
+
+When adding a Julia file to this directory, list it exactly once. The local
+`test/run.jl` checks the requested files before starting any of them. Put a
+standalone test in a group with the same requirements, or under `[host]`
+with the reason it needs a separate run. Put fixtures, workers and shared
+helpers under `[support]`. A run of `all` leaves the host list to be run
+separately. For a test that relies on an unloaded extension, use a group
+of its own. Only add a file to `[seconds]` after a successful whole-file
+run on GitHub with no filters or skips. The planner uses these times to
+balance jobs. For other files it estimates an allowance from source size.
+
+### Test environment and individual files
 
 The bootstrap also selects WarmupHMC's DocStringExtensions 0.10 source
 closure. OptimizationBase and OptimizationOptimJL come from the same pinned
@@ -184,7 +271,8 @@ It compares the input names and likelihoods before and after renaming an
 iterator, including a plate that reads both a vector and its current entry.
 A plate cell that sums a model matrix and vector over lags, at positions its
 index computes, must prepare under strict type stability and match a plain
-Julia density and its finite-difference gradient under Enzyme Reverse.
+Julia density and its finite-difference gradient under Enzyme Reverse. Run it with
+`model_comprehensions.jl`; "only bodies and filters" builds no model.
 
 `prediction_trace_reuse.jl` counts Stan traces in draw transport and population
 projection: one lazy trace per model or plan, none for stored descriptors.
@@ -477,6 +565,32 @@ declared parameter, and the documented `popcoefnames` scan needs no filtering.
 It builds no backend; run it with `julia --startup-file=no --project=.
 test/linear_predictor_entries.jl`.
 
+`adaptive_factor_slopes.jl` compares factor-slope locations on RK and Stan
+with independent within-group fits, including shifted and string levels,
+different reference levels, missing levels and a model without an intercept.
+It checks the control order, inverse and checkpoint compatibility for both
+declared and learned order, with and without separate grouping means. It
+compares full centering against compiled Stan predictions.
+It compares the RK chart to the native locations for factor slopes and for
+explicit indicator columns.
+Pass a testset substring to the file or set `BRM_TEST_FILTER` in the shared runner.
+
+`rk_replay_centering.jl` compares the adaptive-centring cells of a frozen
+`RKBRMI` replay to those of a model fitted on the replay's rows, for numeric
+and factor slopes, relevelled factors, two groupings, a walk and a
+standardized column. It covers groups with few rows, groups the replay leaves
+out or resamples, a walk's missing steps, a record component, a replay without
+a response, with one row or without a fitted factor level, groupings that nest
+only on its rows, a `cdar` level frame, the RK chart of each replay, and which
+saved controls a replay accepts.
+
+`adaptive_computed_columns.jl` checks adaptive centring of columns the model
+body computes from data, on both backends, against within-group fits computed
+in the test: groupings, covariates, factors, a text interaction, a constant
+from the data, an R2D2 scale, a walk and a `cdar` level. It covers `RKBRMI`
+replays and record members, which saved controls a model accepts, and how often
+an assignment is evaluated. It compiles no Stan model.
+
 `rk_adaptive_centering.jl` checks `adaptive_centering_problem(rk, problem,
 backend)` on RKBRMI random effects: the blocks name the RK layout's draws, scales
 and correlation-factor coordinates; each cell is located on its population
@@ -488,17 +602,20 @@ default start (`c = 0`) the wrapper's map, log density and gradient equal the
 plain RK density's where a block's log scale is -750 (`exp` underflows to 0)
 and that density is finite, for `||`, correlated, three-margin and nested
 blocks, through BRM's own reverse passes and WarmupHMC's generic one (snag
-`rkbrmi-adaptive-326587b2`). About 4 minutes warm; it accepts testset substring
-filters.
+`rkbrmi-adaptive-326587b2`). It also covers car and cdar fields, Student-t blocks,
+known, bounded and stratified scales, multi-membership blocks, R2D2 scales and the
+sparse Laplace target. The whole file took 18 to 25 minutes in recorded runs; it
+accepts testset substring filters.
 
 `rk_data_expression_scalars.jl` checks a numeric scalar data field read by an RKBRMI
 data expression: offsets of many shapes, a coefficient's column, fitted transforms,
 an interaction operand, a random slope, a data-only assignment, a component's
 argument and model-value offsets. It compares an independent likelihood oracle and
-compiled Stan (value and native Reverse gradient), replays the printed source, checks
+compiled Stan (value and native Reverse gradient; one Stan model holds all the
+offsets), replays the printed source, checks
 that another value emits the same program, and covers frozen and data-free replay, a
-design binder, replay without a response and the forms that stay refused. It accepts testset
-substring filters.
+design binder, replay without a response and the forms that stay refused. Each case is a
+set of its own (`offset: …`, `composed: …`); the header names a quick part.
 `runtime_numeric_settings.jl` checks that sizes and numeric settings are inputs of
 the emitted programs (user principle `0ikeidi`): one Stan and one RK program across
 a `gmrf` or `hsgp` setting, a data scalar a prior reads, a block's LKJ `eta`, a
@@ -852,6 +969,11 @@ expression over data (`z ~ effects(n_levels - 1)`) as the size of the
 component's declarations, at model scope and in a `@plate` cell, against the
 same kind of independent density and the compiled Stan program. A model value
 stays refused as a length.
+
+`rk_cell_response_lengths.jl` checks designs without a response for `@plate`
+cells that read no other data column: replays, stored fits and prior draws on
+fewer and more rows, against the same law outside the cell. A cell that reads
+the response's values still refuses such a design.
 
 `component_direct_rows.jl` checks direct downstream reads of component cells
 with shared matrix inputs, including nested calls and a component result as
@@ -2095,6 +2217,21 @@ representation may specialize:
 julia --startup-file=no --project=test test/rk_planning_specialization.jl
 ```
 
+`precompile_workload.jl` builds the model of the opt-in precompile workload
+(`ext/rk_workload.jl`) at run time. The preference is off in this environment,
+so this is the only place where a change that breaks that model shows before an
+environment that switched the workload on fails to build its image.
+
+`rk_load_invalidation.jl` compiles the lowering of a model in a fresh process,
+loads LLVM.jl and JSON.jl and checks that the compiled code is still valid. A
+copy of part of a vector with an abstract element type makes it fail, and so
+does `x[2:end]` on a value of unknown type. It checks BayesianRegressionModels'
+own part always, and the whole lowering from ReactiveKernels 0.2.236 on. It
+then adds methods to the functions a model or BRM's StanBlocks extension
+extends (`_rk_observation_source!`, `_rk_callable_source!`, the `_loaded`
+functions of `src/stan_vocabulary.jl`), one at a time. A caller that does not
+go through `Base.invokelatest` makes it fail, naming the function.
+
 ## NLME estimators
 
 `nlme_connected.jl` checks explicit `unit_partition=:connected` with generic
@@ -2595,12 +2732,17 @@ take their own evaluators from the model's pool. On flat, plate and nested
 models, the protocol's one-unit values, η gradients and population gradients,
 called from every thread in shuffled order, equal serial calls to the last bit,
 and the pool prepares more than one evaluator, and at most one per Julia thread
-even when tasks holding one yield. `check_protocol(...; threads =
-true)` passes on a nested model. A seeded `WarmupHMCNUTS(threads = true)` SAEM fit
-of a 24-subject plate PK model gives the same bits in child processes with 1, 4
-and N threads (`BRM_NLME_THREADS_N`, default 8). Over six seeds its estimates
-agree with lockstep fits (`threads = false`) within twice the lockstep fits'
-spread, and both recover the simulated population values. Run it in the
+even when tasks holding one yield. On a Normal and a Poisson nested model, with
+each set of families integrated, overlapping calls of the three Laplace hooks
+equal serial calls to the last bit: serial calls share one Laplace problem, and
+two calls that meet inside their evaluations hold one each.
+`check_protocol(...; threads = true)` passes on a nested model. Seeded
+`WarmupHMCNUTS(threads = true)` SAEM fits of a 24-subject plate PK model, and of a
+Poisson nested model with its units integrated, give the same bits in child
+processes with 1, 4 and N threads (`BRM_NLME_THREADS_N`, default 8). Over six
+seeds the plate model's estimates agree with lockstep fits (`threads = false`)
+within twice the lockstep fits' spread, and both recover the simulated
+population values. Run it in the
 NLMEEstimation scratch environment below (NLMEEstimation 0.2.5 or later) with
 `--threads=4`; it refuses to run without threads.
 `research/nlme_threads/benchmark.jl` measures a round of one-unit calls and paired
@@ -2818,9 +2960,13 @@ one-unit gradient allocates within 1 KB of RK's own call, so it does not copy
 the model to the heap.
 `nlme_units_panel.jl` covers nested
 partition likelihoods, gradients, cell-based Hessian sparsity and allocation
-scaling. The `nlme_svi.jl` filters `minibatch split` and
-`structural footprints and target split` check the wider SVI gradients without
-running its longer sampling comparisons.
+scaling. In `nlme_svi.jl` the longest part is the panel with a grouped HSGP
+(filter `space-time panel`, or one of its four variants, such as
+`space-time panel: per level`); its set of roles prepares no gradient. The filters
+`minibatch split` and `structural footprints and target split`, which check the
+wider SVI gradients, took 320 s (with the process's warm-up) and 423 s, and the
+three comparisons with NUTS 44, 51 and 36 s. Run the panel for a change to
+grouped HSGP terms, and name the other sets for a quick check.
 
 `nlme_car_separator.jl` checks the separated CAR law, coordinate transport,
 replays and sparse unit supports. Its `car identity geometry` filter checks
@@ -3206,6 +3352,30 @@ and every native Enzyme gradient coordinate with an independent oracle and
 generated Stan. It also checks printed-source replay, duplicate-location
 jitter, known per-axis scales, and two readers sharing a named latent draw.
 
+`rk_rejected_factorization.jl` checks a trial point at which a computed matrix
+has no Cholesky factor: an exact `gp(x)` covariance, the coherence of
+`multigroup(Omega, tau)` and the inducing-point kernels of
+`multigroup((x, y), lambda; method=:inducing)`. The density is `-Inf`, the gradient
+`NaN`, and the next point has the values it had before. A `gp(x)` of known scales
+that has no factor still raises. A fitted state saved before the program named the
+failure still opens, and its identity is unchanged.
+`rk_multigroup_hsgp_graph.jl` checks the same point in the JAX module and
+`rk_cpp_cells.jl` the status of the compiled C++ sampler. The file also checks a
+`BetaBinomial`, a `Gumbel` and a `family_by` response whose scale or shape underflows
+to zero, which ReactiveKernelsPPL rejects in the same way.
+
+**The JAX parts of `rk_multigroup_hsgp_graph.jl`, `family_by_exports.jl` and
+`nlme_svi_authored_factors.jl` need a Python with our JAX fork.** Their modules
+report a missing factor or a scale of zero, which no JAX release supports. With a
+released JAX (`pip install "jax[cpu]"`) they refuse to import, so the test fails and
+is not skipped. For `family_by_exports.jl`, use
+[nsiccha/jax at `d9060efac`](../docs/src/jax.md#python-packages) even if
+`jax_requirements(source)` lists an older commit. With `cd740566d` the truncated
+Normal/Gamma module imports but fails at `log_density` on the batched Gamma series.
+A module exported with `runtime_checks = :debug_check` runs on a
+released JAX. `rk_multigroup_hsgp_graph.jl` checks that this export requests
+no fork and has the native density.
+
 These focused scripts use RK's public `recipe_inventory` and
 `rk_cholesky_lower` APIs. Run them
 in an environment carrying RK `db4f16aa0f3d768e376269429ec613691c743b13`
@@ -3242,39 +3412,54 @@ python -m venv <jaxenv> && <jaxenv>/bin/pip install "jax[cpu]"
 RK_JAX_PYTHON=<jaxenv>/bin/python julia --project=test test/rk_jax.jl
 ```
 
-`rk_jax_models.jl` is the model-level parity suite. Through
-`jax_module_driver.jl` it runs each module once in Python over several
-datasets and points and compares, against the native RKPPL queries of the
-same binding: `log_density`, `log_prior`, `log_likelihood` and `log_jacobian`
-(eager, `jax.jit` with the prepared data closed over, and `jax.jit` with them
-traced as arguments), `jax.grad` against the native Enzyme gradient, and
-`constrain` and `values=` outputs. One module also evaluates a second dataset
-with other sizes and other prior values given as data, whose RKPPL program is
-identical. The BYM2 checks include graphs with islands, where the mixing
+A module that can report a numerical failure at a trial point needs our JAX fork.
+See `rk_multigroup_hsgp_graph.jl` above.
+
+`rk_jax_models.jl` is the model-level parity suite, and `rk_jax_delays.jl` is its
+part for delay distributions, which takes over half of the suite's compute. Run
+that part when `src/censored_delays.jl`, or ReactiveKernels' JAX lowering or
+version, changes. Both take parts of testset names as arguments, and both compare
+through `rk_jax_parity.jl`: `jax_module_driver.jl` runs each module once in Python
+over several datasets and points, and its results are compared with the native
+RKPPL queries of the same binding. At every point these are `log_density`,
+`log_prior`, `log_likelihood` and `log_jacobian` under `jax.jit` with the prepared
+data closed over, `log_density` with them traced as arguments, `jax.grad` in both
+forms against the native Enzyme gradient, and `constrain` and `values=` outputs. The
+functions run without `jax.jit` at the first point, and for the delays also at the
+points far in a tail. One module takes the prepared data as arguments in all four
+functions; it also evaluates a second dataset with other sizes and other prior
+values given as data, whose RKPPL program is identical. A test of another file names
+the forms it reads (`brm_jax_run(...; forms, eager_points)`); the driver does not
+compile the rest. The BYM2 checks include graphs with islands, where the mixing
 weight must have a finite gradient. They also check that the module takes
 row labels and fitted node labels for a graph with repeated observations and
 an unobserved node. A two-area example reads an indexed BYM2 field in a
 logit predictor. Another combines BYM2 with an HSGP projected over
-integer and string grouping labels. Each `@test_broken` names a
-construct that does not translate yet. `BRM_JAX_REQUIRE=1` turns a missing
+integer and string grouping labels. `BRM_JAX_REQUIRE=1` turns a missing
 `RK_JAX_PYTHON` into a failure instead of a skip. `BRM_JAX_WORKDIR=<dir>`
 keeps each run's module, inputs and Python stderr.
 
 ```sh
 RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk_jax_models.jl
+RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk_jax_delays.jl "daily masses"
 ```
 
 `family_by_exports.jl` checks data-selected scalar and vector priors and
 weighted Poisson/negative-binomial responses against independent densities.
 It runs JAX values and gradients, compiles and executes the C++ value entry,
-and emits its gradient entry. Set `RK_CPP_ENZYME_PLUGIN` to a matching static
-Enzyme plugin to compile and execute the unconstrained gradients too.
-`RK_CPP_CLANG` and `RK_CPP_OPT` select the matching LLVM tools. The test uses
+and emits its gradient entry. **The compiled C++ gradient is checked only with
+`RK_CPP_ENZYME_PLUGIN` set.** Without it the checks are marked as skipped.
+Use `LLVMEnzyme-21-9e85705d.so` with `clang++-21` and `opt-21`. The plugin from
+`f9225657` stops with "Mismatched activity" in two sets. The variables
+`RK_CPP_ENZYME_CLANG` and `RK_CPP_ENZYME_OPT` select other matching tools.
+The truncated responses include a tight upper bound (`hi = 0.5`) where the
+compiled gradient used to have the wrong sign. The test uses
 `boost_jll` for the loggamma and digamma headers by default. Set
 `RK_CPP_BOOST_INCLUDE` to use another Boost include directory.
 Each export is reused with changed codes, bounds and lengths, including empty
 vectors. It uses the same JAX environment
-variables and requires a `c++` compiler.
+variables, with a Python that has our JAX fork (see `rk_multigroup_hsgp_graph.jl`
+above), and requires a `c++` compiler.
 
 A prepared value is a JAX pytree, not always one array: ReactiveKernels passes
 an array of tuples or records as the tuple of its columns, which can differ in
@@ -3319,7 +3504,7 @@ on Julia 1.10, selects and hashes both driver scripts (`reproduce.jl` and
 `sample_numpyro.py`) in an isolated temporary directory without touching committed
 results, and exercises the shared `flat_names`/`constrained_scalars` reader
 (`test/rk_constrained_scalars.jl`) used by `reproduce.jl`, `rk_jax_inference.jl`
-and `rk_jax_models.jl`. No sampling or Python is required.
+and `rk_jax_parity.jl`. No sampling or Python is required.
 
 `docs_ou_backends.jl` and `docs_wastewater_backends.jl` run two published
 documentation models through their retained artifacts, with their data and
@@ -3395,9 +3580,34 @@ or its `StanBlocks` extension (guarding against detached docstrings such as
 putting a `const` or helper between a docstring and its function before
 `Docs.yml` runs). Run it with `julia --project=test test/api_docstrings.jl`.
 
+## What a check costs
+
+Most of a model test's time is compilation, so a check is cheap when it compiles only
+what it reads:
+
+- `rk_density.jl`: `rk_density(rk, u)` prepares the density without a gradient. Preparing
+  a gradient compiles and runs it once. `rk_density_and_gradient` is for a check that
+  reads both, and `consumer_problem(brmi; ad_backend=nothing)` (`rk_consumer_support.jl`)
+  for a compiled problem.
+- `build_stan(sb, name)` (`rk_consumer_support.jl`) builds an SBBRMI. Programs with the
+  same text share one library, whatever their test calls them.
+- `brm_jax_run(...; forms)` compiles the named forms of a Python/JAX module, and
+  `brm_jax_charted_run` a module with centering cells. Points and charts of equal shapes
+  share a compilation.
+- When cases reach the same code, one model that holds them all costs one compilation.
+  Name the case in its variables, so that a failure still says which one it is.
+- A case that needs its own model gets its own `@stestset`, with the case in its name,
+  and builds the model inside. A run can then choose it.
+- A file's header names the files that a change of its subject needs beside it.
+
 ## Chunking heavy suites
 
-`rk_retained_transport.jl` attaches `RKBRMI(brmi, artifact.plan, built)` to
+`rk_artifact.jl` checks export from both the original model and its fit,
+including callable names that change on each emission and a joint population
+block split by predictor activity. `rk_retained_transport.jl` saves and
+reopens the fit of a shared subject block with one response absent, checks
+its coordinates against Stan, and also covers both responses observed.
+It attaches `RKBRMI(brmi, artifact.plan, built)` to
 the artifact route's existing build. It checks normalized compiled Stan
 densities, every ordinary Reverse coordinate and the physical-check return
 schema. A replay without one response also checks coordinate transport against
@@ -3406,17 +3616,21 @@ exactly onto the same build (densities and gradients included) while the
 permutation-only helpers refuse it; invalid input and a corrupted permutation
 remain errors. Public block metadata identifies known parameterization mismatches
 before compiling Stan. `rk_coordinate_transport.jl` covers the broader semantic inventory,
-including the typed unsupported-coverage diagnostic for HSGP internals.
+including HSGP terms, ungrouped and grouped, which are paired by term and
+parameter, and the typed refusal of a Horseshoe inside a component call.
 Run either file with `julia --project=test test/<file>.jl`.
 
-Files with dozens of testsets (`rk_parity.jl`, `rk_emitter.jl`) OOM a squeezed
-host single-process. Those files spell their blocks `@stestset` (defined in
+Files with many testsets spell their blocks `@stestset` (defined in
 `testset_filter.jl`, covered by `testset_filter_check.jl`) instead of
-`@testset`, so lanes can run them in fresh-process chunks: pass substring
-filters matching testset names as trailing args, or comma-separated via
-`BRM_TEST_FILTER` (union). An empty filter runs everything, exactly as before;
-a non-empty filter that matches nothing exits 1 rather than reporting a
-hollow green.
+`@testset`, so a run can choose some of them: pass substring filters matching
+testset names as trailing args, or comma-separated via `BRM_TEST_FILTER`
+(union). An empty filter runs everything; a non-empty filter that matches
+nothing exits 1 rather than reporting a hollow green. Choose all the sets you
+need in one process: each new process compiles its first model again, which takes
+250 to 400 s for `rk_coordinate_transport.jl`. Split a file over processes only
+when memory is short (`rk_parity.jl`, `rk_emitter.jl`). Filter by a distinctive
+part of a name; a prefix many sets share, such as "coordinate transport",
+chooses nearly all of them.
 
 ```sh
 julia --project=test test/rk_emitter.jl "group-C" "fail closed: group-C"
@@ -3425,7 +3639,7 @@ BRM_TEST_FILTER="von-Mises,mixture" julia --project=test test/rk_parity.jl
 
 A new heavy file adopts the same contract with one `include` plus the macro:
 `include(joinpath(@__DIR__, "testset_filter.jl"))` after `using Test`, then
-`@stestset "name" begin ... end` per chunkable block.
+`@stestset "name" begin ... end` per block a run may choose.
 
 `hsgp_hyper_prior_support.jl` checks explicit priors on authored log HSGP
 intercepts through both RK and Stan. The reported grouped model and an
@@ -3556,9 +3770,15 @@ budgets through native RK execution. It compares absolute normalized densities,
 every ordinary Reverse coordinate, pointwise responses and complete printed
 source replay with independent oracles and compiled same-BRMI Stan at physical
 simplex parameters. Controls cover unequal categorical frequencies, explicit
-factor design columns, sampled latent references, partial per-margin ICCs and
-conflicting allocation statements. The two original synthetic formulas retain
+factor design columns, a changed factor reference, sampled latent references,
+partial per-margin ICCs and conflicting allocation statements. The two original synthetic formulas retain
 their separate active sampled reference scales.
+
+`rk_r2d2_replay.jl` checks that a frozen replay of an R2D2 budget, from the fit
+or its saved state, keeps the fit's column variances: its prior density and its
+predictions are the fit's on fewer rows, on one row, on constant columns and
+without a fitted level. It also covers redrawn groups, a budget over a
+transformed column, and a saved state from before the variances were kept.
 
 `rk_coordinate_transport.jl` checks the public complete semantic RK/Stan
 coordinate map: scalar and population coefficients, categorical reference and
@@ -3573,8 +3793,9 @@ slope, shared `|ID|` and configured-scale families) through their exact
 per-point map. Distinct nonzero points compare constrained
 values, normalized densities and every ordinary Reverse gradient with compiled
 same-BRMI Stan. Point/gradient round trips, input preservation and incomplete
-coverage diagnostics are included. HSGP internals remain an expected capability
-gap. `rk_modeled_random_slopes.jl` additionally compares the generated map with
+coverage diagnostics are included. HSGP terms are paired by term and parameter;
+a Horseshoe inside a component call is refused with a typed error.
+`rk_modeled_random_slopes.jl` additionally compares the generated map with
 its independent hand-written mapping. Run either file through the test project;
 trailing filters select individual blocks.
 
@@ -3908,7 +4129,8 @@ an unchanged Julia world counter and refusal of unknown names.
 them directly inside the same function. A helper with a fitted constant
 and a nested scan have analytic density and gradient checks. Two providers
 emit the same helper with different captures. After a child graph changes,
-only a newly built helper sees the new output. A grouped regression checks
+only a newly built helper sees the new output. Testset filters choose one of
+these. A grouped regression checks
 the distinction between the authored model and its sampling overlay, and
 compares the direct gradient with central differences.
 
@@ -4048,7 +4270,8 @@ exact totals with constant or group-level design columns, totals beside other
 families, and S2Z contrast endpoints or interior group-coordinate frames.
 The reconstructed map and log-Jacobian must match the wrapper, its density
 must match, and its finite-difference gradient must match the wrapper's AD
-gradient. Row order and labels must agree with `adaptive_centering_controls`.
+gradient. For the RKBRMI shapes whose wrapped gradient `rk_adaptive_centering.jl` or
+`rk_adaptive_hsgp_centering.jl` checks, it compiles none. Row order and labels must agree with `adaptive_centering_controls`.
 Run `julia --project=test test/adaptive_centering_cells.jl`, optionally with
 testset substring filters such as `"grouped HSGP level rows"`, `"exact totals"`
 or `"S2Z"`.
@@ -4241,6 +4464,12 @@ with a finite density and a slope too large for `Float64`. In ordinary and
 sum cells, only the affected component backtracks. The test also checks the
 sequential fallback, conditional stationarity, marginal gradients and repeated
 evaluations.
+
+`rk_binary_link_tails.jl` checks RKBRMI's Bernoulli and Binomial densities and
+gradients under a cloglog link against log probabilities written out in log
+space, at predictors where the probability rounds to 1. It also checks C++
+source generation for both sampler densities. Run it with
+`julia --project=test test/rk_binary_link_tails.jl`.
 
 `rk_fused_negation.jl` checks that RKBRMI writes a model value's unary negation
 as the fused broadcast `(-).(x)`: the printed program parses back to the one

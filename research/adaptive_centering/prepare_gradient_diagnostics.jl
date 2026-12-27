@@ -34,7 +34,7 @@ function prepare_gradient_diagnostics(offline_dir, online_dir, output_dir)
         # and target frames coincide with this compiled model, including the
         # partial refit's nonzero target centeredness. These are not the
         # historical NUTS trajectory groups/weights used during adaptation.
-        adaptive = adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND)
+        adaptive = adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND; block_means=false)
         scored = candidate_scoring_losses(adaptive, fit.posterior_position,
                                           permutedims(gradients))
         for (name, predictor) in (("mu", :mu), ("log_sigma", :sigma))

@@ -23,6 +23,66 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
     @test !only(centered_blocks).generated
 end
 
+@stestset "fit artifact pairs a shared subject block with Stan when a response is absent" begin
+    data = (; subject=repeat(1:4; inner=3), x=Float64.(1:12) ./ 6, y=sin.(1:12))
+    model = @brm begin
+        sigma ~ Exponential(1)
+        sigma2 ~ Exponential(1)
+        mu ~ 1 + x + (1 | p | subject)
+        nu ~ 1 + (1 | p | subject)
+        @plate for i in eachindex(mu)
+            y[i] ~ Normal(mu[i], sigma)
+            z[i] ~ Normal(nu[i], sigma2)
+        end
+    end
+    for (case_id, rows) in (("absent", data), ("observed", merge(data, (; z=cos.(1:12)))))
+        brmi = model(rows)
+        fit = RKBRMI(brmi)
+        artifact = BRM.emit_rk_artifact(fit; case_id)
+        @test artifact.plan === fit.plan
+        saved = mktempdir() do dir
+            BRM.read_rk_artifact(BRM.write_rk_artifact(joinpath(dir, "fit.jls"), artifact))
+        end
+        bound = rk_translate_artifact(saved)
+        built = build_kernel(bound)
+        replay = RKBRMI(brmi, saved.plan, built)
+        @test coordinate_names(built.layout) == coordinate_names(fit.model.layout)
+        @test built.layout.total == (case_id == "absent" ? 8 : 16)
+        direct = prepare_query(fit.model, rk_bound_plan(fit), :sampler)
+        restored = prepare_query(built, bound, :sampler)
+        for u in (zeros(built.layout.total), collect(range(-0.43, 0.51; length=built.layout.total)))
+            @test isfinite(restored(u))
+            @test restored(u) == direct(u)
+        end
+        case_id == "absent" || continue
+        sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
+        stan = build_stan(sb, "artifact-absent-response")
+        names = BridgeStan.param_unc_names(stan.model)
+        t = brm_coordinate_transport(replay, sb, names)
+        @test length(t) == length(names) == 8
+        for u in (zeros(8), collect(range(-0.43, 0.51; length=8)))
+            @test brm_check_coordinate_transport(t, replay, stan.model, u).max_error <= 1e-12
+            value = BridgeStan.log_density(stan.model, brm_rk_point_to_stan(t, u);
+                propto=false, jacobian=true)
+            @test restored(u) ≈ brm_stan_logdensity_to_rk(t, u, value) atol=2e-11 rtol=2e-11
+        end
+
+        # Source capture still precedes activity analysis with RK loaded.
+        source = BRM.emit_rk_artifact(brmi; case_id)
+        whole = build_kernel(rk_translate_artifact(source))
+        @test whole.layout.total == 14
+        err = try
+            brm_coordinate_transport(RKBRMI(brmi, source.plan, whole), sb, names)
+            nothing
+        catch e
+            e
+        end
+        @test err isa BRMCoordinateTransportError
+        @test err.reason === :parameterization_mismatch
+        @test occursin("2 RK and 1 SB margins", sprint(showerror, err))
+    end
+end
+
 @stestset "retained build coordinate transport, with and without a held-out response" begin
     data = (; subject=[2,1,3,2,1,3], x=[-0.7,0.2,0.6,-0.1,0.9,0.4],
         y=[0.2,-0.1,0.4,0.5,-0.3,0.1], y2=[-0.2,0.3,0.1,-0.4,0.6,0.2])

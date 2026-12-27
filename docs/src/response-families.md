@@ -137,9 +137,13 @@ are different observations of the same base law.
 | Known relative precision | `y .~ weighted.(Normal.(mu, sigma), aweights(w))` | Normal SD `sigma / sqrt(w)` per row |
 | Replicated or powered density | `y .~ weighted.(Normal.(mu, sigma), fweights(w))` | Base-law prediction with the density contribution raised to the weight |
 
-The reference identifies supported base families. Response bounds may be
-data columns. `interval_censored(x; upper=lloq)` inside a predictor has a
-separate meaning: it imputes a censored covariate.
+The reference identifies supported base families. In `truncated` and
+`censored`, use `nothing` to leave a side open. A lower `-Inf` or an upper
+`Inf` has the same effect. For example, `truncated.(Normal.(mu, sigma), 0.5, Inf)`
+keeps only the lower limit of 0.5. If the bounds are data columns, each
+row can have its own open side.
+
+Inside a predictor, `interval_censored(x; upper=lloq)` imputes a censored covariate.
 
 ## Mixtures and correlated outcomes
 

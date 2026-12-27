@@ -50,5 +50,6 @@ raw `g` and `g_fit`, so this model's module takes raw data only.
 The current backend does not emit periodic HSGP bases, dense `gp` covariance
 plates, `gmrf`, or every collected plate output. `JAXEmissionError` names an
 unsupported construct. The executable coverage record is
-`test/rk_jax_models.jl`; `test/rk_jax_inference.jl` also compares independent
-posterior samples. The backend guide owns the general export contract.
+`test/rk_jax_models.jl` and `test/rk_jax_delays.jl`; `test/rk_jax_inference.jl`
+also compares independent posterior samples. The backend guide owns the general
+export contract.

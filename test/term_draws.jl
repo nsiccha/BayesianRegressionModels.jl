@@ -25,7 +25,7 @@ using Test
 using BayesianRegressionModels
 using StanBlocks
 using Random
-using Distributions: Exponential, LogNormal, Normal, truncated
+using Distributions: Exponential, LogNormal, Normal, truncated, logpdf
 
 const RUNTIME = get(ENV, "BRM_TERM_RUNTIME", "1") != "0"
 const BS = StanBlocks.BridgeStan
@@ -97,6 +97,221 @@ end
     @test_throws ErrorException term_draws(
         dg, zeros(1, 2), ["a.1", "a.2"];
         predictor = :log_F, term = :hsgp_op_log_dose_by_subject)
+end
+
+# A column the model computes is data, so its terms ablate as they do when the
+# data supply it. `mo(diet)` over a computed `diet` used to leave the predictor
+# without any coefficient label, and `term_draws` refused every coefficient.
+recoded(k::AbstractVector) = copy(k)
+
+@testset "terms over columns the model computes ablate like supplied ones" begin
+    raw = (; y = collect(range(0.0, 1.0; length = N)),
+           amount = collect(range(1.0, 8.0; length = N)), vessel = repeat(1:3, 4),
+           diet_code = repeat(1:4, 3), arm = repeat(["a", "b", "c"], 4),
+           X = [sin(i * j) for i in 1:N, j in 1:2])
+    computed = @brm begin
+        x = log.(amount) .- 1.0
+        bottle = 1.0 .* (vessel .== 2) .+ 1.0 .* (vessel .== 3)
+        diet = recoded(diet_code)
+        kind = recoded(arm)
+        site = recoded(vessel)
+        mu ~ 1 + bottle + mo(diet) + x + hsgp(x; k = 5, extrapolate = :clamp)
+        scale ~ Exponential(1)
+        shift ~ 1 + kind + X + site
+        effect(shift, site) ~ Normal(0, scale)
+        loc = mu + shift
+        y .~ Normal.(loc, 1.0)
+    end
+    supplied = @brm begin
+        mu ~ 1 + bottle + mo(diet) + x + hsgp(x; k = 5, extrapolate = :clamp)
+        scale ~ Exponential(1)
+        shift ~ 1 + kind + X + site
+        effect(shift, site) ~ Normal(0, scale)
+        loc = mu + shift
+        y .~ Normal.(loc, 1.0)
+    end
+    columns = (; y = raw.y, x = log.(raw.amount) .- 1.0,
+               bottle = Float64.(raw.vessel .> 1), diet = raw.diet_code, kind = raw.arm,
+               site = raw.vessel, X = raw.X)
+    brm = BayesianRegressionModels
+    models = (computed(raw), supplied(columns))
+    fits = map(m -> SBBRMI(m; mod=@__MODULE__, total_groups=()), models)
+    dc, ds = map(sb -> brm_descriptor(sb; highlights=()), fits)
+    # `term_draws` resolves by name, so the names alone stand in for the model.
+    names(stem, ks...) = ["$stem.$k" for k in ks]
+    mu, shift, weights = "pop_mu_beta_pop", "pop_shift_beta_pop", "hsgp_x_beta_raw"
+    site_names = names("cat_shift_site_beta", 1, 2)
+    unc = [names(mu, 1:4...); names(shift, 1:5...); site_names; names(weights, 1:5...); "scale"]
+    draws = randn(MersenneTwister(20261224), 3, length(unc)) .+ 10
+    zeroed(d, predictor, term) = unc[findall(
+        iszero, term_draws(d, draws, unc; predictor, term)[1, :])]
+    for (predictor, term, expected) in (
+            (:mu, :Intercept, names(mu, 1)), (:mu, :bottle, names(mu, 2)),
+            (:mu, :mo_diet, names(mu, 3)), (:mu, :x, names(mu, 4)),
+            (:mu, :hsgp_x, names(weights, 1:5...)),
+            (:shift, :kind_lvl_3, names(shift, 3)), (:shift, :kind, names(shift, 2, 3)),
+            (:shift, :X, names(shift, 4, 5)), (:shift, :site, site_names))
+        @test zeroed(dc, predictor, term) == expected
+        @test zeroed(ds, predictor, term) == expected
+    end
+    # A refused label is answered with the coefficients there are.
+    @test_throws "labels are (:Intercept, :bottle, :mo_diet, :x)" term_draws(
+        dc, draws, unc; predictor = :mu, term = :weight)
+    @test_throws "(:Intercept, :kind_lvl_2, :kind_lvl_3, :X_col_1, :X_col_2, :X, :kind, :site)" term_draws(
+        dc, draws, unc; predictor = :shift, term = :weight)
+
+    for (model, sb, d) in zip(models, fits, (dc, ds))
+        @test popcoefnames(model, :mu) == [:Intercept, :bottle, :mo_diet, :x]
+        @test popcoefnames(model, :shift) ==
+            [:Intercept, :kind_lvl_2, :kind_lvl_3, :X_col_1, :X_col_2]
+        @test brm._sb_cat_address_map(model, :shift) == Dict(:site => :cat_shift_site)
+        q = brm_population_effect_coordinates(d, :shift, unc; coefficient=:site)
+        @test unc[q.coordinates] == site_names
+        @test q.reference_level == 1 && q.nonreference_levels == [2, 3]
+        @test_throws "`hsgp`" brm_powerscale_inputs(sb, draws, unc)
+
+        # The same writes as brm_start, before BridgeStan unconstrains them.
+        inits = (; mu=(; mo_diet=0.1), shift=(; site=[3 => 0.5, 2 => 0.4]))
+        writes = Tuple{Int,Float64}[]
+        for target in brm._brm_start_targets(model, inits)
+            brm._brm_sb_start_writes!(writes, nothing, Val(target.kind), target, d, unc, ())
+        end
+        @test sort(writes) == [(3, 0.1), (10, 0.4), (11, 0.5)]
+        cells = brm._adaptive_population_cells(sb, unc; descriptor=d)
+        @test [(b.ranef.group, only(b.effects)) for b in cells.blocks] ==
+            [(Symbol("site[2]"), 10), (Symbol("site[3]"), 11)]
+    end
+
+    # Power scaling admits the ordinary predictor on its own. Check each
+    # value against the stated densities so a missing block cannot pass.
+    calculated = @brm begin
+        kind = recoded(arm)
+        site = recoded(vessel)
+        shift ~ 1 + kind + X + site
+        effect(shift, site) ~ Normal(0.7, 2.0)
+        y .~ Normal.(shift, 1.0)
+    end
+    direct = @brm begin
+        shift ~ 1 + kind + X + site
+        effect(shift, site) ~ Normal(0.7, 2.0)
+        y .~ Normal.(shift, 1.0)
+    end
+    cn = [names(shift, 1:5...); site_names; names("y_likelihood", 1:N...)]
+    theta = randn(MersenneTwister(1001), 2, length(cn))
+    expected = [sum(logpdf.(Normal(), row[1:5])) +
+                sum(logpdf.(Normal(0.7, 2.0), row[6:7])) for row in eachrow(theta)]
+    for model in (calculated(raw), direct(columns))
+        sb = SBBRMI(model; mod=@__MODULE__, total_groups=())
+        inputs = brm_powerscale_inputs(sb, theta, cn)
+        @test inputs.log_prior ≈ expected
+        @test inputs.log_lik ≈ vec(sum(theta[:, 8:end]; dims=2))
+        targets = Int[]
+        brm._brm_sb_start_prior_population!(sb, inputs.descriptor, cn) do indices, _, spelling
+            spelling == "effect(shift, site)" && append!(targets, indices)
+        end
+        @test targets == [6, 7]
+    end
+end
+
+@testset "a plan missing just the predictor record keeps its factor prior" begin
+    data = (; y=[0.1, 0.3, 0.4, 0.6], code=[1, 2, 3, 1])
+    model = @brm data begin
+        site = copy(code)
+        shift ~ 1 + site
+        effect(shift, site) ~ Normal(0.7, 2.0)
+        y .~ Normal.(shift, 1.0)
+    end
+    sb = SBBRMI(model; mod=@__MODULE__)
+    partial = copy(sb.bindings)
+    delete!(partial, :shift)
+    earlier = SBBRMI(parent(sb), sb.model, sb.data, sb.preproc, sb.held_out, partial)
+    names = ["pop_shift_beta_pop.1", "cat_shift_site_beta.1", "cat_shift_site_beta.2",
+             ("y_likelihood.$i" for i in 1:4)...]
+    inputs = brm_powerscale_inputs(earlier, zeros(1, length(names)), names)
+    @test only(inputs.log_prior) ≈ logpdf(Normal(), 0.0) + 2 * logpdf(Normal(0.7, 2), 0.0)
+    d = inputs.descriptor
+    @test d.plan.bindings[:pop_shift] === partial[:pop_shift]
+    @test !haskey(partial, :shift)
+    @test brm_population_effect_coordinates(d, :shift, names; coefficient=:site).coordinates == [2, 3]
+    targets = Int[]
+    BayesianRegressionModels._brm_sb_start_prior_population!(earlier, d, names) do ids, _, label
+        label == "effect(shift, site)" && append!(targets, ids)
+    end
+    @test targets == [2, 3]
+end
+
+const coefficient_calls = Ref(0)
+const assignment_calls = Ref(0)
+function counted_origin(x)
+    coefficient_calls[] += 1
+    first(x)
+end
+function counted_adjustment(x, origin)
+    assignment_calls[] += 1
+    x .- origin
+end
+
+@testset "a fitted coefficient query leaves calibrated constants alone" begin
+    model = @brm begin
+        origin = constant(counted_origin(x))
+        adjusted = counted_adjustment(x, origin)
+        mu ~ 1 + adjusted
+        effect(mu, adjusted) ~ Normal(0.5, 2.0)
+        y .~ Normal.(mu, 1.0)
+    end
+    data = (; x=[1.0, 3.0, 4.0], y=[0.1, 0.3, 0.4])
+    coefficient_calls[] = 0
+    m = model(data)
+    @test coefficient_calls[] == 1
+    assignment_calls[] = 0
+    @test popcoefnames(m, :mu) == [:Intercept, :adjusted]
+    @test coefficient_calls[] == assignment_calls[] == 1
+    # A prior that reaches two predictors still asks for one preparation.
+    coefficient_calls[] = 0
+    both = @brm data begin
+        origin = constant(counted_origin(x))
+        adjusted = counted_adjustment(x, origin)
+        mu ~ 1 + adjusted
+        log(sigma) ~ 1 + adjusted
+        effect(:, adjusted) ~ Normal(0.5, 2.0)
+        y .~ Normal.(mu, sigma)
+    end
+    assignment_calls[] = 0
+    settings = BayesianRegressionModels._sb_effect_prior_overrides(both)
+    @test Set(keys(settings)) == Set((:mu, :sigma))
+    @test coefficient_calls[] == assignment_calls[] == 1
+    sb = SBBRMI(m; mod=@__MODULE__)
+    count, assignments = coefficient_calls[], assignment_calls[]
+    names = ["pop_mu_beta_pop.1", "pop_mu_beta_pop.2",
+             "y_likelihood.1", "y_likelihood.2", "y_likelihood.3"]
+    d = brm_powerscale_inputs(sb, zeros(1, length(names)), names).descriptor
+    @test brm_population_effect_coordinates(d, :mu, names; coefficient=:adjusted).coordinates == [2]
+    @test assignment_calls[] == assignments
+    legacy = SBBRMI(parent(sb), sb.model, sb.data, sb.preproc)
+    old = brm_descriptor(legacy)
+    @test brm_population_effect_coordinates(old, :mu, names; coefficient=:adjusted).coordinates == [2]
+    missing_origin = copy(sb.preproc)
+    delete!(missing_origin, :origin)
+    # Even without a preprocessing record, the bound formula holds the
+    # original value. A formula rebound to new rows has lost that value.
+    @test brm_descriptor(SBBRMI(parent(sb), sb.model, sb.data, missing_origin)) isa BRMDescriptor
+    rebound = BayesianRegressionModels._brm_rebind_brmi(parent(sb), data)
+    @test_throws "missing fitted constant `origin`" brm_descriptor(
+        SBBRMI(rebound, sb.model, sb.data, missing_origin))
+    @test_throws "missing fitted constant `origin`" BayesianRegressionModels._brm_start_prior_values(
+        rebound, (;))
+    prior = BayesianRegressionModels._brm_start_prior_values(rebound, (;); constants=(; origin=2.0))
+    @test prior.value(:adjusted) == data.x .- 2.0
+    @test coefficient_calls[] == count
+
+    sampled = @brm begin
+        origin ~ Normal(0, 1)
+        adjusted = x .- origin
+        mu ~ 1 + adjusted
+        y .~ Normal.(mu, 1.0)
+    end
+    @test popcoefnames(sampled((; x=[1.0, 3.0], y=[0.1, 0.3])), :mu) ==
+        [:Intercept, :adjusted]
 end
 
 if !RUNTIME

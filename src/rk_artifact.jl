@@ -2,8 +2,8 @@
 #
 # The BRM-side library for the parity-closeout append sweep (pair
 # closeout-appends; coordinator lock brief 14oeobv + rulings on peer todo
-# 1womb1l + the twin's worker-contract reply): v4 RK artifacts
-# (`emit_rk_artifact`: BRMI → `(; case_id, ast, defs, bindings, plan, meta)` → `.jls`)
+# 1womb1l + the twin's worker-contract reply): v5 RK artifacts
+# (`emit_rk_artifact`: BRMI or RKBRMI → source, bindings, laws and plan → `.jls`)
 # consumed by the RK append driver, and SBBRMI-side reference numbers
 # (`sb_prepare_model` + `sb_probe_numbers`: full-posterior value +
 # BridgeStan gradient + FD and oracle cross-checks) for the SB leg.
@@ -36,17 +36,29 @@ rk_artifact_version() = 5
 # can join the RK backend without silently becoming an artifact kind.
 const _RK_ARTIFACT_PLAN_TYPES = Union{_RKStructuralPlan,_RKValuePlan}
 
-# Artifact emission consumes a BRMI as syntax. Specializing this public
-# keyword entry on the complete formula-tree type recompiles the same planner
-# wrapper for every model in a corpus, even though `_brm_rk_plan` already has
-# the corresponding abstraction barrier. Keep the original BRMI value while
-# reusing one inferred entry across structurally different models.
+# Neither entry needs to specialize on the complete formula tree.
 """
     emit_rk_artifact(brmi::BRMI; case_id, provenance=nothing, brm_pin=nothing)
+    emit_rk_artifact(rk::RKBRMI; case_id, provenance=nothing, brm_pin=nothing)
 
-Lower `brmi` through the production RK route (`_brm_rk_plan` →
-`_rk_emit_ast` with production defaults) and pack the v5 append artifact
-`(; case_id, ast, defs, bindings, laws, plan, meta)`. Definitions, main source,
+Pass `rk = RKBRMI(brmi)` to save the fit's program. This reuses the final
+plan and emitted source without repeating planning, translation or kernel
+construction. Use this form for coordinate comparisons with Stan. For
+queries on the original build use `rk.model` and [`rk_bound_plan`](@ref).
+
+Pass `brmi` to capture source without running ReactiveKernelsPPL, even
+when the extension is already loaded. This first plan can have more
+sampled coordinates than the fit. For example, when two responses share
+subject effects and one response is absent, the fit can draw its effects
+after sampling. Only the fit has asked which predictors the likelihood reads.
+
+An `RKBRMI(brmi, plan, built)` wrapper has only the plan to emit from on
+first use. Keep the original artifact for its exact callable names. Export
+the fit before replaying it on another design or opening a fitted state.
+
+Both forms return the v5 artifact
+`(; case_id, ast, defs, bindings, laws, plan, meta)`. Treat its contents as
+read-only, since a fit shares its program with the artifact. Definitions, main source,
 callable bindings and the standard overlay of the blocks stated as their law
 come from the same emission. `meta` is
 `(; case_id, provenance, brm_pin, generator_version, emitted_at,
@@ -60,16 +72,25 @@ represent as separate RKPPL declaration paths.
 caller-supplied (the worker resolves the pin from its checkout; nothing
 here shells out). Fails closed on a malformed emission.
 """
-Base.@nospecializeinfer function emit_rk_artifact(@nospecialize(brmi::BRMI);
+Base.@nospecializeinfer function emit_rk_artifact(@nospecialize(model::Union{BRMI,RKBRMI});
         case_id::AbstractString,
         provenance=nothing, brm_pin=nothing, kwargs...)
     _rk_check_keywords(kwargs)
     isempty(case_id) && error(
         "RK artifact: case_id must be non-empty")
-    plan = _brm_rk_plan(brmi)
-    emitted = _rk_emit_ast(plan; documentation=brm_documentation(brmi))
+    documentation = brm_documentation(model)
+    plan, emitted = if model isa RKBRMI
+        # v5 binds from plan alone. A replay may also need frozen training
+        # values or the original graph plan's response cell ranks.
+        isnothing(model.fitted) && model.plan === model.model_plan || throw(ArgumentError(
+            "emit_rk_artifact: export the original RKBRMI fit before replay. " *
+            "A v5 artifact cannot carry a separate fitted state or graph plan."))
+        model.plan, _rk_retained_program(model)
+    else
+        initial = _brm_rk_plan(model)
+        initial, _rk_emit_ast(initial; documentation)
+    end
     _check_emitted(emitted, case_id)
-    columns = plan.columns
     meta = (;
         case_id=String(case_id),
         provenance,
@@ -77,7 +98,7 @@ Base.@nospecializeinfer function emit_rk_artifact(@nospecialize(brmi::BRMI);
         generator_version=rk_artifact_version(),
         emitted_at=Int(floor(time())),
         julia_version=string(VERSION),
-        documentation=brm_documentation(brmi))
+        documentation)
     return (;
         case_id=String(case_id),
         ast=emitted.main,

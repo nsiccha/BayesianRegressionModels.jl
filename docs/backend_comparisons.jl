@@ -18,9 +18,11 @@ html_attribute(value) = replace(string(value), '&' => "&amp;", '"' => "&quot;",
 """
     figure(spec; caption, alt=caption)
 
-Embed an AlgebraOfVega figure in a Documenter `@eval` block. The page carries
-the generated Vega-Lite JSON; the theme calls AlgebraOfVega's browser runtime
-after hydration. It follows light/dark switches. No rendered asset is committed.
+Embed an AlgebraOfVega figure in a Documenter `@eval` block. The page carries the
+generated Vega-Lite JSON in a `vega-lite` fence and the caption as the italic
+paragraph after it, the form `DocsFits.vega_figure` writes. DocsFits' theme script
+draws it with AlgebraOfVega's browser runtime, which follows light/dark switches.
+No rendered asset is committed.
 """
 function figure(spec; caption::AbstractString, alt::AbstractString=caption)
     # Vega labels the embedded view (role graphics-document) with the spec's
@@ -28,11 +30,8 @@ function figure(spec; caption::AbstractString, alt::AbstractString=caption)
     # any label the page set. The alt text is that description.
     parsed = JSON.parse(AlgebraOfVega.to_json(spec))
     parsed["description"] = String(alt)
-    json = JSON.json(parsed)
-    # @eval results are not expanded a second time by Documenter. Use a
-    # dedicated data fence, like the model-pane marker, for the page runtime.
-    payload = JSON.json((; spec=json, caption=String(caption), alt=String(alt)))
-    return Markdown.MD([Markdown.Code("brm-figure", payload)])
+    return Markdown.MD(Any[Markdown.Code("vega-lite", JSON.json(parsed)),
+                           Markdown.Paragraph(Any[Markdown.Italic(Any[String(caption)])])])
 end
 
 """Return one stable evaluation module for all executable blocks on a page."""

@@ -58,7 +58,8 @@ struct _BRMRebindFrame{D} <: _BRMRebindPass
     rebuilt::_BRMRebuiltDeclarations
     calls::IdDict{_BRMComponentCall,_BRMComponentCall}
 end
-_brm_rebind_pass(df) = _BRMRebindFrame(df, _BRMRebuiltDeclarations(),
+_brm_rebind_pass(df) = _brm_rebind_frame(_brm_owned_data(df))
+_brm_rebind_frame(df) = _BRMRebindFrame(df, _BRMRebuiltDeclarations(),
     IdDict{_BRMComponentCall,_BRMComponentCall}())
 _brm_rebind_pass(pass::_BRMRebindPass) = pass
 _brm_df_has_column(frame::_BRMRebindFrame, key::Symbol) = _brm_df_has_column(frame.df, key)
@@ -364,23 +365,27 @@ function _brm_constant_value(value::AbstractArray)
 end
 
 """
-    _brm_resolve_constants(brmi; fitted, prefix) -> (resolved, constants)
+    _brm_resolve_constants(brmi; fitted, require_fitted, prefix) -> (resolved, constants)
 
 Replace every `name = constant(expr)` declaration of `brmi` by a data field
 holding its value (a scalar or an array). `fitted(name, source)` returns a
 value restored from a fitted model, or `nothing` to take the model's own
-(`_brm_evaluate_constant`). Returns the resolved `BRMI` and one `(; name, value, source,
+(`_brm_evaluate_constant`). With `require_fitted=true`, the model's own value
+must already be bound. Returns the resolved `BRMI` and one `(; name, value, source,
 node)` per constant, in formula order. A model without constants is returned
 unchanged.
 """
 Base.@nospecializeinfer function _brm_resolve_constants(@nospecialize(brmi::BRMI);
-        fitted=(_name, _source) -> nothing, prefix::AbstractString="BRM")
+        fitted=(_name, _source) -> nothing, require_fitted::Bool=false, prefix::AbstractString="BRM")
     resolved = Any[]
     for (key, op) in _brm_operation_entries(brmi)
         op isa NamedColumn && _brm_is_constant_declaration(parent(op)) || continue
         node = last(getargs(parent(op), 2))
         source = _brm_constant_source(node)
         value = fitted(key, source)
+        if require_fitted && isnothing(value) && isnothing(first(getargs(node)).outcome)
+            error("$prefix: missing fitted constant `$key`. Rebuild the model that produced the draws.")
+        end
         isnothing(value) && (value = _brm_evaluate_constant(key, node; prefix))
         push!(resolved, (; name=key, value, source, node))
     end
@@ -2624,11 +2629,32 @@ end
 #   the fit hold no column for it. It is declared like any response and is not
 #   among the conditioned names (`_rk_conditioned_names`), so RKPPL's activity
 #   analysis decides its role and the roles of what only it reads.
+#
+# `cells` is the number of cells the new design gives the plate that reads the
+# response, where the design determines it.
 struct _BRMAbsentResponse{T} <: AbstractVector{T}
     name::Symbol
     omitted::Bool
+    cells::Union{Nothing,Int}
 end
-_BRMAbsentResponse{T}(name::Symbol) where {T} = _BRMAbsentResponse{T}(name, false)
+_BRMAbsentResponse{T}(name::Symbol, omitted::Bool=false) where {T} =
+    _BRMAbsentResponse{T}(name, omitted, nothing)
+_brm_with_cells(x::_BRMAbsentResponse{T}, cells) where {T} =
+    _BRMAbsentResponse{T}(x.name, x.omitted, cells)
+# A column of the response's type and `cells` entries for a program that reads
+# nothing but its length, or `nothing`. A value read by accident shows.
+function _brm_length_column(x::_BRMAbsentResponse{T}) where {T}
+    unread = _brm_unread_value(T)
+    x.cells === nothing || unread === nothing ? nothing :
+        T[_brm_unread_value(T) for _ in 1:x.cells]
+end
+_brm_unread_value(::Type) = nothing
+_brm_unread_value(::Type{T}) where {T<:AbstractFloat} = T(NaN)
+_brm_unread_value(::Type{T}) where {T<:Integer} = typemin(T)
+function _brm_unread_value(::Type{Vector{T}}) where {T}
+    unread = _brm_unread_value(T)
+    unread === nothing ? nothing : T[unread]
+end
 _brm_absent_read(x::_BRMAbsentResponse) = error(
     x.omitted ? "RK backend: the data hold no column for response `$(x.name)`, whose " *
         "values this model reads while planning; supply `$(x.name)`" :

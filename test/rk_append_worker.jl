@@ -415,12 +415,12 @@ function _run_case_loaded(spec, probe, outdir::AbstractString;
     brmi = probe.builder(probe.data)
     brmi isa BRM.BRMI || error(
         "worker: case `$case_id`: builder(data) did not return a BRMI")
-    artifact = BRM.emit_rk_artifact(brmi;
+    live = BRM.RKBRMI(brmi)
+    artifact = BRM.emit_rk_artifact(live;
         case_id, provenance=spec.probe, brm_pin=_brm_pin())
     translated = BRM.rk_translate_artifact(artifact)
     # In-production skew tripwire: the artifact route must reproduce the
     # live RKBRMI route bit-equal at the origin.
-    live = BRM.RKBRMI(brmi)
     rt_model = build_kernel(translated)
     origin = zeros(Float64, rt_model.layout.total)
     _assert_live_equal(case_id, live, rt_model, translated, origin)

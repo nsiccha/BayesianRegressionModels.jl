@@ -82,13 +82,13 @@ fd_gradient(f, q; h = 1e-6) = [begin
 end for i in eachindex(q)]
 
 function check_gradients(model, problem; trials = 3, kwargs...)
-    base = adaptive_centering_problem(model, problem, AutoEnzyme(); kwargs...)
+    base = adaptive_centering_problem(model, problem, AutoEnzyme(); block_means=false, kwargs...)
     n = length(WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(base)))
     d = LogDensityProblems.dimension(base)
     local_rng = Xoshiro(11)
     for _ in 1:trials
         controls = rand(local_rng, [0.0, 0.2, 0.5, 0.8, 1.0], n)
-        wrapped = adaptive_centering_problem(model, problem, AutoEnzyme();
+        wrapped = adaptive_centering_problem(model, problem, AutoEnzyme(); block_means=false,
                                              centeredness = controls, kwargs...)
         q = 0.3 .* randn(local_rng, d)
         lp, grad = LogDensityProblems.logdensity_and_gradient(wrapped, q)
@@ -99,7 +99,7 @@ function check_gradients(model, problem; trials = 3, kwargs...)
 end
 
 @testset "each cell is centred on its matching population coefficient" begin
-    rp = adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme())
+    rp = adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme(); block_means=false)
     locs = cell_locations(rp, M_MAIN; groups = (:g,))
     beta = BRM.brm_population_effect_coordinates(brm_descriptor(M_MAIN), :mu, UNC_MAIN;
                                                  coefficient = :x)
@@ -131,7 +131,7 @@ end
     end))(data); mod = @__MODULE__, total_groups = ())
     pn = instantiate(nested)
     rows = [r for r in adaptive_centering_controls(
-                adaptive_centering_problem(nested, pn, AutoEnzyme()), nested)
+                adaptive_centering_problem(nested, pn, AutoEnzyme(); block_means=false), nested)
             if r.family === :ranef]
     icpt = intercept_name(BS.param_unc_names(pn.model))
     @test all(r -> r.location == icpt, (r for r in rows if r.group === :band))
@@ -145,7 +145,7 @@ end
     centred = SBBRMI(M_MAIN.parent; mod = @__MODULE__, total_groups = (),
                      centered_groups = [:g])
     pc = instantiate(centred)
-    rp_c = adaptive_centering_problem(centred, pc, AutoEnzyme())
+    rp_c = adaptive_centering_problem(centred, pc, AutoEnzyme(); block_means=false)
     locs = cell_locations(rp_c, centred; groups = (:g,))
     @test locs[(:g, :Intercept)] === nothing && locs[(:g, :x)] === nothing
     # `h` (crossed with `g`, design `(1, t)`) reads `x`'s within-level fit
@@ -168,18 +168,18 @@ end
         sigma ~ Exponential(1)
     end))(data); mod = @__MODULE__, total_groups = (), s2z_groups = [:band], s2z_rho = 1.0)
     ps = instantiate(s2z)
-    locs = cell_locations(adaptive_centering_problem(s2z, ps, AutoEnzyme()), s2z)
+    locs = cell_locations(adaptive_centering_problem(s2z, ps, AutoEnzyme(); block_means=false), s2z)
     @test locs[(:h, :Intercept)] === nothing             # intercept absorbed by S2Z
 end
 
 @testset "the map in closed form" begin
     blocks = BRM.adaptive_centering_blocks(M_MAIN, UNC_MAIN)
     n = length(WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(
-        adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme()))))
+        adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme(); block_means=false))))
     local_rng = Xoshiro(5)
     for _ in 1:3
         controls = rand(local_rng, [0.0, 0.4, 1.0], n)
-        rp = adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme(); centeredness = controls)
+        rp = adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme(); block_means=false, centeredness = controls)
         rows = adaptive_centering_controls(rp, M_MAIN)
         q = 0.25 .* randn(local_rng, LogDensityProblems.dimension(rp))
         _, model = WarmupHMC.reparametrizer(rp)(q)
@@ -218,7 +218,7 @@ end
 end
 
 @testset "gradients: hand-written K <= 2 pullback" begin
-    rp = adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme())
+    rp = adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme(); block_means=false)
     ext = Base.get_extension(BRM, :BayesianRegressionModelsWarmupHMCExt)
     @test first(WarmupHMC.reparametrizer(rp).pairs).second.args[1] isa
           ext.BRMAdaptiveCenteringArgument{:location,1}
@@ -234,7 +234,7 @@ end
                 (typeof(rp), Vector{Float64})).module === enzyme_ext
     n = length(WarmupHMC.reparametrizer(rp).pairs)
     for seed in 1:3
-        wrapped = adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme();
+        wrapped = adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme(); block_means=false,
                                              centeredness = rand(Xoshiro(seed), n))
         q = 0.3 .* randn(Xoshiro(10 + seed), LogDensityProblems.dimension(wrapped))
         lp, gradient = LogDensityProblems.logdensity_and_gradient(wrapped, q)
@@ -254,7 +254,7 @@ end))(data); mod = @__MODULE__, total_groups = ())
 const P_WIDE = instantiate(M_WIDE)
 
 @testset "gradients: block-level pass (K = 3) and learned order" begin
-    locs = cell_locations(adaptive_centering_problem(M_WIDE, P_WIDE, AutoEnzyme()), M_WIDE)
+    locs = cell_locations(adaptive_centering_problem(M_WIDE, P_WIDE, AutoEnzyme(); block_means=false), M_WIDE)
     @test all(!isnothing, values(locs))
     check_gradients(M_WIDE, P_WIDE)
     check_gradients(M_WIDE, P_WIDE; ranef_order = :learned)
@@ -269,13 +269,13 @@ end
         ranef(:, p) ~ TDist(4)
     end))(data); mod = @__MODULE__, total_groups = ())
     pt = instantiate(tblock)
-    locs = cell_locations(adaptive_centering_problem(tblock, pt, AutoEnzyme()), tblock)
+    locs = cell_locations(adaptive_centering_problem(tblock, pt, AutoEnzyme(); block_means=false), tblock)
     @test locs[(:g, :Intercept)] == intercept_name(BS.param_unc_names(pt.model))
     check_gradients(tblock, pt)
 end
 
 @testset "centeredness = :midpoint" begin
-    rp = adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme(); centeredness = :midpoint)
+    rp = adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme(); block_means=false, centeredness = :midpoint)
     @test all(r -> r.c == 0.5, adaptive_centering_controls(rp, M_MAIN))
     hs = SBBRMI(merge(@brm(begin
         mu ~ 1 + hsgp(x; k = 4) + (1 | g)
@@ -285,11 +285,11 @@ end
     end))(data); mod = @__MODULE__, total_groups = ())
     ph = instantiate(hs)
     rows = adaptive_centering_controls(
-        adaptive_centering_problem(hs, ph, AutoEnzyme(); centeredness = :midpoint), hs)
+        adaptive_centering_problem(hs, ph, AutoEnzyme(); block_means=false, centeredness = :midpoint), hs)
     @test all(r -> r.c == (r.family === :ranef ? 0.5 : r.target), rows)
     @test any(r -> r.family === :hsgp, rows)
     # refused: a misspelt start must not fall through to the compiled start
     # silently (dev §1); the only symbol is `:midpoint`.
-    @test_throws ArgumentError adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme();
+    @test_throws ArgumentError adaptive_centering_problem(M_MAIN, P_MAIN, AutoEnzyme(); block_means=false,
                                                           centeredness = :middle)
 end
