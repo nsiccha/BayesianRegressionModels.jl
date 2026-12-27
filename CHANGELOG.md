@@ -14,6 +14,11 @@ instead of failing at run time.
 
 ## Unreleased
 
+- `brm_description` writes the domain of an `hsgp` with the page's `digits`:
+  the half-width gets that many significant digits, and the center is rounded
+  to the same decimal place. The text says so where the center has other digits
+  than the rest of the page. Before, both had five digits whatever `digits`
+  said (`c = -4.79982` where four digits give `c = -4.7998`).
 - Code of `RKBRMI` that a package image holds, from the opt-in precompile
   workload or from a package's own, stays valid when StanBlocks loads and when
   a model defines `_rk_observation_source!`, `_rk_callable_source!` or
