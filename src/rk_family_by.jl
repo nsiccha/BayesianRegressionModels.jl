@@ -291,6 +291,13 @@ Base.rand(rng::Random.AbstractRNG, d::_BRMFamilyByLaw) = _brm_family_by_draw(rng
 
 # ---- Responses ----------------------------------------------------------------
 
+# Both RK extensions need the same check and the same function identities,
+# whichever extension loads first. The native methods in rk_distribution_graphs.jl
+# raise a NumericalFailure. FlatPPL has no exceptions.
+@_brm_source _valid_nb2_parameter(x) = isfinite(x) && x > zero(x)
+function _rk_nb2_mu end
+function _rk_nb2_phi end
+
 # The RK extension can supply the same density as an explicit kernel graph.
 _rk_family_by_response_source!(defs, bindings, entry, ports, laws, kind, weight) = nothing
 

@@ -12,6 +12,27 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.188
+
+- **Breaking:** the RK backend now requires ReactiveKernels 0.2.340,
+  ReactiveKernelsDistributionKernels 0.1.51 and ReactiveKernelsPPL 0.2.156.
+  When installing ReactiveKernels 0.2.404 or later from Git, use
+  `subdir = "packages/ReactiveKernels"` for the core. Install the back ends
+  from the same commit. Regenerate JAX modules and C++ exports to pick up
+  the fixes in the code generators.
+- The test and documentation environments now use ReactiveKernels 0.2.405
+  and ReactiveKernelsPPL 0.2.164. The main branch includes the data split
+  fix for named tuples. For checked JAX modules, `jax_requirements` selects
+  the fork that handles batched loops.
+- **New:** Write a bound `RKBRMI` model as a FlatPPL generative program or
+  packed density. The optional extension translates neighbour-based
+  space-time `gmrf` fields, exact `gp` terms, lognormal `censored_pmf` delays,
+  negative binomial checks in `family_by`, hidden Markov emissions and
+  keyed collections with both scalar and vector members. Load
+  `ReactiveKernelsFlatPPL` (0.1.20 or later) and `JSON`, then use
+  `write_flatppl(rk.model, rk_bound_plan(rk), destination; program=:generative)`
+  or `program=:density`. Each export needs a new destination directory.
+
 ## 0.3.187
 
 - **Breaking:** use [nsiccha/jax commit `d9060efac`](https://github.com/nsiccha/jax/commit/d9060efacb6acdeebb650b6a57f6eb9b34c3f1e4)

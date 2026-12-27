@@ -2874,9 +2874,41 @@ another row order, and refusals. `gmrf_rk_numerical.jl` checks the `mesh=` densi
 graph and its native Reverse gradient against a dense covariance, its sparse LDL,
 and `-Inf` where the factor loses a pivot or a length is zero or infinite, with
 long lengths it resolves exact against a 512-bit precision oracle; the other
-`gmrf_rk_*` density files include it. `gmrf_vecchia_stan.jl` checks
+`gmrf_rk_*` density files include it. `gmrf_vecchia_flatppl.jl` checks the padded
+density a FlatPPL program of the term computes against the native one, with shared
+and padded conditioning patterns, several channels, a state without parents and
+lengths outside the support, and writes both programs of a model. With
+`BRM_FLATPPL_PYTHON` naming a Python with `flatppl` and JAX it also compares the
+written density and its derivatives there. `gmrf_vecchia_stan.jl` checks
 valid Stan, the shared helper, RK/Stan parity through coordinate transport, replay
 and descriptions.
+
+Run the four FlatPPL files together with a Python environment containing
+`flatppl` and CPU JAX to include the numerical checks. The Julia tests also
+run without Python.
+
+```sh
+BRM_FLATPPL_PYTHON=/path/to/python julia --project=test test/run.jl \
+    flatppl_forms flatppl_family_by flatppl_series gmrf_vecchia_flatppl
+```
+
+`flatppl_forms.jl` checks the exact GP with fixed and inferred scales, and
+the daily masses of a lognormal delay (`censored_pmf`). It compares each
+helper with the native function, including both tails and invalid scales,
+and exercises both exports. Use flatppl-rust commit `c33f095c` or later
+to load the delay program. Earlier compilers double the load time with
+each nested function call ending in `erfc`.
+
+`flatppl_series.jl` exports a pair of unequal-length hidden Markov series
+and the five keyed member models shared with `rk_jax_models.jl`. With
+Python it checks both formats at three points against the Julia score
+and its five-point numerical derivatives. It also checks ten individual
+lookups and their gradients, including matrices with one state or step.
+
+`flatppl_family_by.jl` checks the mean and dispersion of a negative binomial
+in a response that selects a family by row. Set `BRM_FLATPPL_PYTHON` to check
+both programs' scores and gradients against Julia, including a Poisson row
+whose unused negative binomial arguments are invalid.
 
 `gmrf_laplace_start.jl` checks that the Laplace default start of a model-scope
 `gmrf` field equals its `brm_start(rk, (;); base=:prior_median)` medians, for

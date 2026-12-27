@@ -1,7 +1,7 @@
 name = "BayesianRegressionModels"
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
 authors = ["Nikolas Siccha <nikolassiccha@gmail.com>"]
-version = "0.3.187"
+version = "0.3.188"
 
 [deps]
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
@@ -52,6 +52,7 @@ Optim = "429524aa-4258-5aef-a3af-852621145aeb"
 Pathfinder = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
 ReactiveKernels = "78e9f072-d36b-4c73-b7a3-751b0eb26cf9"
 ReactiveKernelsDistributionKernels = "4b169cd9-fc12-43fd-ba39-43e54ed8db7a"
+ReactiveKernelsFlatPPL = "1f8f89e9-96c1-4952-82ad-0a68024c30c4"
 ReactiveKernelsPPL = "e266ea2a-6817-46cd-8bec-6238f0035f44"
 SequentialMonteCarlo = "8c675823-c5d5-50f8-acb2-29aff48dfc1d"
 WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
@@ -65,6 +66,7 @@ BayesianRegressionModelsNLMEEstimationExt = ["NLMEEstimation", "Enzyme", "ADType
 BayesianRegressionModelsOptimExt = "Optim"
 BayesianRegressionModelsPathfinderExt = "Pathfinder"
 BayesianRegressionModelsReactiveKernelsExt = ["ReactiveKernels", "ReactiveKernelsPPL", "ReactiveKernelsDistributionKernels"]
+BayesianRegressionModelsReactiveKernelsFlatPPLExt = ["ReactiveKernels", "ReactiveKernelsPPL", "ReactiveKernelsDistributionKernels", "ReactiveKernelsFlatPPL"]
 BayesianRegressionModelsReactiveKernelsEnzymeExt = ["ReactiveKernels", "ReactiveKernelsPPL", "Enzyme", "DifferentiationInterface"]
 BayesianRegressionModelsReactiveKernelsStanBlocksExt = ["ReactiveKernels", "StanBlocks"]
 BayesianRegressionModelsSMCExt = ["ReactiveKernels", "ReactiveKernelsPPL", "SequentialMonteCarlo", "WarmupHMC", "Enzyme", "ADTypes", "DifferentiationInterface"]
@@ -105,7 +107,8 @@ PrecompileTools = "1.2"
 Preferences = "1.4"
 ReactiveKernels = "0.2.340"
 ReactiveKernelsDistributionKernels = "0.1.51"
-ReactiveKernelsPPL = "0.2.154"
+ReactiveKernelsFlatPPL = "0.1.20"
+ReactiveKernelsPPL = "0.2.156"
 ReparametrizableDistributions = "0.3.2, 0.4"
 SequentialMonteCarlo = "0.7.0"
 SelectedInversion = "0.2.2"

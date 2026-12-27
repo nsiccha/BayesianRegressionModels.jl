@@ -32,6 +32,9 @@ extensions = [
 cpp = [
     "rk_cpp_cells.jl", "rk_cpp_data.jl", "rk_rw_data.jl", "rk_binary_link_tails.jl",
 ]
+flatppl = [
+    "flatppl_forms.jl", "flatppl_family_by.jl", "flatppl_series.jl", "gmrf_vecchia_flatppl.jl",
+]
 js = [
     "hsgp_basis_js.jl", "hsgp_options.jl", "hsgp_at.jl",
 ]
@@ -845,7 +848,7 @@ files = [
     "nlme_svi_producer_audit.jl", "nlme_svi_rare_kind_fixture.jl", "nlme_svi_ridge_fixture.jl",
     "nlme_svi_streaming_fixture.jl", "nlme_svi_streaming_process.jl", "nlme_unit_checks.jl",
     "online_centering_fixture.jl", "rk_append_worker.jl", "rk_bounded_fixtures.jl",
-    "rk_cdar_fixture.jl", "rk_constrained_scalars.jl", "rk_consumer_support.jl",
+    "keyed_members_fixture.jl", "rk_cdar_fixture.jl", "rk_constrained_scalars.jl", "rk_consumer_support.jl",
     "rk_cpp_fixture.jl", "rk_density.jl", "rk_fitted_image_checks.jl", "rk_graph_value.jl",
     "rk_jax_parity.jl", "rk_law_cell_fixture.jl", "rk_program_text.jl", "rk_replay_support.jl",
     "rk_smooth_replay_models.jl", "rk_source_roundtrip.jl", "rk_structured_fixture.jl",

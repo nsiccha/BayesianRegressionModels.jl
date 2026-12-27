@@ -47,6 +47,7 @@ ReparametrizableDistributions = "7d03e222-df96-4b80-bcdc-d089be88b5f2"
 ReactiveKernels = "78e9f072-d36b-4c73-b7a3-751b0eb26cf9"
 ReactiveKernelsCpp = "7aed6336-22ab-4d7f-8166-6ae0ccaa516a"
 ReactiveKernelsDistributionKernels = "4b169cd9-fc12-43fd-ba39-43e54ed8db7a"
+ReactiveKernelsFlatPPL = "1f8f89e9-96c1-4952-82ad-0a68024c30c4"
 ReactiveKernelsJAX = "fa048812-0f9d-4efb-96ab-a06c7e29b4a8"
 ReactiveKernelsJS = "3b2df419-72fe-4a56-9440-54492fa0891f"
 ReactiveKernelsPPL = "e266ea2a-6817-46cd-8bec-6238f0035f44"
@@ -923,6 +924,11 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # 0.1.47 repairs C++ export of cloglog links. 0.1.50 adds the probit predictor.
 rev = "37d5b64e67ac930cec7deef67e2e176d3f6342ed"
 subdir = "packages/ReactiveKernelsDistributionKernels"
+
+[sources.ReactiveKernelsFlatPPL]
+url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
+rev = "37d5b64e67ac930cec7deef67e2e176d3f6342ed"
+subdir = "packages/ReactiveKernelsFlatPPL"
 
 [sources.ReactiveKernelsJAX]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
