@@ -841,7 +841,11 @@ end
 # density there plus |ε|²/2.
 function _brm_laplace_resample(p::BRMLaplaceProblem, state, K, rng)
     m = p.model
-    blocks = m.view.subject_coordinates
+    _brm_laplace_resample(m.view.subject_coordinates, state, K, rng) do u
+        _brm_laplace_proposal_values(m, u)
+    end
+end
+function _brm_laplace_resample(values_at, blocks, state, K, rng)
     ε = [randn(rng, length(block), K) for block in blocks]
     proposals = [state.u[block] .+ state.factors[i].U \ ε[i]
         for (i, block) in enumerate(blocks)]
@@ -851,7 +855,7 @@ function _brm_laplace_resample(p::BRMLaplaceProblem, state, K, rng)
         for i in units
             u[blocks[i]] .= view(proposals[i], :, j)
         end
-        values = _brm_laplace_proposal_values(m, u)
+        values = values_at(u)
         values === nothing && return
         for i in units
             logw[i, j] = values[i] + sum(abs2, view(ε[i], :, j)) / 2
@@ -860,10 +864,10 @@ function _brm_laplace_resample(p::BRMLaplaceProblem, state, K, rng)
     foreach(j -> score!(eachindex(blocks), j), 1:K)
     # One unit's failed solve fails the evaluation of all units' `j`-th
     # proposals. The others' are independent of it, so leaving them out keeps
-    # the rest a sample. A unit left with none is scored alone, the other units
-    # at their modes.
+    # the rest a sample. If no weight is usable by `_brm_importance_pick`,
+    # score the unit alone with the other units at their modes.
     for i in eachindex(blocks)
-        all(==(-Inf), view(logw, i, :)) || continue
+        any(isfinite, view(logw, i, :)) && continue
         copyto!(u, state.u)
         foreach(j -> score!((i,), j), 1:K)
     end

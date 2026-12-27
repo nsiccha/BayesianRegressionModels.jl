@@ -179,3 +179,23 @@ end
     @test pick([-Inf, 3.0], 1) == (2, 1.0)
     @test_throws "none of the 2 proposals" pick([-Inf, NaN], 1)
 end
+
+@stestset "a failed joint solve and a nonfinite density leave no usable weight" begin
+    blocks = [[1], [2]]
+    state = (; u=zeros(2), factors=fill((; U=ones(1, 1)), 2))
+    rng = Xoshiro(42)
+    a, b = randn(rng, 1, 2), randn(rng, 1, 2)
+    for bad in (NaN, Inf, -Inf)
+        # Unit 2 fails the first joint solve. Unit 1's second proposal has
+        # zero weight, but its first can be recovered with unit 2 at its mode.
+        calls = Vector{Float64}[]
+        picks = BRM._brm_laplace_resample(blocks, state, 2, Xoshiro(42)) do u
+            push!(calls, copy(u))
+            u[2] == b[1] && return nothing
+            [u[1] == a[2] ? bad : 0.0, 0.0]
+        end
+        @test calls == [[a[1], b[1]], [a[2], b[2]], [a[1], 0.0], [a[2], 0.0]]
+        @test picks.z == [[a[1]], [b[2]]]
+        @test picks.ess == [1.0, 1.0]
+    end
+end
