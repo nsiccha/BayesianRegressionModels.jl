@@ -416,7 +416,17 @@ end
     one = (; r=[1.25], g=["g3"])
     center = mean_of(raw.r)
     scale = sqrt(sum(abs2, raw.r .- center) / (N - 1))
-    for model in (reprocess(fit, one), generative_plan(reprocess(fit, one)))
+    replay = reprocess(fit, one)
+    copied = copy(replay.preproc)
+    @test copied.records !== replay.preproc.records
+    @test copied.columns !== replay.preproc.columns
+    @test copied.columns[:r] === replay.preproc.columns[:r]
+    @test copied.freeze == replay.preproc.freeze
+    rebuilt = SBBRMI(replay.parent, replay.model, replay.data, copied,
+                     replay.held_out, replay.bindings)
+    with_source = SBBRMI(replay.parent, replay.model, replay.data, copied,
+                         replay.held_out, replay.bindings, replay.source)
+    for model in (replay, generative_plan(replay), rebuilt, with_source)
         cells = adaptive_centering_cells(model, names).cells
         @test length(cells) == 6
         for c in cells

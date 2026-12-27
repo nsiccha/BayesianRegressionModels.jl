@@ -3889,6 +3889,9 @@ struct _SBReplayPreproc <: AbstractDict{Symbol,PreprocEntry}
     columns::Dict{Symbol,Any}
     freeze::Bool
 end
+# The generic AbstractDict copy would keep only the fitted records and
+# lose the rows needed by an SBBRMI rebuilt with copy(replay.preproc).
+Base.copy(p::_SBReplayPreproc) = _SBReplayPreproc(copy(p.records), copy(p.columns), p.freeze)
 Base.length(p::_SBReplayPreproc) = length(p.records)
 Base.iterate(p::_SBReplayPreproc, state...) = iterate(p.records, state...)
 Base.getindex(p::_SBReplayPreproc, key) = p.records[key]
