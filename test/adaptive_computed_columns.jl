@@ -341,6 +341,7 @@ end
             new = map(v -> v[I], rows)
             replay = reprocess(fit, new)
             direct = stan(model, new)
+            @test keys(replay.preproc) == keys(fit.preproc)
             @test signature(replay) == signature(direct)
             for (a, b) in zip(cells(replay), cells(direct))
                 @test weights(a, length(names)) ≈ weights(b, length(names)) atol=1e-10

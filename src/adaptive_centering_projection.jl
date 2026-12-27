@@ -252,9 +252,8 @@ _adaptive_formula(d::BRMDescriptor) =
 # need not have its input columns on these rows. Group and categorical codes
 # come from the emitted data. The shared planner supplies the numeric design.
 function _sb_on_own_rows(f, d, fitted)
-    record = get(d.plan.preproc, _SB_REPLAY_ROWS_KEY, nothing)
-    isnothing(record) && return f(fitted)
-    (; columns, freeze) = record.const_
+    d.plan.preproc isa _SBReplayPreproc || return f(fitted)
+    (; columns, freeze) = d.plan.preproc
     training = _rk_training_columns(fitted)
     rows = _brm_rebind_brmi(fitted, _BRMReplayData((;), merge(training, columns)))
     freeze || return f(rows)

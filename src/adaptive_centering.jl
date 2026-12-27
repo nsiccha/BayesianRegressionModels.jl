@@ -2991,7 +2991,7 @@ function _adaptive_ranef_locations(model, blocks, unc_names;
         _adaptive_scope_locations!(out, blocks, margins, rows, nested, projector, means,
                                    held, absorbing)
     end
-    haskey(d.plan.preproc, _SB_REPLAY_ROWS_KEY) || return locate!(out, fitted, means)
+    d.plan.preproc isa _SBReplayPreproc || return locate!(out, fitted, means)
     own = isnothing(means) ? nothing : empty(means)
     _sb_on_own_rows(d, fitted) do formula
         locate!(out, formula, own; replay=true)

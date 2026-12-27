@@ -2789,11 +2789,8 @@ function _sb_resample_preproc(training, template, groups, new_df)
     # A consumer term's record is the template's own call, which the replay
     # re-invokes on the new frame; an artifact built before those records
     # existed has none.
-    # The replay rows describe a binding, never the program being re-emitted.
-    program_keys(records) = Set(k for (k, e) in records if
-        e.kind ∉ (:submodel_hook, :replay_rows))
-    training_keys = program_keys(training)
-    template_keys = program_keys(template)
+    training_keys = Set(k for (k, e) in training if e.kind !== :submodel_hook)
+    template_keys = Set(k for (k, e) in template if e.kind !== :submodel_hook)
     training_keys == template_keys || error(
         "sbimpl: resample replay: the re-emission changed the preprocessed model " *
         "shape (training-only keys: " *
@@ -3884,14 +3881,25 @@ function _sb_replay_data(sb::SBBRMI, df, freeze::Bool)
     isempty(values) ? df : _BRMReplayData(df, values)
 end
 
-# The fitted formula and its levels stay on the SBBRMI. For a grouping's
-# within-level design, also keep the fields bound on this replay. The emitted
-# data alone need not contain them (e.g. only a standardized column is sent
-# to Stan). Keep no unrelated input fields. The replay already owns these
-# arrays, including any data assignments it evaluated.
-const _SB_REPLAY_ROWS_KEY = Symbol("#replay_rows")
-function _sb_record_replay_rows!(records, sb, df, freeze, absent)
-    any(e -> e.kind in (:group_index, :cdar, :rw), values(records)) || return
+# The replay's rows belong to this binding. Keep them beside the fitted
+# records so iteration, re-emission and descriptions see exactly the fitted
+# preprocessing keys and constants. A GenerativePlan copies both together.
+struct _SBReplayPreproc <: AbstractDict{Symbol,PreprocEntry}
+    records::Dict{Symbol,PreprocEntry}
+    columns::Dict{Symbol,Any}
+    freeze::Bool
+end
+Base.length(p::_SBReplayPreproc) = length(p.records)
+Base.iterate(p::_SBReplayPreproc, state...) = iterate(p.records, state...)
+Base.getindex(p::_SBReplayPreproc, key) = p.records[key]
+Base.haskey(p::_SBReplayPreproc, key) = haskey(p.records, key)
+Base.get(p::_SBReplayPreproc, key, default) = get(p.records, key, default)
+
+# The emitted data alone need not contain the fields of the within-group
+# design (e.g. only a standardized column is sent to Stan). Keep no unrelated
+# fields. The replay owns these arrays, including evaluated assignments.
+function _sb_replay_preproc(records, sb, df, freeze, absent)
+    any(e -> e.kind in (:group_index, :cdar, :rw), values(records)) || return records
     inputs = Dict{Symbol,Any}()
     seen = _BRMVisitedDeclarations()
     for (name, op) in _brm_operation_entries(sb.parent)
@@ -3906,8 +3914,7 @@ function _sb_record_replay_rows!(records, sb, df, freeze, absent)
             columns[name] = getproperty(df, name)
         end
     end
-    records[_SB_REPLAY_ROWS_KEY] = PreprocEntry(:replay_rows, (; columns, freeze), nothing, false)
-    nothing
+    _SBReplayPreproc(records, columns, freeze)
 end
 
 # A constant's value on a replay. `_sb_replay_data` reads it first; its record
