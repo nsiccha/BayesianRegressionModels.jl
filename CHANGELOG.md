@@ -58,6 +58,37 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.182
+
+- `RKBRMI` now builds a model with `factor(x; ref=...)` whose contrasts share
+  a budget `sd(...) ~ r2d2(...; include=(:population, :contrasts))` with the
+  random effects. It stopped with "Collection is empty, must contain exactly 1
+  element". Each contrast takes the share and the variance of its own level,
+  as with `SBBRMI`.
+
+## 0.3.181
+
+- An `RKBRMI` fit whose random-effect scales share an R2D2 budget
+  (`sd(...) ~ r2d2(...)`) can now be replayed on new rows, by
+  `reprocess(rk, new_data)`, by `RKBRMI(model, state)` and with
+  `resample_groups`. Every such replay was refused. A budget with
+  `include=(:population, ...)` keeps the fit's column variances, so the prior
+  of the fit's draws does not depend on the new rows. A random slope over a
+  factor still needs every fitted level of that factor in the new rows.
+- **Breaking:** a saved state (`brm_fitted_state`) of a fit with
+  `sd(...) ~ r2d2(...; include=...)` from an earlier version is refused, since
+  it holds no variances. Export it again from the fit with this version. The
+  draws stay valid. In `rk_bound_data`, these variances are now named after
+  their column, as for `effect(lp, :) ~ r2d2(...)`: `x_fit_var`, not
+  `mu_x_r2d2_variance`.
+- `RKBRMI` now builds an `effect(lp, :) ~ r2d2(...)` budget over a column that
+  `standardize`, `zscale` or `center` computes. It stopped with "assignment
+  references unknown name x_fit_fit".
+- An `RKBRMI` replay on a single row, or on rows where `x` is constant, now
+  accepts a random slope over `standardize(x)` or `zscale(x)`. It stopped with
+  "requires at least two training values" or "requires nonzero sample
+  variance".
+
 ## 0.3.180
 
 - **Breaking:** adaptive centering of a replayed `RKBRMI`, from
