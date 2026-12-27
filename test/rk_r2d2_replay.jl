@@ -67,15 +67,12 @@ replays(model, fit, state, rows) = (reprocess(fit, rows), RKBRMI(model(rows), st
     constant = merge(take(fit_rows, 1:6), (; x=fill(0.5, 6), z=fill(0.2, 6)))
     designs = [(1:n, fit_rows), (2:9, take(fit_rows, 2:9)), (3:3, take(fit_rows, 3:3)),
         (nothing, constant), ([1, 2, 4, 5, 7], take(fit_rows, [1, 2, 4, 5, 7]))]
-    for (model, lost_levels) in ((group_scales, true), (population, true),
-            (releveled, true), (two_predictors, true), (factor_slopes, false))
+    for model in (group_scales, population, releveled, two_predictors, factor_slopes)
         fit = RKBRMI(model(fit_rows))
         state = brm_fitted_state(fit)
         u = point(fit)
         prior, mu = value(fit, :prior, u), value(fit, :mu, u)
         for (rows, design) in designs
-            # A random factor slope needs every fitted level of its factor.
-            lost_levels || rows === nothing || length(rows) in (n, 8) || continue
             for replay in replays(model, fit, state, design)
                 @test layout(replay) == layout(fit)
                 @test value(replay, :prior, u) == prior

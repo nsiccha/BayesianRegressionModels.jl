@@ -109,6 +109,15 @@ Their controls lack the new marker, so they too require the original BRM
 revision to resume. Alternatively, start a fresh run. Draws already in
 model coordinates remain valid.
 
+From 0.3.188, `reprocess(sb, new_data)` on an `SBBRMI` centres each group
+using its rows in `new_data`. For example, the weight of `x` in a group
+intercept now uses the mean for that group on the new rows. With frozen
+preprocessing the replay keeps fitted scales, factor levels and walk steps.
+A group with no new rows keeps its coordinates. To use this change with an
+older saved replay, repeat `reprocess` from the fit. WarmupHMC rejects older
+controls where the location or the split of grouping means changed.
+Resume those runs with the original version or start fresh.
+
 A replay of an `RKBRMI` fit, `reprocess(rk, new_data)` or
 `RKBRMI(model, state)`, has the cells of a model fitted on the replay's rows.
 Each group's weights come from its rows there, read with the fit's levels,

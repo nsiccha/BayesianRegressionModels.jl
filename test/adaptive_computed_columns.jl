@@ -319,6 +319,113 @@ const computed_factor = @brm begin
     s ~ Exponential(1.0)
     y .~ Normal.(mu, s)
 end
+
+# These are the actual Stan coordinates. No Stan compilation or draws are
+# needed to compare the sampler's within-group locations.
+@stestset "Stan replay: numeric and factor slopes, sparse groups and saved controls" begin
+    slots(n) = ["pop_mu_beta_pop.$i" for i in 1:n]
+    block(group, k) = [["r_mu_$(group)_L.$i" for i in 1:(k * (k - 1) ÷ 2)];
+                       ["r_mu_$(group)_tau.$i" for i in 1:k];
+                       ["r_mu_$(group)_z_flat.$i" for i in 1:(6k)]]
+    numeric = [slots(3); block("h", 2); "s"]
+    factor = [slots(2); ["cat_mu_code_beta.$i" for i in 1:2]; block("g", 3); "s"]
+    # Only one row in the first group. All groups and factor levels occur.
+    sparse = [1; findall(i -> raw.g[i] != "g1", 1:30)]
+    for (model, rows, names) in ((computed_slopes, raw, numeric),
+                                 (supplied_slopes, supplied, numeric),
+                                 (supplied_factor_slopes, supplied, factor))
+        fit = stan(model, rows)
+        cells(b) = adaptive_centering_cells(b, names).cells
+        signature(b) = [(c.level, c.margin, c.name) for c in cells(b)]
+        for I in (sparse, reverse(1:N))
+            new = map(v -> v[I], rows)
+            replay = reprocess(fit, new)
+            direct = stan(model, new)
+            @test keys(replay.preproc) == keys(fit.preproc)
+            @test signature(replay) == signature(direct)
+            for (a, b) in zip(cells(replay), cells(direct))
+                @test weights(a, length(names)) ≈ weights(b, length(names)) atol=1e-10
+            end
+        end
+        # A second replay must replace the first one's rows. Groups with no
+        # rows keep their coordinates, with no projected terms.
+        one = map(v -> v[[8]], rows)
+        replay = reprocess(reprocess(fit, map(v -> v[sparse], rows)), one)
+        @test signature(replay) == signature(fit)
+        @test all(isempty(c.location.terms) for c in cells(replay) if c.level != "g2")
+        for kw in ((; block_means=false), (; block_means=true))
+            saved = WH.reparam_controls(centring_map(fit, names; kw...))
+            same = centring_map(reprocess(fit, rows), names; kw...)
+            WH.restore_reparam_controls!(same, saved)
+            @test WH.reparam_controls(same) == saved
+        end
+    end
+    fit = stan(computed_slopes, raw)
+    for kw in ((; block_means=false), (; block_means=true))
+        changed = centring_map(reprocess(fit, map(v -> v[sparse], raw)), numeric; kw...)
+        controls = WH.reparam_controls(changed)
+        @test tag(controls) === :brm_stan_replay_rows_v1
+        @test_throws "locations on this Stan replay's rows differ" begin
+            WH.restore_reparam_controls!(changed, retagged(controls, :brm_computed_columns_v1))
+        end
+        WH.restore_reparam_controls!(changed, controls)
+        @test WH.reparam_controls(changed) == controls
+    end
+end
+
+@stestset "Stan replay: a walk's grid and a fitted shift on new rows" begin
+    names = ["pop_mu_beta_pop.1"; "pop_mu_beta_pop.2"; "rw_mu_u_sigma";
+             ["rw_mu_u_z.$i" for i in 1:7]; "r_mu_h_log_scale";
+             ["r_mu_h_xi.$i" for i in 1:6]; "s"]
+    fit = stan(shifted_walk, times)
+    keep = findall(i -> times.t[i] != 3 && times.g[i] != "g6", 1:N)
+    new = map(v -> v[keep], merge(times, (; r=times.r .^ 2)))
+    for rows in (new, Base.structdiff(new, NamedTuple{(:y,)}))
+        replay = reprocess(fit, rows)
+        cells = filter(c -> c.family === :ranef, adaptive_centering_cells(replay, names).cells)
+        @test [c.level for c in cells] == ["g$i" for i in 1:6]
+        for c in cells
+            I = findall(==(c.level), rows.g)
+            if isempty(I)
+                @test isempty(c.location.walks) && isempty(c.location.terms)
+                continue
+            end
+            @test weights(c, length(names))[2] ≈ mean_of(rows.r[I]) - mean_of(times.r)
+            shares = [mean_of(rows.t[I] .> step) for step in 1:7]
+            @test [w.weight for w in c.location.walks] ≈ filter(!iszero, shares)
+        end
+    end
+    cdar_names = ["pop_mu_beta_pop.1"; "pop_mu_beta_pop.2"; "cdar_mu_u_sigma"; "cdar_mu_u_rho";
+                  ["cdar_mu_u_eta.$i" for i in 1:48]; "s"]
+    short = map(v -> v[times.t .!= 3], times)
+    replay = reprocess(stan(computed_walk, times), short)
+    frame = adaptive_centering_frame(replay, cdar_names)
+    means = [mean_of(2 .* short.r[short.g .== "g$i"]) for i in 1:6]
+    @test Matrix(only(frame.fixed.locations).weights) ≈ [ones(6) means]
+end
+
+@stestset "Stan replay: a single row keeps the fitted scale" begin
+    scaled = @brm begin
+        mu ~ 1 + standardize(r) + (1 | g)
+        s ~ Exponential(1.0)
+        y .~ Normal.(mu, s)
+    end
+    names = ["pop_mu_beta_pop.1"; "pop_mu_beta_pop.2"; "r_mu_g_log_scale";
+             ["r_mu_g_xi.$i" for i in 1:6]; "s"]
+    fit = stan(scaled, raw)
+    one = (; r=[1.25], g=["g3"])
+    center = mean_of(raw.r)
+    scale = sqrt(sum(abs2, raw.r .- center) / (N - 1))
+    for model in (reprocess(fit, one), generative_plan(reprocess(fit, one)))
+        cells = adaptive_centering_cells(model, names).cells
+        @test length(cells) == 6
+        for c in cells
+            expected = c.level == "g3" ? (only(one.r) - center) / scale : 0.0
+            @test weights(c, length(names))[2] ≈ expected
+        end
+    end
+end
+
 const constant_prior = @brm begin
     scale = constant(2.0)
     mu ~ 1 + w + (1 | g)

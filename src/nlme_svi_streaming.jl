@@ -359,6 +359,9 @@ function _brm_svi_check_preprocessing(rk, old::BRMFittedState, groups;
         # The rows with missing entries belong to a binding's data. A window or a
         # slice has its own, and a state of an earlier BRM does not record them.
         first(key) === :missing_rows && continue
+        # Which declared levels of a random slope's column the rows hold: the
+        # programs, compared apart from this, name each level with a coefficient.
+        first(key) === :observed_levels && continue
         haskey(old.fits, key) && haskey(fits, key) &&
             isequal(old.fits[key], fits[key]) || throw(ArgumentError(
                 "$caller: preprocessing changed: fitted transform $(repr(key)) differs; $hint"))

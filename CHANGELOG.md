@@ -19,6 +19,37 @@ instead of failing at run time.
   cost a population coefficient its cell. A top-level joint R2D2 budget
   now uses the same computed `reference_scale` for the population and
   group effects. Start a fresh run if the set of cells has changed.
+- Adaptive centring on `reprocess(sb, new_data)` now computes each group's
+  location on the new rows. The Stan backend could read the training rows
+  or leave out the projection. Recreate older replays from the fit to use
+  the new rows for centring.
+- **Breaking:** WarmupHMC rejects older controls where this changes a
+  location or the split of grouping means. Resume with the original BRM
+  version or start a fresh run. The posterior draws remain valid.
+- A frozen replay of an `RKBRMI` fit with a random slope over a factor, such as
+  `(1 + factor(h) | a)`, now takes new rows that lack a fitted level of `h`, down
+  to one row. `reprocess(rk, new_data)` and `RKBRMI(model, state)` stopped with
+  "the new data changes the fitted RK program" or "has a single observed level".
+  The replay keeps the fit's coordinates, and its predictions are those of the
+  same rows inside a larger replay. A level the fit never saw is refused, and the
+  message names it. `SBBRMI` already replayed such rows. `brm_start` on a replay
+  takes the fit's block scales, also inside a component call.
+- In `(1 + factor(h) | a) + (1 | h)`, `resample_groups=(:h,)` redraws the
+  group effects of `h` and keeps the slope's fitted levels. Previously an
+  unseen value could silently take the reference level's slope. Check past
+  predictions if the new rows contained such values. A saved replay now
+  records the new groups and the fitted contrasts separately.
+- `rk_design_binder(rk)` now refuses a level the fit never saw in the column of a
+  random factor slope, `(1 + factor(h) | a)`, or of an interaction, `x & h`, also
+  inside a component call. From the second design of a kind on, it read such a
+  level as the reference level without a message. Check the predictions of a
+  binder that may have been given such rows.
+- A saved state from an earlier version replays such rows too, except with a slope
+  over a `CategoricalVector` of text: it does not say which declared levels the
+  fit observed. It still replays rows that hold every level. For other rows,
+  export it again from the fit (`brm_fitted_state`). The draws stay valid.
+- **Breaking:** `read_rk_artifact` cannot read a file that an earlier version
+  wrote, since the plan in it has one more field. Write the artifact again.
 
 ## 0.3.187
 

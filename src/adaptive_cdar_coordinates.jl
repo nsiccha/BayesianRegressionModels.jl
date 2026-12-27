@@ -26,7 +26,11 @@ end
 
 function _adaptive_cdar_level_terms(model, names, blocks)
     d = model isa BRMDescriptor ? model : brm_descriptor(model)
-    formula = _adaptive_formula(d)
+    _sb_on_own_rows(d, _adaptive_formula(d)) do formula
+        _adaptive_cdar_level_terms(d, names, blocks, formula)
+    end
+end
+function _adaptive_cdar_level_terms(d, names, blocks, formula)
     context = _brm_backend_context(formula)
     out = _CDARLevelTerm[]
     for block in blocks
@@ -138,11 +142,14 @@ end
 
 function _adaptive_cdar_columns(model, names, terms, walks)
     d = model isa BRMDescriptor ? model : brm_descriptor(model)
-    formula = _adaptive_formula(d)
-    context = _brm_backend_context(formula)
-    [_adaptive_cdar_projection_inputs(formula, context, term, walks,
-        label -> _adaptive_population_coordinate(d, term.block.logical, label, names),
-        _adaptive_categorical_columns(d, term.block.logical, names)) for term in terms]
+    fitted = _adaptive_formula(d)
+    _sb_on_own_rows(d, fitted) do formula
+        context = _brm_backend_context(formula)
+        [_adaptive_cdar_projection_inputs(formula, context, term, walks,
+            label -> _adaptive_population_coordinate(d, term.block.logical, label, names),
+            _adaptive_categorical_columns(d, term.block.logical, names);
+            names=popcoefnames(fitted, term.block.logical)) for term in terms]
+    end
 end
 
 function _adaptive_cdar_columns(rk::RKBRMI, names, terms, walks)

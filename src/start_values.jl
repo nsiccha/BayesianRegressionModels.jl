@@ -483,7 +483,7 @@ function _brm_rk_start(rk::RKBRMI, inits::NamedTuple;
     values = _rk_constrained_values(rk, u0)
     writes = Tuple{Symbol,Tuple,Any}[]
     effects = NamedTuple[]
-    for target in _brm_start_targets(parent(rk), inits)
+    for target in _rk_on_named_parent(brmi -> _brm_start_targets(brmi, inits), rk)
         _brm_rk_start_writes!(writes, Val(target.kind), target, records, values)
         target.kind === :ranef && !isnothing(target.effects) &&
             push!(effects, (; target, record=_brm_rk_ranef_record(target, records)))

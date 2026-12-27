@@ -155,7 +155,7 @@ function prepare_window(carried::BRM.BRMSMCCarriedReference, model::BRM.BRMI, ad
     carried.preprocessing isa BRM.BRMFittedState || throw(ArgumentError(
         "BRM SMC: a selected filter calibration requires brm_filter, not a full-frame window bridge"))
     rk = coordinates === :auto ? BRM._rk_fitted_replay(model,
-        BRM._rk_brmi_data(model), carried.preprocessing;
+        BRM._rk_brmi_data(model, carried.preprocessing), carried.preprocessing;
         coordinates=:growing, prefix="BRM SMC growing window") :
         BRM.RKBRMI(model, carried.preprocessing)
     streaming_source(rk, carried.preprocessing) == carried.source_id || throw(ArgumentError(

@@ -1526,7 +1526,7 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
     regression = _RKStructuralPlan(_RKLikelihoodSpec[], components.predictors,
         components.priors, parameters, _RKAssignmentSpec[], derived, columns,
         0, components.buckets, vectors, components.r2d2_priors,
-        components.horseshoe_priors, inputs, prior_reads)
+        components.horseshoe_priors, inputs, prior_reads, _rk_compared_levels(context))
     _RKValuePlan(regression, (assignments...,), obs, value_columns, Tuple(completions))
 end
 

@@ -576,7 +576,9 @@ random-effect cell (`family = :ranef`) has:
 Columns computed from data in the model body enter the same projections as
 supplied columns. For example, with `x = log.(dose)` and `mu ~ 1 + x + (1 | g)`,
 the weight of the slope of `x` in each intercept cell is the group mean of
-`log.(dose)`.
+`log.(dose)`. On both backends a frozen replay computes these projections on
+the new rows with the fitted levels, scales and constants. Groups with no
+new rows keep their coordinates.
 
 A population cell (`family = :pop`, one per population coefficient whose prior
 scale is a parameter: an R2D2 coefficient, a `Normal(m, s)` coefficient with a

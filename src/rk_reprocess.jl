@@ -60,7 +60,8 @@ through [`rk_bound_plan`](@ref).
   `new_data` (`RKBRMI` of the rebound model); its coordinates need not match
   `rk`'s.
 - `resample_groups=[:g]`: group `g` takes its levels from `new_data` (new
-  subjects); everything else stays frozen. The replay is a model of its own
+  subjects). A factor slope on that column, such as `(1 + factor(g) | a)`,
+  still requires levels from the fit. The replay is a model of its own
   rows: its coordinates hold the new levels' standardized draws in place of the
   fit's (a `(… | g)` block's, and a grouped `hsgp(x; by = g)` term's basis
   weights and per-level hyper effects), so a draw of the fit does not apply to
@@ -137,7 +138,8 @@ Base.@nospecializeinfer function _rk_reprocess(@nospecialize(rk::RKBRMI), @nospe
     if !freeze_constants
         rk.fitted === nothing || _rk_check_saved_responses(rk.fitted.state, new_data, prefix)
         _rk_refuse_partial_joint_resample(parent(rk),
-            _rk_resample_group_set(brm_source(rk), resample_groups; prefix); prefix)
+            _rk_resample_group_set(brm_source(rk), resample_groups; prefix,
+                state=_rk_fitted_state(rk)); prefix)
         axes = _brm_collection_axes(brm_source(rk))
         # Like a builder, bind the constants before handing the model to
         # RKBRMI. The source and its parent share those values.
@@ -166,7 +168,8 @@ Base.@nospecializeinfer _rk_bridge_replay(@nospecialize(rk::RKBRMI), @nospeciali
 Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI), @nospecialize(new_data);
         @nospecialize(resample_groups), @nospecialize(covariates),
         @nospecialize(car_units), prefix, own_kernel::Bool=true, bridged::Bool=false)
-    groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix)
+    groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix,
+        state=_rk_fitted_state(rk))
     _rk_refuse_level_correlated_resample(parent(rk), groups; prefix)
     _rk_refuse_grouped_hsgp_resample(parent(rk), groups; prefix)
     if !isempty(_brm_collection_axes(brm_source(rk)))
@@ -855,8 +858,10 @@ end
 # `brmi` is the authored model (`brm_source`), whose collection axes these
 # are. Its columns are read from the model a backend lowers, with relative
 # prior addresses resolved as in `parent(rk)`: an `optional(...)` prior the
-# model lacks would otherwise fail preparation here.
-Base.@nospecializeinfer function _rk_resample_group_set(@nospecialize(brmi::BRMI), groups; prefix)
+# model lacks would otherwise fail preparation here. `state` holds the fit's
+# levels where `brmi` has a replay's rows.
+Base.@nospecializeinfer function _rk_resample_group_set(@nospecialize(brmi::BRMI), groups; prefix,
+        state=nothing)
     requested = _rk_resample_group_set(groups; prefix)
     isempty(requested) && return requested
     selected = copy(requested)
@@ -868,7 +873,8 @@ Base.@nospecializeinfer function _rk_resample_group_set(@nospecialize(brmi::BRMI
             field in requested || continue
             push!(selected, column)
             training === nothing &&
-                (training = _rk_training_columns(_brm_resolve_prior_addresses(brmi)))
+                (training = _rk_training_columns(_rk_on_fitted_levels(
+                    _brm_resolve_prior_addresses, brmi, state)))
             haskey(training, field) || delete!(selected, field)
         end
     end
