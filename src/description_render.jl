@@ -786,24 +786,29 @@ function _brmd_hsgp_fitted(c)
     index=findfirst(e->isequal(e.term_key,key),c.fitted_constants)
     isnothing(index) ? nothing : c.fitted_constants[index].value
 end
-# A center and half-width to five digits of the half-width, so that a center of
-# 2005.5 keeps its digits and rounding noise around 0 is 0.
+# A center and half-width to the decimal place of the half-width's last
+# significant digit, so that a center of 2005.5 keeps its digits and rounding
+# noise around 0 is 0. `aligned` says that the page's own rule
+# (`_brmd_rounded`) would write this center differently.
 function _brmd_fitted_domain(c,center,half_width)
-    isnothing(brm_description_texts(c).digits) && return string(center),string(half_width)
-    digits=4-floor(Int,log10(abs(half_width)))
-    map((center,half_width)) do x
-        value=round(x;digits)
-        isinteger(value) && abs(value)<1e6 ? string(Int(value)) : string(value)
-    end
+    digits=brm_description_texts(c).digits
+    isnothing(digits) && return (;center=string(center),half_width=string(half_width),aligned=false)
+    # Digits before the decimal point are all kept, as in every other number.
+    places=max(0,digits-1-floor(Int,log10(abs(half_width))))
+    rounded=round(center;digits=places)
+    written(x)=isinteger(x) && abs(x)<1e6 ? string(Int(x)) : string(x)
+    (;center=written(rounded),half_width=written(round(half_width;digits=places)),
+        aligned=!iszero(rounded) && rounded!=_brmd_rounded(digits,center))
 end
-# One sentence per axis: the center, half-width and number of its sine functions.
+# One paragraph per axis: the center, half-width and number of its sine functions.
 function _brmd_hsgp_domain_prose(c,axes)
     fitted=_brmd_hsgp_fitted(c)
     fits=isnothing(fitted) ? nothing : get(fitted,:fits,nothing)
     isnothing(fits) && return String[]
     prose=map(zip(axes,fits,fitted.K)) do (axis,fit,size)
-        center,half_width=_brmd_fitted_domain(c,fit...)
-        _brmd_text(c,:approximation_domain;axis="\$"*brm_description_math(c,axis)*"\$",center,half_width,size)
+        (;center,half_width,aligned)=_brmd_fitted_domain(c,fit...)
+        domain=_brmd_text(c,:approximation_domain;axis="\$"*brm_description_math(c,axis)*"\$",center,half_width,size)
+        aligned ? domain*" "*_brmd_text(c,:approximation_domain_center) : domain
     end
     length(fits)>1 && push!(prose,_brmd_text(c,:approximation_basis_size;size=prod(fitted.K[1:length(fits)])))
     prose
@@ -1484,10 +1489,12 @@ description.
 
 Sentences and equations write a number with `digits` significant digits, and
 always with every digit before the decimal point; `digits=nothing` writes all
-digits. The components, priors and notation records keep the numbers as they
-are, and a hook gets the rounded text from `brm_description_math(context, x)`.
-The names BRM generated for the groups of a record collection are written with
-the members' keys ([`brm_collections`](@ref)).
+digits. The center of an `hsgp` domain is rounded to the decimal place of its
+half-width instead, and the text says so where that differs. The components,
+priors and notation records keep the numbers as they are, and a hook gets the
+rounded text from `brm_description_math(context, x)`. The names BRM generated
+for the groups of a record collection are written with the members' keys
+([`brm_collections`](@ref)).
 """
 function brm_description(d::BRMDescriptor; hooks=(),labels=Dict(),prior_anchors=Dict(),
         texts::BRMDescriptionTexts=_BRMD_EN_TEXTS,digits=_BRMD_DIGITS)

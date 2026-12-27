@@ -131,12 +131,12 @@ _adaptive_column_name(column) = _brm_population_column_is_categorical(column) ?
     Symbol(column.effect_block, :_dummy_, column.preprocess.const_.level) : column.label
 
 # Rows of term `coefficient` of `predictor` in block `ranef`, from BRM's shared
-# geometry. `column_name` gives the coefficient name the backend's margins have
+# geometry. `p.column_name` gives the coefficient name the backend's margins have
 # for a design column. `nothing` when it cannot be read, `:unnormalized` for a
 # multi-membership term with `normalize = false`: its rows' weights do not sum
 # to one, so a constant in its effects is no constant in the predictor.
 function _adaptive_term_rows(p::_AdaptiveProjector, predictor::Symbol,
-                             coefficient::Symbol, ranef::RanefBlock, column_name)
+                             coefficient::Symbol, ranef::RanefBlock)
     context = _adaptive_projector_context(p)
     lookup = Dict{Any,Int}(_brm_transport_level(l) => g for (g, l) in enumerate(ranef.levels))
     for i in _adaptive_term_declarations(context.group_declarations, predictor, ranef)
@@ -150,7 +150,7 @@ function _adaptive_term_rows(p::_AdaptiveProjector, predictor::Symbol,
         for plan in something(plans, ())
             isnothing(plan.by) || continue
             membership || plan.group === ranef.group || continue
-            column = findfirst(c -> column_name(c) === coefficient, collect(plan.columns))
+            column = findfirst(c -> p.column_name(c) === coefficient, collect(plan.columns))
             isnothing(column) && continue
             membership && !plan.normalize && return :unnormalized
             M = membership ? plan.n_memberships : 1
@@ -230,7 +230,7 @@ end
 # - when the fixed frame of a `cdar` level walk already reflects it.
 # `containing` says that another block's cells are centred on this block's.
 function _adaptive_block_means(block, locations, margins, projector,
-                               coefficient_of, held, column_name, containing=false)
+                               coefficient_of, held, containing=false)
     ranef = block.ranef
     K, G = ranef.n_terms, ranef.n_groups
     isnothing(ranef.by) && !_adaptive_level_scaled(block) || return nothing
@@ -244,7 +244,7 @@ function _adaptive_block_means(block, locations, margins, projector,
         (; predictor, coefficient) = labels[k]
         j = coefficient_of(predictor, coefficient)
         j == 0 && coefficient === :Intercept && continue
-        rows = _adaptive_term_rows(projector, predictor, coefficient, ranef, column_name)
+        rows = _adaptive_term_rows(projector, predictor, coefficient, ranef)
         rows === :unnormalized && continue
         j == 0 && (j = _adaptive_column_coefficient(projector, predictor, rows))
         (j == 0 || j in held.coordinates) && continue
@@ -269,7 +269,7 @@ end
 # replacing its entry of `out` by the locations of its reflected cells, and the
 # entries of the cells that read them.
 function _adaptive_split_means!(means, out, blocks, margins, projector,
-                                coefficient_of, held, column_name=_adaptive_column_name)
+                                coefficient_of, held, previous)
     containing = Base.IdSet{Any}()
     for block in blocks
         cells = out[block].containers
@@ -280,16 +280,15 @@ function _adaptive_split_means!(means, out, blocks, margins, projector,
     end
     for block in blocks
         split = _adaptive_block_means(block, out[block], margins, projector,
-                                      coefficient_of, held, column_name,
-                                      block in containing)
+                                      coefficient_of, held, block in containing)
         isnothing(split) && continue
         push!(means, split)
         if block in containing
             foreach(inner -> _adaptive_read_split!(out[inner], split), blocks)
-            out[block] = _adaptive_containing_locations(out[block], split)
-        else
-            out[block] = _adaptive_split_locations(out[block], split)
         end
+        reflect = block in containing ? _adaptive_containing_locations : _adaptive_split_locations
+        out[block] = reflect(out[block], split)
+        isnothing(previous) || (previous[block] = reflect(previous[block], split))
     end
     means
 end

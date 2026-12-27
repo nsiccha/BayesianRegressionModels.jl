@@ -164,7 +164,9 @@ end
     group = only(g for g in p.cells if hasproperty(g, :dirs))
     @test length(group.cells) == 4
     φ = [0.2]
-    v, d = LDP.logdensity_and_gradient(p, φ)
+    # Keep p's first Newton sweep for the stub. A second call at the same φ
+    # would reuse the cached mode and skip the sweep.
+    v, d = LDP.logdensity_and_gradient(deepcopy(p), φ)
     activity = Enzyme.Compiler.EnzymeRuntimeActivityError("stub", nothing, nothing)
     group.ad.hvp = HVPWidthRaisingLater(group.ad.hvp, activity, 2)
     v_moved, d_moved = LDP.logdensity_and_gradient(p, φ)

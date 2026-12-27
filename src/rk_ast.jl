@@ -3008,6 +3008,8 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                         coefficient=term.addressee, column=col,
                         labels=term.options.labels,
                         level_values=term.options.level_values,
+                        reference_level=term.options.coding === :subset ?
+                            first(term.options.index_levels) : nothing,
                         coding=term.options.coding,
                         prior=_rk_ast_population_law(override[1], override[2]...)))
             elseif kind === :monotonic && hs_spec === nothing && override !== nothing

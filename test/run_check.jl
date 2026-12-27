@@ -36,6 +36,43 @@ const TOYS = Dict(
         using Test, ToyShared
         error("toy failure")
         """,
+    "early.jl" => """
+        using Test, ToyShared
+        error("before filter setup")
+        include($(repr(joinpath(@__DIR__, "testset_filter.jl"))))
+        @stestset "late" begin @test true end
+        """,
+    "plain.jl" => """
+        using Test, ToyShared
+        @test isempty(ARGS)
+        """,
+    "nested.jl" => """
+        module Inner
+        using Test
+        include($(repr(joinpath(@__DIR__, "testset_filter.jl"))))
+        @stestset "bad" begin @test false end
+        @stestset "good" begin println("ran good"); @test true end
+        end
+        """,
+    "siblings.jl" => """
+        module First
+        using Test
+        include($(repr(joinpath(@__DIR__, "testset_filter.jl"))))
+        @stestset "first" begin @test false end
+        end
+        module Second
+        using Test
+        include($(repr(joinpath(@__DIR__, "testset_filter.jl"))))
+        @stestset "second" begin println("ran second"); @test true end
+        end
+        """,
+    # A stale helper that does not register with the runner.
+    "testset_filter.jl" => "const _stestset_count = Ref(0)",
+    "unreported.jl" => """
+        module Stale
+        include("testset_filter.jl")
+        end
+        """,
     # Checks that a package is absent, and imports it afterwards.
     "absent.jl" => """
         using Test
@@ -59,13 +96,26 @@ function run_toys(files...; filter="", failfast=false)
         command = addenv(`$(Base.julia_cmd()) --startup-file=no $(joinpath(@__DIR__, "run.jl")) $args`,
             "JULIA_LOAD_PATH" => join([dir, "@stdlib"], Sys.iswindows() ? ';' : ':'),
             "BRM_TEST_FILTER" => filter, "JULIA_TEST_FAILFAST" => failfast)
-        ok = success(pipeline(command; stdout=out, stderr=out))
+        process = run(pipeline(ignorestatus(command); stdout=out, stderr=out))
+        ok = success(process)
         text = String(take!(out))
+        output = split(text, '\n')
+        scopes = String[]
+        for (i, line) in pairs(output)
+            startswith(line, "TEST_FILE scope ") || continue
+            _, _, path, scope = split(line)
+            push!(scopes, "$(basename(path)) $scope")
+            # Nothing may separate the marker from its own timed result.
+            @test startswith(output[i+1], "TEST_FILE passed $path ") ||
+                startswith(output[i+1], "TEST_FILE failed $path ")
+            @test occursin(r" \d+\.\d s$", output[i+1])
+        end
         # Each state line without its directory and its seconds.
         lines = [replace(line, r"^TEST_FILE (\w+) \S*/(\w+)\.jl( \d+\.\d s)?$" =>
                 s"\1 \2") => endswith(line, " s")
-            for line in split(text, '\n') if startswith(line, "TEST_FILE ")]
-        (; ok, text, states=first.(lines), timed=first.(Base.filter(last, lines)))
+            for line in output if startswith(line, "TEST_FILE ") && !startswith(line, "TEST_FILE scope ")]
+        (; ok, code=process.exitcode, text, scopes, states=first.(lines),
+            timed=first.(Base.filter(last, lines)))
     end
 end
 
@@ -95,6 +145,7 @@ end
         "start vegetable", "passed vegetable", "start red", "failed red",
         "start throws", "failed throws", "start fruit", "passed fruit"]
     @test run.timed == ["passed vegetable", "failed red", "failed throws", "passed fruit"]
+    @test run.scopes == ["vegetable.jl full", "red.jl full", "throws.jl full", "fruit.jl full"]
     @test occursin("toy failure", run.text)
     # The shared package loads after the queue is known and before the first file.
     position(text) = first(findfirst(text, run.text))
@@ -105,11 +156,13 @@ end
     run = run_toys("bruised.jl:plum,pear,fig", "vegetable.jl")
     @test !run.ok
     @test run.states[3:end] == ["start bruised", "failed bruised", "start vegetable", "passed vegetable"]
+    @test run.scopes == ["bruised.jl partial", "vegetable.jl full"]
     @test occursin("ended plum", run.text) && occursin("ran pear", run.text) &&
         occursin("toy fig", run.text)
     @test occursin("failed sets: \"plum\", \"fig\"", run.text)
     whole = run_toys("bruised.jl")
     @test !whole.ok
+    @test whole.scopes == ["bruised.jl full"]
     @test occursin("ran date", whole.text) && !occursin("ran lime", whole.text)
     first_only = run_toys("bruised.jl"; failfast=true)
     @test !first_only.ok
@@ -126,6 +179,7 @@ end
 @testset "a file's own filters choose its sets and leave the other files whole" begin
     run = run_toys("fruit.jl:orange", "vegetable.jl")
     @test run.ok
+    @test run.scopes == ["fruit.jl partial", "vegetable.jl full"]
     @test !occursin("ran apple", run.text)
     @test occursin("ran orange", run.text) && occursin("ran leek", run.text)
     both = run_toys("fruit.jl:orange, apple")
@@ -137,6 +191,7 @@ end
     none = run_toys("fruit.jl:pear", "vegetable.jl")
     @test !none.ok
     @test none.states[3:end] == ["start fruit", "failed fruit", "start vegetable", "passed vegetable"]
+    @test none.scopes == ["fruit.jl partial", "vegetable.jl full"]
 end
 
 @testset "filters for a file that cannot choose its sets stop the run" begin
@@ -151,5 +206,52 @@ end
     @test run.ok
     @test run.states[3:end] == ["start fruit", "skipped fruit", "start vegetable", "passed vegetable"]
     @test run.timed == ["passed vegetable"]
+    @test run.scopes == ["vegetable.jl partial"]
     @test !run_toys("fruit.jl", "vegetable.jl"; filter="pear").ok
+end
+
+@testset "timing scope follows each file's effective filters" begin
+    both = run_toys("fruit.jl:apple", "plain.jl"; filter=" orange, , ")
+    @test both.ok && occursin("ran apple", both.text) && occursin("ran orange", both.text)
+    @test both.scopes == ["fruit.jl partial", "plain.jl full"]
+    repeated = run_toys("fruit.jl:apple", "fruit.jl"; filter=" , ")
+    @test repeated.ok
+    @test repeated.scopes == ["fruit.jl partial", "fruit.jl full"]
+    early = run_toys("early.jl:late", "early.jl")
+    @test !early.ok && occursin("before filter setup", early.text)
+    @test early.timed == ["failed early", "failed early"]
+    @test early.scopes == ["early.jl full"]
+    env = run_toys("early.jl", "bruised.jl"; filter="plum")
+    @test !env.ok && env.timed == ["failed early", "failed bruised"]
+    @test env.scopes == ["bruised.jl partial"]
+end
+
+@testset "nested modules report to their file, once per attempt" begin
+    whole = run_toys("nested.jl")
+    @test whole.code == 1 && whole.timed == ["failed nested"]
+    @test occursin("failed sets: \"bad\"", whole.text) && occursin("ran good", whole.text)
+    @test whole.scopes == ["nested.jl full"]
+    twice = run_toys("nested.jl:bad", "nested.jl:good")
+    @test twice.code == 1 && twice.timed == ["failed nested", "passed nested"]
+    @test twice.scopes == ["nested.jl partial", "nested.jl partial"]
+    selected = run_toys("nested.jl:good")
+    @test selected.code == 0 && selected.timed == ["passed nested"]
+    @test selected.scopes == ["nested.jl partial"]
+    miss = run_toys("nested.jl:absent")
+    @test miss.code == 1 && miss.timed == ["failed nested"]
+    @test miss.scopes == ["nested.jl partial"]
+    skipped = run_toys("nested.jl"; filter="absent")
+    @test skipped.code == 1 && last(skipped.states) == "skipped nested"
+    @test isempty(skipped.timed) && isempty(skipped.scopes)
+    mixed = run_toys("nested.jl", "plain.jl"; filter="absent")
+    @test mixed.code == 0 && mixed.timed == ["passed plain"]
+    @test "skipped nested" in mixed.states
+    siblings = run_toys("siblings.jl")
+    @test siblings.code == 1 && siblings.timed == ["failed siblings"]
+    @test occursin("failed sets: \"first\"", siblings.text) && occursin("ran second", siblings.text)
+    second = run_toys("siblings.jl"; filter="second")
+    @test second.code == 0 && second.scopes == ["siblings.jl partial"]
+    stale = run_toys("unreported.jl")
+    @test stale.code == 1 && stale.timed == ["failed unreported"]
+    @test occursin("no testset report", stale.text)
 end

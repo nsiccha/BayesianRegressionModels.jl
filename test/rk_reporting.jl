@@ -1,5 +1,6 @@
 # Run before loading StanBlocks to exercise the stand-alone RK path.
 using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
+using CategoricalArrays: categorical
 using Distributions: Normal, Exponential, logpdf
 using Statistics: mean, std
 import TreeArrays
@@ -132,9 +133,14 @@ reversed_names = names_rk[perm]
         m = brm_population_effect_draws(model, restored, :mu)
         @test m.coefficients[1:2] == [:Intercept, :x] && m.draws[1, 1:2] ≈ [0.25, 1.5]
         @test length(m.coefficients) == 4
+        @test m.columns[1:2] == [(; coefficient=c, term=c, level=nothing,
+                                    reference_level=nothing) for c in (:Intercept, :x)]
+        @test [c.level for c in m.columns] == [nothing, nothing, "b", "c"]
+        @test [c.reference_level for c in m.columns] == [nothing, nothing, "a", "a"]
         @test brm_population_effect_draws(model, restored, :mu; coefficient=:g).coefficients ==
             m.coefficients[3:4]
         @test isempty(brm_population_effect_draws(model, restored, :tau).coefficients)
+        @test isempty(brm_population_effect_draws(model, restored, :tau).columns)
         @test_throws "`z` is no population coefficient of `mu`" brm_population_effect_draws(
             model, restored, :mu; coefficient=:z)
         @test_throws "no linear predictor `nu`" brm_population_effect_draws(model, restored, :nu)
@@ -162,6 +168,60 @@ reversed_names = names_rk[perm]
             u = reshape(collect(0.1:0.1:0.1 * fit.model.layout.total), :, 1)
             @test popcoefnames(brm_source(fit), :mu) == names
             @test brm_population_effect_draws(fit, rk_restore_draws(fit, u), :mu).coefficients == names
+        end
+    end
+
+    @testset "fitted categories of population draw columns" begin
+        g = ["z", "a", "b", "a"]
+        cells = @brm begin
+            mu ~ 0 + g
+            log(sigma) ~ 0 + g
+            y .~ Normal.(mu, sigma)
+        end
+        contrasts = @brm begin
+            mu ~ 1 + factor(g; ref="z")
+            log(sigma) ~ 1 + factor(g; ref="z")
+            y .~ Normal.(mu, sigma)
+        end
+        # The same ordinal names identify different categories in the two fits.
+        names = [:g_lvl_1, :g_lvl_2, :g_lvl_3]
+        for (build, values, levels, reference, expected) in (
+                (cells, g, ["a", "b", "z"], nothing, names),
+                (cells, categorical(g; levels=["z", "b", "a"]), ["z", "b", "a"], nothing, names),
+                (cells, categorical([3, 1, 2, 1]; levels=[2, 3, 1]), [2, 3, 1], nothing, names),
+                (contrasts, g, ["b", "a"], "z", [:g__ref_z_lvl_2, :g__ref_z_lvl_3]))
+            fit = RKBRMI(build((; g=values, data.y)))
+            labels = coordinate_names(fit.model.layout)
+            u = reshape(collect(1.0:2 * length(labels)), :, 2) ./ 20
+            restored = rk_restore_draws(fit, u)
+            predictions = rk_draw_values(fit, u, (:mu, :sigma))
+            for key in (:mu, :sigma)
+                r = brm_population_effect_draws(fit, restored, key; coefficient=:g)
+                @test r == brm_population_effect_draws(fit, permutedims(u[end:-1:1, :]),
+                    reverse(labels), key; coefficient=:g)
+                @test r.coefficients == expected
+                @test r.columns == [(; coefficient=c, term=:g, level=l, reference_level=reference)
+                                    for (c, l) in zip(expected, levels)]
+                @test all(c -> c.level isa eltype(levels), r.columns)
+                @test r.link === (key === :mu ? identity : log)
+                @test r.inverse_link === (key === :mu ? identity : exp)
+                for (i, c) in enumerate(r.columns)
+                    single = brm_population_effect_draws(fit, restored, key; coefficient=c.coefficient)
+                    @test only(single.columns) == c
+                    @test single.draws == r.draws[:, i:i]
+                end
+                # Check the join against the model's row predictions independently
+                # of the ordering or spelling of its coefficient names.
+                for (d, prediction) in enumerate(predictions[key])
+                    rows = r.link.(prediction)
+                    baseline = isnothing(reference) ? 0.0 : rows[findfirst(==(reference), values)]
+                    for j in eachindex(values)
+                        values[j] == reference && continue
+                        i = only(findall(c -> c.level == values[j], r.columns))
+                        @test r.draws[d, i] ≈ rows[j] - baseline
+                    end
+                end
+            end
         end
     end
 

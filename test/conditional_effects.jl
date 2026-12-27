@@ -13,9 +13,7 @@
 #   6. summaries        — tested separately in summarize_draws.jl
 #   7. error paths      — every fail-closed branch, all compile-free
 #
-# Run: julia --project=. test/conditional_effects.jl
-# (Everything here resolves in the root env: BRM + BridgeStan +
-# Distributions. No sampler, no test-env bootstrap.)
+# Run: julia --project=test test/conditional_effects.jl
 #
 # Exactly ONE Stan program is compiled (eleven outcomes sharing one source);
 # every error path is exercised without instantiating.
@@ -23,6 +21,8 @@
 using Test
 using BayesianRegressionModels
 using StanBlocks
+# The mean-predictor checks construct RKBRMI even when this file runs alone.
+import ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsDistributionKernels
 using BridgeStan
 using Distributions: Gamma, Weibull, quantile
 using LogExpFunctions: logistic
