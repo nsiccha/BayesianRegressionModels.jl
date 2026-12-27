@@ -58,6 +58,35 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.180
+
+- **Breaking:** adaptive centering of a replayed `RKBRMI`, from
+  `reprocess(rk, new_data)` or `RKBRMI(model, state)`, now follows the
+  replay's own rows, with the fit's levels, standardization and constants. It
+  used to read the fitted rows, or no projection at all when the two had
+  different numbers of rows. Inside a record component it read the new rows,
+  but standardized them anew. Posterior draws in model coordinates are not
+  affected. Where a location moved, the saved controls of a run on such a
+  replay are refused: resume it with the original version, or start a fresh
+  run. Controls of runs on the fitted data stay valid.
+- `adaptive_centering_cells` and `rk_centering_cells` now accept a
+  `reprocess` replay that leaves out a fitted group. They stopped with "has
+  more rows of draws in the RK layout". The group keeps its coordinates and is
+  centred on its matched population coefficients.
+- `adaptive_centering_problem` of a model with a `cdar` term now accepts a
+  replay with another number of rows. It stopped with "cdar level coordinates
+  cannot project the population coefficient(s)".
+- `rk_centering_cells` now covers a random-effect block in which one group
+  cannot identify a slope, such as a group whose `x` is always 0. It used to
+  list the whole block in `skipped`.
+
+## 0.3.179
+
+- `rk_centering_cells` now covers a record component's random effects when
+  their predictor also has a population factor, as in
+  `base ~ 1 + factor(config.h) + (1 | config.unit)`. It used to list them in
+  `skipped`. Records may hold different levels of the factor.
+
 ## 0.3.177
 
 - `rk_centering_cells` now covers random-effect blocks with factor slopes,

@@ -257,16 +257,22 @@ function _adaptive_numeric_columns(brmi, context, predictor, n, coordinate;
     # predictor's data columns alone. Before, such a term left the predictor
     # without any design, so the cells projected none of its data columns.
     data_columns(term; cellmeans) = something(_brm_design_columns(term; cellmeans), ())
-    design = _brm_population_design(predictor, terms, context.data,
-                                    get(context.target_obs, predictor, nothing);
+    # A response a replay leaves out has no rows to count. The predictor has `n`.
+    response = get(context.target_obs, predictor, nothing)
+    data = isnothing(response) ||
+        !(get(context.data, response, nothing) isa _BRMAbsentResponse) ? context.data :
+        merge(context.data, Dict{Symbol,Any}(response => n))
+    design = _brm_population_design(predictor, terms, data, response;
                                     fallback_row_source=isnothing(row_source) ? nothing :
                                         () -> row_source,
                                     population_columns=data_columns)
     isnothing(design) && return out
-    names = popcoefnames(brmi, predictor)
+    # On a replay's rows only `coordinate` knows the fit's coefficients: the rows
+    # can lack a fitted level, or be too few to fit a column's scale again.
+    names = isnothing(_brm_frozen_replay()) ? popcoefnames(brmi, predictor) : nothing
     for column in design.columns
         label = column.label
-        label in names || continue
+        isnothing(names) || label in names || continue
         length(column.values) == n || continue
         j = coordinate(label)
         j == 0 || push!(out, _AdaptiveNumericColumn(label, j, Float64.(column.values)))

@@ -2928,11 +2928,24 @@ struct _AdaptiveRanefLocations <: AbstractVector{Int}
     # is split and the level sits in its head level
     # (`src/adaptive_centering_means.jl`). Empty without a split.
     sums::Union{Nothing,Matrix{Vector{Tuple{Any,Int,Float64}}}}
-    # Only a difference in the resulting location changes sampler coordinates.
-    factor_slopes_changed::Bool
+    # What the sampler's coordinates follow where an older BRM's differ: 0 for no
+    # difference, `_ADAPTIVE_FACTOR_SLOPES` or `_ADAPTIVE_REPLAY_ROWS`. Only a
+    # difference in the resulting location changes sampler coordinates.
+    location_rule::Int
 end
+# Factor slopes read their fitted level's coefficient (0.3.175), and a replay's
+# cells the replay's own rows (0.3.180). The later rule includes the earlier.
+const _ADAPTIVE_FACTOR_SLOPES = 1
+const _ADAPTIVE_REPLAY_ROWS = 2
+_adaptive_with_rule(l::_AdaptiveRanefLocations, rule) =
+    _AdaptiveRanefLocations(l.coefficient, l.factors, l.containers, l.factor_weights,
+        l.factor_scales, l.walks, l.sums, rule)
+_adaptive_same_location(a::_AdaptiveRanefLocations, b::_AdaptiveRanefLocations) =
+    a.coefficient == b.coefficient && a.factors == b.factors &&
+    a.containers == b.containers && a.factor_weights == b.factor_weights &&
+    a.factor_scales == b.factor_scales && a.walks == b.walks
 _AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks, sums) =
-    _AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks, sums, false)
+    _AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks, sums, 0)
 _AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks) =
     _AdaptiveRanefLocations(coefficient, factors, containers, weights, scales, walks,
         isnothing(factors) ? nothing : map(_ -> Tuple{Any,Int,Float64}[], factors))
@@ -2988,10 +3001,8 @@ function _adaptive_scope_locations!(out, blocks, margins, rows, nested, projecto
     isnothing(previous) && return out
     for b in blocks
         loc, old = out[b], previous[b]
-        loc.factors == old.factors && loc.factor_weights == old.factor_weights &&
-            loc.factor_scales == old.factor_scales && loc.walks == old.walks && continue
-        out[b] = _AdaptiveRanefLocations(loc.coefficient, loc.factors, loc.containers,
-            loc.factor_weights, loc.factor_scales, loc.walks, loc.sums, true)
+        _adaptive_same_location(loc, old) && continue
+        out[b] = _adaptive_with_rule(loc, _ADAPTIVE_FACTOR_SLOPES)
     end
     out
 end
@@ -3042,7 +3053,8 @@ function _adaptive_block_locations(block, blocks, margins, rows, nested, project
                     append!(walks[k, g], projected[2][g])
                 end
                 for (container, term, parent) in outer
-                    push!(containers[k, g], (container, term, parent[g]))
+                    # A fitted level without rows is in no container.
+                    parent[g] == 0 || push!(containers[k, g], (container, term, parent[g]))
                 end
             end
         end
@@ -3097,9 +3109,11 @@ end
 
 # The coarser groupings of `predictor` that hold every level of `block` and
 # carry a cell for `coefficient`: `(container, term, parent)` per grouping,
-# `parent[g]` the container level holding level `g`, coarsest grouping first
-# (a strictly coarser container has fewer levels, so this is an order in which
-# every container comes after the containers holding it). `nothing` when a
+# `parent[g]` the container level holding level `g` (0 for a level without rows),
+# coarsest grouping first
+# (a strictly coarser container has fewer levels on the rows, so this is an order
+# in which every container comes after the containers holding it; a replay's rows
+# can leave out fitted levels, which `n_groups` counts). `nothing` when a
 # grouping holds `block`'s levels but cannot be read as a container: its cell
 # for that term is not a scalar one, or it is an R2D2 block around an ordinary
 # one (the extension maps ordinary cells first), or `block`'s row codes are
@@ -3129,7 +3143,8 @@ function _adaptive_containers(block, predictor, coefficient, blocks, margins, ro
         end
         push!(out, (other, term, parent))
     end
-    sort!(out; by=container -> first(container).ranef.n_groups)
+    # Every level of a container on the rows is the parent of one of `block`'s.
+    sort!(out; by=container -> length(unique(filter(!iszero, last(container)))))
 end
 
 # Every categorical population term of `predictor`, as the projected locations

@@ -111,7 +111,7 @@ function _adaptive_cdar_group_means(groups, P, numeric, categorical, walks)
 end
 
 function _adaptive_cdar_projection_inputs(brmi, context, term::_CDARLevelTerm,
-        walks, coordinate, categorical)
+        walks, coordinate, categorical; names=popcoefnames(brmi, term.block.logical))
     n = length(term.row_groups)
     # The walk's grouping column is on the predictor's rows, which sizes an
     # intercept-only predictor that no observed response reads directly.
@@ -122,7 +122,7 @@ function _adaptive_cdar_projection_inputs(brmi, context, term::_CDARLevelTerm,
     # between it and the walk's level that this frame exists to remove.
     read = Set{Int}(c.coordinate for c in numeric)
     foreach(c -> union!(read, filter(!iszero, c.coordinates)), cats)
-    unread = [l for l in popcoefnames(brmi, term.block.logical)
+    unread = [l for l in names
               if (j = coordinate(l); j != 0 && !(j in read))]
     isempty(unread) || throw(ArgumentError(
         "cdar level coordinates cannot project the population coefficient(s) " *
@@ -144,12 +144,21 @@ end
 function _adaptive_cdar_columns(rk::RKBRMI, names, terms, walks)
     (; pos, transforms) = _rk_adaptive_layout(rk, names)
     population = _rk_adaptive_population(rk, pos, transforms)
-    context = _brm_backend_context(rk.parent)
-    [_adaptive_cdar_projection_inputs(rk.parent, context, term, walks,
-        label -> get(population, (term.block.logical, label), 0),
-        _rk_adaptive_categorical_columns(rk, term.block.logical, pos, transforms))
-        for term in terms]
+    _rk_on_own_rows(rk) do brmi
+        context = _brm_backend_context(brmi)
+        [_adaptive_cdar_projection_inputs(brmi, context, term, walks,
+            label -> get(population, (term.block.logical, label), 0),
+            _rk_adaptive_categorical_columns(rk, term.block.logical, pos, transforms);
+            names=_rk_adaptive_population_names(rk, brmi, term.block.logical, population))
+            for term in terms]
+    end
 end
+
+# As `popcoefnames`. A replay's rows can lack a fitted level, or be too few to fit
+# a column's scale again, so there the fit's coordinates name the coefficients.
+_rk_adaptive_population_names(rk, brmi, predictor, population) =
+    _rk_is_replay(rk) ? sort!([label for (p, label) in keys(population) if p === predictor]) :
+    popcoefnames(brmi, predictor)
 
 @inline function _adaptive_cdar_rho(block::_CDARAdaptiveCenteringBlock, x)
     iszero(block.rho) ? block.rho_lower :

@@ -67,6 +67,24 @@ const member_factor_slopes = @brm begin
     y .~ Normal.(curves, 1)
 end
 
+# Population factors: the second one is coded from another reference, and the
+# records hold different levels and leave some out of a unit.
+@brm function factor_member(config)
+    base ~ 1 + factor(config.h) + factor(config.f; ref="w") + config.x + (1 | q | config.unit)
+    return sum(base)
+end
+const member_factors = @brm begin
+    for e in records
+        curves[e.id] ~ factor_member(e)
+    end
+    y .~ Normal.(curves, 1)
+end
+const RECORDS_POPULATION_FACTOR = [
+    (; id=1, h=[2, 3, 2, 3, 3], f=["u", "v", "w", "w", "u"],
+       x=[0.1, -0.4, 0.8, 0.3, -0.2], unit=["u1", "u1", "u2", "u2", "u2"]),
+    (; id=2, h=[4, 2, 3, 4], f=["w", "v", "v", "w"],
+       x=[0.5, -0.1, 0.2, 0.7], unit=["v1", "v1", "v1", "v2"])]
+
 const RECORDS_FACTOR = [
     (; id=:a, unit=repeat(["u1", "u2"]; inner=3), h=[2, 3, 4, 4, 3, 2],
        x=[-1.0, 0.2, 1.1, 0.5, -0.5, 2.0]),
@@ -448,6 +466,35 @@ end
     rk = RKBRMI(member_factor_slopes((; records=RECORDS_FACTOR, y=[0.2, -0.1])))
     push!(cases, ("factor slope", rk, adaptive_centering_cells(rk), 3))
 
+    # Case 7: population factors beside a numeric column.
+    rk = RKBRMI(member_factors((; records=RECORDS_POPULATION_FACTOR, y=[0.2, -0.1])))
+    rows = adaptive_centering_cells(rk)
+    push!(cases, ("population factors", rk, rows, 1))
+    # Every factor coefficient's record, column and level, by coordinate name.
+    # `ref=` moves its level first, so the others are not in sorted order.
+    coefficients = Dict{String,Tuple{Int,Symbol,Any}}()
+    for member in BRM._rk_adaptive_members(rk), record in member.records
+        record.kind === :population_block || continue
+        column = occursin("config_h", String(record.declaration)) ? :h : :f
+        for (i, level) in enumerate(record.level_values)
+            coefficients["curves_member_all.$(record.declaration).$(member.index).$i"] =
+                (member.index, column, level)
+        end
+    end
+    names = String.(BRM._rk_layout_coordinate_names(rk))
+    @test Set(keys(coefficients)) == Set(filter(contains("base_config_"), names))
+    for c in rows.cells
+        r = RECORDS_POPULATION_FACTOR[c.block]
+        own = r.unit .== c.level
+        got = Dict(names[t.coordinate] => t.weight for t in c.location.terms)
+        want = Dict(name => count(==(level), getproperty(r, column)[own]) / count(own)
+            for (name, (block, column, level)) in coefficients if block == c.block)
+        filter!(!iszero ∘ last, want)
+        @test issubset(keys(want), keys(got))
+        @test all(get(got, name, NaN) ≈ w for (name, w) in want)
+        @test length(got) == length(want) + 1   # and the numeric column's mean
+    end
+
     for (label, rk, rows, expected_k) in cases
         names = String.(BRM._rk_layout_coordinate_names(rk))
         chart = check_accounting(rk, rows; nskipped=0)
@@ -726,6 +773,7 @@ for (label, build, data, checks) in (
         ("r2d2", member_r2d2, (; records=JAX_SLOPE, y=[0.2, -0.1]), (;)),
         ("corr_slopes", member_slopes, (; records=JAX_SLOPE, y=[0.2, -0.1]), (; scalar_charts=true)),
         ("factor_slopes", member_factor_slopes, (; records=RECORDS_FACTOR, y=[0.2, -0.1]), (;)),
+        ("factors", member_factors, (; records=RECORDS_POPULATION_FACTOR, y=[0.2, -0.1]), (;)),
         ("ungrouped_hsgp_vary_k", ungrouped_trends, (; records=jax_hsgp(3, 4), y=[0.3, -0.2]), (;)),
         # A grouped term draws a level by basis matrix per record, so here both the
         # rows ([3, 2]) and the columns ([3, 4]) differ.

@@ -571,9 +571,18 @@ different reference levels, missing levels and a model without an intercept.
 It checks the control order, inverse and checkpoint compatibility for both
 declared and learned order, with and without separate grouping means. It
 compares full centering against compiled Stan predictions.
-It compares the RK chart for explicit indicator columns to the native factor
-locations. The direct factor-slope chart is a known gap (todo `1h6j53v`).
+It compares the RK chart to the native locations for factor slopes and for
+explicit indicator columns.
 Pass a testset substring to the file or set `BRM_TEST_FILTER` in the shared runner.
+
+`rk_replay_centering.jl` compares the adaptive-centring cells of a frozen
+`RKBRMI` replay to those of a model fitted on the replay's rows, for numeric
+and factor slopes, relevelled factors, two groupings, a walk and a
+standardized column. It covers groups with few rows, groups the replay leaves
+out or resamples, a walk's missing steps, a record component, a replay without
+a response, with one row or without a fitted factor level, groupings that nest
+only on its rows, a `cdar` level frame, the RK chart of each replay, and which
+saved controls a replay accepts.
 
 `rk_adaptive_centering.jl` checks `adaptive_centering_problem(rk, problem,
 backend)` on RKBRMI random effects: the blocks name the RK layout's draws, scales
