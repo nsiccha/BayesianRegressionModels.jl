@@ -225,11 +225,18 @@ StaticInt = _rk_shared.StaticInt
 
 def _rk_check(valid: ArrayLike, message: str) -> None:
     # ReactiveKernels._runtime_check: raises when the program runs on values
-    # that fail the check.
+    # that fail the check. Tuples hold the checks of one run of code in their
+    # order, and the first that fails raises. None is a check that cannot fail.
+    several = isinstance(message, tuple)
+    if several:
+        held = [(jnp.all(v), m) for v, m in zip(valid, message) if v is not None]
+        if not held:
+            return
+        valid, message = jnp.stack([v for v, _ in held]), tuple(m for _, m in held)
     def check(v):
         import numpy as np
         if not np.all(v):
-            raise ValueError(message)
+            raise ValueError(message[int(np.argmin(v))] if several else message)
     # A plate checks all active lanes together. Re-entering checked
     # batches outer vmap axes too; an empty axis executes no checks.
     @jax.custom_batching.custom_vmap
@@ -242,7 +249,7 @@ def _rk_check(valid: ArrayLike, message: str) -> None:
         if axis_size:
             # The lanes' flags are stored first. Without the barrier the GPU
             # compiler puts what computes them into the reducing kernel.
-            checked(jnp.all(jax.lax.optimization_barrier(v)))
+            checked(jnp.all(jax.lax.optimization_barrier(v), axis=0 if several else None))
         return (), ()
     # Indexed reads may batch this call: every lane shares its failure guard.
     checked_batch._rk_checks_all_lanes = True
@@ -321,6 +328,25 @@ def _ppl_lkj_rows(u, K):
     return remainders[:, -1], jnp.pad(jnp.exp(remainders[:, :-1]) * jnp.tanh(grid), ((0, 0), (0, 1)))
 
 
+def _ppl_lkj_logdiagonal_density(diagonal: ArrayLike, K: ArrayLike, eta: ArrayLike, normalizer: ArrayLike) -> jax.Array:
+    """Compute `_ppl_lkj_logdiagonal_density` from its authored source."""
+    total = normalizer
+    if (eta > 0 if np.isfinite(eta) else False):
+        def loop_body(i, carry):
+            (total_2, failed) = carry
+            if not ((2) >= 1 and (K) <= diagonal.shape[0]): failed = jnp.where((failed == 0) & jnp.logical_not(jnp.all(((i >= 1) & (i <= diagonal.shape[0])))), 1, failed)
+            ld = diagonal[i - 1]
+            total_3 = total_2 + ((K - i) * ld + (2 * eta - 2) * ld)
+            return (total_3, failed)
+        carry_init = (jnp.asarray(total, dtype=jnp.float64), jnp.int32(0))
+        loop_carry = jax.lax.fori_loop(2, K + 1, loop_body, carry_init) if 2 <= K else carry_init
+        if not ((2) >= 1 and (K) <= diagonal.shape[0]): _rk_check(loop_carry[-1] != 1, "BoundsError: index outside array axis 1")
+        value = (None, jnp.asarray(loop_carry[0], dtype=jnp.float64))
+    else:
+        value = (None, jnp.asarray(total, dtype=jnp.float64))
+    return value[1]
+
+
 def brm_correlated_group_effects_density(
     tau: ArrayLike,
     unconstrained: ArrayLike,
@@ -359,15 +385,8 @@ def brm_correlated_group_effects_density(
     if any(name in outputs for name in ("ppl_prior_tau",)):
         ppl_prior_tau = jnp.sum(ppl_pw_prior_tau)
     if any(name in outputs for name in ("ppl_prior_L",)):
-        total = -0.6931471805599453
-        def loop_body(i, carry):
-            (total_2, failed) = carry
-            if not ((2) >= 1 and (2) <= ppl_lkj_logdiagonal_L.shape[0]): failed = jnp.where((failed == 0) & jnp.logical_not(jnp.all(((i >= 1) & (i <= ppl_lkj_logdiagonal_L.shape[0])))), 1, failed)
-            total_3 = total_2 + (2 - i) * ppl_lkj_logdiagonal_L[i - 1]
-            return (total_3, failed)
-        loop_carry = jax.lax.fori_loop(2, 3, loop_body, (jnp.asarray(total, dtype=jnp.float64), jnp.int32(0)))
-        if not ((2) >= 1 and (2) <= ppl_lkj_logdiagonal_L.shape[0]): _rk_check(loop_carry[-1] != 1, "BoundsError: index outside array axis 1")
-        ppl_prior_L = loop_carry[0]
+        ppl_lkj_logdiagonal_density = _ppl_lkj_logdiagonal_density(ppl_lkj_logdiagonal_L, 2, 1.0, -0.6931471805599453)
+        ppl_prior_L = ppl_lkj_logdiagonal_density
     if any(name in outputs for name in ("ppl_prior_z", "ppl_pw_prior_z")):
         def ppl_pw_prior_z_cell(z_2):
             if not (jnp.asarray(0.0).ndim == 0 and (jnp.asarray(0.0).dtype == jnp.float64)):
@@ -816,10 +835,11 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         )
         if not (0 <= _rk_cell_index_bound <= b_mu_g_g_2["b"].shape[0]):
             _rk_check(jnp.all(((g_level >= 1) & (g_level <= b_mu_g_g_2["b"].shape[0]))), "BoundsError: index outside array axis 1")
-        if not ((1) >= 1 and (1) <= b_mu_g_g_2["b"].shape[1]): _rk_check(((1 >= 1) & (1 <= b_mu_g_g_2["b"].shape[1])), "BoundsError: index outside array axis 2")
-        if not ((2) >= 1 and (2) <= b_mu_g_g_2["b"].shape[1]): _rk_check(((2 >= 1) & (2 <= b_mu_g_g_2["b"].shape[1])), "BoundsError: index outside array axis 2")
+        holds_2 = (((1 >= 1) & (1 <= b_mu_g_g_2["b"].shape[1]))) if not ((1) >= 1 and (1) <= b_mu_g_g_2["b"].shape[1]) else None
+        holds_3 = (((2 >= 1) & (2 <= b_mu_g_g_2["b"].shape[1]))) if not ((2) >= 1 and (2) <= b_mu_g_g_2["b"].shape[1]) else None
         ranef_mu_mu_g_g = b_mu_g_g_2["b"][g_level - 1, 0] + b_mu_g_g_2["b"][g_level - 1, 1] * x
         ppl_offset_mu = pop_mu["value"] + ranef_mu_mu_g_g
+        _rk_check((holds_2, holds_3), ("BoundsError: index outside array axis 2", "BoundsError: index outside array axis 2"))
     if _entry in ("log_density", "log_likelihood"):
         def ppl_pw_y_resp_cell(y_2, mu, sigma_2):
             def then_arm():
