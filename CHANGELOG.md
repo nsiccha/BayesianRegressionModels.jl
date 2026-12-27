@@ -37,6 +37,15 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.177
+
+- `rk_centering_cells` now covers random-effect blocks with factor slopes,
+  such as `(1 + factor(h) | a)`. It used to list every cell of the grouping in
+  `skipped`, the intercept's included. In `design`, `columns` names a factor
+  slope as `(; column, level)`, the data column and fitted level of its
+  indicator. Entries for other slopes are unchanged. Code that reads `columns`
+  or `column` as names should accept this form.
+
 ## 0.3.176
 
 - `RKBRMI` now builds a random-effect block with factor slopes and

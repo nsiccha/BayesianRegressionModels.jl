@@ -145,42 +145,68 @@ function check_fitted_levels()
     check_checkpoint(bounded, Coordinates(length(names)), names)
 end
 
-function check_rk_chart()
-    rk = RKBRMI(numeric_levels(data))
-    cells = adaptive_centering_cells(rk).cells
-    direct = rk_centering_cells(rk)
-    # The graph reader only parses named multipliers. Track the existing
-    # brm_dummy gap separately (BRM todo 1h6j53v).
-    @test_broken isempty(direct.skipped)
-    @test direct.coverage.in_cells + length(direct.skipped) == length(cells)
+function without_four_in_a1()
+    h = copy(data.h)
+    h[(data.a .== "a1") .& (h .== 4)] .= 2
+    merge(data, (; h))
+end
 
-    # The same design with explicit indicator columns is readable in the
-    # graph. Compare its actual endpoint to the native factor-slope cells.
+# The chart reads a factor slope as its column's fitted level and computes the
+# same locations as the native cells.
+function check_chart(rk, columns)
+    cells = adaptive_centering_cells(rk; population=false).cells
+    chart = rk_centering_cells(rk)
+    @test isempty(chart.skipped)
+    @test chart.coverage.in_cells == length(cells)
+    key = only(keys(chart.design))
+    @test chart.design[key].columns == columns
+    x = randn(Xoshiro(5), length(layout(rk)))
+    query = ReactiveKernelsPPL.prepare_query(chart.model, chart.plan,
+        (chart.cells[key].location,); exemplars=(x,))
+    locations = vec(Base.invokelatest(query, x))
+    @test locations ≈ [location(cells[i], x) for i in chart.design[key].rows]
+    locations
+end
+
+function check_rk_chart()
+    slope(column, level) = (; column, level)
+    df = merge(data, (; g=mod1.(cld.(1:n, 3), 3) .+ 1))
+    locations = check_chart(RKBRMI(numeric_levels(data)), (nothing, slope(:h, 3), slope(:h, 4)))
+    check_chart(RKBRMI(strings(data)), (nothing, slope(:f, "f2"), slope(:f, "f3")))
+    check_chart(RKBRMI(releveled(data)), (nothing, slope(:h, 2), slope(:h, 4)))
+    for builder in (numeric_levels, releveled)
+        # Group a1 has no 4: its locations need the joint fit on its own rows.
+        levels = builder === releveled ? (2, 4) : (3, 4)
+        check_chart(RKBRMI(builder(without_four_in_a1())), (nothing, slope.(:h, levels)...))
+    end
+    # Two factors with the same levels beside a numeric slope, and scales
+    # derived from an R2D2 budget.
+    check_chart(RKBRMI(@brm df begin
+        mu ~ 1 + factor(h) + x + (1 + factor(h) + x + factor(g) | a)
+        sigma ~ Exponential(1.0)
+        sd(:, a) ~ r2d2(reference_scale=sigma)
+        y .~ Normal.(mu, sigma)
+    end), (nothing, slope(:h, 3), slope(:h, 4), :x, slope(:g, 3), slope(:g, 4)))
+
+    # The same design with explicit indicator columns.
     df = merge(data, (; three=Float64.(data.h .== 3), four=Float64.(data.h .== 4)))
     indicators = RKBRMI(@brm df begin
         mu ~ 1 + factor(h) + (1 + three + four | a)
         sigma ~ Exponential(1.0)
         y .~ Normal.(mu, sigma)
     end)
-    chart = rk_centering_cells(indicators)
-    @test isempty(chart.skipped)
-    @test chart.coverage.in_cells == length(cells)
-    @test layout(rk) == layout(indicators)
-    named = adaptive_centering_cells(indicators).cells
-    @test [(c.effect, c.level, c.location) for c in named] ==
-          [(c.effect, c.level, c.location) for c in cells]
-    key = only(keys(chart.design))
-    x = randn(Xoshiro(5), length(layout(rk)))
-    query = ReactiveKernelsPPL.prepare_query(chart.model, chart.plan,
-        (chart.cells[key].location,); exemplars=(x,))
-    @test vec(Base.invokelatest(query, x)) ≈
-          [location(cells[i], x) for i in chart.design[key].rows]
-end
+    @test check_chart(indicators, (nothing, :three, :four)) ≈ locations
 
-function without_four_in_a1()
-    h = copy(data.h)
-    h[(data.a .== "a1") .& (h .== 4)] .= 2
-    merge(data, (; h))
+    # The chart computes the indicators from the rows it is bound to.
+    rk = RKBRMI(numeric_levels(data))
+    new = (; a=repeat(sort(unique(data.a)); inner=3), h=repeat([4, 2, 3], 4), y=zeros(12))
+    for (model, h) in ((rk, data.h), (reprocess(rk, new), new.h))
+        chart = rk_centering_cells(model)
+        x = zeros(length(layout(rk)))
+        query = ReactiveKernelsPPL.prepare_query(chart.model, chart.plan,
+            (:centering_design_b_a_z,); exemplars=(x,))
+        @test Base.invokelatest(query, x) == hcat(ones(length(h)), h .== 3, h .== 4)
+    end
 end
 
 function check_missing_levels()

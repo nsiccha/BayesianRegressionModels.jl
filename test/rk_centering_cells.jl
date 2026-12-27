@@ -564,6 +564,27 @@ end
     end
 end
 
+# `prepare_data` computes a text factor's indicators from the labels it is given.
+@stestset "text factor slopes in Python/JAX" begin
+    data = (; y=collect(range(-1.0, 1.0; length=12)), g=repeat(["g1", "g2", "g3"]; inner=4),
+        f=["f2", "f3", "f4", "f2", "f4", "f3", "f2", "f3", "f2", "f3", "f3", "f2"])
+    rk = RKBRMI(@brm data begin
+        mu ~ 1 + f + (1 + f | g)
+        sigma ~ Exponential(1.0)
+        y .~ Normal.(mu, sigma)
+    end)
+    rows = adaptive_centering_cells(rk)
+    c = rk_centering_cells(rk)
+    @test isempty(c.skipped)
+    key, d = only(pairs(c.design))
+    @test d.columns == (nothing, (; column=:f, level="f3"), (; column=:f, level="f4"))
+    if brm_jax_require_python()
+        charts = [Dict(String(key) => 0.6),
+                  Dict(String(key) => rand(Xoshiro(23), 3, 3))]
+        check_charted_module(c, rk, rows, centering_points(rk, rows), charts)
+    end
+end
+
 @stestset "computed HSGP scales in Python/JAX" begin
     if brm_jax_require_python()
         data = (; x=collect(0.:6.), y=zeros(7))
