@@ -8985,17 +8985,47 @@ function _sb_bucket_target_terms(bucket)
         lowered = Any[]
         for t in terms
             block = cellmeans_block[predictor]
+            columns = Any[_sb_replayed_slope(t, column) for column in _sb_terms(t)]
             if !isnothing(block) && _brm_categorical_term_block(t) === block &&
                !_brm_requests_treatment_coding(t)
-                push!(lowered, _SBCellMeansTerm(only(_sb_terms(t))))
+                push!(lowered, _SBCellMeansTerm(only(columns)))
                 cellmeans_block[predictor] = nothing
             else
-                append!(lowered, _sb_terms(t))
+                append!(lowered, columns)
             end
         end
         push!(out, predictor => lowered)
     end
     out
+end
+
+# The column a random slope `term` lowered to. On RKBRMI's frozen replay it
+# carries the fit's levels, since the replay's rows can lack one. A text factor
+# and a changed reference carry theirs already, and a component's member codes
+# name its members.
+_sb_replayed_slope(_term, column) = column
+function _sb_replayed_slope(term, column::NamedColumn)
+    backing = parent(column)
+    (isnothing(_brm_frozen_replay()) || !(backing isa DataColumn)) && return column
+    raw = parent(backing)
+    raw isa Union{_SBLeveledVector,_BRMMemberCodes,AbstractVector{Bool}} && return column
+    NamedColumn(name(column), DataColumn(_sb_replayed_slope_values(term, name(column), raw)))
+end
+_sb_replayed_slope_values(_term, ::Symbol, raw) = raw
+_sb_replayed_slope_values(::NamedColumn, source::Symbol, raw::AbstractVector{<:Union{Integer,AbstractString}}) =
+    _SBFittedLevels(raw, _brm_fitted_or_own(_brm_fit_levels, :levels, source, raw))
+# `factor(x)` codes the values of an integer-leveled `CategoricalVector`.
+function _sb_replayed_slope_values(term::ExprColumn{typeof(factor)}, source::Symbol,
+        raw::AbstractVector{<:Integer})
+    column = parent(parent(_as_named_column(only(getargs(term)))))
+    _SBFittedLevels(raw, _brm_fitted_or_own(values -> _brm_fit_levels(_brm_factor_values(values)),
+        column isa CA.CategoricalVector ? :factor_levels : :levels, source, column))
+end
+# A bare `CategoricalVector` keeps its declared levels, in their order.
+function _sb_replayed_slope_values(::NamedColumn, source::Symbol, raw::CA.CategoricalVector)
+    levels = map(_sb_level_value, _brm_fitted_or_own(_brm_fit_levels, :levels, source, raw))
+    _brm_apply_fitted_levels(levels, raw)
+    CA.categorical(_brm_factor_values(raw); levels, ordered=CA.isordered(raw))
 end
 
 # A margin's category comes from the same fitted record that emitted its
@@ -11310,8 +11340,7 @@ function _sb_string_factor_column(term, inner, data::AbstractVector)
     any(ismissing, values) && error(
         "sbimpl: `factor($(name(inner)))` has missing values; a categorical " *
         "predictor needs a level on every row")
-    fit = _sb_named_fit(raw -> _brm_fit_levels(_brm_factor_values(raw)), :factor_levels,
-        name(inner), data, training -> get(training, name(inner), data))
+    fit = _brm_fitted_string_levels(name(inner), data)
     isempty(fit) && error("sbimpl: `factor($(name(inner)))` observes no level")
     ref = get(getkwargs(term), :ref, first(fit))
     levels = _sb_string_factor_levels(fit, ref, name(inner))

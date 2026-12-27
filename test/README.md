@@ -3743,6 +3743,13 @@ predictions are the fit's on fewer rows, on one row, on constant columns and
 without a fitted level. It also covers redrawn groups, a budget over a
 transformed column, and a saved state from before the variances were kept.
 
+`rk_slope_level_replay.jl` checks that a frozen replay of a random slope over a
+factor needs no row of every fitted level. On rows without a level, and on one
+row of each level, its coordinates, prior density and predictions are the fit's,
+from the fit and from its saved state. It covers correlated and independent
+slopes, one effect per level, a changed reference, an addressed scale prior, and
+integer, text and categorical columns. A level the fit never saw is refused.
+
 `rk_coordinate_transport.jl` checks the public complete semantic RK/Stan
 coordinate map: scalar and population coefficients, categorical reference and
 cell-mean coding, grouping levels, random-effect scales and standardized draws,

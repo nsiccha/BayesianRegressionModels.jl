@@ -58,6 +58,20 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.186
+
+- A frozen replay of an `RKBRMI` fit with a random slope over a factor, such as
+  `(1 + factor(h) | a)`, now takes new rows that lack a fitted level of `h`, down
+  to one row. `reprocess(rk, new_data)` and `RKBRMI(model, state)` stopped with
+  "the new data changes the fitted RK program" or "has a single observed level".
+  The replay keeps the fit's coordinates, and its predictions are those of the
+  same rows inside a larger replay. A level the fit never saw is refused, and the
+  message names it. `SBBRMI` already replayed such rows.
+- A saved state from an earlier version replays such rows too, except with a slope
+  over a `CategoricalVector` of text: it does not say which declared levels the
+  fit observed. It still replays rows that hold every level. For other rows,
+  export it again from the fit (`brm_fitted_state`). The draws stay valid.
+
 ## 0.3.185
 
 - The sparse Laplace solver in `brm_laplace_problem` can now continue when

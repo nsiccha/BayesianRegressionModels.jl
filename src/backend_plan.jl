@@ -2708,6 +2708,20 @@ function _brm_fitted(fit, tag::Symbol, name::Symbol, values)
 end
 _brm_fitted_levels(name::Symbol, values) = _brm_fitted(_brm_fit_levels, :levels, name, values)
 
+# `_brm_fitted` for a fit an older exported state can lack. Such a state plans
+# with the replay's own values, as it did when it was exported: rows that lack a
+# fitted level then change its program, which is refused.
+function _brm_fitted_or_own(fit, tag::Symbol, name::Symbol, values)
+    frozen = _brm_frozen_replay()
+    older = frozen !== nothing && frozen.fits !== nothing &&
+        !(name in frozen.resample) && !haskey(frozen.fits, (tag, name))
+    older ? fit(values) : _brm_fitted(fit, tag, name, values)
+end
+# The sorted string levels of `factor(name)`, whose first one is the default
+# reference.
+_brm_fitted_string_levels(name::Symbol, values) = _brm_fitted_or_own(
+    raw -> _brm_fit_levels(_brm_factor_values(raw)), :factor_levels, name, values)
+
 # The plain grouping columns a shared `|ID|` names, in appearance order: more
 # than one when predictors on different row sets join its levels by label.
 _brm_joint_group_columns(declarations, id::Symbol) =
@@ -2894,7 +2908,7 @@ function _brm_categorical_term_block(term::ExprColumn{typeof(factor)})
     if ref isa AbstractString
         # Mirror of the population-columns default: an explicit `ref` naming
         # the first sorted level keeps the source block name.
-        fit = _brm_fit_levels(_brm_factor_values(parent(backing)))
+        fit = _brm_fitted_string_levels(name(inner), parent(backing))
         isempty(fit) && return name(inner)
         return ref == first(fit) ? name(inner) :
             Symbol(string(name(inner), "__ref_", ref))

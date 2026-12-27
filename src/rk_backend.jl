@@ -4499,13 +4499,21 @@ function _rk_ranef_dummies!(margins::Vector{_RKRanefMargin}, target::Symbol,
         # The thin layer derives levels from bound data, so only observed
         # levels cross (SB keeps unobserved declared levels as prior-only
         # coefficients; those columns contribute nothing observable).
-        observed = Set{Int}(_brm_apply_fitted_levels(fitted, raw))
-        [p for p in first_level:length(fitted) if p in observed]
+        # `factor(x)` over text codes the levels it observed.
+        column = get(data, source, raw)
+        observed = column isa CA.CategoricalVector ? _brm_fitted_or_own(
+            values -> unique(_brm_factor_values(values)), :observed_levels, source, column) :
+            map(_sb_level_value, fitted)
+        [p for p in first_level:length(fitted) if _sb_level_value(fitted[p]) in observed]
     else
         collect(first_level:length(fitted))
     end
     isempty(keep) && return 0
-    kept_values = fitted[keep]
+    kept_values = map(_sb_level_value, fitted[keep])
+    # The reference has no coefficient. Any other level needs one of the fit's.
+    _brm_apply_fitted_levels(first_level == 2 ? vcat(_sb_level_value(first(fitted)), kept_values) :
+        kept_values, raw; prefix="$prefix: $what slope `$source`")
+    raw isa _SBFittedLevels && (raw = raw.values)
     if raw isa CA.CategoricalVector
         length(unique(string.(kept_values))) == length(kept_values) || error(
             "$prefix: $what slope `$source` has distinct levels with the " *
@@ -4541,6 +4549,7 @@ function _rk_releveled_dummies!(margins::Vector{_RKRanefMargin}, target::Symbol,
     first_level == 2 && length(levels) < 2 && error(
         "$prefix: $what slope `factor($(origin.source); ...)` has a single " *
         "observed level, so a treatment contrast is empty")
+    _brm_apply_fitted_levels(levels, raw; prefix="$prefix: $what slope `$(origin.source)`")
     columns[origin.source] = raw
     for level in levels[first_level:end]
         push!(margins, _RKRanefMargin(target,
