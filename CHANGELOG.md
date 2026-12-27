@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.186
+
+- Adaptive centring now treats columns computed from data in the model body
+  like supplied columns. This fixes the limitation in the earlier
+  `popcoefnames` entry below. Covariates and factors enter group locations,
+  and a computed grouping such as `h = copy(g)` works in `(1 | h)`. This
+  also covers interactions and the inputs to `mo`, `rw` and `cdar`.
+- **Breaking:** WarmupHMC rejects older controls when a computed column
+  changes a centring location or the split of grouping means. For `RKBRMI`,
+  this also affects controls saved since the coefficient fix for `mo(u)`
+  or `factor(site)` with a computed `u` or `site`, even when the location
+  stayed the same. Resume with the original BRM revision or start a fresh
+  run. Posterior draws in model coordinates remain valid.
+
 ## Unreleased
 
 - **Breaking** for Stan models whose ordinal location predictor contains a
