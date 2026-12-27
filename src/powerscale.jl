@@ -83,7 +83,7 @@ _brm_powerscale_head_name(h) =
 # and anything the Julia evaluator below cannot price errors by NAME. An
 # accepted model has a provably complete joint prior; the BridgeStan identity
 # battery in `test/powerscale.jl` proves it per admitted shape.
-function _brm_powerscale_gate!(brmi::BRMI)
+function _brm_powerscale_gate!(brmi::BRMI; fitted=nothing)
     for spec in r2d2_priors(brmi)
         error("brm_powerscale_inputs: `$(spec.predictor)` carries an `r2d2` " *
               "variance decomposition, whose joint prior the Julia evaluator " *
@@ -122,6 +122,12 @@ function _brm_powerscale_gate!(brmi::BRMI)
             _brm_powerscale_gate_scalar!(key, lhs, rhs)
         else
             _brm_powerscale_gate_predictor!(key, rhs)
+            if rhs isa ExprColumn && (_sb_group_block_rhs(rhs) ||
+                                      isnothing(_sb_population_formula(brmi, key; fitted)))
+                error("brm_powerscale_inputs: predictor `$key` uses submodel ",
+                      "`$(_brm_powerscale_head_name(getf(rhs)))`, whose priors the ",
+                      "Julia evaluator does not cover. Use the refit comparison instead.")
+            end
         end
     end
     nothing
@@ -296,15 +302,11 @@ function _brm_powerscale_log_prior(brmi::BRMI, d::BRMDescriptor,
             acc[i] += (x < lower || x > upper) ? -Inf : logpdf(dist, x)
         end
     end
-    effect_overrides = _sb_effect_prior_overrides(brmi)
+    effect_overrides = _sb_effect_prior_overrides(d.plan)
     for entry in _brm_population_effect_entries(brmi)
         lp = entry.logical
-        labels = try
-            popcoefnames(brmi, lp)
-        catch err
-            error("brm_powerscale_inputs: cannot name the population " *
-                  "columns of `$lp`: $(sprint(showerror, err))")
-        end
+        layout = _sb_coefficient_layout(d.plan, lp)
+        labels = _sb_layout_labels(layout)
         isnothing(labels) && error(
             "brm_powerscale_inputs: `$lp` has no population columns " *
             "(internal coverage error)")
@@ -327,14 +329,11 @@ function _brm_powerscale_log_prior(brmi::BRMI, d::BRMDescriptor,
             acc .+= logpdf.(Normal(loc, scale),
                             @view draws[:, only(res.coordinates)])
         end
-        cat_map = try
-            _sb_cat_address_map(brmi, lp)
-        catch err
-            error("brm_powerscale_inputs: cannot map the categorical blocks " *
-                  "of `$lp`: $(sprint(showerror, err))")
-        end
+        # Count each fitted block once, even when a recoded factor also
+        # answers to the original column name.
         block_overrides = _sb_cat_effect_overrides(effect_overrides, lp)
-        for (col, block) in cat_map
+        for cat in layout.cats
+            col, block = cat.address, cat.emitted
             res = brm_population_effect_coordinates(d, lp, names; coefficient=col)
             priors = _brm_powerscale_cat_priors(
                 get(block_overrides, block, nothing),
@@ -418,7 +417,7 @@ and `descriptor` the `brm_descriptor(sb)` the assembly ran through.
 SAME transformed-parameter / generated-quantity settings, and the fit MUST
 have saved generated quantities (the pointwise log-likelihood twins live
 there). Models outside the covered surface in `src/powerscale.jl` (random
-effects, GPs, smooths, R2D2, non-Normal/non-Exponential priors, …) error by
+effects, GPs, smooths, submodels, R2D2, non-Normal/non-Exponential priors, …) error by
 name — a silently incomplete joint prior would be a wrong sensitivity, so
 there is no partial credit. Pair with the refit comparison from brm-use for
 those models.
@@ -427,7 +426,7 @@ function brm_powerscale_inputs(sb::SBBRMI, constrained_draws::AbstractMatrix,
                                constrained_names)
     _brm_check_draw_names(constrained_draws, constrained_names)
     brmi = sb.parent
-    _brm_powerscale_gate!(brmi)
+    _brm_powerscale_gate!(brmi; fitted=sb)
     d = brm_descriptor(sb)
     log_prior = _brm_powerscale_log_prior(brmi, d, constrained_draws,
                                           constrained_names)

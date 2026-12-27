@@ -7,20 +7,16 @@ function _rk_ast_r2d2m2_scale!(definitions, taken, reference, phi, r2, share,
         reference, phi, r2, share, variance; kernel=true)
 end
 
-function _rk_ast_r2d2m2_variance!(statements, taken, stem, column)
-    center = _rk_ast_fresh_name(string(stem, "_centered"), taken)
-    variance = _rk_ast_fresh_name(string(stem, "_variance"), taken)
-    n = Expr(:call, :length, column)
-    mean = Expr(:call, :/, Expr(:call, :sum, column), n)
-    push!(statements, Expr(:(=), center, Expr(:call, :.-, column, mean)))
-    push!(statements, Expr(:(=), variance,
-        Expr(:call, :/, Expr(:call, :sum, Expr(:call, :.*, center, center)),
-            Expr(:call, :-, n, 1))))
-    variance
-end
-
+# The column variances read the columns' fit-role twins, as a flat budget's do
+# (`_rk_ast_fitted_variance!`), so a frozen replay keeps the fit's.
 function _rk_ast_r2d2m2_population!(definitions, statements, taken, predictors, joint,
-        references, phi, r2, population_priors)
+        references, phi, r2, population_priors, fitted, fit_sources)
+    column_variance(stem, term, position) = let source = _rk_fit_of(fit_sources, only(term.columns))
+        column = position === nothing ? source :
+            _rk_ast_fitted_input!(fitted, _rk_ast_factor_indicator!(definitions, statements,
+                taken, stem, term, position; column=source), source)
+        _rk_ast_fitted_variance!(definitions, statements, taken, fitted, column)
+    end
     for (target, allocation) in joint.predictors
         predictor = only(p for p in predictors if p.name === target)
         reference = references[allocation.ref_index]
@@ -33,9 +29,7 @@ function _rk_ast_r2d2m2_population!(definitions, statements, taken, predictors, 
             position = term.kind === :factor ?
                 only(findall(==(label), term.options.labels)) : nothing
             stem = string(target, "_", label, "_r2d2")
-            column = position === nothing ? only(term.columns) :
-                _rk_ast_factor_indicator!(definitions, statements, taken, stem, term, position)
-            variance = _rk_ast_r2d2m2_variance!(statements, taken, stem, column)
+            variance = column_variance(stem, term, position)
             scale = _rk_ast_fresh_name(string(target, "_", label, "_r2d2_scale"), taken)
             push!(statements, Expr(:(=), scale,
                 _rk_ast_r2d2m2_scale!(definitions, taken, reference, phi, r2, share, variance)))
@@ -56,24 +50,13 @@ function _rk_ast_r2d2m2_population!(definitions, statements, taken, predictors, 
         for contrast in allocation.cats
             contrast.n_contrasts == 0 && continue
             term = only(t for t in predictor.terms if t.kind === :factor &&
-                t.addressee === contrast.address)
-            columns = if haskey(term.options, :index)
-                [_rk_ast_factor_indicator!(definitions, statements, taken,
-                    string(target, "_", contrast.address, "_r2d2_", position), term, position)
-                    for position in eachindex(term.options.labels)]
-            else
-                col = only(term.columns)
-                K = contrast.n_contrasts + 1
-                positions = [i for i in 1:K if i != term.options.drop]
-                [Expr(:call, :brm_dummy, col,
-                    Expr(:ref, Expr(:call, :levels, col), i)) for i in positions]
-            end
-            length(columns) == contrast.n_contrasts || error(
+                _rk_r2d2_contrast_label(contrast) in t.options.labels)
+            length(term.options.labels) == contrast.n_contrasts || error(
                 "RK backend: R2D2 contrast order differs from the shared allocation")
             scales = Symbol[]
-            for (index, column) in enumerate(columns)
+            for index in eachindex(term.options.labels)
                 stem = string(target, "_", contrast.address, "_r2d2_", index)
-                variance = _rk_ast_r2d2m2_variance!(statements, taken, stem, column)
+                variance = column_variance(stem, term, index)
                 scale = _rk_ast_fresh_name(string(stem, "_scale"), taken)
                 push!(statements, Expr(:(=), scale,
                     _rk_ast_r2d2m2_scale!(definitions, taken, reference, phi, r2,
@@ -128,7 +111,7 @@ end
 # entry, n)` for `reference * sqrt(phi[entry] * r2 / (1 - r2))` over an
 # `n`-entry share simplex, or `(; free)` for a margin's own sampled scale.
 function _rk_ast_ranef_r2d2!(definitions, statements, bucket, tau, bindings, taken,
-        predictors, population_priors; stem_base=tau)
+        predictors, population_priors, fitted, fit_sources; stem_base=tau)
     decomposition = bucket.decomposition
     scales = Any[nothing for _ in bucket.margins]
     specs = Any[nothing for _ in bucket.margins]
@@ -159,7 +142,8 @@ function _rk_ast_ranef_r2d2!(definitions, statements, bucket, tau, bindings, tak
         end
         decomposition.joint === nothing ||
             _rk_ast_r2d2m2_population!(definitions, statements, taken, predictors,
-                decomposition.joint, references, phi, r2, population_priors)
+                decomposition.joint, references, phi, r2, population_priors, fitted,
+                fit_sources)
     end
     # Partial ICC allocations retain a sampled Normal kernel on each
     # unclaimed positive scale; no unused SD parameters are introduced.

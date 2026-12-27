@@ -573,6 +573,11 @@ random-effect cell (`family = :ranef`) has:
   entries all had weight 1: a reader of the old field fails on the missing
   field instead of rebuilding a different map.)
 
+Columns computed from data in the model body enter the same projections as
+supplied columns. For example, with `x = log.(dose)` and `mu ~ 1 + x + (1 | g)`,
+the weight of the slope of `x` in each intercept cell is the group mean of
+`log.(dose)`.
+
 A population cell (`family = :pop`, one per population coefficient whose prior
 scale is a parameter: an R2D2 coefficient, a `Normal(m, s)` coefficient with a
 sampled `s`, a Horseshoe coefficient) has `cell`, `family`, `block`, `binding`

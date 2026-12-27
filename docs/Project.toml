@@ -58,16 +58,16 @@ rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.ReactiveKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 
 [sources.ReactiveKernelsJAX]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsJAX"
 
 [sources.ReactiveKernelsCpp]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsCpp"
 
 [sources.ReactiveKernelsPPL]

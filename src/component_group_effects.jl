@@ -476,13 +476,14 @@ end
 # a block with such a budget; structured and group-level terms are not part of it.
 function _brm_check_member_budgets(axis, component, call)
     isempty(axis.budgets) && return nothing
-    instance = _brm_component_instance(component, call)
+    instance = _brm_coefficient_formula(_brm_component_instance(component, call))
     for (; target, id, include) in axis.budgets
+        layout = _sb_coefficient_layout(instance, target)
+        isnothing(layout) && continue
         labels = Symbol[]
         :population in include && append!(labels,
-            filter(!=(:Intercept), something(_sb_popcoefnames(instance, target), Symbol[])))
-        :contrasts in include && append!(labels,
-            (e.address for e in something(_sb_cat_entries(instance, target), NamedTuple[])))
+            (c.label for c in layout.columns if c.label !== :Intercept))
+        :contrasts in include && append!(labels, (e.address for e in layout.cats))
         isempty(labels) || throw(ArgumentError(
             "the parent's `sd(:, $id) ~ r2d2(...; include=...)` allocates the population " *
             "coefficients of every predictor in `|$id|`, but the members of " *

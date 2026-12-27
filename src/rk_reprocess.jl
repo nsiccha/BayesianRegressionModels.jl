@@ -206,9 +206,11 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     rebound = _brm_rebind_brmi(parent(rk), data)
     _, fitted = _brm_resolve_constants(parent(rk); prefix)
     constants = Dict{Symbol,Any}(c.name => c.value for c in fitted)
+    frozen = _BRMFrozenReplay(training, groups)
     plan = _brm_with_frozen_replay(_RKFrozenPlanning(rebound, constants,
         (_rk_completion_request(rk.plan), car_units), _rk_regression(rk.plan).inactive),
-        _BRMFrozenReplay(training, groups))
+        frozen)
+    replay_rows = _RKReplayRows(rebound, constants, frozen)
     retained = _rk_retained_program(rk)
     # This emission's coordinate inventory is the replay's, so preparing the
     # replay (its start, its preparation point) emits nothing again.
@@ -230,7 +232,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
         (; fit, data=_brm_sealed_data(new_data))
     end
     replay = _rk_seed_coordinate_records!(RKBRMI(parent(rk), plan, rk.model; program,
-        source=brm_source(rk), model_plan=rk.model_plan, generated_design,
+        source=brm_source(rk), model_plan=rk.model_plan, generated_design, replay_rows,
         draw_binding=compatible ? rk.prepared.draw_binding : Ref(nothing)), records)
     # Same coordinates, so the fit's draws mean the same thing on the replay.
     # Resampled groups size their effects by the new data's levels; a
@@ -255,7 +257,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
         # draws keep their meaning where they did.
         return _rk_seed_coordinate_records!(RKBRMI(parent(rk), plan,
             _rk_rebuild_model(replay); program=replay.program, bound=replay.bound,
-            source=brm_source(rk), model_plan=plan, generated_design,
+            source=brm_source(rk), model_plan=plan, generated_design, replay_rows,
             draw_binding=compatible ? rk.prepared.draw_binding : Ref(nothing)), records)
     end
     # A forecast replay's coordinates are its own (the design's missing
@@ -264,7 +266,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     # fit's translated program.
     _rk_seed_coordinate_records!(RKBRMI(parent(rk), plan, _rk_rebuild_model(replay);
         program=replay.program, bound=replay.bound, source=brm_source(rk),
-        model_plan=plan), records)
+        model_plan=plan, replay_rows), records)
 end
 
 """
@@ -670,9 +672,6 @@ end
 
 function _rk_check_replay_groupings(plan, groups::Set{Symbol}; prefix)
     for bucket in _rk_regression(plan).ranef_buckets
-        bucket.decomposition === nothing || error(
-            "$prefix: a random-effect R2D2M2 budget (`sd(...) ~ r2d2(...)`) does " *
-            "not freeze its column variances yet; rebuild with `freeze_constants=false`")
         grouping = bucket.grouping
         grouping.form === :plain && continue
         columns = Symbol[grouping.columns...]
@@ -744,6 +743,29 @@ function (p::_RKFrozenPlanning)()
     p.extend === nothing && return plan
     completions, car_units = p.extend
     _rk_plan_car_units(_rk_plan_completions(plan, completions), car_units)
+end
+
+# The model bound to a replay's rows, and the fit's levels, anchors and constants
+# those rows are read with. Planning read them so. What is computed from the
+# rows later, as the designs adaptive centring projects on, does too
+# (`_rk_on_own_rows`).
+struct _RKReplayRows
+    brmi::Any
+    constants::Dict{Symbol,Any}
+    frozen::_BRMFrozenReplay
+    Base.@nospecializeinfer _RKReplayRows(@nospecialize(brmi), constants, frozen) =
+        new(brmi, constants, frozen)
+end
+
+# `f(brmi)` on the model bound to the rows `rk.plan` holds.
+function _rk_on_own_rows(f, @nospecialize(rk::RKBRMI))
+    rows = rk.replay_rows
+    rows === nothing && return f(rk.parent)
+    _brm_with_frozen_replay(rows.frozen) do
+        # As the fit's `parent`: constants evaluated, prior addresses resolved.
+        f(_brm_resolve_prior_addresses(_brm_evaluate_constants(rows.brmi;
+            fitted=(name, _source) -> get(rows.constants, name, nothing))))
+    end
 end
 
 # Replay data with some values supplied by the backend: an omitted response

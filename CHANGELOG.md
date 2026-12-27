@@ -12,54 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## Unreleased
-
-- Fixed: `hsgp(x, z; domain = ((x_lo, x_hi), (z_lo, z_hi)))` accepts data fields as the
-  bounds, as one axis did (`domain = (lo, hi)`). It stopped with "expects one
-  `(lower, upper)` pair per axis". A frozen replay checks each bound against the fit's,
-  as it does for one axis.
-- Fixed: the members of a keyed collection (`name[record.key] ~ component(record)`) keep
-  the docstring of their component in the emitted program and in `jax_source`. The
-  densities BRM writes for a censored delay and for a `weighted` observation of a
-  family with its own density now have one too. The models and their stored fits are
-  unchanged.
-- Fixed: `brm_svi_resume` continues a checkpoint of BRM 0.3.166 or earlier whose table
-  held one array for several rows of a column, such as `x = fill(grid, n)`. Since
-  0.3.167 a model copies each row, and the checkpoint was refused with "its bound data
-  or frozen preprocessing (x)".
-- Fixed: `brm_cut_family(inputs, downstream, data, upstream, U)` could take 25 minutes
-  to compile when it was the first call of a Julia process that replays a fit. Julia
-  analysed the comparison with older spellings of a stored program again for every way
-  the spellings nest.
-- `brm_description` writes the domain of an `hsgp` with the page's `digits`:
-  the half-width gets that many significant digits, and the center is rounded
-  to the same decimal place. The text says so where the center has other digits
-  than the rest of the page. Before, both had five digits whatever `digits`
-  said (`c = -4.79982` where four digits give `c = -4.7998`).
-- Code of `RKBRMI` that a package image holds, from the opt-in precompile
-  workload or from a package's own, stays valid when StanBlocks loads and when
-  a model defines `_rk_observation_source!`, `_rk_callable_source!` or
-  `_rk_submodel_rhs!` for its own families and functions. BRM asked these
-  functions directly, so Julia discarded the callers with each new method, the
-  largest compiled function among them. StanBlocks before 0.2.137 still
-  discards the same code for a reason of its own.
-- The table of effective priors that `brm_description_markdown` writes has its
-  third column, "Prior listing", only when `prior_anchors` gives at least one
-  prior a link. Without links the table has two columns. Before, the third
-  column was always there and could be empty in every row.
-- When RKBRMI refuses a fitted state because this version emits the model
-  differently, the message now also says when to refit instead of exporting the
-  state again. An RKBRMI fit from before 0.3.106 with
-  `effect(lp, :) ~ r2d2(...)` and group effects is such a case: its draws are
-  of another model.
-- Opening a stored fit (`RKBRMI(model, state::BRMFittedState)`) recovers its
-  plan faster, above all for a state with smooth terms that BRM 0.2.440 or
-  earlier exported. BRM compares the stored program with that spelling first,
-  where it tried every later one before it, prints each program once per
-  comparison, and copies its expressions at a fraction of the cost. Which
-  states open, and what they open as, is unchanged.
-
-## 0.3.178
+## 0.3.187
 
 - **Breaking:** use [nsiccha/jax commit `d9060efac`](https://github.com/nsiccha/jax/commit/d9060efacb6acdeebb650b6a57f6eb9b34c3f1e4)
   on `jax-v0.12.2-fleet-repairs` for exported models that check response
@@ -122,6 +75,179 @@ instead of failing at run time.
   building the library directly from Stan code.
 - In the web app, a click on an example reloads the tab that is open. It always
   went back to the first tab.
+
+## 0.3.186
+
+- Adaptive centring now treats columns computed from data in the model body
+  like supplied columns. This fixes the limitation in the earlier
+  `popcoefnames` entry below. Covariates and factors enter group locations,
+  and a computed grouping such as `h = copy(g)` works in `(1 | h)`. This
+  also covers interactions and the inputs to `mo`, `rw` and `cdar`.
+- **Breaking:** WarmupHMC rejects older controls when a computed column
+  changes a centring location or the split of grouping means. For `RKBRMI`,
+  this also affects controls saved since the coefficient fix for `mo(u)`
+  or `factor(site)` with a computed `u` or `site`, even when the location
+  stayed the same. Resume with the original BRM revision or start a fresh
+  run. Posterior draws in model coordinates remain valid.
+
+## Unreleased
+
+- Fixed: `hsgp(x, z; domain = ((x_lo, x_hi), (z_lo, z_hi)))` accepts data fields as the
+  bounds, as one axis did (`domain = (lo, hi)`). It stopped with "expects one
+  `(lower, upper)` pair per axis". A frozen replay checks each bound against the fit's,
+  as it does for one axis.
+- Fixed: the members of a keyed collection (`name[record.key] ~ component(record)`) keep
+  the docstring of their component in the emitted program and in `jax_source`. The
+  densities BRM writes for a censored delay and for a `weighted` observation of a
+  family with its own density now have one too. The models and their stored fits are
+  unchanged.
+- Fixed: `brm_svi_resume` continues a checkpoint of BRM 0.3.166 or earlier whose table
+  held one array for several rows of a column, such as `x = fill(grid, n)`. Since
+  0.3.167 a model copies each row, and the checkpoint was refused with "its bound data
+  or frozen preprocessing (x)".
+- Fixed: `brm_cut_family(inputs, downstream, data, upstream, U)` could take 25 minutes
+  to compile when it was the first call of a Julia process that replays a fit. Julia
+  analysed the comparison with older spellings of a stored program again for every way
+  the spellings nest.
+- **Breaking** for Stan models whose ordinal location predictor contains a
+  bare text factor. With three levels, `eta ~ 0 + period + x` now fits two
+  contrasts for `period`. The thresholds supply the intercept. The model
+  loses one coefficient, so refit it before using draws with the new design.
+
+- `popcoefnames` and `effect` priors recognize columns computed from data
+  in a model body. For example, `diet = copy(code)` gives `mo(diet)` the
+  label `:mo_diet`, and a computed integer factor keeps its own contrast
+  block. Coefficient queries, start values and power scaling use the fitted
+  columns. On text data, `effect(w, x & g)` reaches all the interaction
+  columns in `w ~ 1 + x + x & factor(g)` for both `~` and `.~`.
+  Adaptive centring can still miss a computed column, which can slow
+  sampling without changing the model.
+
+- Model descriptions omit unused equations for bounded vector priors.
+
+- `brm_description` writes the domain of an `hsgp` with the page's `digits`:
+  the half-width gets that many significant digits, and the center is rounded
+  to the same decimal place. The text says so where the center has other digits
+  than the rest of the page. Before, both had five digits whatever `digits`
+  said (`c = -4.79982` where four digits give `c = -4.7998`).
+- Code of `RKBRMI` that a package image holds, from the opt-in precompile
+  workload or from a package's own, stays valid when StanBlocks loads and when
+  a model defines `_rk_observation_source!`, `_rk_callable_source!` or
+  `_rk_submodel_rhs!` for its own families and functions. BRM asked these
+  functions directly, so Julia discarded the callers with each new method, the
+  largest compiled function among them. StanBlocks before 0.2.137 still
+  discards the same code for a reason of its own.
+- The table of effective priors that `brm_description_markdown` writes has its
+  third column, "Prior listing", only when `prior_anchors` gives at least one
+  prior a link. Without links the table has two columns. Before, the third
+  column was always there and could be empty in every row.
+- When RKBRMI refuses a fitted state because this version emits the model
+  differently, the message now also says when to refit instead of exporting the
+  state again. An RKBRMI fit from before 0.3.106 with
+  `effect(lp, :) ~ r2d2(...)` and group effects is such a case: its draws are
+  of another model.
+- Opening a stored fit (`RKBRMI(model, state::BRMFittedState)`) recovers its
+  plan faster, above all for a state with smooth terms that BRM 0.2.440 or
+  earlier exported. BRM compares the stored program with that spelling first,
+  where it tried every later one before it, prints each program once per
+  comparison, and copies its expressions at a fraction of the cost. Which
+  states open, and what they open as, is unchanged.
+
+## 0.3.185
+
+- The sparse Laplace solver in `brm_laplace_problem` can now continue when
+  the conditional mode sits at a sharp corner for part of the search. It
+  could previously return `-Inf` even when the mode was smooth at full
+  likelihood weight. The final convergence and curvature checks still apply.
+
+## 0.3.183
+
+- `BayesianRegressionModels.emit_rk_artifact(rk; case_id)` saves the final
+  plan and source of `rk = RKBRMI(brmi)`. Use it to replay a fit or compare
+  its coordinates with Stan. The existing call on `brmi` captures source
+  before activity analysis, when effects shared with an absent response
+  can still be in the sampled block.
+- When a random-effect block has different numbers of margins in RK and
+  Stan, `brm_coordinate_transport` now throws `BRMCoordinateTransportError`
+  with reason `:parameterization_mismatch`. The message keeps both counts.
+
+## 0.3.182
+
+- `RKBRMI` now builds a model with `factor(x; ref=...)` whose contrasts share
+  a budget `sd(...) ~ r2d2(...; include=(:population, :contrasts))` with the
+  random effects. It stopped with "Collection is empty, must contain exactly 1
+  element". Each contrast takes the share and the variance of its own level,
+  as with `SBBRMI`.
+
+## 0.3.181
+
+- An `RKBRMI` fit whose random-effect scales share an R2D2 budget
+  (`sd(...) ~ r2d2(...)`) can now be replayed on new rows, by
+  `reprocess(rk, new_data)`, by `RKBRMI(model, state)` and with
+  `resample_groups`. Every such replay was refused. A budget with
+  `include=(:population, ...)` keeps the fit's column variances, so the prior
+  of the fit's draws does not depend on the new rows. A random slope over a
+  factor still needs every fitted level of that factor in the new rows.
+- **Breaking:** a saved state (`brm_fitted_state`) of a fit with
+  `sd(...) ~ r2d2(...; include=...)` from an earlier version is refused, since
+  it holds no variances. Export it again from the fit with this version. The
+  draws stay valid. In `rk_bound_data`, these variances are now named after
+  their column, as for `effect(lp, :) ~ r2d2(...)`: `x_fit_var`, not
+  `mu_x_r2d2_variance`.
+- `RKBRMI` now builds an `effect(lp, :) ~ r2d2(...)` budget over a column that
+  `standardize`, `zscale` or `center` computes. It stopped with "assignment
+  references unknown name x_fit_fit".
+- An `RKBRMI` replay on a single row, or on rows where `x` is constant, now
+  accepts a random slope over `standardize(x)` or `zscale(x)`. It stopped with
+  "requires at least two training values" or "requires nonzero sample
+  variance".
+
+## 0.3.180
+
+- **Breaking:** adaptive centering of a replayed `RKBRMI`, from
+  `reprocess(rk, new_data)` or `RKBRMI(model, state)`, now follows the
+  replay's own rows, with the fit's levels, standardization and constants. It
+  used to read the fitted rows, or no projection at all when the two had
+  different numbers of rows. Inside a record component it read the new rows,
+  but standardized them anew. Posterior draws in model coordinates are not
+  affected. Where a location moved, the saved controls of a run on such a
+  replay are refused: resume it with the original version, or start a fresh
+  run. Controls of runs on the fitted data stay valid.
+- `adaptive_centering_cells` and `rk_centering_cells` now accept a
+  `reprocess` replay that leaves out a fitted group. They stopped with "has
+  more rows of draws in the RK layout". The group keeps its coordinates and is
+  centred on its matched population coefficients.
+- `adaptive_centering_problem` of a model with a `cdar` term now accepts a
+  replay with another number of rows. It stopped with "cdar level coordinates
+  cannot project the population coefficient(s)".
+- `rk_centering_cells` now covers a random-effect block in which one group
+  cannot identify a slope, such as a group whose `x` is always 0. It used to
+  list the whole block in `skipped`.
+
+## 0.3.179
+
+- `rk_centering_cells` now covers a record component's random effects when
+  their predictor also has a population factor, as in
+  `base ~ 1 + factor(config.h) + (1 | config.unit)`. It used to list them in
+  `skipped`. Records may hold different levels of the factor.
+
+## 0.3.177
+
+- `rk_centering_cells` now covers random-effect blocks with factor slopes,
+  such as `(1 + factor(h) | a)`. It used to list every cell of the grouping in
+  `skipped`, the intercept's included. In `design`, `columns` names a factor
+  slope as `(; column, level)`, the data column and fitted level of its
+  indicator. Entries for other slopes are unchanged. Code that reads `columns`
+  or `column` as names should accept this form.
+
+## 0.3.176
+
+- `RKBRMI` now builds a random-effect block with factor slopes and
+  `sd(...) ~ r2d2(...)` scales whatever the factor's levels are. Text levels,
+  integer levels other than `1:K`, a changed reference and reordered
+  categorical levels stopped with "R2D2 margin order differs from the shared
+  allocation". Each slope takes the share of its own fitted level, as with
+  `SBBRMI`. Models that already built are unchanged.
 
 ## 0.3.175
 

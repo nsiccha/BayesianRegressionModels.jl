@@ -365,23 +365,27 @@ function _brm_constant_value(value::AbstractArray)
 end
 
 """
-    _brm_resolve_constants(brmi; fitted, prefix) -> (resolved, constants)
+    _brm_resolve_constants(brmi; fitted, require_fitted, prefix) -> (resolved, constants)
 
 Replace every `name = constant(expr)` declaration of `brmi` by a data field
 holding its value (a scalar or an array). `fitted(name, source)` returns a
 value restored from a fitted model, or `nothing` to take the model's own
-(`_brm_evaluate_constant`). Returns the resolved `BRMI` and one `(; name, value, source,
+(`_brm_evaluate_constant`). With `require_fitted=true`, the model's own value
+must already be bound. Returns the resolved `BRMI` and one `(; name, value, source,
 node)` per constant, in formula order. A model without constants is returned
 unchanged.
 """
 Base.@nospecializeinfer function _brm_resolve_constants(@nospecialize(brmi::BRMI);
-        fitted=(_name, _source) -> nothing, prefix::AbstractString="BRM")
+        fitted=(_name, _source) -> nothing, require_fitted::Bool=false, prefix::AbstractString="BRM")
     resolved = Any[]
     for (key, op) in _brm_operation_entries(brmi)
         op isa NamedColumn && _brm_is_constant_declaration(parent(op)) || continue
         node = last(getargs(parent(op), 2))
         source = _brm_constant_source(node)
         value = fitted(key, source)
+        if require_fitted && isnothing(value) && isnothing(first(getargs(node)).outcome)
+            error("$prefix: missing fitted constant `$key`. Rebuild the model that produced the draws.")
+        end
         isnothing(value) && (value = _brm_evaluate_constant(key, node; prefix))
         push!(resolved, (; name=key, value, source, node))
     end

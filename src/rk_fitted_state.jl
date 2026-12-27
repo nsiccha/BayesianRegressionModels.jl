@@ -1347,10 +1347,12 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     emitted = _rk_emit_ast(plan; documentation, coordinates=records)
     # The roles RKPPL finds in a candidate program, lowered once with the state's
     # fitted values. A program of another spelling than the state's does not
-    # define the names those values freeze, so it has no roles to read here.
+    # define the names those values freeze, or reads a value the state does not
+    # hold, so it has no roles to read here.
     known_roles = IdDict{Any,Any}()
     roles(candidate, candidate_plan) = get!(known_roles, candidate) do
-        _rk_defines_frozen(candidate, retained) ?
+        _rk_defines_frozen(candidate, retained) &&
+            _rk_reads_only_held(candidate, candidate_plan, state) ?
             _rk_emitted_roles(candidate, candidate_plan, retained) : nothing
     end
     # The model stated whole, in this spelling or an earlier one, is the stored
@@ -1384,7 +1386,8 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     _rk_check_replay_terms(plan, groups; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
     _rk_check_member_replay_groups(template, records, state.fitted.values, new_data, groups; prefix)
-    plan, emitted, state
+    plan, emitted, state, _RKReplayRows(rebound, state.constants,
+        _BRMFrozenReplay(training, groups, fits, nothing))
 end
 
 # The completion parametrization a stored program was written in, as
@@ -1931,6 +1934,18 @@ function _rk_defines_frozen(emitted, frozen)
     all(in(defined), keys(frozen.values))
 end
 
+# Whether `state` holds every fitted value that a statement of `emitted` reads.
+# One from a version that kept fewer of them does not.
+function _rk_reads_only_held(emitted, plan, state)
+    fitted = _rk_fitted_definitions(emitted, plan,
+        Set{Symbol}(keys(_rk_plan_fit_inputs(plan))))
+    held = keys(state.fitted.values)
+    all(_rk_statement_reads(emitted, plan)) do (statement, reads)
+        _rk_fitted_definition(statement, fitted) !== nothing ||
+            all(name -> !haskey(fitted, name) || name in held, reads)
+    end
+end
+
 # Of two (stored, replay) pairs, the one whose replay agrees longer with the
 # stored program. With `shared`, at the same first difference, the one with fewer
 # statements only one side has.
@@ -2140,7 +2155,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     template = _rk_fitted_constant_fields(template, state)
     groups = _rk_resample_group_set(template, resample_groups; prefix)
     # A replay of a data-free backend keeps the roles that backend was stated in.
-    plan, emitted, state = _rk_fitted_replay_plan(template, new_data, state;
+    plan, emitted, state, replay_rows = _rk_fitted_replay_plan(template, new_data, state;
         resample_groups=groups, prefix,
         inactive=previous === nothing ? nothing : _rk_regression(previous.plan).inactive)
     # A state opened with resampled groups is a model of its own rows: a window of
@@ -2160,6 +2175,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     model_plan = previous !== nothing && model === previous.model ? previous.model_plan : plan
     backend = RKBRMI(_brm_resolve_optional_priors(template), plan, model;
         program, bound, source=template, fitted=_RKFittedReplay(state, frozen, groups), model_plan,
+        replay_rows,
         draw_binding=previous !== nothing && isempty(groups) &&
             (coordinates !== :bridged || _rk_completion_rows(plan) == fit_rows) ?
             previous.prepared.draw_binding : Ref(nothing))

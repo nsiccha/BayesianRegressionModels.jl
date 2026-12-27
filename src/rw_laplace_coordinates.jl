@@ -57,7 +57,8 @@ function _brm_laplace_field_plan(p::_RKStructuralPlan, selected)
             _RKTermSpec(t.kind, t.columns, merge(t.options, (; field_coordinates=true)),
                 t.addressee, t.label)
         end
-        _RKPredictorSpec(predictor.name, predictor.link, terms, predictor.label, predictor.row_source)
+        _RKPredictorSpec(predictor.name, predictor.link, terms, predictor.label,
+            predictor.row_source, predictor.coefficient_order)
     end
     _RKStructuralPlan(p.responses, predictors, p.population_priors, p.parameters,
         p.assignments, p.derived, p.columns, p.n_obs, p.ranef_buckets, p.vector_parameters,
@@ -80,7 +81,8 @@ function _brm_laplace_working_backend(rk, plan)
     emitted = _rk_emit_ast(plan; documentation=brm_documentation(brm_source(rk)))
     frozen = rk.fitted === nothing ? nothing : rk.fitted.frozen
     program, bound, model = _rk_fitted_build(emitted, plan, frozen, nothing)
-    working = RKBRMI(parent(rk), plan, model; program, bound, source=brm_source(rk), fitted=rk.fitted)
+    working = RKBRMI(parent(rk), plan, model; program, bound, source=brm_source(rk),
+        fitted=rk.fitted, replay_rows=rk.replay_rows)
     _rk_layout_coordinate_names(working) == _rk_layout_coordinate_names(rk) ||
         error("Laplace integration changed the model's coordinate order")
     working

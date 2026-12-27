@@ -47,7 +47,7 @@ mutable struct BRMAdaptiveCenteringState{N} <: _BRMRanefCenteringState{N}
     extended::Bool
     pair_offset::Vector{Float64}
     location_cells::Vector{Int}
-    factor_slopes_changed::Bool
+    location_rule::Int
 end
 
 # Pairs are block-major, then group-major, then term-major. `pair_mixing[p]`
@@ -102,8 +102,8 @@ function _ranef_pair_layout(blocks, locations=nothing, originals=blocks)
      # written.
      containers[end] || any(!iszero, pair_offset) || !isempty(location_cells),
      pair_offset, location_cells,
-     !isnothing(locations) && any(l -> l isa BRM._AdaptiveRanefLocations &&
-                                       l.factor_slopes_changed, locations))
+     isnothing(locations) ? 0 : maximum(l -> l isa BRM._AdaptiveRanefLocations ?
+                                             l.location_rule : 0, locations; init=0))
 end
 
 # `location_cells[j]` is the pair of the population cell (`:pop` block,
@@ -622,7 +622,7 @@ mutable struct BRMR2D2AdaptiveCenteringState{N} <: _BRMRanefCenteringState{N}
     extended::Bool
     pair_offset::Vector{Float64}
     location_cells::Vector{Int}
-    factor_slopes_changed::Bool
+    location_rule::Int
 end
 
 BRMR2D2AdaptiveCenteringState(blocks, locations=nothing) =
@@ -4195,25 +4195,32 @@ const _RanefMap = WarmupHMC.IndexedReparametrization{<:AbstractVector{<:Pair{Int
 const _WindowMap = Union{BRMOrderedCenteringReparametrization,
                          BRMTotalsBesideCenteringReparametrization}
 
-_factor_slopes_changed(s::_BRMRanefCenteringState) = s.factor_slopes_changed
-_factor_slopes_changed(s::BRMJointAdaptiveCenteringState) = _factor_slopes_changed(s.ranef)
-_factor_slopes_changed(ir::_RanefMap) = !isempty(ir.pairs) &&
-    _factor_slopes_changed(_accessor_state(last(first(ir.pairs)).args[1]))
-_factor_slopes_changed(ir::BRMOrderedCenteringReparametrization) = _factor_slopes_changed(ir.state)
-_factor_slopes_changed(ir::BRMTotalsBesideCenteringReparametrization) =
-    _factor_slopes_changed(ir.primary)
+_location_rule(s::_BRMRanefCenteringState) = s.location_rule
+_location_rule(s::BRMJointAdaptiveCenteringState) = _location_rule(s.ranef)
+_location_rule(ir::_RanefMap) = isempty(ir.pairs) ? 0 :
+    _location_rule(_accessor_state(last(first(ir.pairs)).args[1]))
+_location_rule(ir::BRMOrderedCenteringReparametrization) = _location_rule(ir.state)
+_location_rule(ir::BRMTotalsBesideCenteringReparametrization) = _location_rule(ir.primary)
 
-const _FACTOR_SLOPES = :brm_factor_slopes_v1
-_checkpoint_controls(ir, values) = _factor_slopes_changed(ir) ?
-    (; factor_slopes=_FACTOR_SLOPES, values) : values
+# By rule (`BRM._AdaptiveRanefLocations`), what the saved controls carry, and what
+# differs. Checkpoints hold the field name `factor_slopes` since 0.3.175.
+const _LOCATION_RULES = ((:brm_factor_slopes_v1, "factor-slope locations"),
+                         (:brm_replay_rows_v1, "locations on this replay's rows"),
+                         (:brm_computed_columns_v1, "locations that read a computed column"))
+function _checkpoint_controls(ir, values)
+    rule = _location_rule(ir)
+    rule == 0 ? values : (; factor_slopes=first(_LOCATION_RULES[rule]), values)
+end
 
 function _checked_controls(ir, controls)
-    changed = _factor_slopes_changed(ir)
-    tagged = controls isa NamedTuple && keys(controls) == (:factor_slopes, :values) &&
-             controls.factor_slopes === _FACTOR_SLOPES
-    changed == tagged || throw(ArgumentError(
-        "BRM factor-slope locations differ from the checkpoint. Resume with the " *
-        "original BRM version or start a fresh run. Supply initial values via centeredness."))
+    rule = _location_rule(ir)
+    tagged = controls isa NamedTuple && keys(controls) == (:factor_slopes, :values)
+    saved = tagged ? something(findfirst(r -> first(r) === controls.factor_slopes,
+                                         _LOCATION_RULES), -1) : 0
+    rule == saved || throw(ArgumentError(
+        "BRM $(last(_LOCATION_RULES[max(rule, saved, 1)])) differ from the checkpoint. " *
+        "Resume with the original BRM version or start a fresh run. Supply initial " *
+        "values via centeredness."))
     tagged ? controls.values : controls
 end
 

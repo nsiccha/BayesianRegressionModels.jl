@@ -82,9 +82,9 @@ and 4 against 3. If the population and group terms use different references
 or a group lacks a level, inspect the weights in each cell's `location.terms`.
 They come from the fit on that group's rows.
 
-The separate RK chart returned by `rk_centering_cells` still skips a
-grouping with factor slopes. Check `skipped` before using its endpoints.
-The native cells and WarmupHMC wrapper support these slopes.
+The separate RK chart returned by `rk_centering_cells` covers these slopes
+too. Its `design` lists each as `(; column, level)`, the data column and
+fitted level whose indicator the slope multiplies.
 
 Earlier versions could omit these contributions or use another level's
 coefficient. If the correction changes a location, WarmupHMC rejects the
@@ -95,6 +95,31 @@ coordinates remain valid. With grouping means separated, a contribution
 common to all groups can cancel in the contrasts. The compatibility check
 uses the resulting locations. Turning off `block_means` leaves the factor
 correction in place.
+
+From BRM 0.3.186, a column computed from data in the model body enters the
+locations like a supplied column. For example, with `x = log.(dose)` and
+`mu ~ 1 + x + (1 | g)`, the slope of `x` contributes to each group’s
+intercept location with weight equal to the group mean of `log.(dose)`.
+
+WarmupHMC rejects older controls when this changes a location or the split
+of grouping means. There is one extra case on `RKBRMI`. Between the
+coefficient fix and this release, `mo(u)` with a computed `u` and
+`factor(site)` with a computed `site` could already use the new locations.
+Their controls lack the new marker, so they too require the original BRM
+revision to resume. Alternatively, start a fresh run. Draws already in
+model coordinates remain valid.
+
+A replay of an `RKBRMI` fit, `reprocess(rk, new_data)` or
+`RKBRMI(model, state)`, has the cells of a model fitted on the replay's rows.
+Each group's weights come from its rows there, read with the fit's levels,
+standardization and constants. A fitted group without rows in the replay
+keeps its coordinates, and its cells are centred on their matched population
+coefficients alone. `rk_centering_cells` covers these replays.
+
+Through 0.3.179 these cells read the fitted rows instead, and those inside a
+record component standardized the new rows anew. Where that changes a location,
+WarmupHMC also rejects the controls of a run on such a replay. Runs on the
+fitted data are not affected.
 
 When two groupings vary the same coefficient, as in
 `mu ~ 1 + (1 | a) + (1 | b)`, a constant can move between the intercept and the

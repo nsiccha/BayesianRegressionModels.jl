@@ -304,8 +304,12 @@ struct _RKPredictorSpec
     terms::Vector{_RKTermSpec}
     label::Symbol
     row_source::Union{Nothing,Symbol}
+    # RK emits structured terms after ordinary terms. Retain the public order
+    # while both the formula positions and the emitted columns are known.
+    coefficient_order::Vector{Symbol}
 end
-_RKPredictorSpec(name, link, terms, label) = _RKPredictorSpec(name, link, terms, label, nothing)
+_RKPredictorSpec(name, link, terms, label, row_source=nothing) =
+    _RKPredictorSpec(name, link, terms, label, row_source, Symbol[])
 
 # A wrapped family keeps its base and support semantics; bounds remain ordinary
 # arguments, so they can be runtime inputs and vary across coefficient cells.
@@ -414,6 +418,19 @@ function _brm_ranef_positions(requested, fitted, what)
             error("$what has no fitted margin $key among $(Tuple(fitted))")
         end
     end
+end
+
+# An R2D2 allocation assigns its shares by position, so RK's margins must be the
+# block's (`design`), in its order. RK names a factor slope by its level's value
+# and the block by its column number, and one name can mean two levels: compare
+# each indicator's factor and fitted level. The allocation keeps no factor, so
+# its own margins must first be the block's.
+function _rk_check_r2d2_margins(margins, design, allocated; prefix)
+    [(; m.predictor, m.coefficient, m.level) for m in design] == allocated || error(
+        "$prefix: internal: the R2D2 allocation lists other margins than its block")
+    _brm_ranef_margin_key.(margins) == _brm_ranef_margin_key.(design) ||
+        error("$prefix: R2D2 margin order differs from the shared allocation")
+    nothing
 end
 
 struct _RKRanefGrouping
@@ -747,8 +764,11 @@ to SBBRMI's field through the separation's exact linear map.
 
 The three-argument constructor wraps an existing artifact build without
 planning, translation or kernel construction.
-Pass the original `brmi`, `artifact.plan` from `emit_rk_artifact(brmi; case_id)`,
-and that artifact's `built = build_kernel(rk_translate_artifact(artifact))`.
+Pass the original `brmi`, `artifact.plan` and that artifact's
+`built = build_kernel(rk_translate_artifact(artifact))`. For the fit's
+coordinates, save `artifact = BayesianRegressionModels.emit_rk_artifact(rk; case_id)`
+from `rk = RKBRMI(brmi)`. The source-only form on `brmi` precedes the
+decision to split shared effects between fitted and generated predictors.
 The wrapper retains these exact values; the caller must preserve their common
 provenance. Retain the bound program separately for
 queries. This constructor supports coordinate transport and its physical check
@@ -789,6 +809,9 @@ struct RKBRMI{P<:BRMI,PL,M,S<:BRMI}
     # The training fit and new rows for a compatible frozen generated-draw
     # replay. They are binding provenance and survive clearing prepared caches.
     generated_design::Union{Nothing,NamedTuple}
+    # A replay's own rows (`_RKReplayRows`), or `nothing` when `parent` is bound
+    # to the rows `plan` holds. A replay's `parent` stays the fitted model.
+    replay_rows::Any
     # What this process prepared from the backend (`_BRMPreparedSlot`).
     prepared::_BRMPreparedSlot
     # The retained parent is the model the plan lowered: `optional(...)`
@@ -796,11 +819,12 @@ struct RKBRMI{P<:BRMI,PL,M,S<:BRMI}
     # (`_brm_resolve_prior_addresses`).
     function RKBRMI(parent::BRMI, plan, model; program::_RKOnce=_RKOnce(),
             bound::_RKOnce=_RKOnce(), source::BRMI=parent, fitted=nothing,
-            model_plan=plan, draw_binding=Ref(nothing), generated_design=nothing)
+            model_plan=plan, draw_binding=Ref(nothing), generated_design=nothing,
+            replay_rows=nothing)
         parent = _brm_resolve_prior_addresses(parent)
         new{typeof(parent),typeof(plan),typeof(model),typeof(source)}(parent,
             plan, model, program, bound, source, fitted, model_plan, generated_design,
-            _BRMPreparedSlot(draw_binding))
+            replay_rows, _BRMPreparedSlot(draw_binding))
     end
 end
 
@@ -3374,6 +3398,8 @@ function _rk_fit_twin!(derived::Vector{_RKDerivedSpec},
     label = _rk_fit_label(vname)
     for spec in derived
         spec.label === label && return spec.name
+        # A fitted anchor's input (`standardize(x)` reads one) is its own twin.
+        spec.name === vname && _rk_fit_twinned(spec.label) !== nothing && return vname
     end
     haskey(data, vname) && return _rk_fit_input!(derived, columns, taken, vname,
         _brm_fit_input_source(vname, data[vname]))
@@ -5126,12 +5152,8 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
                 "`effect(..., :) ~ r2d2(...)` and random-effect " *
                 "`sd(...) ~ r2d2(...)` decompositions; choose one " *
                 "variance allocation for the block")
-            # A margin address is its predictor and coefficient; the
-            # allocation's margins also carry a factor column's fitted level
-            # (`level`, `_sb_ranef_margin`), which does not address it.
-            addresses = [(; m.predictor, m.coefficient) for m in bucket.margins]
-            addresses == [(; m.predictor, m.coefficient) for m in decomposition.margins] ||
-                error("$prefix: R2D2 margin order differs from the shared allocation")
+            _rk_check_r2d2_margins(bucket.margins, all_margins, decomposition.margins;
+                prefix="$prefix: `|$(bucket.id)|`")
         end
         eta = override === nothing ? bucket.lkj_eta : override.lkj_eta
         sd_priors = override === nothing ? bucket.sd_priors : override.sd_prior
@@ -6533,6 +6555,16 @@ Base.@nospecializeinfer function _rk_horseshoe_priors(@nospecialize(brmi::BRMI),
     priors
 end
 
+# An R2D2 budget's column variances read fit-role copies of the `terms`' columns,
+# so a frozen `reprocess` keeps the training variances (`_rk_fit_twin!`).
+function _rk_fit_variance_columns!(derived, columns, taken, data, terms)
+    for term in terms, column in term.columns
+        term.kind in (:continuous, :factor) && column isa Symbol &&
+            (haskey(data, column) || any(d -> d.name === column, derived)) &&
+            _rk_fit_twin!(derived, columns, taken, data, column)
+    end
+end
+
 # Flat whole-predictor R2D2 (SB `_sb_emit_r2d2_params!` /
 # `_sb_emit_r2d2_popefs!` mirror): the shared `_BRMR2D2Plan` (R2 prior,
 # share indices, alpha, tau literal-or-nothing) becomes an
@@ -6548,13 +6580,7 @@ Base.@nospecializeinfer function _rk_plan_r2d2_prior(@nospecialize(brmi::BRMI), 
         taken::Set{Symbol}, columns::Dict{Symbol,AbstractVector};
         data::AbstractDict, derived::Vector{_RKDerivedSpec})
     prefix = "RK backend"
-    # The budget's column variances read fit-role copies of the columns, so a
-    # frozen `reprocess` keeps the training variances (`_rk_fit_twin!`).
-    for term in terms, column in term.columns
-        term.kind in (:continuous, :factor) && column isa Symbol &&
-            (haskey(data, column) || any(d -> d.name === column, derived)) &&
-            _rk_fit_twin!(derived, columns, taken, data, column)
-    end
+    _rk_fit_variance_columns!(derived, columns, taken, data, terms)
     for term in terms
         # The mo contrast is parameter-derived, so no data variance
         # exists (the thin layer rejects it too); gp latents have no
@@ -6709,14 +6735,9 @@ end
 
 # The joint `sd(:, ID) ~ r2d2(...; include=(:population, ...))` budget
 # allocates `target`'s population columns by their sample variances too
-# (`_rk_ast_r2d2m2_population!`). A model built on its own data refuses a
-# constant allocated column (`_brm_check_r2d2_column_variances`); a frozen
-# replay evaluates the fit's draws on other rows and is not checked. The
-# allocation names the predictor's coefficient labels; a label without a
-# materialized design column of that name is not checked here.
-function _rk_check_joint_r2d2_variances(design, ranef_buckets, target::Symbol; prefix)
-    _brm_frozen_replay() === nothing || return nothing
-    labels = Symbol[c.label for c in design.columns]
+# (`_rk_ast_r2d2m2_population!`): `target`'s allocation in each such budget.
+function _rk_joint_r2d2_allocations(ranef_buckets, target::Symbol)
+    allocations = NamedTuple[]
     seen = Set{UInt}()
     for ((predictor, _, _), bucket) in ranef_buckets
         predictor === target && bucket !== nothing || continue
@@ -6728,6 +6749,38 @@ function _rk_check_joint_r2d2_variances(design, ranef_buckets, target::Symbol; p
         allocation === nothing && continue
         objectid(bucket) in seen && continue
         push!(seen, objectid(bucket))
+        push!(allocations, allocation)
+    end
+    allocations
+end
+
+# The label of an allocated factor's first contrast. The allocation addresses
+# the coded block (`h__ref_2` for `factor(h; ref=2)`), whose name the labels of
+# its RK term carry; that term itself is addressed by the source column.
+_rk_r2d2_contrast_label(contrast) = _brm_cellmeans_level_address(contrast.address, 2)
+
+# The fit-role copies of the columns a joint budget allocates by.
+function _rk_fit_joint_r2d2_columns!(derived, columns, taken, data, terms, ranef_buckets,
+        target::Symbol)
+    for allocation in _rk_joint_r2d2_allocations(ranef_buckets, target)
+        names = Set{Symbol}(label for (label, share) in
+            zip(allocation.labels, allocation.share_idx) if share != 0)
+        union!(names, (_rk_r2d2_contrast_label(c) for c in allocation.cats))
+        _rk_fit_variance_columns!(derived, columns, taken, data,
+            filter(t -> t.addressee in names ||
+                any(in(names), get(t.options, :labels, ())), terms))
+    end
+end
+
+# A model built on its own data refuses a constant allocated column
+# (`_brm_check_r2d2_column_variances`); a frozen replay evaluates the fit's
+# draws on other rows and is not checked. The allocation names the predictor's
+# coefficient labels; a label without a materialized design column of that name
+# is not checked here.
+function _rk_check_joint_r2d2_variances(design, ranef_buckets, target::Symbol; prefix)
+    _brm_frozen_replay() === nothing || return nothing
+    labels = Symbol[c.label for c in design.columns]
+    for allocation in _rk_joint_r2d2_allocations(ranef_buckets, target)
         values = Any[let i = findfirst(==(Symbol(label)), labels)
                 i === nothing ? nothing : design.columns[i].values
             end for label in allocation.labels]
@@ -7084,17 +7137,32 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
     terms = _RKTermSpec[]
     spines = Dict{Symbol,Any}()
     cellmeans_block = _brm_predictor_cellmeans_block(brmi, target)
-    for term in ordinary
+    # A position can expand to several labels or none. The separate integer
+    # contrast blocks follow beta_pop in the report, as on StanBlocks.
+    labels = [Symbol[] for _ in raw_terms]
+    structured_positions = Int[]
+    for (i, term) in enumerate(raw_terms)
+        if _brm_prepares_term(term)
+            push!(structured_positions, i)
+            continue
+        end
+        _brm_is_grouped_term(term) && continue
         block = _brm_categorical_term_block(term)
         if block !== nothing
             cellmeans = block === cellmeans_block && !_brm_requests_treatment_coding(term)
             cellmeans && (cellmeans_block = nothing)
-            append!(terms, _rk_shared_factor_spec(term, target, context.data,
-                columns, taken; cellmeans))
+            factor_terms = _rk_shared_factor_spec(term, target, context.data,
+                columns, taken; cellmeans)
+            append!(terms, factor_terms)
+            if term isa NamedColumn && isnothing(_sb_cat_levels(term))
+                append!(labels[i], only(factor_terms).options.labels)
+            end
             continue
         end
-        append!(terms, _rk_term_specs(term, target, context.data,
-            columns, derived, taken, has_intercept, spines; context))
+        specs = _rk_term_specs(term, target, context.data,
+            columns, derived, taken, has_intercept, spines; context)
+        append!(terms, specs)
+        append!(labels[i], (t.addressee for t in specs if t.kind !== :offset))
     end
     gathered_buckets = Set{Tuple{Symbol,Symbol,Union{Nothing,Symbol}}}()
     for term in grouped
@@ -7131,7 +7199,7 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
     scope = link === :identity ? string(target) : string(link, "_", target)
     sole = length(structured) == 1 && isempty(grouped) &&
         all(t -> t isa Integer && iszero(t), ordinary) ? Symbol(scope) : nothing
-    for (raw, prepared) in zip(structured, geometry.terms)
+    for (pos, raw, prepared) in zip(structured_positions, structured, geometry.terms)
         before = length(terms)
         if prepared.callable === gp
             push!(terms, _rk_plan_gp_term!(
@@ -7194,6 +7262,9 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
                 (; id, prepared, prepared_data, metadata, field_sources), id, id))
         end
         for i in (before + 1):length(terms)
+            if terms[i].kind in (:monotonic, :ar, :me)
+                push!(labels[pos], _sb_pop_column_label(raw, terms[i].addressee))
+            end
             isempty(_brm_term_prior_slots(prepared.callable)) && continue
             t = terms[i]
             terms[i] = _RKTermSpec(t.kind, t.columns,
@@ -7239,7 +7310,8 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
             terms, taken, columns; data=context.data, derived)
     _rk_check_model_offset_rows(terms, size(design.matrix, 1), target)
     row_source = _rk_predictor_row_source!(design, context, columns, taken, target)
-    _RKPredictorSpec(target, link, terms, target, row_source), priors, r2d2, hs_priors
+    order = collect(Symbol, Iterators.flatten(labels))
+    _RKPredictorSpec(target, link, terms, target, row_source, order), priors, r2d2, hs_priors
 end
 
 function _rk_predictor_row_source!(design, context, columns, taken, target)

@@ -571,9 +571,25 @@ different reference levels, missing levels and a model without an intercept.
 It checks the control order, inverse and checkpoint compatibility for both
 declared and learned order, with and without separate grouping means. It
 compares full centering against compiled Stan predictions.
-It compares the RK chart for explicit indicator columns to the native factor
-locations. The direct factor-slope chart is a known gap (todo `1h6j53v`).
+It compares the RK chart to the native locations for factor slopes and for
+explicit indicator columns.
 Pass a testset substring to the file or set `BRM_TEST_FILTER` in the shared runner.
+
+`rk_replay_centering.jl` compares the adaptive-centring cells of a frozen
+`RKBRMI` replay to those of a model fitted on the replay's rows, for numeric
+and factor slopes, relevelled factors, two groupings, a walk and a
+standardized column. It covers groups with few rows, groups the replay leaves
+out or resamples, a walk's missing steps, a record component, a replay without
+a response, with one row or without a fitted factor level, groupings that nest
+only on its rows, a `cdar` level frame, the RK chart of each replay, and which
+saved controls a replay accepts.
+
+`adaptive_computed_columns.jl` checks adaptive centring of columns the model
+body computes from data, on both backends, against within-group fits computed
+in the test: groupings, covariates, factors, a text interaction, a constant
+from the data, an R2D2 scale, a walk and a `cdar` level. It covers `RKBRMI`
+replays and record members, which saved controls a model accepts, and how often
+an assignment is evaluated. It compiles no Stan model.
 
 `rk_adaptive_centering.jl` checks `adaptive_centering_problem(rk, problem,
 backend)` on RKBRMI random effects: the blocks name the RK layout's draws, scales
@@ -3586,7 +3602,12 @@ what it reads:
 
 ## Chunking heavy suites
 
-`rk_retained_transport.jl` attaches `RKBRMI(brmi, artifact.plan, built)` to
+`rk_artifact.jl` checks export from both the original model and its fit,
+including callable names that change on each emission and a joint population
+block split by predictor activity. `rk_retained_transport.jl` saves and
+reopens the fit of a shared subject block with one response absent, checks
+its coordinates against Stan, and also covers both responses observed.
+It attaches `RKBRMI(brmi, artifact.plan, built)` to
 the artifact route's existing build. It checks normalized compiled Stan
 densities, every ordinary Reverse coordinate and the physical-check return
 schema. A replay without one response also checks coordinate transport against
@@ -3749,9 +3770,15 @@ budgets through native RK execution. It compares absolute normalized densities,
 every ordinary Reverse coordinate, pointwise responses and complete printed
 source replay with independent oracles and compiled same-BRMI Stan at physical
 simplex parameters. Controls cover unequal categorical frequencies, explicit
-factor design columns, sampled latent references, partial per-margin ICCs and
-conflicting allocation statements. The two original synthetic formulas retain
+factor design columns, a changed factor reference, sampled latent references,
+partial per-margin ICCs and conflicting allocation statements. The two original synthetic formulas retain
 their separate active sampled reference scales.
+
+`rk_r2d2_replay.jl` checks that a frozen replay of an R2D2 budget, from the fit
+or its saved state, keeps the fit's column variances: its prior density and its
+predictions are the fit's on fewer rows, on one row, on constant columns and
+without a fitted level. It also covers redrawn groups, a budget over a
+transformed column, and a saved state from before the variances were kept.
 
 `rk_coordinate_transport.jl` checks the public complete semantic RK/Stan
 coordinate map: scalar and population coefficients, categorical reference and
