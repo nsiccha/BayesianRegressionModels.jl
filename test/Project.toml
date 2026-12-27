@@ -713,8 +713,9 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # 0.2.288 fixes the C++ gradient of truncated responses at a tight bound
 # (test/family_by_exports.jl). 0.2.308 gives a Cholesky factorization the failure
 # to throw, which a sampler rejects (test/rk_rejected_factorization.jl), and has
-# `cpp_library`. 5b2ae65f is 0.2.314.
-rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
+# `cpp_library`. This pin is 0.2.314 with the data split fix from 001735684.
+# Keep backport-0.2.314-data-split until both test and docs move off this commit.
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -919,22 +920,22 @@ subdir = "lib/EnzymeCore"
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # 0.1.48 includes the C++ export fix for cloglog links in 0.1.47.
-rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsJAX]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsJAX"
 
 [sources.ReactiveKernelsCpp]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsCpp"
 
 [sources.ReactiveKernelsJS]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsJS"
 
 [sources.ReactiveKernelsPPL]
@@ -1016,7 +1017,7 @@ rev = "d6d4a2c490252ea7f2b844e3d337ef3c307531c0"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "5b2ae65f3254bcaa470e0047d1dd54d13257325b"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]
