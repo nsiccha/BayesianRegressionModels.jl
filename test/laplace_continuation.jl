@@ -225,6 +225,36 @@ end
         @test count(iszero, p.search.folds) == 1
     end
 
+    @testset "The mode moves along the corner" begin
+        # With one random intercept and slope, the two predictors at zero
+        # population coordinates are v = z₁ + z₂ and u = z₁ - z₂. The prior
+        # contributes -(v² + u²)/4. From w = 1/22 to 1/6, v stays at 1/4
+        # while u = 12w/(1 + 4w) moves. At w = 1, (v, u) = (1/2, 12/5).
+        data = (; g=["one", "one"], t=[1.0, -1.0], threshold=[0.25, 3.0],
+            y=[-1.0, -1.0], x=[2.0, 2.0])
+        slope = RKBRMI(@brm data begin
+            mu ~ 1 + (1 + t | g)
+            effect(mu, Intercept) ~ Normal(0, 10)
+            sd(mu, g, Intercept) ~ LogNormal(0, 1)
+            sd(mu, g, t) ~ LogNormal(0, 1)
+            @plate for i in eachindex(mu)
+                distance = abs(mu[i] - threshold[i])
+                y[i] ~ Normal(distance, 1.0)
+                x[i] ~ Normal(mu[i], 1.0)
+            end
+        end)
+        for solver in (:exact, :matrixfree)
+            p = brm_laplace_problem(slope; ad_backend=NLME_AD, integrate=:g, solver)
+            point = zeros(length(p.population))
+            value, gradient = LogDensityProblems.logdensity_and_gradient(p, point)
+            @test isfinite(value) && all(isfinite, gradient)
+            @test only(p.search.folds) > 0
+            @test only(p.search.stop) in (:tol, :floor)
+            @test sort(p.u[p.integrated]) ≈ [-19 / 20, 29 / 20] atol=1e-9
+            @test gradient[coordinate(p, :mu_Intercept)] ≈ 29 / 20 atol=1e-8
+        end
+    end
+
     # Here the peak stays sharp at weight one. The intermediate rule must
     # neither stop the path early nor report a final mode.
     p = brm_laplace_problem(corner_model([0.75]); ad_backend=NLME_AD, integrate=:g,
