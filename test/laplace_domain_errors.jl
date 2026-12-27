@@ -80,6 +80,10 @@ domain_dense(h::BRM._BRMSumPrecision) = Matrix(h.D + h.B' * h.W * h.B)
             @test initial.g ≈ accepted.g
             @test domain_dense(initial.h) ≈ domain_dense(accepted.h)
             if solver === :exact
+                # Only the first block starts outside the domain. Record its
+                # component in this sweep, leaving the other one unmarked.
+                @test !BRM._brm_spl_sweep!(p, pop, copy(delta), 1:2; stop=search.stop)
+                @test search.stop == [:failed, :none]
                 sweep = zeros(length(z))
                 @test BRM._brm_spl_sweep!(p, pop, sweep, 1:2)
                 @test 0 < sweep[1] < 2

@@ -2607,13 +2607,9 @@ function _brm_spl_step!(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, fc, conver
     end
     # The components share nothing, so one sweep steps them all.
     p.sweeps += length(swept)
-    if !isempty(swept) && !_brm_spl_sweep!(p, pop, z, swept; weight)
-        # That sweep ends at the first component without a finite gain.
-        search === nothing || (search.stop[filter(
-            c -> !_brm_spl_sweep!(p, pop, z, c; weight), swept)] .= :failed)
-        return false
-    end
     if !isempty(swept)
+        stop = search === nothing ? nothing : search.stop
+        _brm_spl_sweep!(p, pop, z, swept; weight, stop) || return false
         _brm_spl_assemble!(fc, g, h, p, pop.A, pop.C, z; derivatives=true, uA=pop.uA,
             weight)
     else
@@ -2640,9 +2636,19 @@ end
 # of those is tried alone, so no block's trial shortens another's step. False
 # when a block finds no finite gain, or when a swept component's derivatives
 # are not finite where a colour starts.
-_brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, c::Integer; weight=1.0) =
-    _brm_spl_sweep!(p, pop, z, (c,); weight)
-function _brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, cs; weight=1.0)
+_brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, c::Integer; weight=1.0, stop=nothing) =
+    _brm_spl_sweep!(p, pop, z, (c,); weight, stop)
+function _brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, cs; weight=1.0, stop=nothing)
+    # Record the failing blocks here. Replaying a sweep for each component
+    # would assemble the whole problem each time, from an already changed z.
+    function failed(blocks)
+        if stop !== nothing
+            for k in blocks
+                stop[p.sblock_component[k]] = :failed
+            end
+        end
+        false
+    end
     nc = length(p.components); nb = length(p.sblocks)
     fc = zeros(nc); g = zeros(length(z)); h = _brm_spl_precision(p)
     fb = zeros(nb)
@@ -2657,13 +2663,15 @@ function _brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, cs; weight=1.0)
         _brm_spl_assemble!(fc, g, h, p, pop.A, pop.C, z; derivatives=true, fb, uA=pop.uA,
             weight)
         valid = _brm_spl_finite_blocks(p, g, h)
-        all(valid[k] for k in eachindex(valid) if swept[p.sblock_component[k]]) || return false
+        if !all(valid[k] for k in eachindex(valid) if swept[p.sblock_component[k]])
+            return failed(k for k in eachindex(valid) if !valid[k] && swept[p.sblock_component[k]])
+        end
         moving = Int[]; δs = Vector{Float64}[]; λs = Float64[]
         for k in colour
             members = p.sblocks[k]
             gk = g[members]
             δ = _brm_spl_block_direction(p, h, members, gk)
-            (δ === nothing || !all(isfinite, δ)) && return false
+            (δ === nothing || !all(isfinite, δ)) && return failed((k,))
             λ = dot(gk, δ)
             λ <= 1e-8 && continue
             push!(moving, k); push!(δs, δ); push!(λs, λ)
@@ -2706,7 +2714,7 @@ function _brm_spl_sweep!(p::BRMSparseLaplaceProblem, pop, z, cs; weight=1.0)
             end
             pending = sort!(next)
         end
-        isempty(pending) || return false
+        isempty(pending) || return failed(moving[a] for a in pending)
     end
     true
 end
