@@ -29,8 +29,8 @@ const call_censored = @brm begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(subject)
         loc[i] = exp(eta[i]) .+ time[obs[i]]
-        y[i] ~ censored(Normal(loc[i], addprop(loc[i], sigma_add, sigma_prop));
-            lower=lloq[obs[i]])
+        y[i] .~ censored.(Normal.(loc[i], addprop(loc[i], sigma_add, sigma_prop)),
+            lloq[obs[i]], nothing)
     end
 end
 
@@ -151,7 +151,7 @@ end
         obs = groups(obs_subject => subject)
         @plate for i in eachindex(subject)
             loc[i] = exp(eta[i]) .+ time[obs[i]]
-            y[i] ~ weighted(censored(Normal(loc[i], 0.3); lower=lloq[obs[i]]),
+            y[i] .~ weighted.(censored.(Normal.(loc[i], 0.3), lloq[obs[i]], nothing),
                 weight[obs[i]])
         end
     end
@@ -193,6 +193,18 @@ macro toy_cell(law)
         end
     end)
 end
+# The toy cell of one number.
+macro toy_number(law)
+    esc(quote
+        @brm begin
+            eta ~ 1 + (1 | p | subject)
+            @plate for i in eachindex(subject)
+                loc[i] = exp(eta[i]) + time[i]
+                $law
+            end
+        end
+    end)
+end
 density(r) = only(filter(e -> startswith(e, "p(y)="), r.equations))
 function described_density(builder, data=combinator_data)
     r = describe(builder, data)
@@ -200,27 +212,19 @@ function described_density(builder, data=combinator_data)
     density(r)
 end
 
-@testset "positional bounds in a cell are described as the keyword ones" begin
-    lower = described_density(@toy_cell(y[i] ~ censored(Normal(loc[i], 0.3); lower=lo[obs[i]])))
-    upper = described_density(@toy_cell(y[i] ~ censored(Normal(loc[i], 0.3); upper=hi[obs[i]])))
+@testset "positional bounds in a cell are described with their open side" begin
+    lower = described_density(@toy_cell(
+        y[i] .~ censored.(Normal.(loc[i], 0.3), lo[obs[i]], nothing)))
+    upper = described_density(@toy_cell(
+        y[i] .~ censored.(Normal.(loc[i], 0.3), nothing, hi[obs[i]])))
     both = described_density(@toy_cell(
-        y[i] ~ censored(Normal(loc[i], 0.3); lower=lo[obs[i]], upper=hi[obs[i]])))
+        y[i] .~ censored.(Normal.(loc[i], 0.3), lo[obs[i]], hi[obs[i]])))
     # Three different laws, none of them unbounded.
     @test allunique((lower, upper, both))
     @test occursin("F(", lower) && !occursin("1-F(", lower)
     @test occursin("1-F(", upper) && count("&y=", upper) == 1
     @test occursin("1-F(", both) && count("&y=", both) == 2
     @test !any(occursin("\\mathbb R"), (lower, upper, both))
-
-    @test described_density(@toy_cell(
-        y[i] .~ censored.(Normal.(loc[i], 0.3), lo[obs[i]], nothing))) == lower
-    @test described_density(@toy_cell(
-        y[i] .~ censored.(Normal.(loc[i], 0.3), nothing, hi[obs[i]]))) == upper
-    @test described_density(@toy_cell(
-        y[i] .~ censored.(Normal.(loc[i], 0.3), lo[obs[i]], hi[obs[i]]))) == both
-    # The keyword `upper=nothing` is no limit either.
-    @test described_density(@toy_cell(y[i] ~ censored(Normal(loc[i], 0.3);
-        lower=lo[obs[i]], upper=nothing))) == lower
     # Inside `weighted` the bounds are those of the censored law.
     @test described_density(@toy_cell(y[i] .~ weighted.(
         censored.(Normal.(loc[i], 0.3), lo[obs[i]], nothing), weight[obs[i]]))) == lower
@@ -234,6 +238,27 @@ end
         mu ~ 1 + x
         y .~ truncated.(Normal.(mu, 0.3); lower=0.0, upper=5.0)
     end), (; x=[0.1, 0.2, 0.3], y=[0.4, 1.2, 0.6]))
+end
+
+@testset "one number per cell: positional bounds are described as the keyword ones" begin
+    # A cell of several entries has no undotted law, so only this one can give
+    # its bounds by keyword.
+    data = (; subject=[1, 2], time=[0.2, 0.3], lo=[0.0, 0.1],
+        hi=[0.5, 0.9], y=[0.4, 1.2])
+    for (keyword, positional) in (
+            @toy_number(y[i] ~ censored(Normal(loc[i], 0.3); lower=lo[i])) =>
+                @toy_number(y[i] .~ censored.(Normal.(loc[i], 0.3), lo[i], nothing)),
+            # The keyword `upper=nothing` is no limit either.
+            @toy_number(y[i] ~ censored(Normal(loc[i], 0.3); lower=lo[i], upper=nothing)) =>
+                @toy_number(y[i] .~ censored.(Normal.(loc[i], 0.3), lo[i], nothing)),
+            @toy_number(y[i] ~ censored(Normal(loc[i], 0.3); upper=hi[i])) =>
+                @toy_number(y[i] .~ censored.(Normal.(loc[i], 0.3), nothing, hi[i])),
+            @toy_number(y[i] ~ censored(Normal(loc[i], 0.3); lower=lo[i], upper=hi[i])) =>
+                @toy_number(y[i] .~ censored.(Normal.(loc[i], 0.3), lo[i], hi[i])),
+            @toy_number(y[i] ~ truncated(Normal(loc[i], 0.3); lower=0.0, upper=5.0)) =>
+                @toy_number(y[i] .~ truncated.(Normal.(loc[i], 0.3), 0.0, 5.0)))
+        @test described_density(keyword, data) == described_density(positional, data)
+    end
 end
 
 @testset "a formula's positional `nothing` leaves its side open" begin

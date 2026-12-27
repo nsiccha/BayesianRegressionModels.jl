@@ -11,7 +11,7 @@ function gmrf_plate_model(; known=false)
                 sd(field, gmrf((east[p], north[p]), time[p])) = 1.2
                 length_scale(field, gmrf((east[p], north[p]), time[p]), space) = 0.4
                 length_scale(field, gmrf((east[p], north[p]), time[p]), time) = 1.7
-                y[p] ~ Normal(field, 0.2)
+                y[p] .~ Normal.(field, 0.2)
             end
         end
     end
@@ -22,7 +22,7 @@ function gmrf_plate_model(; known=false)
             sd(field, gmrf((east[p], north[p]), time[p])) ~ Exponential(0.7)
             length_scale(field, gmrf((east[p], north[p]), time[p]), space) ~ LogNormal(0.5, 0.8)
             length_scale(field, gmrf((east[p], north[p]), time[p]), time) ~ LogNormal(0.7, 0.6)
-            y[p] ~ Normal(field, 0.2)
+            y[p] .~ Normal.(field, 0.2)
         end
     end
 end

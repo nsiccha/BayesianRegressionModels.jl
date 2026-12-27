@@ -337,7 +337,7 @@ end
             field ~ 0 + gmrf((east[p], north[p]); mesh=(vertices=xy, cells=triangles))
             sd(field, gmrf((east[p], north[p]))) ~ Exponential(0.7)
             length_scale(field, gmrf((east[p], north[p]))) ~ LogNormal(0.5, 0.8)
-            y[p] ~ Normal(field, 0.2)
+            y[p] .~ Normal.(field, 0.2)
         end
     end
     rk, bound, built = rk_build(model; case_id="gmrf-spatial-cells")

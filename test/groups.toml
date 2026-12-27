@@ -165,6 +165,7 @@ rk-state-1 = [
     "rk_artifact.jl", "rk_fitted_state.jl", "rk_fitted_state_collection_groups.jl",
     "rk_fitted_state_collections.jl", "rk_fitted_state_explicit_declaration.jl",
     "rk_fitted_state_grouped_hsgp.jl", "rk_fitted_state_smooth_terms.jl",
+    "rk_fitted_state_undotted_laws.jl",
     "rk_fitted_state_versions.jl", "rk_law_car_checkpoints.jl", "rk_law_cell_carries.jl",
     "rk_law_cell_checkpoints.jl", "rk_law_checkpoints.jl",
 ]

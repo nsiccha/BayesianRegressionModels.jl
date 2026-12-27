@@ -4694,6 +4694,13 @@ refused); drawing new levels of one (`resample_groups`) is not supported.
 function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
                    resample_groups=(), condition_groups=(;), resample_covariates=(),
                    held_out=sb.held_out)
+    replay() = _sb_reprocess(sb, new_df, freeze_constants, resample_groups,
+        condition_groups, resample_covariates, held_out)
+    # With `freeze_constants=false` the model is one for a new fit.
+    freeze_constants ? _brm_with_stan_replay(replay) : replay()
+end
+function _sb_reprocess(sb::SBBRMI, new_df, freeze_constants::Bool, resample_groups,
+        condition_groups, resample_covariates, held_out)
     groups = _sb_resample_group_set(resample_groups)
     condition_groups isa NamedTuple && all(r -> r isa Symbol, condition_groups) ||
         throw(ArgumentError("condition_groups expects a named tuple such as (slot=:reading,)"))
@@ -4782,10 +4789,16 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
     end
     forecast = Set{Symbol}()
     forecast_columns = Set{Symbol}()
+    # Check row identity before regenerating inputs. If all censored rows
+    # disappeared, explain why the fitted draws cannot be used on these rows.
+    for (key, e) in sb.preproc
+        e.kind === :latent_rows || continue
+        _sb_reprocess_entry!(new_data, new_preproc, handled, key, e, new_df, freeze_constants)
+    end
     # 1. Regenerate every independent transform-output key from its preproc
     #    record. Interactions wait until their raw/transformed operands exist.
     for (key, e) in sb.preproc
-        e.kind in (:interaction, :submodel_hook, :cell_formulas, :collection_cells, :brm_component,
+        e.kind in (:latent_rows, :interaction, :submodel_hook, :cell_formulas, :collection_cells, :brm_component,
             :component_cell) && continue
         _sb_reads_level_codes(e) && continue
         # A joint response's emission reads its rows through its own density,

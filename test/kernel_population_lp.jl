@@ -106,7 +106,7 @@ pop_panel_other_axis(data) = @brm data begin
     sigma ~ Exponential(1)
     @plate for i in eachindex(t)
         loc[i] = rate[i] .* t[i]
-        y[i] ~ Normal(loc[i], sigma)
+        y[i] .~ Normal.(loc[i], sigma)
     end
 end
 

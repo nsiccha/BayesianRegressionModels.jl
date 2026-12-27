@@ -18,9 +18,9 @@ const plate_builder = @brm begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(subject)
         pk_loc[i] = exp(eta[i]) .+ time[obs[i]]
-        pk_conc[i] ~ censored(Normal(pk_loc[i],
-            addprop(pk_loc[i], sigma_add, sigma_prop));
-            lower=lloq[obs[i]])
+        pk_conc[i] .~ censored.(Normal.(pk_loc[i],
+            addprop(pk_loc[i], sigma_add, sigma_prop)),
+            lloq[obs[i]], nothing)
         qt_y[i] ~ Normal(eta[i], 1.0)
     end
 end

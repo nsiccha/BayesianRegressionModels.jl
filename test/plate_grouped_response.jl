@@ -45,8 +45,8 @@ censored_flat_builder = @brm begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(log_CL)
         loc[i] = exp(log_CL[i]) .+ 0.0 .* obs_idx[obs[i]]
-        pk_conc[obs[i]] ~ censored(
-            Normal(loc[i], addprop(loc[i], sigma_add, sigma_prop)); lower=pk_lloq[obs[i]])
+        pk_conc[obs[i]] .~ censored.(
+            Normal.(loc[i], addprop(loc[i], sigma_add, sigma_prop)), pk_lloq[obs[i]], nothing)
     end
 end
 
@@ -57,8 +57,8 @@ censored_grouped_builder = @brm begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(log_CL)
         loc[i] = exp(log_CL[i]) .+ 0.0 .* obs_idx[obs[i]]
-        pk_conc[i] ~ censored(
-            Normal(loc[i], addprop(loc[i], sigma_add, sigma_prop)); lower=pk_lloq[i])
+        pk_conc[i] .~ censored.(
+            Normal.(loc[i], addprop(loc[i], sigma_add, sigma_prop)), pk_lloq[i], nothing)
     end
 end
 
@@ -69,8 +69,8 @@ censored_scalar_bound_builder = @brm begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(log_CL)
         loc[i] = exp(log_CL[i]) .+ 0.0 .* obs_idx[obs[i]]
-        pk_conc[obs[i]] ~ censored(
-            Normal(loc[i], addprop(loc[i], sigma_add, sigma_prop)); lower=0.10)
+        pk_conc[obs[i]] .~ censored.(
+            Normal.(loc[i], addprop(loc[i], sigma_add, sigma_prop)), 0.10, nothing)
     end
 end
 
@@ -81,9 +81,9 @@ truncated_two_bound_builder = @brm begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(log_CL)
         loc[i] = exp(log_CL[i]) .+ 0.0 .* obs_idx[obs[i]]
-        pk_conc[obs[i]] ~ truncated(
-            Normal(loc[i], addprop(loc[i], sigma_add, sigma_prop));
-            lower=pk_lloq[obs[i]], upper=pk_uloq[obs[i]])
+        pk_conc[obs[i]] .~ truncated.(
+            Normal.(loc[i], addprop(loc[i], sigma_add, sigma_prop)),
+            pk_lloq[obs[i]], pk_uloq[obs[i]])
     end
 end
 
@@ -205,7 +205,7 @@ hsgp_censored_builder = @brm begin
     @plate for i in eachindex(log_CL)
         pred[i] = sum(dose_amount_flat[doses[i]] .* exp.(log_F[doses[i]])) .*
             exp.(-exp(log_CL[i]) .* obs_time[obs[i]])
-        pk_conc[obs[i]] ~ censored(Normal(pred[i], sigma); lower = pk_lloq[obs[i]])
+        pk_conc[obs[i]] .~ censored.(Normal.(pred[i], sigma), pk_lloq[obs[i]], nothing)
     end
 end
 

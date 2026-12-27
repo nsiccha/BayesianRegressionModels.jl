@@ -206,7 +206,7 @@ reads_in_cell(d) = @brm d begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(log_k)
         loc[i] = exp.(-exp(log_k[i]) .* obs_time[obs[i]])
-        y[obs[i]] ~ censored(Normal(loc[i], sigma); lower=obs_limit[obs[i]])
+        y[obs[i]] .~ censored.(Normal.(loc[i], sigma), obs_limit[obs[i]], nothing)
     end
 end
 # A cell whose curve a callable-source provider claims as an RK graph (a scan

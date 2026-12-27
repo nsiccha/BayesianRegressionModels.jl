@@ -18,7 +18,7 @@ function gmrf_rk_cell_model(; sampled_correlation)
                 sd(field, gmrf((east[p], north[p]), time[p], channel[p])) ~ Exponential(hyper)
                 length_scale(field, gmrf((east[p], north[p]), time[p], channel[p]), space) = 0.4
                 length_scale(field, gmrf((east[p], north[p]), time[p], channel[p]), time) ~ LogNormal(0.7, 0.6)
-                y[p] ~ Normal(field, 0.2)
+                y[p] .~ Normal.(field, 0.2)
             end
         end
     end
@@ -31,7 +31,7 @@ function gmrf_rk_cell_model(; sampled_correlation)
             sd(field, gmrf((east[p], north[p]), time[p], channel[p])) ~ Exponential(hyper)
             length_scale(field, gmrf((east[p], north[p]), time[p], channel[p]), space) = 0.4
             length_scale(field, gmrf((east[p], north[p]), time[p], channel[p]), time) ~ LogNormal(0.7, 0.6)
-            y[p] ~ Normal(field, 0.2)
+            y[p] .~ Normal.(field, 0.2)
         end
     end
 end

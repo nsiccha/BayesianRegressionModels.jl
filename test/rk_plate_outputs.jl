@@ -101,7 +101,7 @@ joint(d) = @brm d begin
         conc = dose[i] / exp(log_V[i]) .* exp.(-exp(log_k) .* t[i])
         ecg_conc = dose[i] / exp(log_V[i]) .* exp.(-exp(log_k) .* ecg_t[ecg[i]])
         qt_loc[i] = qt_base .+ qt_slope .* ecg_conc
-        ecg_y[ecg[i]] ~ weighted(Normal(qt_loc[i], qt_scale), aweights(ecg_k[ecg[i]]))
+        ecg_y[ecg[i]] .~ weighted.(Normal.(qt_loc[i], qt_scale), aweights(ecg_k[ecg[i]]))
         pk_loc[i] = conc
         y[i] .~ Normal.(pk_loc[i], sigma)
     end
@@ -120,7 +120,7 @@ joint_local(d) = @brm d begin
         conc = dose[i] / exp(log_V[i]) .* exp.(-exp(log_k) .* t[i])
         ecg_conc = dose[i] / exp(log_V[i]) .* exp.(-exp(log_k) .* ecg_t[ecg[i]])
         qt_loc = qt_base .+ qt_slope .* ecg_conc
-        ecg_y[ecg[i]] ~ weighted(Normal(qt_loc, qt_scale), aweights(ecg_k[ecg[i]]))
+        ecg_y[ecg[i]] .~ weighted.(Normal.(qt_loc, qt_scale), aweights(ecg_k[ecg[i]]))
         pk_loc[i] = conc
         y[i] .~ Normal.(pk_loc[i], sigma)
     end

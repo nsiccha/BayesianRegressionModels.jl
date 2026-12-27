@@ -16,8 +16,8 @@ omitted_ragged_builder = @brm begin
     obs = groups(obs_subject => subject)
     @plate for i in eachindex(log_CL)
         loc[i] = exp(log_CL[i]) .+ 0.0 .* obs_idx[obs[i]]
-        pk_conc[obs[i]] ~ censored(
-            Normal(loc[i], addprop(loc[i], sigma_add, sigma_prop)); lower=pk_lloq[obs[i]])
+        pk_conc[obs[i]] .~ censored.(
+            Normal.(loc[i], addprop(loc[i], sigma_add, sigma_prop)), pk_lloq[obs[i]], nothing)
     end
 end
 
