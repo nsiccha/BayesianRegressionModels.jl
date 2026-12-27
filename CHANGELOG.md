@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.184
+
+- Adaptive centring now treats columns computed from data in the model body
+  like supplied columns. This fixes the limitation in the earlier
+  `popcoefnames` entry below. Covariates and factors enter group locations,
+  and a computed grouping such as `h = copy(g)` works in `(1 | h)`. This
+  also covers interactions and the inputs to `mo`, `rw` and `cdar`.
+- **Breaking:** WarmupHMC rejects older controls when a computed column
+  changes a centring location or the split of grouping means. For `RKBRMI`,
+  this also affects controls saved since the coefficient fix for `mo(u)`
+  or `factor(site)` with a computed `u` or `site`, even when the location
+  stayed the same. Resume with the original BRM revision or start a fresh
+  run. Posterior draws in model coordinates remain valid.
+
 ## Unreleased
 
 - **Breaking** for Stan models whose ordinal location predictor contains a
@@ -25,17 +39,8 @@ instead of failing at run time.
   block. Coefficient queries, start values and power scaling use the fitted
   columns. On text data, `effect(w, x & g)` reaches all the interaction
   columns in `w ~ 1 + x + x & factor(g)` for both `~` and `.~`.
-
-- **Breaking:** adaptive centring reads a column computed from data in the
-  model body like one supplied as data. A computed covariate or factor now
-  enters the location its group effects are centred on. Before, it was left
-  out, which could slow sampling. Posterior draws in model coordinates are not
-  affected. Where a location moved, the saved controls of an earlier run are
-  refused: resume it with the original version, or start a fresh run. Controls
-  of models without such columns stay valid.
-- Adaptive centring accepts a grouping, an interaction, and the column of
-  `mo(...)`, `rw(...)` or `cdar(...)` computed from data. With `h = copy(g)`,
-  `(1 | h)` stopped with "grouping `h` is not data".
+  Adaptive centring can still miss a computed column, which can slow
+  sampling without changing the model.
 
 - Model descriptions omit unused equations for bounded vector priors.
 

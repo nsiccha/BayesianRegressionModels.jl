@@ -96,9 +96,18 @@ common to all groups can cancel in the contrasts. The compatibility check
 uses the resulting locations. Turning off `block_means` leaves the factor
 correction in place.
 
-A column the model body computes from data, such as `x = log.(dose)`, enters
-the locations like a column supplied as data. Earlier versions left it out.
-The same check refuses their controls where that moves a location.
+From BRM 0.3.184, a column computed from data in the model body enters the
+locations like a supplied column. For example, with `x = log.(dose)` and
+`mu ~ 1 + x + (1 | g)`, the slope of `x` contributes to each group’s
+intercept location with weight equal to the group mean of `log.(dose)`.
+
+WarmupHMC rejects older controls when this changes a location or the split
+of grouping means. There is one extra case on `RKBRMI`. Between the
+coefficient fix and this release, `mo(u)` with a computed `u` and
+`factor(site)` with a computed `site` could already use the new locations.
+Their controls lack the new marker, so they too require the original BRM
+revision to resume. Alternatively, start a fresh run. Draws already in
+model coordinates remain valid.
 
 A replay of an `RKBRMI` fit, `reprocess(rk, new_data)` or
 `RKBRMI(model, state)`, has the cells of a model fitted on the replay's rows.
