@@ -80,7 +80,8 @@ function _brm_laplace_working_backend(rk, plan)
     emitted = _rk_emit_ast(plan; documentation=brm_documentation(brm_source(rk)))
     frozen = rk.fitted === nothing ? nothing : rk.fitted.frozen
     program, bound, model = _rk_fitted_build(emitted, plan, frozen, nothing)
-    working = RKBRMI(parent(rk), plan, model; program, bound, source=brm_source(rk), fitted=rk.fitted)
+    working = RKBRMI(parent(rk), plan, model; program, bound, source=brm_source(rk),
+        fitted=rk.fitted, replay_rows=rk.replay_rows)
     _rk_layout_coordinate_names(working) == _rk_layout_coordinate_names(rk) ||
         error("Laplace integration changed the model's coordinate order")
     working

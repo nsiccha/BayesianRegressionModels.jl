@@ -368,6 +368,7 @@ const _RK_SOURCE_IMPORTS = (
         :brm_walk_rows, :brm_rw2_transform, :brm_rw2_basis_path,
         :brm_level_projection, :brm_level_share_index, :brm_level_share_weights,
         :brm_level_joint_projection, :brm_level_joint_share_weights, :brm_code_indicators,
+        :brm_fixed_weight,
         :brm_centering_log_scale))
 
 # RKPPL heads with a fixed model meaning, including response combinators

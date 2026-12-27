@@ -7,7 +7,8 @@ function BRM._rk_ranked_replay(backend, ranks)
         throw(DimensionMismatch("rk_generated_replay: the declared response cell ranks change the parameter coordinates"))
     BRM.RKBRMI(parent(backend), backend.plan, model; program=backend.program,
         bound=BRM._RKOnce(bound), source=BRM.brm_source(backend), fitted=backend.fitted,
-        draw_binding=backend.prepared.draw_binding, generated_design=backend.generated_design)
+        draw_binding=backend.prepared.draw_binding, generated_design=backend.generated_design,
+        replay_rows=backend.replay_rows)
 end
 
 # A generated draw is the fit's draw with the model's generated quantities

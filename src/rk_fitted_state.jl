@@ -1384,7 +1384,8 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     _rk_check_replay_terms(plan, groups; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
     _rk_check_member_replay_groups(template, records, state.fitted.values, new_data, groups; prefix)
-    plan, emitted, state
+    plan, emitted, state, _RKReplayRows(rebound, state.constants,
+        _BRMFrozenReplay(training, groups, fits, nothing))
 end
 
 # The completion parametrization a stored program was written in, as
@@ -2132,7 +2133,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     template = _rk_fitted_constant_fields(template, state)
     groups = _rk_resample_group_set(template, resample_groups; prefix)
     # A replay of a data-free backend keeps the roles that backend was stated in.
-    plan, emitted, state = _rk_fitted_replay_plan(template, new_data, state;
+    plan, emitted, state, replay_rows = _rk_fitted_replay_plan(template, new_data, state;
         resample_groups=groups, prefix,
         inactive=previous === nothing ? nothing : _rk_regression(previous.plan).inactive)
     # A state opened with resampled groups is a model of its own rows: a window of
@@ -2152,6 +2153,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     model_plan = previous !== nothing && model === previous.model ? previous.model_plan : plan
     backend = RKBRMI(_brm_resolve_optional_priors(template), plan, model;
         program, bound, source=template, fitted=_RKFittedReplay(state, frozen, groups), model_plan,
+        replay_rows,
         draw_binding=previous !== nothing && isempty(groups) &&
             (coordinates !== :bridged || _rk_completion_rows(plan) == fit_rows) ?
             previous.prepared.draw_binding : Ref(nothing))

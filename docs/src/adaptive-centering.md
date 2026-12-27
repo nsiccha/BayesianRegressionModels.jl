@@ -96,6 +96,17 @@ common to all groups can cancel in the contrasts. The compatibility check
 uses the resulting locations. Turning off `block_means` leaves the factor
 correction in place.
 
+A replay of an `RKBRMI` fit, `reprocess(rk, new_data)` or
+`RKBRMI(model, state)`, has the cells of a model fitted on the replay's rows.
+Each group's weights come from its rows there, read with the fit's levels,
+standardization and constants. A fitted group without rows in the replay
+keeps its coordinates, and its cells are centred on their matched population
+coefficients alone. `rk_centering_cells` covers these replays.
+
+Through 0.3.178 these cells read the fitted rows instead. Where that changes
+a location, WarmupHMC also rejects the controls of a run on such a replay.
+Runs on the fitted data are not affected.
+
 When two groupings vary the same coefficient, as in
 `mu ~ 1 + (1 | a) + (1 | b)`, a constant can move between the intercept and the
 mean of either grouping's effects without changing the predictor. No centering

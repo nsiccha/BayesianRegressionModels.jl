@@ -151,11 +151,20 @@ function _rk_ranef_record_levels(rk, record)
         all(!isnothing, fitted) && return haskey(record, :joint_columns) ?
             _rk_grouping_levels(brm_joint_fit_levels(fitted...)) : collect(only(fitted))
     end
-    # Fresh, or resampled: a block that resamples any of its columns refits its
-    # (joint) level table from the replayed columns.
+    # Else the levels are fitted from the columns' fit-role copies, which hold the
+    # training values on a `reprocess` replay, and the replayed ones of a column
+    # it resamples.
+    fit_columns = _rk_fit_role_columns(rk.plan, columns)
     _rk_grouping_levels(haskey(record, :joint_columns) ?
-        brm_joint_fit_levels((rk.plan.columns[c] for c in record.joint_columns)...) :
-        rk.plan.columns[record.group])
+        brm_joint_fit_levels(fit_columns...) : only(fit_columns))
+end
+
+# The values `columns` are fitted from: their fit-role copies where the plan
+# registered them (`_rk_fit_twin!`), else their own.
+function _rk_fit_role_columns(plan, columns)
+    regression = _rk_regression(plan)
+    sources = _rk_fit_sources(regression.derived)
+    [haskey(sources, c) ? regression.columns[sources[c]] : plan.columns[c] for c in columns]
 end
 
 # Implemented by `BayesianRegressionModelsReactiveKernelsExt`: the built

@@ -251,6 +251,25 @@ end
     brm_level_joint_projection(level, Z, m, indicators, n_levels)
 end
 
+# `weights` with every level's weight of column `j` set to `value`. Adaptive
+# centring does not project a population coefficient its grouping's design holds
+# a column for: the term of that column reads it at weight 1 on every level,
+# those the level's rows cannot identify it on included, and the grouping's
+# other terms never do.
+@_brm_source function brm_fixed_weight(weights::AbstractMatrix, j::Integer, value::Real)
+    fixed = zeros(size(weights, 1), size(weights, 2))
+    for g in 1:size(weights, 1)
+        for c in 1:size(weights, 2)
+            if c == j
+                fixed[g, c] = value
+            else
+                fixed[g, c] = weights[g, c]
+            end
+        end
+    end
+    fixed
+end
+
 # The indicator columns of codes `offset + 1` to `offset + n_codes`, one row per
 # entry of `codes`: the design of a factor whose `n_codes` coefficients follow
 # `offset` reference codes.
@@ -728,6 +747,25 @@ function _rk_centering_matched_alone(cells)
         i : 0
 end
 
+# The population design columns whose weights adaptive centring fixes, for a term
+# with the cells `cells`: the coefficients any term of its grouping is matched
+# with on its predictor, the term's own at 1 and the others at 0
+# (`brm_fixed_weight`). `covered` gives each coefficient's component and column.
+function _rk_centering_fixed_columns(rows, cells, covered)
+    (; group, margin, location) = first(cells)
+    # Cells of other families can have no group or margin.
+    matched = Set(c.location.coefficient for c in rows.cells if
+        get(c, :group, nothing) == group && get(c, :margin, nothing) !== nothing &&
+        c.margin.predictor === margin.predictor)
+    [(; covered[i].k, covered[i].j, weight=i == location.coefficient ? 1.0 : 0.0)
+     for i in sort!(collect(matched)) if i != 0 && haskey(covered, i) &&
+        covered[i].kind === :component]
+end
+_rk_centering_fix_weights(fix, fixed, k, weights) =
+    foldl((w, f) -> f.k == k ? fix(w, f.j, f.weight) : w, fixed; init=weights)
+_rk_centering_fix_weights_expr(t, k, weights) = _rk_centering_fix_weights(
+    (w, j, value) -> Expr(:call, :brm_fixed_weight, w, j, value), t.fixed, k, weights)
+
 function _rk_centering_matched(cx::_RKCenteringContext, margin, i)
     # Use the record's indices, including both axes of a joint block.
     for r in cx.records
@@ -847,7 +885,7 @@ end
 # Term `k`'s location over its cells `cells` (in level order): `nothing` for a
 # term centred on 0, else how the program reads the term and the population
 # coefficients the location projects on each level's design, or a reason.
-function _rk_centering_term_location(cx::_RKCenteringContext, b, k, cells, table)
+function _rk_centering_term_location(cx::_RKCenteringContext, rows, b, k, cells, table)
     reads = Set{Int}(j for c in cells for j in Iterators.flatten(((c.location.coefficient,),
         (t.coordinate for t in c.location.terms))) if j != 0)
     read = _rk_centering_ranef_read(cx, b.binding, k)
@@ -911,7 +949,8 @@ function _rk_centering_term_location(cx::_RKCenteringContext, b, k, cells, table
         c.transform === :identity || return "the population coefficient " *
             "`$(cx.names[j])` its location would read is not an unbounded coordinate"
     end
-    (; k, read, population, covered, joint, matched=nothing)
+    (; k, read, population, covered, joint, matched=nothing,
+        fixed=_rk_centering_fixed_columns(rows, cells, covered))
 end
 
 # `log L[k, k]` of a correlated block's correlation factor, per term: 0 for the
@@ -1004,7 +1043,7 @@ function _rk_centering_ranef(cx::_RKCenteringContext, rows, b, ids)
         return "its levels are not read from a fitted level table"
     terms = NamedTuple[]
     for k in 1:K
-        t = _rk_centering_term_location(cx, b, k, cells[((k - 1) * G + 1):(k * G)], table)
+        t = _rk_centering_term_location(cx, rows, b, k, cells[((k - 1) * G + 1):(k * G)], table)
         t isa AbstractString && return t
         push!(terms, merge(t, (; ids=ids[((k - 1) * G + 1):(k * G)])))
     end
@@ -1088,15 +1127,16 @@ function _rk_centering_location_column!(define!, p, t, n_levels)
         "The random-effect design of `$(p.b.group)` on the predictor term $(t.k) of " *
         "`$(p.latent)` enters (data-only): one column per random-effect term there.")
     summands = Any[]
-    for c in t.population.components
+    for (i, c) in enumerate(t.population.components)
         population_design = _rk_centering_design_expr(c, level)
         described = c.design === nothing ? "the constant intercept column" :
             c.columns === nothing ? "`$(c.design)`'s columns" :
             "`$(c.design)`'s data columns (a model value's column is zero)"
-        weights = define!("centering_weights", joint === nothing ?
+        weights = define!("centering_weights", _rk_centering_fix_weights_expr(t, i,
+            joint === nothing ?
             Expr(:call, :brm_level_projection, level, design, population_design, n_levels) :
             Expr(:call, :brm_level_joint_projection, level, joint, t.joint.m,
-                 population_design, n_levels),
+                 population_design, n_levels)),
             "Least-squares weights of $described on each level's design " *
             "(data-only), the weights of `$(p.latent)`'s cell locations.")
         append!(summands, _rk_centering_component_summands(c, weights))
@@ -1305,8 +1345,9 @@ function _rk_centering_check_term_weights(rows, t, values, G)
     joint = t.joint === nothing ? nothing : reduce(hcat, map(column, t.joint.columns))
     project(X) = joint === nothing ? brm_level_projection(level, design, X, G) :
         brm_level_joint_projection(level, joint, t.joint.m, X, G)
-    W = [project(_rk_centering_design_value(c, values, level))
-         for c in t.population.components]
+    W = [_rk_centering_fix_weights(brm_fixed_weight, t.fixed, k,
+             project(_rk_centering_design_value(c, values, level)))
+         for (k, c) in enumerate(t.population.components)]
     for (k, c) in enumerate(t.population.components)
         size(W[k], 2) == c.ncoef || return "`$(c.design)` has $(size(W[k], 2)) " *
             "columns for $(c.ncoef) coefficients"
@@ -1974,8 +2015,11 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
             end
             member_covered[m] = covered_m
         end
+        fixed = unique(_rk_centering_fixed_columns(rows, rows.cells[m_ids_k[m]], member_covered[m])
+                       for m in active)
+        length(fixed) == 1 || return "its members match different population coefficients"
         push!(terms, (; k, read, population, joint, matched=nothing,
-            member_ids=m_ids_k, member_covered))
+            member_ids=m_ids_k, member_covered, fixed=only(fixed)))
     end
     level_indices = _rk_centering_level_indices(terms)
     (; kind=:ranef, b=ref_b, ids, latent, record, log_scale, log_diagonal, mixing,
@@ -2058,15 +2102,16 @@ function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key
             "The per-member random-effect design of `$(p.b.group)` on the predictor " *
             "term $(t.k) of `$(p.latent)` enters (data-only): one column per random-effect term.")
         summands = Any[]
-        for c in t.population.components
+        for (i, c) in enumerate(t.population.components)
             population_design = _rk_centering_design_expr(c, level)
             described = c.design === nothing ? "the constant intercept column" :
                 c.columns === nothing ? "`$(c.design)`'s columns" :
                 "`$(c.design)`'s data columns (a model value's column is zero)"
-            weights = define!("centering_weights", joint === nothing ?
+            weights = define!("centering_weights", _rk_centering_fix_weights_expr(t, i,
+                joint === nothing ?
                 Expr(:call, :brm_level_projection, level, design, population_design, n_levels) :
                 Expr(:call, :brm_level_joint_projection, level, joint, t.joint.m,
-                     population_design, n_levels),
+                     population_design, n_levels)),
                 "Per-member least-squares weights of $described on each level's design " *
                 "(data-only), the weights of `$(p.latent)`'s cell locations.")
             append!(summands, _rk_centering_component_summands(c, weights))
@@ -2443,7 +2488,9 @@ cells"; ReactiveKernels' guide "JAX partial centering").
   population summands projected on its level's design, with least-squares
   weights that data-only definitions compute from the program's level index,
   design column (or factor column and fitted level) and population design (the
-  module's `prepare_data` computes them). When a slope multiplies a model value, the rows have no fitted
+  module's `prepare_data` computes them). A term reads the population
+  coefficient of its own column at weight 1 on every level, those without rows
+  included. When a slope multiplies a model value, the rows have no fitted
   design to project on. Each term then reads its matching unbounded
   population coefficient directly, or centres on zero without one. The
   multiplier stays in the predictor and never enters the chart endpoints.
