@@ -610,16 +610,10 @@ function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks;
     rows = _rk_adaptive_group_rows(index, blocks)
     nested = _adaptive_nested_bindings(index, margins)
     coefficient(predictor, label) = get(population, (predictor, label), 0)
-    projector = _AdaptiveProjector(rk.parent, walks, coefficient,
+    projector = _AdaptiveProjector(_rk_adaptive_column_name, rk.parent, walks, coefficient,
         predictor -> _rk_adaptive_categorical_columns(rk, predictor, pos, transforms; records))
-    for block in blocks
-        out[block] = _adaptive_block_locations(block, blocks, margins, rows, nested,
-                                               projector, coefficient)
-    end
-    isnothing(means) || _adaptive_split_means!(means, out, blocks, margins,
-                                               projector, coefficient, held,
-                                               _rk_adaptive_column_name)
-    out
+    _adaptive_scope_locations!(out, blocks, margins, rows, nested, projector, means, held,
+                                coefficient)
 end
 
 # `_adaptive_column_name` for RK's margins, which name a level by its value.

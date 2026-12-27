@@ -37,6 +37,18 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.175
+
+- Adaptive centering now projects each factor slope onto the correct fitted
+  level on both backends. A slope could miss its population coefficient or
+  read another level's coefficient, especially after changing the reference.
+  **Breaking:** If this changes a location, resume an older WarmupHMC
+  checkpoint with the original BRM version or start a fresh run. The new
+  wrapper rejects incompatible saved controls. Both settings of `block_means`
+  use the correction. Completed model draws remain valid.
+  The separate `rk_centering_cells` chart still skips groupings
+  with factor slopes. Check its `skipped` rows for coverage.
+
 ## 0.3.174
 
 - `brm_population_effect_draws` for `RKBRMI` now returns `columns[i]` with the

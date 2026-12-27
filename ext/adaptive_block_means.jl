@@ -164,9 +164,10 @@ function _check_split_controls(controls)
     fixed isa NamedTuple && get(fixed, :definition, nothing) === _BLOCK_MEANS_DEFINITION ||
         throw(ArgumentError(
             "these controls were recorded without BRM's separate coordinates for the " *
-            "grouping means. Build the wrapper with " *
-            "`adaptive_centering_problem(...; block_means = false)` to use them; a vector " *
-            "of starting values goes to its `centeredness` keyword"))
+            "grouping means. Resume with the original BRM version or start a fresh run. " *
+            "Only if the factor-slope locations are unchanged can you reuse these controls " *
+            "with `adaptive_centering_problem(...; block_means = false)`. " *
+            "Supply initial values via centeredness."))
 end
 
 # Every restore passes here: a resumed run, back-transformation, re-scoring and

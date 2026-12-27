@@ -74,6 +74,28 @@ language. An HSGP cell's log scale need not be rebuilt from its row:
 [`adaptive_centering_log_scale`](@ref) computes it from them, natively or in the
 source ReactiveKernels' `jax_source` and `cpp_source` emit.
 
+For a factor slope, the per-level projection uses the fitted levels and reference of
+the random-effect term. For example, suppose `h` takes values 2, 3 and 4.
+With `1 + factor(h; ref=3) + (1 + factor(h; ref=3) | a)`, a group containing
+all three levels has two slope locations, the population contrasts for 2
+and 4 against 3. If the population and group terms use different references
+or a group lacks a level, inspect the weights in each cell's `location.terms`.
+They come from the fit on that group's rows.
+
+The separate RK chart returned by `rk_centering_cells` still skips a
+grouping with factor slopes. Check `skipped` before using its endpoints.
+The native cells and WarmupHMC wrapper support these slopes.
+
+Earlier versions could omit these contributions or use another level's
+coefficient. If the correction changes a location, WarmupHMC rejects the
+old controls before restoring a position. Resume or back-transform that
+checkpoint with the original BRM version, or start a fresh run. Unchanged
+locations need no migration for this correction. Draws already in model
+coordinates remain valid. With grouping means separated, a contribution
+common to all groups can cancel in the contrasts. The compatibility check
+uses the resulting locations. Turning off `block_means` leaves the factor
+correction in place.
+
 When two groupings vary the same coefficient, as in
 `mu ~ 1 + (1 | a) + (1 | b)`, a constant can move between the intercept and the
 mean of either grouping's effects without changing the predictor. No centering

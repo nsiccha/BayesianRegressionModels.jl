@@ -1,0 +1,424 @@
+# A shared column's ordinal may name another level on RK. Test the actual
+# projections and checkpoint boundaries independently of the column readers.
+include(joinpath(@__DIR__, "fitting_packages.jl"))
+using Test, LinearAlgebra, Random, BayesianRegressionModels, Distributions
+using ReactiveKernels, ReactiveKernelsPPL, WarmupHMC
+using DifferentiationInterface: AutoEnzyme
+using Serialization: deserialize
+import Enzyme, LogDensityProblems, StanBlocks
+
+include("testset_filter.jl")
+
+const WH = WarmupHMC
+const BS = StanBlocks.BridgeStan
+const rng = Xoshiro(1)
+const n = 60
+const data = (; y=randn(rng, n), h=mod1.(1:n, 3) .+ 1,
+              f=string.("f", mod1.(1:n, 3)), a=string.("a", rand(rng, 1:4, n)),
+              x=randn(rng, n))
+const numeric_levels = @brm begin
+    mu ~ 1 + factor(h) + (1 + factor(h) | a)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+const releveled = @brm begin
+    mu ~ 1 + factor(h; ref=3) + (1 + factor(h; ref=3) | a)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+const strings = @brm begin
+    mu ~ 1 + f + (1 + f | a)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+
+# The map and checkpoint reader need only the dimension of the target.
+struct Coordinates
+    n::Int
+end
+LogDensityProblems.dimension(p::Coordinates) = p.n
+layout(rk) = String.(ReactiveKernelsPPL.coordinate_names(rk.model.layout))
+function location(c, x)
+    l = c.location
+    total = iszero(l.coefficient) ? 0.0 : x[l.coefficient]
+    for t in l.terms
+        @test iszero(t.log_scale)
+        total += t.weight * x[t.coordinate]
+    end
+    total
+end
+
+function check_fit(cells, group, Z, X, coords, d)
+    # Independent least squares on the identifiable columns, in formula order.
+    for a in unique(group)
+        I = findall(==(a), group)
+        local_cells = filter(c -> c.level == a, cells)
+        @test length(local_cells) == size(Z, 2)
+        kept = Int[]
+        for k in axes(Z, 2)
+            rank(Z[I, [kept; k]]) > length(kept) && push!(kept, k)
+        end
+        expected = zeros(size(Z, 2), length(coords))
+        expected[kept, :] = Z[I, kept] \ X[I, :]
+        for (j, coord) in enumerate(coords)
+            x = zeros(d)
+            x[coord] = 1.0
+            @test [location(c, x) for c in local_cells] ≈ expected[:, j] atol=1e-12
+        end
+    end
+end
+
+function check_checkpoint(model, target, names; changed=true, order=:declared)
+    cells = adaptive_centering_cells(model, names).cells
+    controls = collect(range(0.1, 0.9; length=length(cells)))
+    wrap(c) = adaptive_centering_problem(model, target, nothing;
+        unc_names=names, centeredness=c, ranef_order=order, block_means=false)
+    a, b = wrap(controls), wrap(0.0)
+    rows = adaptive_centering_controls(a, model; unc_names=names)
+    frame = adaptive_centering_frame(model, names; centeredness=controls)
+    @test [(c.effect, c.location, c.c) for c in frame.cells] ==
+          [(c.effect, c.location, controls[c.cell]) for c in cells]
+    @test [(r.index, r.margin, r.c) for r in rows] ==
+          [(c.effect, c.margin, controls[c.cell]) for c in cells]
+    ir = WH.reparametrizer(a)
+    dest = WH.reparametrizer(b)
+    saved, start = WH.reparam_controls(ir), WH.reparam_controls(dest)
+    q = 0.25 .* randn(Xoshiro(4), length(names))
+    jac, point = ir(q)
+    invjac, back = WH.InverseFunctions.inverse(ir)(point)
+    @test q ≈ back
+    @test jac ≈ -invjac atol=1e-12
+    payload(s) = (; dimension=length(names), reparam_sources=s)
+    # An old control vector cannot establish which locations its saved
+    # position used (checkpoint design decision 16vo11t).
+    if changed
+        @test saved.factor_slopes == :brm_factor_slopes_v1
+        @test_throws "factor-slope" WH.restore_reparam_controls!(dest, saved.values)
+        @test_throws "factor-slope" WH.back_transform(payload(saved.values), b, q)
+        if order == :declared
+            malformed = merge(saved, (; values=reverse(saved.values)))
+            @test_throws "checkpoint pair" WH.restore_reparam_controls!(dest, malformed)
+        end
+        @test WH.reparam_controls(dest) == start
+    else
+        @test saved isa AbstractVector
+    end
+    @test WH.back_transform(payload(saved), b, q) ≈ point
+    @test WH.reparam_controls(dest) == start
+    WH.restore_reparam_controls!(dest, saved)
+    @test WH.reparam_controls(dest) == saved
+    @test last(dest(q)) ≈ point
+end
+
+function check_fitted_levels()
+    @test all(length(unique(data.h[data.a .== a])) == 3 for a in unique(data.a))
+    for (builder, levels, label, prefix) in (
+            (numeric_levels, (3, 4), :h_dummy_, "mu_h"),
+            (strings, (3, 4), :f_dummy_f, "mu_f"),
+            (releveled, (2, 4), :h__ref_3_dummy_, "mu_h"))
+        rk = RKBRMI(builder(data))
+        names = layout(rk)
+        cells = adaptive_centering_cells(rk).cells
+        Z = hcat(ones(n), data.h .== levels[1], data.h .== levels[2])
+        coords = [only(findall(==(key), names)) for key in ("mu_Intercept", "$prefix.1", "$prefix.2")]
+        check_fit(cells, data.a, Z, Z, coords, length(names))
+        labels = builder === strings ? (2, 3) : levels
+        @test [c.margin.coefficient for c in cells[2:3]] == collect(Symbol.(label, labels))
+        for c in cells
+            c.term == 1 && continue
+            @test only(c.location.terms).coordinate == coords[c.term]
+        end
+    end
+    rk = RKBRMI(numeric_levels(data))
+    names = layout(rk)
+    for order in (:declared, :learned)
+        check_checkpoint(rk, Coordinates(length(names)), names; order)
+    end
+    # Bounded scales use the joint wrapper.
+    bounded = RKBRMI(@brm data begin
+        mu ~ 1 + factor(h) + (1 + factor(h) | a)
+        sd(:, a) ~ Uniform(0.1, 3.0)
+        sigma ~ Exponential(1.0)
+        y .~ Normal.(mu, sigma)
+    end)
+    names = layout(bounded)
+    check_checkpoint(bounded, Coordinates(length(names)), names)
+end
+
+function check_rk_chart()
+    rk = RKBRMI(numeric_levels(data))
+    cells = adaptive_centering_cells(rk).cells
+    direct = rk_centering_cells(rk)
+    # The graph reader only parses named multipliers. Track the existing
+    # brm_dummy gap separately (BRM todo 1h6j53v).
+    @test_broken isempty(direct.skipped)
+    @test direct.coverage.in_cells + length(direct.skipped) == length(cells)
+
+    # The same design with explicit indicator columns is readable in the
+    # graph. Compare its actual endpoint to the native factor-slope cells.
+    df = merge(data, (; three=Float64.(data.h .== 3), four=Float64.(data.h .== 4)))
+    indicators = RKBRMI(@brm df begin
+        mu ~ 1 + factor(h) + (1 + three + four | a)
+        sigma ~ Exponential(1.0)
+        y .~ Normal.(mu, sigma)
+    end)
+    chart = rk_centering_cells(indicators)
+    @test isempty(chart.skipped)
+    @test chart.coverage.in_cells == length(cells)
+    @test layout(rk) == layout(indicators)
+    named = adaptive_centering_cells(indicators).cells
+    @test [(c.effect, c.level, c.location) for c in named] ==
+          [(c.effect, c.level, c.location) for c in cells]
+    key = only(keys(chart.design))
+    x = randn(Xoshiro(5), length(layout(rk)))
+    query = ReactiveKernelsPPL.prepare_query(chart.model, chart.plan,
+        (chart.cells[key].location,); exemplars=(x,))
+    @test vec(Base.invokelatest(query, x)) ≈
+          [location(cells[i], x) for i in chart.design[key].rows]
+end
+
+function without_four_in_a1()
+    h = copy(data.h)
+    h[(data.a .== "a1") .& (h .== 4)] .= 2
+    merge(data, (; h))
+end
+
+function check_missing_levels()
+    df = without_four_in_a1()
+    h = df.h
+    rk = RKBRMI(@brm df begin
+        mu ~ 1 + factor(h) + (1 + factor(h; ref=3) | a)
+        sigma ~ Exponential(1.0)
+        y .~ Normal.(mu, sigma)
+    end)
+    names = layout(rk)
+    coords = [only(findall(==(key), names)) for key in ("mu_Intercept", "mu_h.1", "mu_h.2")]
+    check_fit(adaptive_centering_cells(rk).cells, df.a, hcat(ones(n), h .== 2, h .== 4),
+              hcat(ones(n), h .== 3, h .== 4), coords, length(names))
+    rk = RKBRMI(@brm df begin
+        mu ~ 0 + factor(h) + (0 + factor(h) | a)
+        sigma ~ Exponential(1.0)
+        y .~ Normal.(mu, sigma)
+    end)
+    names = layout(rk)
+    coords = [only(findall(==("mu_h.$i"), names)) for i in 1:3]
+    X = hcat(h .== 2, h .== 3, h .== 4) .* 1.0
+    check_fit(adaptive_centering_cells(rk).cells, df.a, X, X, coords, length(names))
+end
+
+function check_unchanged()
+    for rk in (RKBRMI(@brm data begin
+            mu ~ 1 + x + (1 + x | a)
+            sigma ~ Exponential(1.0)
+            y .~ Normal.(mu, sigma)
+        end), RKBRMI(numeric_levels(merge(data, (; h=data.h .- 1)))),
+        RKBRMI(@brm data begin
+            # Different column labels, no population slope to project.
+            mu ~ 1 + (1 + f | a)
+            sigma ~ Exponential(1.0)
+            y .~ Normal.(mu, sigma)
+        end))
+        names = layout(rk)
+        for order in (:declared, :learned)
+            check_checkpoint(rk, Coordinates(length(names)), names; changed=false, order)
+        end
+    end
+end
+
+function check_split_checkpoint(model, names, h, fourth; changed)
+    target = Coordinates(length(names))
+    plan = adaptive_centering_frame(model, names; block_means=true)
+    split = only(plan.fixed.means)
+    @test length(split.shifts) == 3
+    # The coefficient for 4 enters once per group with observations at 4.
+    # Check the per-level fit, then reflect it in head-first order. The
+    # shifted slope's mean cell is centered on zero.
+    plain = adaptive_centering_cells(model, names).cells
+    ids = split.effects[3, :]
+    levels = [only(c for c in plain if c.effect == i) for i in ids]
+    cells = [only(c for c in plan.cells if c.effect == i) for i in ids]
+    v = Float64[4 in h[data.a .== c.level] for c in levels]
+    x = zeros(length(names))
+    x[fourth] = 1.0
+    @test [location(c, x) for c in levels] ≈ v atol=1e-12
+    r = sqrt(length(v))
+    expected = [0.0; v[2:end] .- (sum(v) / r - first(v)) / (r - 1)]
+    @test [location(c, x) for c in cells] ≈ expected atol=1e-12
+
+    for order in (:declared, :learned)
+        wrap(c) = adaptive_centering_problem(model, target, nothing; unc_names=names,
+            centeredness=c, ranef_order=order)
+        src, dst = wrap(0.7), wrap(0.0)
+        rows = adaptive_centering_controls(src, model; unc_names=names)
+        @test [(r.index, r.level) for r in rows] == [(c.effect, c.level) for c in plan.cells]
+        a, b = WH.reparametrizer(src), WH.reparametrizer(dst)
+        saved, start = WH.reparam_controls(a), WH.reparam_controls(b)
+        stage = order == :declared ? saved.indexed : only(saved.indexed.stages)
+        q = randn(Xoshiro(2), length(names)) .* 0.2
+        payload(s) = (; dimension=length(names), reparam_sources=s)
+        # A checkpoint from before both changes stores a bare vector.
+        # Even when the correction cancels in the split, turning the split
+        # off cannot recover the old per-level coordinates.
+        unsplit(c) = adaptive_centering_problem(model, target, nothing; unc_names=names,
+            centeredness=c, ranef_order=order, block_means=false)
+        legacy = WH.reparam_controls(WH.reparametrizer(unsplit(0.7))).values
+        advice = "original BRM version or start a fresh run"
+        for problem in (dst, unsplit(0.0))
+            ir = WH.reparametrizer(problem)
+            before = WH.reparam_controls(ir)
+            @test_throws advice WH.restore_reparam_controls!(ir, legacy)
+            @test_throws advice WH.back_transform(payload(legacy), problem, q)
+            @test WH.reparam_controls(ir) == before
+        end
+        @test_throws "Only if the factor-slope locations are unchanged" begin
+            WH.restore_reparam_controls!(b, legacy)
+        end
+        if changed
+            @test stage.factor_slopes == :brm_factor_slopes_v1
+            indexed = order == :declared ? stage.values :
+                merge(saved.indexed, (; stages=(stage.values,)))
+            old = merge(saved, (; indexed))
+            @test_throws "factor-slope" WH.restore_reparam_controls!(b, old)
+            @test_throws "factor-slope" WH.back_transform(payload(old), dst, q)
+            @test WH.reparam_controls(b) == start
+        else
+            # The correction cancels identically in all contrasts.
+            @test stage isa AbstractVector
+        end
+        @test WH.back_transform(payload(saved), dst, q) ≈ last(a(q))
+        WH.restore_reparam_controls!(b, saved)
+        @test last(a(q)) ≈ last(b(q))
+    end
+end
+
+function check_stan()
+    sb = SBBRMI(releveled(data); mod=@__MODULE__)
+    target = Base.invokelatest(StanBlocks.stan_instantiate, sb.model)
+    names = BS.param_unc_names(target.model)
+    cells = adaptive_centering_cells(sb, names).cells
+    Z = hcat(ones(n), data.h .== 2, data.h .== 4)
+    check_fit(cells, data.a, Z, Z, [1, 2, 3], length(names))
+    for order in (:declared, :learned)
+        check_checkpoint(sb, target, names; order)
+    end
+    check_split_checkpoint(sb, names, data.h, 3; changed=false)
+    # One group loses a level. The overall fitted levels and compiled
+    # parameter layout are unchanged, so the same names apply.
+    df = without_four_in_a1()
+    sb_missing = SBBRMI(releveled(df); mod=@__MODULE__)
+    check_split_checkpoint(sb_missing, names, df.h, 3; changed=true)
+    a = adaptive_centering_problem(sb, target, nothing; centeredness=1.0, block_means=false)
+    q = 0.3 .* randn(Xoshiro(25), length(names))
+    _, point = WH.reparametrizer(a)(q)
+    lp, gradient = BS.log_density_gradient(target.model, point)
+    @test isfinite(lp) && all(isfinite, gradient)
+    constrained = BS.param_constrain(target.model, point; include_tp=true)
+    outputs = BS.param_names(target.model; include_tp=true)
+    mu = constrained[findall(name -> startswith(name, "mu."), outputs)]
+    @test length(mu) == n
+    for g in unique(data.a)
+        I = findall(==(g), data.a)
+        @test q[[c.effect for c in cells if c.level == g]] ≈ Z[I, :] \ mu[I]
+    end
+end
+
+function check_means()
+    for (df, missing_level) in ((data, false), (without_four_in_a1(), true))
+        rk = RKBRMI(numeric_levels(df))
+        names = layout(rk)
+        fourth = only(findall(==("mu_h.2"), names))
+        check_split_checkpoint(rk, names, df.h, fourth; changed=missing_level)
+    end
+end
+
+function check_r2d2_checkpoint()
+    model = @brm data begin
+        mu ~ 1 + factor(h) + (1 + factor(h) | a)
+        sigma ~ Exponential(1.0)
+        sd(:, a) ~ r2d2(reference_scale=sigma)
+        y .~ Normal.(mu, sigma)
+    end
+    # RK compares fitted values to column numbers in the R2D2 order check.
+    # Catch only this refusal outside @test_broken so other errors fail.
+    built = try
+        RKBRMI(model)
+        true
+    catch err
+        err isa ErrorException &&
+            err.msg == "RK backend: R2D2 margin order differs from the shared allocation" ||
+            rethrow()
+        false
+    end
+    @test_broken built
+
+    # An explicit reference exposes the old Stan slope lookup, so the
+    # checkpoint must carry the factor-slope tag even with derived scales.
+    sb = SBBRMI(@brm(data, begin
+        mu ~ 1 + factor(h; ref=3) + (1 + factor(h; ref=3) | a)
+        sigma ~ Exponential(1.0)
+        sd(:, a) ~ r2d2(reference_scale=sigma)
+        y .~ Normal.(mu, sigma)
+    end); mod=@__MODULE__)
+    target = Base.invokelatest(StanBlocks.stan_instantiate, sb.model)
+    names = BS.param_unc_names(target.model)
+    block = only(adaptive_centering_blocks(sb, names))
+    @test block isa R2D2AdaptiveCenteringBlock
+    @test block.ranef.n_terms == 3
+    @test [only(s.simplex).entry for s in block.scales] == [1, 2, 3]
+    check_checkpoint(sb, target, names)
+end
+
+function check_resume()
+    # Missing level 4 in a1 leaves a contrast after the default mean split.
+    rk = RKBRMI(numeric_levels(without_four_in_a1()))
+    ad = AutoEnzyme(; mode=Enzyme.Reverse)
+    target = rk_logdensity_problem(rk; ad_backend=ad)
+    wrap() = adaptive_centering_problem(rk, target, ad)
+    mktempdir() do dir
+        settings = (; n_evaluations=150, stepsize_adaptation_limit=20, max_tree_depth=7,
+                    progress=nothing, monitor_ess=false, checkpoint_dir=dir)
+        online = wrap()
+        fit = WH.adaptive_warmup_mcmc(Xoshiro(0xfe1c24fa), online; n_draws=20, settings...)
+        @test all(isfinite, fit.posterior_position)
+        saved = deserialize(joinpath(dir, "cp_latest.jls")).reparam_sources
+        @test saved.indexed.factor_slopes == :brm_factor_slopes_v1
+        @test isequal(saved, WH.reparam_controls(WH.reparametrizer(online)))
+
+        resumed = wrap()
+        refit = WH.adaptive_warmup_mcmc(Xoshiro(1), resumed; n_draws=30, resume=true,
+                                        settings...)
+        @test size(refit.posterior_position, 2) >= 30
+        @test all(isfinite, refit.posterior_position)
+        controls = WH.reparam_controls(WH.reparametrizer(resumed)).indexed
+        @test controls.factor_slopes == :brm_factor_slopes_v1
+        rows = adaptive_centering_controls(resumed, rk)
+        @test [r.c for r in rows] == [last(c).c for c in controls.values]
+    end
+end
+
+@testset "Adaptive factor slopes" begin
+    @stestset "Grouping means and checkpoint compatibility" begin
+        check_means()
+    end
+    @stestset "R2D2 factor-slope checkpoint compatibility" begin
+        check_r2d2_checkpoint()
+    end
+    @stestset "RK warmup and resume with a missing level" begin
+        check_resume()
+    end
+    @stestset "Factor slopes on the fitted levels" begin
+        check_fitted_levels()
+    end
+    @stestset "RK chart and fitted indicators" begin
+        check_rk_chart()
+    end
+    @stestset "Missing levels and different references" begin
+        check_missing_levels()
+    end
+    @stestset "Unchanged numeric and ordinal maps" begin
+        check_unchanged()
+    end
+    @stestset "Stan reference and correlated slopes at full centering" begin
+        check_stan()
+    end
+end
