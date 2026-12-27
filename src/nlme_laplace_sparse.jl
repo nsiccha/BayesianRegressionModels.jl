@@ -2123,14 +2123,23 @@ function _brm_spl_nonfinite_components(p::BRMSparseLaplaceProblem, h::SparseMatr
 end
 
 # The terms an evaluation without a mode failed at: those of the components marked
-# `:failed` in the search's record, and the row terms with a nonfinite parameter.
+# `:failed` in the search's record, and the row terms with a nonfinite parameter
+# or design coefficient. A sampled effect can leave A finite but overflow the
+# predictor at the unit step used to compute C. Each read names its entry.
 # None where the failure is not one component's. The units that own them can then
 # leave the batch (`_laplace_state`, BayesianRegressionModelsNLMEEstimationExt).
-function _brm_spl_failed_terms(p::BRMSparseLaplaceProblem, A, stop)
+function _brm_spl_failed_terms(p::BRMSparseLaplaceProblem, A, stop; C=nothing)
     terms = [c > 0 && stop[c] === :failed for c in p.term_component]
+    bad = .!isfinite.(A)
+    if C !== nothing
+        for r in eachindex(p.coff)
+            last = r < lastindex(p.coff) ? p.coff[r + 1] : length(C)
+            all(isfinite, view(C, (p.coff[r] + 1):last)) || (bad[p.rentry[r]] = true)
+        end
+    end
     for t in eachindex(p.entry)
         last = t < lastindex(p.entry) ? p.entry[t + 1] - 1 : length(A)
-        all(isfinite, view(A, p.entry[t]:last)) || (terms[t] = true)
+        any(view(bad, p.entry[t]:last)) && (terms[t] = true)
     end
     terms
 end
@@ -2432,7 +2441,7 @@ function _brm_spl_search!(p::BRMSparseLaplaceProblem, φ::AbstractVector; start=
     pop = _brm_spl_population(p, φ; tangents)
     if !(all(isfinite, pop.A) && all(isfinite, pop.C))
         p.nonfinite += 1
-        failed = _brm_spl_failed_terms(p, pop.A, fill(:none, length(p.components)))
+        failed = _brm_spl_failed_terms(p, pop.A, fill(:none, length(p.components)); C=pop.C)
         return (; finite=false, value=-Inf, iterations=0, failed)
     end
     nc = length(p.components)
