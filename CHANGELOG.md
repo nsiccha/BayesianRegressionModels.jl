@@ -12,21 +12,33 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.188
+## 0.3.189
 
 - `RKBRMI` scores Bernoulli and Binomial responses with a probit link
   from the linear predictor. At a predictor of 9, an observed Bernoulli
   zero now contributes about −43.63 to the log density. Previously the
   probability rounded to 1 and the contribution was `-Inf`. Saved programs
   keep the same inverse-link name.
-- **Breaking:** the RK backend now requires ReactiveKernels 0.2.340,
-  ReactiveKernelsDistributionKernels 0.1.51 and ReactiveKernelsPPL 0.2.156.
+- In BRM 0.3.187 and 0.3.188, a cloglog model could lose the predictor
+  through `q = p[rows]` followed by `y .~ Bernoulli.(q)`. We reproduced
+  this on 0.3.187. Version 0.3.188 kept the same scoring code and dependency
+  pins. When `p` rounded to 1, a zero could rule out a parameter value
+  with finite likelihood. At a predictor of 4 the correct contribution
+  is `-exp(4)` (about −54.60) on the log scale.
+  `RKBRMI` now uses the predictor for these indexed observations, as it
+  already did for `Bernoulli.(p)`. Other uses of `p` keep its probability.
+  After upgrading, review affected fits and refit if rounding could have
+  excluded plausible parameter values.
+- **Breaking:** `RKBRMI` now requires ReactiveKernelsPPL 0.2.165, which
+  requires ReactiveKernels 0.2.386 and ReactiveKernelsDistributionKernels
+  0.1.54 or later. For JAX export of correlated group effects, use
+  ReactiveKernelsJAX 0.1.9 or later.
   When installing ReactiveKernels 0.2.404 or later from Git, use
   `subdir = "packages/ReactiveKernels"` for the core. Install the back ends
   from the same commit. Regenerate JAX modules and C++ exports to pick up
   the fixes in the code generators.
 - The test and documentation environments now use ReactiveKernels 0.2.405
-  and ReactiveKernelsPPL 0.2.164. The main branch includes the data split
+  and ReactiveKernelsPPL 0.2.165. The main branch includes the data split
   fix for named tuples. For checked JAX modules, `jax_requirements` selects
   the fork that handles batched loops.
 - **New:** Write a bound `RKBRMI` model as a FlatPPL generative program or
@@ -37,6 +49,14 @@ instead of failing at run time.
   `ReactiveKernelsFlatPPL` (0.1.20 or later) and `JSON`, then use
   `write_flatppl(rk.model, rk_bound_plan(rk), destination; program=:generative)`
   or `program=:density`. Each export needs a new destination directory.
+
+## 0.3.188
+
+- Stan prediction and adaptive centring now read the fitted basis size of
+  `hsgp(t; by=subject, k=K)` when the model declares `K = constant(4)`.
+  This also works for an ungrouped smooth. A descriptor can now read
+  `factor(site)` when the model computes `site` from data, including
+  predictors with random slopes for that factor.
 
 ## 0.3.187
 

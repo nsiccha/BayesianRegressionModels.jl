@@ -74,30 +74,48 @@ end
     end
 end
 
-@stestset "a gather reads the probit predictor and a Normal reads the probability" begin
-    data = (; x=[-1.0, 1.0], rows=[2, 1, 2], y=[0, 1, 0], z=[0.6, 0.3])
-    rk = RKBRMI(@brm data begin
-        norminvcdf(p) ~ 1 + x
-        q = p[rows]
-        y .~ Bernoulli.(q)
-        z .~ Normal.(p, 1.0)
-    end)
+const GATHER_DATA = (; x=[-1.0, 1.0], rows=[2, 1, 2], y=[0, 1, 0], z=[0.6, 0.3])
+
+function check_gather(rk, link, us)
+    data = GATHER_DATA
     plan = rk_bound_plan(rk)
-    @test any(contains("brm_invprobit.("), brm_fitted_state(rk).program)
+    @test any(contains("brm_inv$(link).("), brm_fitted_state(rk).program)
     probability = prepare_query(rk.model, plan, (:p,))
     likelihood = prepare_query(rk.model, plan, :likelihood)
-    us = [[4.0, 5.0], [0.2, 0.5]]
     for u in us
         eta = u[1] .+ u[2] .* data.x
-        p = cdf.(Normal(), eta)
+        p = link === :probit ? cdf.(Normal(), eta) : -expm1.(-exp.(eta))
         @test Base.invokelatest(probability, u) ≈ p
         binary = sum(zip(data.y, eta[data.rows])) do (y, t)
-            y == 0 ? logccdf(Normal(), t) : logcdf(Normal(), t)
+            lp, lq, _, _ = log_tails(Val(link), t)
+            y == 0 ? lq : lp
         end
         @test Base.invokelatest(likelihood, u) ≈ binary + sum(logpdf.(Normal.(p, 1), data.z))
     end
     @test occursin("gather_lp", string(cpp_source(rk; want=:sampler, name=:gather_lp)))
     check_model(rk; values=(:p,), us)
+end
+
+@stestset "a gather reads the probit predictor and a Normal reads the probability" begin
+    rk = RKBRMI(@brm GATHER_DATA begin
+        norminvcdf(p) ~ 1 + x
+        q = p[rows]
+        y .~ Bernoulli.(q)
+        z .~ Normal.(p, 1.0)
+    end)
+    check_gather(rk, :probit, [[4.0, 5.0], [0.2, 0.5]])
+end
+
+@stestset "a gather reads the cloglog predictor and a Normal reads the probability" begin
+    rk = RKBRMI(@brm GATHER_DATA begin
+        cloglog(p) ~ 1 + x
+        q = p[rows]
+        y .~ Bernoulli.(q)
+        z .~ Normal.(p, 1.0)
+    end)
+    # Both zeros read the second row. At eta = 4 each contributes -exp(4).
+    @test -expm1(-exp(4.0)) == 1.0
+    check_gather(rk, :cloglog, [[1.5, 2.5], [0.2, 0.5]])
 end
 
 @stestset "a data column named as the inverse link does not replace it" begin

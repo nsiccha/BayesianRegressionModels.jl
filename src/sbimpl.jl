@@ -9985,8 +9985,9 @@ end
 # Scan brmi.operations for declaring terms anywhere in the model: a term `f`
 # with a `_sb_term_group_block` declaration, appearing EITHER as a whole-RHS
 # parameter submodel (`mu ~ f(...)`, like the biomarker family) OR as a predictor summand
-# (`y ~ 1 + hsgp(t, by=g)`). We walk every `~` op's RHS summands (`_sb_terms`),
-# which covers both: the biomarker family is a single summand of its RHS, hsgp is one of several.
+# (`y ~ 1 + hsgp(t, by=g)`). Walk the additive terms without coding the
+# predictor. In a fit's formula, an unrelated `factor(site)` can still refer
+# to the assignment that computed `site`.
 # Every declaring summand is its own term INSTANCE — there is no `(key, f)`
 # dedup, so N instances of the same term (e.g. `hsgp(t, by=g) + hsgp(s, by=g)`)
 # each get collected and allocated their own block. Identical instances on one
@@ -9999,7 +10000,7 @@ Base.@nospecializeinfer function _sb_collect_group_block_terms(@nospecialize(brm
         op = _as_expr_column(parent(op_nc)); isnothing(op) && continue
         getf(op) === (~) || continue
         _, rhs = getargs(op, 2)
-        for t in _sb_terms(rhs)
+        for t in _brm_additive_terms(rhs)
             te = _as_expr_column(t); isnothing(te) && continue
             f = getf(te)
             # The descriptor needs the same block names as the emitter.

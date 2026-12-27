@@ -41,6 +41,10 @@ Markdown.parse("The dataset has " * string(Int(run["rows"])) * " observations in
 
 ## Module export
 
+Use ReactiveKernelsJAX 0.1.9 or later to export this model. Version 0.1.8
+could fail while translating the correlation factor for the intercepts
+and slopes.
+
 ```@eval
 using Markdown
 mod = Main.BRMDocsComparisons.example_module(:jax)

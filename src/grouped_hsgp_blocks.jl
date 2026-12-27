@@ -232,7 +232,7 @@ function _member_grouped_hsgp_blocks(plan, stan=nothing)
         body = fit.model.model
         seen = Set{Symbol}()
         for (; f, rhs_e, field, suffix) in
-                _sb_group_block_plan(_sb_collect_group_block_terms(fit.parent))
+                _sb_group_block_plan(_sb_collect_group_block_terms(fit.parent; names_only=true))
             f === hsgp && !(suffix in seen) || continue
             push!(seen, suffix)
             g = get(fields, _brm_structured_group_name(field.group, rhs_e), nothing)
