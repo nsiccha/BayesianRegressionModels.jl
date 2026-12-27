@@ -547,27 +547,46 @@ end
     end for i in eachindex(position)]
     @test wrapped_gradient ≈ finite_difference atol=3e-5 rtol=3e-5
 
-    online = adaptive_centering_problem(sb, problem, backend; block_means=false)
-    # One Pathfinder path, as before WarmupHMC 0.3.42: its default of four
-    # paths changes this seeded 120-evaluation run, after which every control
-    # stayed at 0.
-    result = WarmupHMC.adaptive_warmup_mcmc(
-        Xoshiro(0x20260913), online;
-        pathfinder_paths=1,
-        n_draws=20,
-        n_evaluations=120,
-        stepsize_adaptation_limit=20,
-        max_tree_depth=7,
-        progress=nothing,
-        monitor_ess=false,
-    )
-    adapted = [value.c for (_, value) in WarmupHMC.reparam_sources(online)]
-    @test length(adapted) == 5
-    @test all(c -> c in 0.0:0.1:1.0, adapted)
-    @test any(!=(0.0), adapted)
-    @test size(result.posterior_position, 1) == length(unc_names)
-    @test size(result.posterior_position, 2) >= 20
-    @test all(isfinite, result.posterior_position)
+    # Every control starts at 0.05, which no refit chooses: its candidates are
+    # 0, 0.1, …, 1. So a control on that grid was refitted, whatever the seed.
+    # `variance_cond_target = 1` restarts warmup, and so refits the controls, after
+    # every window that has used its evaluations. At one evaluation or more per
+    # transition, the first such window ends before a run has its 200 draws. At the
+    # default target a run whose metric already fits is never refitted: WarmupHMC
+    # does not test a control that starts off the grid (4 of 240 runs).
+    # The best candidate depends on the draws, which differ between processors
+    # after the same seed, and can be 0 for every control. That another candidate
+    # can win is therefore asked of twelve runs together.
+    runs = map(1:12) do seed
+        online = adaptive_centering_problem(sb, problem, backend; block_means=false,
+            centeredness=0.05)
+        started = [value.c for (_, value) in WarmupHMC.reparam_sources(online)]
+        result = WarmupHMC.adaptive_warmup_mcmc(
+            Xoshiro(seed), online;
+            n_draws=200,
+            n_evaluations=120,
+            variance_cond_target=1.0,
+            stepsize_adaptation_limit=20,
+            max_tree_depth=7,
+            progress=nothing,
+            monitor_ess=false,
+        )
+        adapted = [value.c for (_, value) in WarmupHMC.reparam_sources(online)]
+        (; seed, started, adapted, position=result.posterior_position)
+    end
+    refitted(r) = all(c -> c in 0.0:0.1:1.0, r.adapted)
+    for r in runs
+        refitted(r) || println("HSGP_ONLINE not refitted: seed ", r.seed, ", controls ", r.adapted)
+    end
+    @test all(r -> r.started == fill(0.05, 5), runs)
+    @test all(r -> length(r.adapted) == 5, runs)
+    @test all(refitted, runs)
+    @test any(r -> refitted(r) && any(!=(0.0), r.adapted), runs)
+    @test all(r -> size(r.position, 1) == length(unc_names), runs)
+    @test all(r -> size(r.position, 2) >= 200, runs)
+    @test all(r -> all(isfinite, r.position), runs)
+    println("HSGP_ONLINE runs with a control other than 0: ",
+        count(r -> refitted(r) && any(!=(0.0), r.adapted), runs), " of ", length(runs))
 end
 
 # `scale_centering = true` (snag adaptive-centeri-7c452666): WarmupHMC samples a

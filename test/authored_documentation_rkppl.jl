@@ -96,3 +96,48 @@ end
     @test any(d -> d.definition == :piece && d.origin == (:theta,), records)
     @test any(d -> d.file == :authored_component && d.line == 11, records)
 end
+
+module DocNativeMembers
+using BayesianRegressionModels, Distributions
+"A record's level."
+@brm function documented(entry)
+    bias ~ Normal(0, 1)
+    if entry.scaled
+        value = bias .* entry.level
+    else
+        value = bias .+ entry.level
+    end
+    return (; value)
+end
+members(component) = brm(:(begin
+    for entry in records
+        channel[entry.id] ~ $component(entry)
+    end
+    y .~ Normal.(sum(channel.value), 1)
+end); mod=@__MODULE__)
+end
+
+@testset "A keyed collection's members keep their component's docstring" begin
+    record(id, scaled) = (; id, scaled, level=0.4)
+    data = (; records=[record(:a, true), record(:b, false)], y=[.1, .3])
+    model = DocNativeMembers.members(:documented)(data)
+    rk = RKBRMI(model)
+    # One definition for each branch some record takes.
+    members = filter(DOC_NATIVE_BRM._rk_emit_ast(rk.plan).defs) do definition
+        occursin("_member_", String(DOC_NATIVE_BRM._rk_source_definition(definition).name))
+    end
+    @test length(members) == 2
+    @test all(d -> DOC_NATIVE_BRM._brm_is_doc(d) && d.args[3] == "A record's level.", members)
+    @test count(d -> d.markdown == "A record's level.", brm_documentation(model)) == 2
+    # A docstring is not part of what a stored fit or checkpoint is compared by:
+    # the same component without one, as earlier versions emitted it.
+    component = DocNativeMembers.documented
+    bare = DOC_NATIVE_BRM._brm_component(DOC_NATIVE_BRM._brm_undoc(component.source), component.scope)
+    Core.eval(DocNativeMembers, :(documented = $bare))
+    older = RKBRMI(DocNativeMembers.members(:documented)(data))
+    @test !any(DOC_NATIVE_BRM._brm_is_doc, filter(DOC_NATIVE_BRM._rk_emit_ast(older.plan).defs) do definition
+        occursin("_member_", String(DOC_NATIVE_BRM._rk_source_definition(definition).name))
+    end)
+    @test DOC_NATIVE_BRM._brm_rk_binding_parts(older) == DOC_NATIVE_BRM._brm_rk_binding_parts(rk)
+    @test rk_bound_data(RKBRMI(model, brm_fitted_state(older))) == rk_bound_data(rk)
+end

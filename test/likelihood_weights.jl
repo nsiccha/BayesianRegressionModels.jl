@@ -97,7 +97,7 @@ end
     @test_throws ErrorException SBBRMI(frequency_builder(bad_frequency))
 
     mismatched = (; y=[0.1, 0.2, 0.3], repeats=[1, 2])
-    @test_throws ErrorException SBBRMI(frequency_builder(mismatched))
+    @test_throws "`y` has 3 entries and the laws have 2" SBBRMI(frequency_builder(mismatched))
 
     probability_builder = @brm begin
         y .~ weighted.(Normal(0.0, 1.0), pweights(sampling_weight))

@@ -1366,7 +1366,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     end
     # The model stated whole, in this spelling or an earlier one, is the stored
     # program of a fit that observed every response.
-    recognised = _rk_checked_fitted_state(state, plan, emitted, documentation; prefix,
+    recognised = _rk_check_fitted_state(state, plan, emitted, documentation; prefix,
         replan, older_plan, roles, refuse=false)
     # A fit states the blocks of the predictors it fits apart from those of the
     # predictors it does not (`_rk_split_predictors`). The state does not record
@@ -1385,7 +1385,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
             emitted = _rk_emit_ast(plan; documentation, coordinates=records)
         end
     end
-    state = recognised === nothing ? _rk_checked_fitted_state(state, plan, emitted,
+    state = recognised === nothing ? _rk_check_fitted_state(state, plan, emitted,
         documentation; prefix, replan, older_plan, roles) : recognised
     if stored != declaration
         state = BRMFittedState((name === :declaration ? declaration : getfield(state, name)
@@ -1458,6 +1458,14 @@ end
 # `roles(emitted, plan)` gives a candidate program's roles, for the comparison
 # that leaves out its unfitted statements (`_rk_recognised_fitted_state`).
 # With `refuse = false` a state no spelling recognises is `nothing`.
+#
+# Called only through `_rk_check_fitted_state`, itself included. Each spelling
+# calls the check again, and where Julia infers those calls inside a caller, it
+# infers them anew along every path the spellings nest in: 19 million frames and
+# 25 minutes for the first replay of a process inside `brm_cut_family`. Behind
+# the barrier the check is inferred on its own, once.
+_rk_check_fitted_state(args...; kwargs...) = Base.inferencebarrier(
+    _rk_checked_fitted_state)(args...; kwargs...)::Union{Nothing,BRMFittedState}
 function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan=nothing,
         older_plan=nothing, roles=nothing, refuse::Bool=true)
     # The smooth-term spelling through 0.2.440, planned again and compared
@@ -1501,7 +1509,7 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
     if !_rk_legacy_logit_binding() && "binding: logistic" in state.program
         previous = _rk_with_legacy_logit() do
             old = _rk_emit_ast(plan; documentation)
-            _rk_checked_fitted_state(state, plan, old, documentation;
+            _rk_check_fitted_state(state, plan, old, documentation;
                 prefix, replan, older_plan, roles, refuse=false)
         end
         previous === nothing || return _rk_with_fitted_program(previous,
@@ -1516,7 +1524,7 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
             previous = replan()
             old = _rk_emit_ast(previous; documentation)
             _rk_replay_statements(old, previous) == _rk_replay_statements(emitted, plan) ?
-                nothing : _rk_checked_fitted_state(state, previous, old, documentation;
+                nothing : _rk_check_fitted_state(state, previous, old, documentation;
                     prefix, replan, roles, refuse)
         end
         earlier === nothing || return _rk_with_fitted_program(earlier,
@@ -1544,7 +1552,7 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
             # spelling does, at that prior, but by the number alone: the
             # refusal is the changed data's, not a missing input's.
             closest = _rk_closer_program(closest, nearer; shared=true)
-            _rk_checked_fitted_state(state, previous, old, documentation; prefix, replan,
+            _rk_check_fitted_state(state, previous, old, documentation; prefix, replan,
                 roles, refuse=false)
         end
         numbered === nothing || return _rk_with_fitted_program(numbered,
