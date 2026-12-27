@@ -279,7 +279,8 @@ function _adaptive_numeric_columns(brmi, context, predictor, n, coordinate;
     isnothing(design) && return out
     # On a replay's rows only `coordinate` knows the fit's coefficients: the rows
     # can lack a fitted level, or be too few to fit a column's scale again.
-    names = isnothing(_brm_frozen_replay()) ? popcoefnames(brmi, predictor) : nothing
+    # `popcoefnames` would bind a formula that is read as written.
+    names = isnothing(_brm_frozen_replay()) ? _sb_popcoefnames(brmi, predictor) : nothing
     for column in design.columns
         label = column.label
         isnothing(names) || label in names || continue
@@ -418,12 +419,21 @@ struct _AdaptiveProjector
     entries::Dict{Tuple{Symbol,Symbol},Any}
     # As `context`, with the columns only `mm(...)` reads.
     members::Base.RefValue{Any}
+    # This projector on the formula as written, which BRM read before it bound the
+    # computed columns, or `nothing` where binding changes nothing. Only
+    # `_adaptive_scope_locations!` reads it, to see which locations moved.
+    written::Union{Nothing,_AdaptiveProjector}
 end
 
-_AdaptiveProjector(column_name, brmi, walks, coordinate, categorical) =
-    _AdaptiveProjector(column_name, _adaptive_formula(brmi), Ref{Any}(nothing), walks,
-                       coordinate, categorical, Dict{Symbol,Any}(), Dict{Tuple{Symbol,Symbol},Any}(),
-                       Ref{Any}(nothing))
+function _AdaptiveProjector(column_name, brmi, walks, coordinate, categorical;
+                            written=brmi, written_categorical=categorical)
+    projector(formula, categorical, written) = _AdaptiveProjector(column_name, formula,
+        Ref{Any}(nothing), walks, coordinate, categorical, Dict{Symbol,Any}(),
+        Dict{Tuple{Symbol,Symbol},Any}(), Ref{Any}(nothing), written)
+    formula = _adaptive_formula(brmi)
+    projector(formula, categorical, formula === written ? nothing :
+        projector(written, written_categorical, nothing))
+end
 
 function _adaptive_projector_context(p::_AdaptiveProjector)
     isnothing(p.context[]) && (p.context[] = _brm_backend_context(p.brmi))

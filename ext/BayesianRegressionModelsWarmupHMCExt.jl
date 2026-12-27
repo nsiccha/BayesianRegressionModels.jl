@@ -4205,7 +4205,8 @@ _location_rule(ir::BRMTotalsBesideCenteringReparametrization) = _location_rule(i
 # By rule (`BRM._AdaptiveRanefLocations`), what the saved controls carry, and what
 # differs. Checkpoints hold the field name `factor_slopes` since 0.3.175.
 const _LOCATION_RULES = ((:brm_factor_slopes_v1, "factor-slope locations"),
-                         (:brm_replay_rows_v1, "locations on this replay's rows"))
+                         (:brm_replay_rows_v1, "locations on this replay's rows"),
+                         (:brm_computed_columns_v1, "locations that read a computed column"))
 function _checkpoint_controls(ir, values)
     rule = _location_rule(ir)
     rule == 0 ? values : (; factor_slopes=first(_LOCATION_RULES[rule]), values)

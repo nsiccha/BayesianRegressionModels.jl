@@ -26,12 +26,16 @@ instead of failing at run time.
   columns. On text data, `effect(w, x & g)` reaches all the interaction
   columns in `w ~ 1 + x + x & factor(g)` for both `~` and `.~`.
 
-- Adaptive centring reads a column computed from data in the model body like
-  one supplied as data. With `h = copy(g)`, `(1 | h)` no longer raises in
-  `adaptive_centering_cells` and `adaptive_centering_problem`. A computed
-  covariate or factor, and an interaction that reads one, now enters the
-  location its group effects are centred on. Before, it was left out, which
-  could slow sampling without changing the model.
+- **Breaking:** adaptive centring reads a column computed from data in the
+  model body like one supplied as data. A computed covariate or factor now
+  enters the location its group effects are centred on. Before, it was left
+  out, which could slow sampling. Posterior draws in model coordinates are not
+  affected. Where a location moved, the saved controls of an earlier run are
+  refused: resume it with the original version, or start a fresh run. Controls
+  of models without such columns stay valid.
+- Adaptive centring accepts a grouping, an interaction, and the column of
+  `mo(...)`, `rw(...)` or `cdar(...)` computed from data. With `h = copy(g)`,
+  `(1 | h)` stopped with "grouping `h` is not data".
 
 - Model descriptions omit unused equations for bounded vector priors.
 

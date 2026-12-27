@@ -6,12 +6,13 @@
 #     julia --project=test test/adaptive_computed_columns.jl [testset filter...]
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, LinearAlgebra, Random, BayesianRegressionModels, Distributions
-using ReactiveKernels, ReactiveKernelsPPL
-import StanBlocks
+using ReactiveKernels, ReactiveKernelsPPL, WarmupHMC
+import LogDensityProblems, StanBlocks
 
 include(joinpath(@__DIR__, "testset_filter.jl"))
 
 const BRM = BayesianRegressionModels
+const WH = WarmupHMC
 const evaluations = Ref(0)
 twice(v) = (evaluations[] += 1; 2 .* v)
 recoded(v) = (evaluations[] += 1; copy(v))
@@ -207,4 +208,157 @@ end
     end
     @test counts[1] == counts[2]
     @test all(<=(2), counts[1])
+end
+
+mean_of(v) = sum(v) / length(v)
+# `location` as weights by coordinate name, walk cells by `(:walk, step)`.
+function named(c, names)
+    out = Dict{Any,Float64}(names[t.coordinate] => t.weight for t in c.location.terms)
+    c.location.coefficient == 0 || (out[names[c.location.coefficient]] = 1.0)
+    out
+end
+
+const shifted_walk = @brm begin
+    m0 = constant(sum(r) / length(r))
+    x = r .- m0
+    u = recoded(t)
+    h = recoded(g)
+    mu ~ 1 + x + rw(u) + (1 | h)
+    s ~ Exponential(1.0)
+    y .~ Normal.(mu, s)
+end
+@stestset "a native replay reads computed columns on its rows with the fit's constant" begin
+    fitted = RKBRMI(shifted_walk(times))
+    m0 = mean_of(times.r)
+    kept = findall(i -> times.t[i] != 3 && !(times.g[i] == "g2" && times.t[i] > 4), 1:N)
+    new = map(v -> v[kept], merge(times, (; r=reverse(times.r) .^ 2, y=reverse(times.y))))
+    @test !isapprox(mean_of(new.r), m0; atol=0.1)
+    for (rk, rows) in ((fitted, times), (reprocess(fitted, times), times),
+                       (reprocess(fitted, new), new),
+                       (RKBRMI(shifted_walk(new), brm_fitted_state(fitted)), new))
+        names = String.(BRM._rk_layout_coordinate_names(rk))
+        cells = filter(c -> c.family === :ranef, adaptive_centering_cells(rk).cells)
+        @test [c.level for c in cells] == ["g$i" for i in 1:6]
+        for c in cells
+            I = findall(==(c.level), rows.g)
+            weights = named(c, names)
+            @test weights["pop_mu.beta_pop.1"] == 1
+            @test weights["pop_mu.beta_pop.2"] ≈ mean_of(rows.r[I]) - m0
+            shares = [mean_of(rows.t[I] .> step) for step in 1:7]
+            @test [w.weight for w in c.location.walks] ≈ filter(!iszero, shares)
+        end
+        # The chart leaves out cells centred on a walk's, whatever column it reads.
+        skipped = rk_centering_cells(rk).skipped
+        @test all(c -> c.reason == "centred on rw walk cells (nested cells)", skipped)
+    end
+end
+
+@brm function computed_member(config)
+    m0 = constant(sum(config.r) / length(config.r))
+    x = config.r .- m0
+    base ~ 1 + x + (1 | q | config.unit)
+    return sum(base)
+end
+const computed_members = @brm begin
+    for e in records
+        curves[e.id] ~ computed_member(e)
+    end
+    y .~ Normal.(curves, 1)
+end
+@stestset "a record member's replay reads its computed column with the fit's constant" begin
+    records = [(; id=:a, unit=["u1", "u2", "u3", "u1"], r=[0.5, -1.0, 2.0, 1.5]),
+               (; id=:b, unit=["v1", "v2", "v1"], r=[1.0, 0.5, -0.25])]
+    y = [0.2, -0.1]
+    fitted = RKBRMI(computed_members((; records, y)))
+    other = [merge(records[1], (; r=[0.25, 3.0, 1.0, 5.0])), records[2]]
+    for (rk, rows) in ((fitted, records), (reprocess(fitted, (; records, y)), records),
+                       (reprocess(fitted, (; records=other, y)), other),
+                       (RKBRMI(computed_members((; records=other, y)), brm_fitted_state(fitted)), other))
+        for c in adaptive_centering_cells(rk).cells
+            r = rows[c.block].r[rows[c.block].unit .== c.level]
+            @test c.location.coefficient != 0
+            @test only(t.weight for t in c.location.terms) ≈
+                mean_of(r) - mean_of(records[c.block].r)
+        end
+        @test isempty(rk_centering_cells(rk).skipped)
+    end
+end
+
+struct Coordinates
+    n::Int
+end
+LogDensityProblems.dimension(p::Coordinates) = p.n
+centring_map(b, names; kw...) = WH.reparametrizer(adaptive_centering_problem(b,
+    Coordinates(length(names)), nothing; unc_names=names, centeredness=0.5, kw...))
+native_map(rk; kw...) = centring_map(rk, String.(BRM._rk_layout_coordinate_names(rk)); kw...)
+# The random-effect cells' part of the controls, which separate grouping means wrap.
+cell_controls(c) = c isa NamedTuple && haskey(c, :indexed) ? c.indexed : c
+tag(c) = (own = cell_controls(c)) isa NamedTuple ? own.factor_slopes : nothing
+# `c` as a version with another rule saved it, or with none (`nothing`).
+function retagged(c, rule)
+    own = cell_controls(c)
+    values = own isa NamedTuple ? own.values : own
+    new = isnothing(rule) ? values : (; factor_slopes=rule, values)
+    c === own ? new : merge(c, (; indexed=new))
+end
+
+const beside_factor_slopes = @brm begin
+    x = twice(r)
+    mu ~ 1 + x + factor(code) + (1 + factor(code) | g)
+    s ~ Exponential(1.0)
+    y .~ Normal.(mu, s)
+end
+const supplied_factor_slopes = @brm begin
+    mu ~ 1 + x + factor(code) + (1 + factor(code) | g)
+    s ~ Exponential(1.0)
+    y .~ Normal.(mu, s)
+end
+const computed_factor = @brm begin
+    site = recoded(code)
+    mu ~ 1 + site + (1 | g)
+    s ~ Exponential(1.0)
+    y .~ Normal.(mu, s)
+end
+const constant_prior = @brm begin
+    scale = constant(2.0)
+    mu ~ 1 + w + (1 | g)
+    effect(mu, w) ~ Normal(0, scale)
+    s ~ Exponential(1.0)
+    y .~ Normal.(mu, s)
+end
+@stestset "saved controls name a location that reads a computed column" begin
+    group = ["r_mu_g_log_scale"; ["r_mu_g_xi.$i" for i in 1:6]; "s"]
+    two = [["pop_mu_beta_pop.$i" for i in 1:2]; group]
+    sites = ["pop_mu_beta_pop.1"; ["cat_mu_site_beta.$i" for i in 1:2]; group]
+    for kw in ((; block_means=false), (; block_means=true),
+               (; block_means=false, ranef_order=:learned))
+        moved = Any[native_map(RKBRMI(m(raw)); kw...) for m in (one_covariate, beside_factor_slopes)]
+        # A replay on the fit's rows moves no location of its own.
+        push!(moved, native_map(reprocess(RKBRMI(one_covariate(raw)), raw); kw...),
+              centring_map(stan(one_covariate, raw), two; kw...),
+              centring_map(stan(computed_factor, raw), sites; kw...))
+        for ir in moved
+            controls = WH.reparam_controls(ir)
+            @test tag(controls) === :brm_computed_columns_v1
+            for rule in (nothing, :brm_factor_slopes_v1, :brm_replay_rows_v1)
+                @test_throws "locations that read a computed column differ" begin
+                    WH.restore_reparam_controls!(ir, retagged(controls, rule))
+                end
+                @test WH.reparam_controls(ir) == controls
+            end
+            WH.restore_reparam_controls!(ir, controls)
+            @test WH.reparam_controls(ir) == controls
+        end
+
+        # Without a computed column, or where RKBRMI read it before, nothing changes.
+        plain = (native_map(RKBRMI(supplied_slopes(supplied)); kw...),
+                 native_map(RKBRMI(computed_factor(raw)); kw...),
+                 native_map(RKBRMI(constant_prior(raw)); kw...),
+                 centring_map(stan(constant_prior, raw), two; kw...))
+        @test all(ir -> isnothing(tag(WH.reparam_controls(ir))), plain)
+        # Levels that are not their own codes, which 0.3.174 looked up as if they were.
+        shifted = merge(supplied, (; code=supplied.code .+ 1))
+        factors = WH.reparam_controls(native_map(RKBRMI(supplied_factor_slopes(shifted)); kw...))
+        @test tag(factors) === :brm_factor_slopes_v1
+    end
 end

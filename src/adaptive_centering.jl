@@ -2930,14 +2930,16 @@ struct _AdaptiveRanefLocations <: AbstractVector{Int}
     # (`src/adaptive_centering_means.jl`). Empty without a split.
     sums::Union{Nothing,Matrix{Vector{Tuple{Any,Int,Float64}}}}
     # What the sampler's coordinates follow where an older BRM's differ: 0 for no
-    # difference, `_ADAPTIVE_FACTOR_SLOPES` or `_ADAPTIVE_REPLAY_ROWS`. Only a
-    # difference in the resulting location changes sampler coordinates.
+    # difference, else one of the rules below. Only a difference in the resulting
+    # location changes sampler coordinates.
     location_rule::Int
 end
 # Factor slopes read their fitted level's coefficient (0.3.175), and a replay's
-# cells the replay's own rows (0.3.180). The later rule includes the earlier.
+# cells the replay's own rows (0.3.180). Then a location reads the columns the
+# model computes from data. A later rule includes the earlier ones.
 const _ADAPTIVE_FACTOR_SLOPES = 1
 const _ADAPTIVE_REPLAY_ROWS = 2
+const _ADAPTIVE_COMPUTED_COLUMNS = 3
 _adaptive_with_rule(l::_AdaptiveRanefLocations, rule) =
     _AdaptiveRanefLocations(l.coefficient, l.factors, l.containers, l.factor_weights,
         l.factor_scales, l.walks, l.sums, rule)
@@ -2978,18 +2980,47 @@ function _adaptive_ranef_locations(model, blocks, unc_names;
     projector = _AdaptiveProjector(_adaptive_column_name, _adaptive_formula(d), walks,
         (predictor, label) -> _adaptive_population_coordinate(d, predictor, label,
                                                               unc_names),
-        predictor -> _adaptive_categorical_columns(d, predictor, unc_names))
+        predictor -> _adaptive_categorical_columns(d, predictor, unc_names);
+        written=d.plan.parent, written_categorical=predictor ->
+            _adaptive_categorical_columns(d, predictor, unc_names;
+                cats=_sb_layout_cats(_sb_coefficient_layout(d.plan.parent, predictor))))
     absorbing(predictor, label) = _adaptive_absorbing_coordinate(d, predictor, label,
         projector.coordinate(predictor, label), unc_names)
     _adaptive_scope_locations!(out, blocks, margins, rows, nested, projector, means, held,
                                 absorbing)
 end
 
+# One scope's locations (both backends), with their rules. A block whose location
+# differs from the one the formula as written gives on the same rows reads a
+# computed column. Where that formula gave none (a computed grouping raised), no
+# controls were saved.
+function _adaptive_scope_locations!(out, blocks, margins, rows, nested, projector,
+                                    means, held, absorbing)
+    locate!(out, projector, means) = _adaptive_locate_scope!(out, blocks, margins, rows,
+        nested, projector, means, held, absorbing)
+    isnothing(projector.written) && return locate!(out, projector, means)
+    own = isnothing(means) ? nothing : empty(means)
+    locate!(out, projector, own)
+    before, split = _rk_if_located() do
+        old = isnothing(means) ? nothing : empty(means)
+        locate!(IdDict{Any,_AdaptiveRanefLocations}(), projector.written, old), old
+    end
+    same_means = isnothing(means) || !isnothing(split) && length(own) == length(split) &&
+        all(_adaptive_same_split(a, b) for (a, b) in zip(own, split))
+    isnothing(means) || append!(means, own)
+    for b in blocks
+        out[b] = _adaptive_with_rule(out[b], !isnothing(before) && same_means &&
+            _adaptive_same_location(out[b], before[b]) ? before[b].location_rule :
+                                                         _ADAPTIVE_COMPUTED_COLUMNS)
+    end
+    out
+end
+
 # Compare the actual locations, after any grouping-mean split. A change
 # common to every level cancels in the contrasts. Only a renamed design
 # needs the previous lookup, which shares the fit and the split plan.
-function _adaptive_scope_locations!(out, blocks, margins, rows, nested, projector,
-                                    means, held, absorbing)
+function _adaptive_locate_scope!(out, blocks, margins, rows, nested, projector,
+                                 means, held, absorbing)
     locate(b, previous) = _adaptive_block_locations(b, blocks, margins, rows, nested,
                                                     projector, previous)
     for b in blocks
@@ -3155,9 +3186,10 @@ end
 # `c - 1` of a contrast carrier, whatever `ref=` relevelled. A level constant
 # within a grouping level enters that level's intercept cell with weight 1 (the
 # rule of decision 1wxltaq); any other enters by its within-level projection.
-function _adaptive_categorical_columns(d, predictor, unc_names)
+function _adaptive_categorical_columns(d, predictor, unc_names;
+        cats=_sb_layout_cats(_sb_coefficient_layout(d.plan, predictor)))
     out = _AdaptiveCategoricalColumns[]
-    for e in something(_sb_layout_cats(_sb_coefficient_layout(d.plan, predictor)), ())
+    for e in something(cats, ())
         codes = get(d.plan.data, Symbol(e.address, :_idx), nothing)
         codes isa AbstractVector{<:Integer} || continue
         resolved = brm_population_effect_coordinates(d, predictor, unc_names;

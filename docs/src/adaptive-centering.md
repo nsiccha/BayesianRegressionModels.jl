@@ -96,6 +96,10 @@ common to all groups can cancel in the contrasts. The compatibility check
 uses the resulting locations. Turning off `block_means` leaves the factor
 correction in place.
 
+A column the model body computes from data, such as `x = log.(dose)`, enters
+the locations like a column supplied as data. Earlier versions left it out.
+The same check refuses their controls where that moves a location.
+
 A replay of an `RKBRMI` fit, `reprocess(rk, new_data)` or
 `RKBRMI(model, state)`, has the cells of a model fitted on the replay's rows.
 Each group's weights come from its rows there, read with the fit's levels,
