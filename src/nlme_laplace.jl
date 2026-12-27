@@ -457,17 +457,20 @@ _brm_lap_path(stages) = _brm_lap_aim(length(stages), 1, length(stages) > 1, 0.0,
     1 / length(stages), false, 0, 0)
 
 # The path with its next target: the stage's end, or short of it by the step.
-function _brm_lap_aim(stages, stage, follow, weight, step, rejected, tries, folds)
+function _brm_lap_aim(stages, stage, follow, weight, step, rejected, tries, folds;
+        damped=!follow)
     stop = stage / stages
     target = !follow || weight + step >= stop * (1 - 1e-12) ? stop : weight + step
-    _BRMLapPath(stages, stage, follow, weight, step, target, !follow, rejected, tries, folds)
+    _BRMLapPath(stages, stage, follow, weight, step, target, damped, rejected, tries, folds)
 end
 
-# The search at the target ended at the mode followed there.
-function _brm_lap_held(q::_BRMLapPath)
+# Keep damping for one more weight when leaving a sharp corner. Otherwise a
+# corner persisting over several weights would trigger a fresh fold at each one.
+function _brm_lap_held(q::_BRMLapPath; corner=false)
     step = q.rejected ? q.step : min(_BRM_LAP_STEP_GROW * q.step, 1 / q.stages)
     stage = min(q.stages, q.target == q.stage / q.stages ? q.stage + 1 : q.stage)
-    _brm_lap_aim(q.stages, stage, q.follow, q.target, step, false, q.tries + 1, q.folds)
+    _brm_lap_aim(q.stages, stage, q.follow, q.target, step, false, q.tries + 1, q.folds;
+        damped=corner || !q.follow)
 end
 
 # The search at the target lost the mode: a shorter step, or past a fold.

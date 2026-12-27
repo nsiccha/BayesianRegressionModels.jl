@@ -806,6 +806,14 @@ function _ranef_select(blocks, groups; grouped_hsgp=())
     unique!(b -> b.binding, out)
 end
 
+# The ordinary blocks a population-level curve sets to zero for the selected
+# factors. A factor with an exact total block need not have an ordinary one as
+# well, but another predictor's on the same factor belongs to the selection.
+_ranef_select_beside_totals(blocks, selected, total_factors; grouped_hsgp=()) =
+    unique!(b -> b.binding, vcat(
+        _ranef_select(blocks, setdiff(selected, total_factors); grouped_hsgp),
+        filter(b -> any(g -> _ranef_group_matches(b, g), total_factors), blocks)))
+
 # Julia-side fresh standardised draws survive ONLY where no StanBlocks
 # generated-quantities re-draw exists: stratified `gr(g, by=b)` blocks
 # (`by !== nothing`), typed `mm(...)` blocks (`group isa Tuple`) and plain
@@ -971,7 +979,6 @@ function population_draws(model, draws::AbstractMatrix, unc_names; groups,
     isempty(s2z_hit) || throw(ArgumentError(
         "population draws for S2Z block(s) $(join(sort!(collect(Set(b.group for b in s2z_hit))), ", ")) need recovery-aware population projection, which is not implemented yet"))
     all_totals = filter(b -> b.group in selected,total_effect_blocks(model))
-    remaining = setdiff(selected,Set(b.group for b in all_totals))
     # A grouped HSGP's per-level weights and hyper effects are the grouping's
     # effects too, though `ranef_blocks` does not list them.
     hsgp_blocks = filter(b -> b.group in selected, _grouped_hsgp_blocks(model, stan))
@@ -979,9 +986,9 @@ function population_draws(model, draws::AbstractMatrix, unc_names; groups,
     # groups by (`hsgp(...; by = entry.g)` → `groups = :g`).
     member_blocks = filter(b -> b.group in selected, _member_grouped_hsgp_blocks(model, stan))
     member_ranef = filter(b -> b.group in selected, _member_ranef_blocks(model, stan))
-    all_blocks = isempty(remaining) ? RanefBlock[] :
-        _ranef_select(_ranef_blocks(model, stan), remaining;
-                      grouped_hsgp=vcat(hsgp_blocks, member_blocks, member_ranef))
+    all_blocks = _ranef_select_beside_totals(_ranef_blocks(model, stan), selected,
+        Set(b.group for b in all_totals);
+        grouped_hsgp=vcat(hsgp_blocks, member_blocks, member_ranef))
     # A generated block has no coordinate in `draws`; Stan draws its effects
     # when generated quantities are evaluated (see the docstring).
     blocks = filter(b -> !b.generated, all_blocks)
@@ -1455,7 +1462,8 @@ compiler-owned coordinate order.
   label (`:hsgp_op_log_dose`, the labels [`brm_term_coordinates`](@ref) uses),
   or a population coefficient label (`:Intercept`, a column such as `:age`, a
   wrapped term's design key, an interaction column) or categorical predictor
-  (`:site` in `1 + site` or `factor(site; cmc=false)`) — the addresses
+  (`:site` in `1 + site` or `factor(site; cmc=false)`) or numeric matrix
+  (`:X`, all its columns) — the addresses
   [`brm_population_effect_coordinates`](@ref) resolves.
 - `to` — the target value for the term's carrier. Only `:zero` is supported.
 
@@ -1562,20 +1570,27 @@ _term_draws_total_blocks(d::BRMDescriptor, predictor::Symbol) =
     hasproperty(d.plan, :bindings) ?
         [b for b in total_effect_blocks(d.plan) if b.predictor === predictor] : []
 
-# The population addresses of `predictor`: its `beta_pop` coefficient labels,
-# the columns an exact total-coefficient block absorbed, and its categorical
-# blocks — exactly what `brm_population_effect_coordinates` accepts as
-# `coefficient`.
+# The population addresses of `predictor`, the ones
+# `brm_population_effect_coordinates` accepts as `coefficient`: its `beta_pop`
+# coefficient labels and the block addresses of its string factors and matrices,
+# the columns an exact total-coefficient or sum-to-zero block absorbed, and its
+# categorical blocks. All are read from the emitted design, including terms
+# over columns computed in the model body.
 function _term_draws_population_labels(d::BRMDescriptor, predictor::Symbol)
     brmi = d.plan.parent
+    bindings = hasproperty(d.plan, :bindings) ? d.plan.bindings : Dict()
     labels = Symbol[]
-    numeric = _brm_labels(brmi, predictor)
-    isnothing(numeric) || append!(labels, numeric)
-    for b in _term_draws_total_blocks(d, predictor)
+    for entry in _brm_population_effect_entries(brmi)
+        entry.logical === predictor || continue
+        append!(labels, something(
+            _brm_population_labels(bindings, entry.block), Symbol[]))
+        append!(labels, _brm_design_block_addresses(bindings, entry.block))
+    end
+    for b in _brm_absorbing_blocks(d, predictor)
         append!(labels, b.population_columns)
     end
-    append!(labels, sort!(collect(keys(_sb_cat_address_map(brmi, predictor))),
-                          by=string))
+    layout = _sb_coefficient_layout(d.plan, predictor)
+    append!(labels, sort!(collect(keys(_sb_cat_address_map(_sb_layout_cats(layout)))), by=string))
     unique!(labels)
 end
 

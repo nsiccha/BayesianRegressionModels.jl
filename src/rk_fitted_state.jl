@@ -39,8 +39,9 @@ what [`brm_fitted_state`](@ref) returns. It holds
   by a prior in the main program. Omitted fields take their fitted values. A
   supplied prior argument must equal its fitted value, whether literal or read
   by name in the program.
-- `declaration`: the authored model (`show(brm_source(rk))`), which a replay's
-  model must repeat. A 0.2 declaration can gain the explicit Julia spellings
+- `declaration`: the authored model as text, with the names BRM generated,
+  which a replay's model must repeat. `show(brm_source(rk))` prints it for a
+  reader. A 0.2 declaration can gain the explicit Julia spellings
   (broadcast dots, `Ref(...)`, positional per-entry bounds, `vcat.(...)`,
   left-nested `+`/`*` chains, postfix `'`, and resugared cell bijections),
   including in declarations with inline component calls, when the entire
@@ -1346,10 +1347,12 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     emitted = _rk_emit_ast(plan; documentation, coordinates=records)
     # The roles RKPPL finds in a candidate program, lowered once with the state's
     # fitted values. A program of another spelling than the state's does not
-    # define the names those values freeze, so it has no roles to read here.
+    # define the names those values freeze, or reads a value the state does not
+    # hold, so it has no roles to read here.
     known_roles = IdDict{Any,Any}()
     roles(candidate, candidate_plan) = get!(known_roles, candidate) do
-        _rk_defines_frozen(candidate, retained) ?
+        _rk_defines_frozen(candidate, retained) &&
+            _rk_reads_only_held(candidate, candidate_plan, state) ?
             _rk_emitted_roles(candidate, candidate_plan, retained) : nothing
     end
     # The model stated whole, in this spelling or an earlier one, is the stored
@@ -1383,7 +1386,8 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     _rk_check_replay_terms(plan, groups; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
     _rk_check_member_replay_groups(template, records, state.fitted.values, new_data, groups; prefix)
-    plan, emitted, state
+    plan, emitted, state, _RKReplayRows(rebound, state.constants,
+        _BRMFrozenReplay(training, groups, fits, nothing))
 end
 
 # The completion parametrization a stored program was written in, as
@@ -1447,6 +1451,38 @@ end
 # With `refuse = false` a state no spelling recognises is `nothing`.
 function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, replan=nothing,
         older_plan=nothing, roles=nothing, refuse::Bool=true)
+    # The smooth-term spelling through 0.2.440, planned again and compared
+    # whole: the converted state, or `nothing`, and beside it the comparison.
+    function older_smooth()
+        _rk_with_legacy_smooth() do
+            older_plan === nothing && (older_plan = replan())
+            # Every program of that spelling was written non-centred, before
+            # BRM stated blocks as their law (0.2.451).
+            older = _rk_emit_ast(older_plan; documentation, laws=nothing)
+            recognised, nearer = _rk_recognised_fitted_state(state, older_plan, older,
+                documentation; prefix)
+            recognised === nothing ? nothing : (recognised, older_plan, older), nearer
+        end
+    end
+    # Recognition has already updated the program in the returned state.
+    # Its fitted values still belong to the original constant spelling.
+    current_smooth(older) = _rk_current_smooth_state(older..., plan,
+        _rk_constants_as_stored(state.program, emitted, plan),
+        _rk_replay_statements(emitted, plan); prefix)
+    smooth = replan !== nothing && _rk_has_smooth_terms(plan)
+    # A program that defines that spelling's own graph is of no other one, and
+    # each of the others costs a plan, an emission and a comparison, several
+    # where the model has a plate. So it is compared first. It is still compared
+    # with the others when it is not this one, for the spellings that change
+    # something else besides and for the refusal (snag `rk-fitted-replay-6b2ac29c`).
+    # Inside that spelling, where a carry's identity is rebuilt
+    # (`_rk_older_spelling`), `plan` is of it already: nothing is converted, and
+    # the comparison with `emitted` below comes first.
+    smooth_nearer = nothing
+    if smooth && !_rk_legacy_smooth() && _rk_older_smooth_program(state.program)
+        older, smooth_nearer = older_smooth()
+        older === nothing || return current_smooth(older)
+    end
     recognised, closest = _rk_recognised_fitted_state(state, plan, emitted, documentation;
         prefix, roles)
     recognised === nothing || return recognised
@@ -1521,22 +1557,12 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
         legacy === nothing || return _rk_with_fitted_program(legacy,
             _rk_replay_statements(emitted, plan))
     end
-    if replan !== nothing && _rk_has_smooth_terms(plan)
-        older = _rk_with_legacy_smooth() do
-            older_plan === nothing && (older_plan = replan())
-            # Every program of that spelling was written non-centred, before
-            # BRM stated blocks as their law (0.2.451).
-            older = _rk_emit_ast(older_plan; documentation, laws=nothing)
-            recognised, nearer = _rk_recognised_fitted_state(state, older_plan, older,
-                documentation; prefix)
-            closest = _rk_closer_program(closest, nearer)
-            recognised === nothing ? nothing : (recognised, older_plan, older)
+    if smooth
+        if smooth_nearer === nothing
+            older, smooth_nearer = older_smooth()
+            older === nothing || return current_smooth(older)
         end
-        # Recognition has already updated the program in the returned state.
-        # Its fitted values still belong to the original constant spelling.
-        older === nothing || return _rk_current_smooth_state(older..., plan,
-            _rk_constants_as_stored(state.program, emitted, plan),
-            _rk_replay_statements(emitted, plan); prefix)
+        closest = _rk_closer_program(closest, smooth_nearer)
     end
     # Refuse by the spelling the saved program shares the most statements with.
     # Against this BRM's own, a program of an earlier spelling differs first
@@ -1561,13 +1587,18 @@ _rk_calls_components(_plan) = false
 # does not hold such a constant as this BRM writes it. The replay binds the
 # scalar the state holds (`scalars`), so nothing else of the state changes.
 function _rk_recognised_fitted_state(state, plan, emitted, documentation; prefix, roles=nothing)
-    program = _rk_replay_statements(emitted, plan)
     spelled(candidate) = _rk_constants_as_stored(state.program, candidate, plan)
     # The saved program read as `candidate` writes it, beside `candidate`'s own.
-    compared(candidate) = (_rk_stored_program(state.program, candidate),
-        _rk_replay_statements(candidate, plan))
+    # Printing a program costs as much as emitting it, so its text is printed
+    # once and passed on.
+    function compared(candidate)
+        text = _rk_program_statements(candidate)
+        _rk_stored_program(state.program, candidate, text),
+            vcat(text, _rk_generated_statements(plan, candidate))
+    end
     candidate = spelled(emitted)
     stored, current = compared(candidate)
+    program = candidate === emitted ? current : _rk_replay_statements(emitted, plan)
     stored == current && return (state.program == program ? state :
         _rk_with_fitted_program(state, program)), (stored, current)
     # Through 0.3.14 BRM left out of a program what no observation reaches. The
@@ -1895,6 +1926,18 @@ function _rk_defines_frozen(emitted, frozen)
     all(in(defined), keys(frozen.values))
 end
 
+# Whether `state` holds every fitted value that a statement of `emitted` reads.
+# One from a version that kept fewer of them does not.
+function _rk_reads_only_held(emitted, plan, state)
+    fitted = _rk_fitted_definitions(emitted, plan,
+        Set{Symbol}(keys(_rk_plan_fit_inputs(plan))))
+    held = keys(state.fitted.values)
+    all(_rk_statement_reads(emitted, plan)) do (statement, reads)
+        _rk_fitted_definition(statement, fitted) !== nothing ||
+            all(name -> !haskey(fitted, name) || name in held, reads)
+    end
+end
+
 # Of two (stored, replay) pairs, the one whose replay agrees longer with the
 # stored program. With `shared`, at the same first difference, the one with fewer
 # statements only one side has.
@@ -2104,7 +2147,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     template = _rk_fitted_constant_fields(template, state)
     groups = _rk_resample_group_set(template, resample_groups; prefix)
     # A replay of a data-free backend keeps the roles that backend was stated in.
-    plan, emitted, state = _rk_fitted_replay_plan(template, new_data, state;
+    plan, emitted, state, replay_rows = _rk_fitted_replay_plan(template, new_data, state;
         resample_groups=groups, prefix,
         inactive=previous === nothing ? nothing : _rk_regression(previous.plan).inactive)
     # A state opened with resampled groups is a model of its own rows: a window of
@@ -2124,6 +2167,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     model_plan = previous !== nothing && model === previous.model ? previous.model_plan : plan
     backend = RKBRMI(_brm_resolve_optional_priors(template), plan, model;
         program, bound, source=template, fitted=_RKFittedReplay(state, frozen, groups), model_plan,
+        replay_rows,
         draw_binding=previous !== nothing && isempty(groups) &&
             (coordinates !== :bridged || _rk_completion_rows(plan) == fit_rows) ?
             previous.prepared.draw_binding : Ref(nothing))

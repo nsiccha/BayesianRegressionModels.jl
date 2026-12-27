@@ -381,7 +381,7 @@ function wrapper_audit(sb, problem, names; seed=8)
         hsgp)
     n_other = length(joint.pairs)
     c = collect(range(0.1, 0.9; length=n_other + length(cells.indices)))
-    rp = adaptive_centering_problem(sb, problem, AutoEnzyme(); centeredness=c)
+    rp = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false, centeredness=c)
     ir = WarmupHMC.reparametrizer(rp)
     @test (ir isa AC_EXT.BRMTotalsBesideCenteringReparametrization) == (ntot > 0)
     pairwise = ntot > 0 ? ir.primary : ir
@@ -465,6 +465,6 @@ end
     pt = StanBlocks.stan_instantiate(sbt.model; path=joinpath(mktempdir(), "totals_joint.stan"))
     wrapper_audit(sbt, pt, BridgeStan.param_unc_names(pt.model))
     # Sean's per-window rule still runs only on an S2Z-only model.
-    @test_throws ArgumentError adaptive_centering_problem(sb, problem, AutoEnzyme();
+    @test_throws ArgumentError adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false,
         s2z_rule=:fisher)
 end

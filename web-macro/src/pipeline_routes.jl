@@ -124,7 +124,6 @@
             compile = let s = __parent__.context!().run.stan
                 h.section(
                     h.h3("5c. StanCompile — BridgeStan shared library"),
-                    h.p("stan file: ", h.code(s.file)),
                     h.p("compiled .so: ", h.code(s.lib)),
                 )
             end

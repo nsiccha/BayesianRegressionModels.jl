@@ -194,11 +194,13 @@ end
                      "f_modes_fit", "f_period_fit", "week_fit", "x_fit")
         @test !occursin(internal, inputs_block)
     end
-    # All 8 BRM-internal raw inputs + RKPPL derived outputs appear in toy_data_outputs
+    # The covariance code selects a periodic or nonperiodic basis at run time.
+    # Data preparation builds both matrices for the sampler.
     outputs_block = match(r"typedef struct toy_data_outputs \{([^}]*)\}", hdr).captures[1]
     for out_name in ("rk_b_length", "rk_f_boundary_fit", "rk_f_kernel_fit", "rk_f_kernels",
                      "rk_f_modes_fit", "rk_f_period_fit", "rk_week_fit", "rk_x_fit",
-                     "rk_f_modes", "rk_f_PHI", "rk_rw_w_week_rows", "rk_week_fit_levels")
+                     "rk_f_modes", "rk_f_sine_basis", "rk_f_waves",
+                     "rk_rw_w_week_rows", "rk_week_fit_levels")
         @test occursin(out_name, outputs_block)
     end
 
@@ -234,16 +236,20 @@ end
         host_cpp = raw"""
 #include "toy_data.h"
 #include "toy_sampler.h"
+#include <cassert>
 #include <iostream>
 #include <iomanip>
 #include <vector>
 
-static int run_case(int64_t code, int64_t m, int64_t n,
-                    const std::vector<int64_t>& week,
-                    const std::vector<double>& x,
-                    const std::vector<double>& y,
-                    const std::vector<double>& u,
-                    double& out_lp) {
+// Prints `label,data status,sampler status,log density`; -1 for an entry not called.
+static void run_case(const char* label, int64_t code, int64_t m, int64_t n,
+                     const std::vector<int64_t>& week,
+                     const std::vector<double>& x,
+                     const std::vector<double>& y,
+                     const std::vector<double>& u) {
+    auto report = [&](int data, int sampler, double lp) {
+        std::cout << label << "," << data << "," << sampler << "," << lp << std::endl;
+    };
     toy_data_inputs din = {};
     din.rk_code = code;
     din.rk_m = m;
@@ -255,7 +261,14 @@ static int run_case(int64_t code, int64_t m, int64_t n,
     // Pass 1: query output sizes
     toy_data_outputs q = {};
     int st = toy_data(&din, &q);
-    if (st != 0) return st;
+    if (st != 0) return report(st, -1, 0.0);
+
+    auto check_basis_shapes = [&](const toy_data_outputs& out) {
+        const auto rows = static_cast<int64_t>(x.size());
+        assert(out.rk_f_sine_basis.rows == rows && out.rk_f_sine_basis.cols == m);
+        assert(out.rk_f_waves.rows == rows && out.rk_f_waves.cols == 2 * m);
+    };
+    check_basis_shapes(q);
 
     // Allocate caller buffers from query
     std::vector<double> b_boundary(q.rk_f_boundary_fit.length);
@@ -266,8 +279,8 @@ static int run_case(int64_t code, int64_t m, int64_t n,
     std::vector<int64_t> b_week_fit(q.rk_week_fit.length);
     std::vector<double> b_x_fit(q.rk_x_fit.length);
     std::vector<int64_t> b_f_modes(q.rk_f_modes.length);
-    // The HSGP basis matrix, prepared once per data set since RKPPL 0.2.61.
-    std::vector<double> b_PHI(q.rk_f_PHI.rows * q.rk_f_PHI.cols);
+    std::vector<double> b_sine_basis(q.rk_f_sine_basis.rows * q.rk_f_sine_basis.cols);
+    std::vector<double> b_waves(q.rk_f_waves.rows * q.rk_f_waves.cols);
     std::vector<double> b_spec_scale(q.rk_f_spectral_scale.length);
     std::vector<double> b_spectrum(q.rk_f_spectrum.length);
     std::vector<toy_data_outputs_rk_rw_w_week_rows_element> b_rows_desc(q.rk_rw_w_week_rows.length);
@@ -284,7 +297,8 @@ static int run_case(int64_t code, int64_t m, int64_t n,
     d.rk_week_fit = {b_week_fit.data(), (int64_t)b_week_fit.size(), 0};
     d.rk_x_fit = {b_x_fit.data(), (int64_t)b_x_fit.size(), 0};
     d.rk_f_modes = {b_f_modes.data(), (int64_t)b_f_modes.size(), 0};
-    d.rk_f_PHI = {b_PHI.data(), (int64_t)b_PHI.size(), 0, 0};
+    d.rk_f_sine_basis = {b_sine_basis.data(), (int64_t)b_sine_basis.size(), 0, 0};
+    d.rk_f_waves = {b_waves.data(), (int64_t)b_waves.size(), 0, 0};
     d.rk_f_spectral_scale = {b_spec_scale.data(), (int64_t)b_spec_scale.size(), 0};
     d.rk_f_spectrum = {b_spectrum.data(), (int64_t)b_spectrum.size(), 0};
     d.rk_rw_w_week_rows.data = b_rows_desc.data();
@@ -296,7 +310,9 @@ static int run_case(int64_t code, int64_t m, int64_t n,
 
     // Pass 2: evaluate toy_data
     st = toy_data(&din, &d);
-    if (st != 0) return st;
+    if (st != 0) return report(st, -1, 0.0);
+
+    check_basis_shapes(d);
 
     // Wire nested descriptors into toy_sampler_inputs
     std::vector<toy_sampler_inputs_rk_rw_w_week_rows_element> s_rows(d.rk_rw_w_week_rows.length);
@@ -322,7 +338,8 @@ static int run_case(int64_t code, int64_t m, int64_t n,
     sin.rk_f_modes = {b_f_modes.data(), d.rk_f_modes.length};
     sin.rk_f_rho_iso = d.rk_f_rho_iso;
     sin.rk_f_sigma = d.rk_f_sigma;
-    sin.rk_f_PHI = {b_PHI.data(), d.rk_f_PHI.rows, d.rk_f_PHI.cols};
+    sin.rk_f_sine_basis = {b_sine_basis.data(), d.rk_f_sine_basis.rows, d.rk_f_sine_basis.cols};
+    sin.rk_f_waves = {b_waves.data(), d.rk_f_waves.rows, d.rk_f_waves.cols};
     sin.rk_f_spectral_scale = {b_spec_scale.data(), d.rk_f_spectral_scale.length};
     sin.rk_f_spectrum = {b_spectrum.data(), d.rk_f_spectrum.length};
     sin.rk_f_weights = d.rk_f_weights;
@@ -333,30 +350,22 @@ static int run_case(int64_t code, int64_t m, int64_t n,
 
     toy_sampler_outputs sout = {};
     st = toy_sampler(&sin, &sout);
-    if (st != 0) return st;
-    out_lp = sout.rk_sampler;
-    return 0;
+    report(0, st, sout.rk_sampler);
 }
 
 int main() {
     std::cout << std::setprecision(17);
-    double lp1 = 0.0, lp2 = 0.0, lp_bad = 0.0;
-    int st1 = run_case(2, 3, 2, {1, 1, 2, 2, 3}, {-1.0, -0.5, 0.0, 0.5, 1.0},
-                       {1.0, 2.0, 3.0, 4.0, 5.0},
-                       {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0}, lp1);
-    int st2 = run_case(1, 2, 4, {10, 2, 10, 5, 2, 5, 10},
-                       {-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0},
-                       {0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5},
-                       {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8}, lp2);
-    // Invalid cov_by code must fail with nonzero status
-    int st_bad_code = run_case(99, 3, 2, {1, 1, 2, 2, 3}, {-1.0, -0.5, 0.0, 0.5, 1.0},
-                               {1.0, 2.0, 3.0, 4.0, 5.0}, {}, lp_bad);
-    // Negative extent must fail with nonzero status
-    int st_bad_n = run_case(2, 3, -1, {1, 1, 2, 2, 3}, {-1.0, -0.5, 0.0, 0.5, 1.0},
-                            {1.0, 2.0, 3.0, 4.0, 5.0}, {}, lp_bad);
-    if (st1 != 0 || st2 != 0) return 10 + (st1 != 0 ? st1 : st2);
-    if (st_bad_code == 0 || st_bad_n == 0) return 99;
-    std::cout << lp1 << "\n" << lp2 << "\n";
+    run_case("first", 2, 3, 2, {1, 1, 2, 2, 3}, {-1.0, -0.5, 0.0, 0.5, 1.0},
+             {1.0, 2.0, 3.0, 4.0, 5.0},
+             {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0});
+    run_case("second", 1, 2, 4, {10, 2, 10, 5, 2, 5, 10},
+             {-2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0},
+             {0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5},
+             {0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8});
+    run_case("unknown code", 99, 3, 2, {1, 1, 2, 2, 3}, {-1.0, -0.5, 0.0, 0.5, 1.0},
+             {1.0, 2.0, 3.0, 4.0, 5.0}, {});
+    run_case("negative extent", 2, 3, -1, {1, 1, 2, 2, 3}, {-1.0, -0.5, 0.0, 0.5, 1.0},
+             {1.0, 2.0, 3.0, 4.0, 5.0}, {});
     return 0;
 }
 """
@@ -367,10 +376,19 @@ int main() {
             write(joinpath(dir, "host.cpp"), host_cpp)
             exe = joinpath(dir, "check_toy")
             run(`$CPP_DATA_CXX -std=c++17 -O1 -fno-exceptions -DRK_CPP_MATVEC_LOOP -I$dir $(joinpath(dir, "toy.cpp")) $(joinpath(dir, "host.cpp")) -o $exe`)
-            lines = split(chomp(read(`$exe`, String)), '\n')
-            @test length(lines) == 2
-            @test parse(Float64, lines[1]) ≈ lp1_exp rtol=1e-12 atol=1e-12
-            @test parse(Float64, lines[2]) ≈ lp2_exp rtol=1e-12 atol=1e-12
+            cases = Dict(map(eachline(`$exe`)) do line
+                label, data, sampler, lp = split(line, ',')
+                label => (; data=parse(Int, data), sampler=parse(Int, sampler), lp=parse(Float64, lp))
+            end)
+            @testset "$label data set" for (label, expected) in ("first" => lp1_exp, "second" => lp2_exp)
+                @test cases[label].data == 0
+                @test cases[label].sampler == 0
+                @test cases[label].lp ≈ expected rtol=1e-12 atol=1e-12
+            end
+            # An invalid `cov_by` code and a negative extent fail in one of the entries.
+            @testset "$label is refused" for label in ("unknown code", "negative extent")
+                @test cases[label].data != 0 || cases[label].sampler > 0
+            end
         end
     end
 end
@@ -566,6 +584,34 @@ end
         entry_data(rk_m2; derived=false), rk_m2)
 end
 
+@testset "RKBRMI first-fit data entry: tensor-product and space-by-period settings" begin
+    fields = @brm begin
+        mu ~ 1 + t2(x, z; k = tensor_k) +
+            hsgp(east, north, month; periodic = :month, period = cycle,
+                k = (k_east, k_north, k_month), domain = (east_range, north_range),
+                at = place)
+        y .~ Normal.(mu, 1.0)
+    end
+    design(n; settings...) = (; settings..., x = collect(range(-1.0, 1.0; length = n)),
+        z = sin.(1:n), east = cos.(1:4), north = sin.(2 .* (1:4)), place = mod1.(1:n, 4),
+        month = Float64.(mod1.(1:n, 12)), y = collect(range(0.0, 1.0; length = n)))
+    fitted = RKBRMI(fields(design(12; tensor_k = [3, 4], cycle = 12.0, k_east = 2,
+        k_north = 3, k_month = 2, east_range = [-2.0, 2.0], north_range = [-2.5, 2.0])))
+    other = RKBRMI(fields(design(15; tensor_k = [4, 3], cycle = 6.0, k_east = 3,
+        k_north = 2, k_month = 3, east_range = [-3.0, 2.5], north_range = [-2.0, 3.0])))
+    prep = prepare(entry_kernel(fitted; want=:data))
+    raw = entry_data(other; derived=false)
+    @test issubset((:tensor_k, :cycle, :k_east, :k_north, :k_month, :east_range, :north_range),
+        keys(raw))
+    # The first-fit entry of one fit derives another data set's settings.
+    _assert_prep_matches(Base.invokelatest(prep, raw), raw, other)
+    # refused: a tensor-product basis has at least three functions per axis, a smooth
+    # at least one mode per axis, and a domain its lower end first.
+    @test_throws ArgumentError Base.invokelatest(prep, merge(raw, (; tensor_k = [2, 3])))
+    @test_throws ArgumentError Base.invokelatest(prep, merge(raw, (; k_east = 0)))
+    @test_throws ArgumentError Base.invokelatest(prep, merge(raw, (; north_range = [3.0, -2.0])))
+end
+
 @testset "RKBRMI first-fit data entry: refusals and record name collision" begin
     # 1. Categorical/string factor levels fitted in Julia refuse loudly
     fac_model = @brm begin
@@ -588,6 +634,20 @@ end
     rk_frozen = RKBRMI(simple((; x = [-0.5, 0.5], y = [1.0, 2.0])), state)
     @test_throws ArgumentError entry_data(rk_frozen; derived=false)
     @test_throws ArgumentError cpp_entry(rk_frozen; want=:data, name=:frozen_data)
+    # So does a replay with its data: the entry would compute the preprocessing
+    # from the new rows. A refit on them is a first fit.
+    scaled = @brm begin
+        mu ~ 1 + zscale(x)
+        y .~ Normal.(mu, 1.0)
+    end
+    rk_scaled = RKBRMI(scaled((; x = [1.0, 2.0, 4.0], y = [0.1, 0.2, 0.3])))
+    moved = (; x = [10.0, 11.0], y = [0.0, 0.0])
+    rk_live = reprocess(rk_scaled, moved)
+    @test_throws "replay=true" entry_data(rk_live; derived=false)
+    @test_throws "replay=true" entry_kernel(rk_live; want=:data)
+    @test entry_data(rk_live; derived=false, replay=true).x == moved.x
+    rk_refit = reprocess(rk_scaled, moved; freeze_constants=false)
+    @test entry_data(rk_refit; derived=false).x == moved.x
 
     # 3. Declaration column named `data` collides with default record=:data, works with record=:inputs
     named_data_model = @brm begin

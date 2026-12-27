@@ -35,7 +35,7 @@ const BRM = BayesianRegressionModels
 const BS = StanBlocks.BridgeStan
 
 instantiate(model) = Base.invokelatest(StanBlocks.stan_instantiate, model.model)
-problem(model, p; kwargs...) = adaptive_centering_problem(model, p, AutoEnzyme(); kwargs...)
+problem(model, p; kwargs...) = adaptive_centering_problem(model, p, AutoEnzyme(); block_means=false, kwargs...)
 
 # `h = 1e-4`: with an HSGP term the joint wrapper's log density carries enough
 # rounding that central differences at `1e-6` drift to ~1e-4 relative error

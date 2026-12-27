@@ -101,6 +101,62 @@ counts delimit the patients. The mean is evaluated from the model's expression
 at each draw. A bare `mean_cell = ...` inside the plate is scratch and cannot
 be selected through `values`.
 
+### Python packages
+
+`jax_requirements(source)` lists the Python packages to install. If a module
+can report a numerical failure at a trial point, the first entry names a JAX
+fork. The module refuses to import on a released JAX.
+
+**For checked responses with batched loops**, replace an older JAX fork entry
+with the following requirement.
+
+```text
+jax @ git+https://github.com/nsiccha/jax.git@d9060efacb6acdeebb650b6a57f6eb9b34c3f1e4
+```
+
+For example, a truncated `family_by` with Normal and Gamma responses evaluates
+a Gamma series whose rows can finish at different iterations. With `cd740566d`
+the module imports, but calling `log_density` raises a `ValueError` when JAX
+applies the argument checks around the batched loop.
+
+The following models need the fork.
+
+- a `BetaBinomial`, `Gumbel`, `Chi`, `Chisq`, `Rayleigh`, `InverseGamma`, `FDist` or
+  `BetaPrime` response with a sampled or computed scale, rate or shape
+  (ReactiveKernelsPPL 0.2.135 or later);
+- `family_by` with a sampled or computed scale, rate or shape in one of its laws
+  (ReactiveKernelsPPL 0.2.136 or later);
+- `MvNormal(mu, K)` with a covariance matrix `K`;
+- `hsgp(x; by=g, cor=multigroup(Omega, tau))`;
+- an ODE solved in the model.
+
+At a point where the parameter underflows to zero or is `NaN`, a matrix has no
+Cholesky factor or the solver fails, `log_density`, `log_prior`, `log_likelihood` and
+`log_jacobian` return `-inf`, so a sampler rejects the point and goes on. Other
+functions of the module, such as `constrain`, raise if they reach the failure.
+
+To run such a model on a released JAX, export it with `runtime_checks = :debug_check`.
+This needs ReactiveKernelsPPL 0.2.152 or later:
+
+```julia
+source = jax_source(rk.model, rk_bound_plan(rk); runtime_checks=:debug_check)
+```
+
+**This module does not reject a bad point.** A failed check goes unnoticed, and the
+density is what the arithmetic gives: `NaN`, infinite or a finite wrong number. A
+sampler may then accept a point that the default module rejects. To look for a failure
+at a point `u`, run the function through JAX's `checkify`:
+
+```python
+from jax.experimental import checkify
+
+error, value = checkify.checkify(m.log_density)(u, **prepared)
+error.throw()   # raises the first failed check
+```
+
+A model with an exact `gp(x)` has no JAX module: `jax_source` refuses it with a
+`JAXEmissionError`. The approximation `hsgp(x)` can be exported.
+
 ## Data preparation
 
 `rk_bound_data(rk, source)` returns exactly the columns listed by `model.DATA`,

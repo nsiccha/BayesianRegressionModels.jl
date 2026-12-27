@@ -85,7 +85,7 @@ function _ranef_blocks(plan, stan)
     output_kinds = nothing
     # A structured term's group block `b_<suffix>` is never an `|ID|` bucket.
     group_blocks = Set{Symbol}(Symbol(:b_, gb.suffix)
-        for gb in _sb_group_block_plan(_sb_collect_group_block_terms(brmi)))
+        for gb in _sb_group_block_plan(_sb_collect_group_block_terms(brmi; names_only=true)))
     for d in plan.declarations
         d.role === :prior || continue
         fam = _ranef_declared_family(d, plan.bindings)

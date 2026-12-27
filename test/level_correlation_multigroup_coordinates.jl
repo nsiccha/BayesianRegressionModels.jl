@@ -718,6 +718,36 @@ end
     @test_throws "one vector per coordinate axis" locations([s[1, :], s[2, :]])
 end
 
+@testset "readers: a term with an anchor or a projection" begin
+    df = coordinate_data()
+    anchored = @brm begin
+        mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), 80.0; k=6), anchor=2.5)
+        y .~ Normal.(mu, 1.0)
+    end
+    projected = @brm begin
+        mu ~ 1 + hsgp(t; k=5, by=g, cor=multigroup((sx, sy), 80.0; k=6),
+                      orthogonal_to=:intercept)
+        y .~ Normal.(mu, 1.0)
+    end
+    descriptor(builder) = brm_descriptor(SBBRMI(builder(df); mod=@__MODULE__))
+    names = ["hsgp_t_by_g_rho_iso", "hsgp_t_by_g_sigma"]
+    d = descriptor(anchored)
+    term = BRM._brm_multigroup_coordinate_term(d, nothing)
+    append!(names, vec(["$(term.block).$p.$b" for p in 1:term.n_points, b in 1:term.n_basis]))
+    draws = abs.(randn(Random.MersenneTwister(8), 2, length(names))) .+ 0.5
+    s = hcat(df.sx, df.sy)
+    # The fitted term is `f(t) - f(2.5)`.
+    field = brm_multigroup_field(d, draws, names; times=[2.5, 7.0], coordinates=s)
+    @test field[:, 1, :] ≈ zeros(2, G) atol=1e-12
+    plain = BRM._brm_multigroup_field(merge(term, (; anchor=nothing)),
+        BRM._brm_multigroup_draw_values(term, draws, names), [2.5, 7.0], s)
+    @test field[:, 2, :] ≈ plain[:, 2, :] .- plain[:, 1, :]
+    # refused: the projection belongs to each level's fitted rows, so the term
+    # has no value at another time or location
+    @test_throws "orthogonal_to=:intercept" brm_multigroup_field(
+        descriptor(projected), draws, names; times=[2.5], coordinates=s)
+end
+
 @testset "replay keeps the fitted levels and their coordinates" begin
     df = coordinate_data()
     sb = SBBRMI(mgc(df); mod=@__MODULE__)

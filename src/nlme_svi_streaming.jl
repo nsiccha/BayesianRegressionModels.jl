@@ -19,8 +19,14 @@ continues from [`brm_svi_optimizer_checkpoint`](@ref) instead.
 
 The checkpoint retains `unit_partition`. Connected continuation accepts complete
 unchanged units and wholly new units; a retained subject whose component or
-member order changes is refused before optimization. New checkpoints use format 3
-and require the same package versions when serialized.
+member order changes is refused before optimization. New checkpoints use format 3.
+
+A later BRM continues a state written by BRM 0.2.441 or later, and one written
+earlier for a model with smooth terms: where it now spells the same model's
+program differently, it recognises the older spelling and converts the state. The
+state of another model is refused. A state written with Julia's `serialize` holds
+its types as they were, so read the file with the same Julia version and with a BRM
+whose `BRMSVIState` and `BRMFittedState` have the same fields.
 """
 struct BRMSVIState
     format::Int
@@ -39,7 +45,8 @@ struct BRMSVIState
 end
 
 # Construct a legacy dense/structured subject carry in the current process.
-# Serialized objects still require matching Julia and package versions.
+# A serialized object still needs the Julia version and field layouts it was
+# written with.
 BRMSVIState(format, preprocessing, source_id, globals, q, units, group, nested,
     shared, fixed, updates) = BRMSVIState(format, preprocessing, source_id,
         globals, q, units, group, nested, shared, fixed, :subjects, updates)

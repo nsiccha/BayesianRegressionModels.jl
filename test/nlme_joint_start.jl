@@ -8,9 +8,8 @@ using BridgeStan, LinearAlgebra
     brmi = nlme_pk(NLME_DATA)
     rk = RKBRMI(brmi)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    mkpath(joinpath(tempdir(), "brm-nlme-joint-start"))
     map = brm_nlme_joint_map(rk, sb;
-        path=joinpath(tempdir(), "brm-nlme-joint-start", "nlme-pk.stan"))
+        path=joinpath(mktempdir(), "nlme-pk.stan"))
     stan = map.stan_problem
     view = map.view
     θ = [0.32, -0.17, 0.48]
@@ -75,7 +74,7 @@ end
     rk = RKBRMI(brmi)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
     map = brm_nlme_joint_map(rk, sb;
-        path=joinpath(tempdir(), "brm-nlme-joint-start", "shared-hsgp.stan"))
+        path=joinpath(mktempdir(), "shared-hsgp.stan"))
     view = map.view
     shared = findall(==(:shared_latent), view.role)
     @test !isempty(shared)
@@ -127,9 +126,8 @@ end
     end
     rk = RKBRMI(brmi)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    mkpath(joinpath(tempdir(), "brm-nlme-joint-start"))
     map = brm_nlme_joint_map(rk, sb;
-        path=joinpath(tempdir(), "brm-nlme-joint-start", "two-blocks.stan"))
+        path=joinpath(mktempdir(), "two-blocks.stan"))
     @test length(map.blocks) == 2
     Ω = Matrix(Diagonal([0.25, 0.64]))
     H = [0.12 -0.2; 0.03 0.15]
@@ -167,9 +165,8 @@ end
     end
     rk = RKBRMI(brmi; completions=:noncentered)
     sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
-    mkpath(joinpath(tempdir(), "brm-nlme-joint-start"))
     map = brm_nlme_joint_map(rk, sb;
-        path=joinpath(tempdir(), "brm-nlme-joint-start", "completion.stan"))
+        path=joinpath(mktempdir(), "completion.stan"))
     view = map.view
     @test length(map.transport.completions) == 1
     @test count(f -> f.fixed !== nothing, view.families) == 1

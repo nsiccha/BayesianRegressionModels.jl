@@ -13,21 +13,30 @@ end
 
 @testset "weekly walk preparation from raw labels" begin
     cases = (
-        ([1, 1, 2, 2], (2, [[1]], [1, 1, 2, 2], [1, 2])),
-        ([4, 4], (1, [Int[]], [1, 1], [4])),
-        ([12, 3, 7, 3, 12], (3, [[1, 2]], [3, 1, 2, 1, 3], [3, 7, 12])),
+        ([1, 1, 2, 2], (; n=2, rows=[[1]], position=[1, 1, 2, 2], labels=[1, 2])),
+        ([4, 4], (; n=1, rows=[Int[]], position=[1, 1], labels=[4])),
+        ([12, 3, 7, 3, 12], (; n=3, rows=[[1, 2]], position=[3, 1, 2, 1, 3], labels=[3, 7, 12])),
     )
     prepare_data = sampler = data_source = nothing
+    fields = roles = nothing
     for (week, expected) in cases
         y = Float64.(eachindex(week))
         rk = RKBRMI(weekly((; week, y)))
         plan = rk_bound_plan(rk)
         raw = entry_data(plan; derived=false)
+        full = entry_data(plan)
         @test raw == (; week, week_fit=week, y)
         before = deepcopy(raw)
         data = cpp_entry(rk.model, plan; want=:data, name=:week_data)
         # Reuse one program across counts, sizes and label orders.
         if isnothing(prepare_data)
+            # Innovation rows need not be second. The data entry follows the
+            # plan's field order, which changed in ReactiveKernelsPPL 0.2.150.
+            # Identify the four distinct values by name once, then keep those
+            # names for the other data sets and the replay.
+            fields = Tuple(k for k in keys(full) if !haskey(raw, k))
+            @test length(fields) == length(expected)
+            roles = map(value -> only(k for k in fields if full[k] == value), expected)
             prepare_data = prepare(entry_kernel(rk.model, plan; want=:data))
             sampler = prepare(entry_kernel(rk.model, plan; want=:sampler))
             data_source = data.source
@@ -53,13 +62,12 @@ end
         else
             @test data.source == data_source
         end
-        derived = prepare_data(raw)
-        @test derived == expected
-        @test derived[2] isa Vector{Vector{Int}}
-        full = entry_data(plan)
-        inputs = NamedTuple{keys(full)}((values(raw)..., derived...))
+        derived = NamedTuple{fields}(prepare_data(raw))
+        @test map(k -> derived[k], roles) == expected
+        @test derived[roles.rows] isa Vector{Vector{Int}}
+        inputs = merge(raw, derived)
         @test inputs == full
-        n, _, position, _ = expected
+        (; n, position) = expected
         z = 0.1 .* collect(1:(n - 1))
         path = [0.0; cumsum(0.3 .* z)]
         @test sampler(z, inputs) ≈ sum(logpdf.(Normal(), z)) +
@@ -68,7 +76,9 @@ end
     end
     # Replay keeps all fitted weeks, even if a week has no observations.
     replay = (; week=[12, 3, 12], week_fit=[12, 3, 7, 3, 12], y=[1., 2., 3.])
-    @test prepare_data(replay) == (3, [[1, 2]], [3, 1, 3], [3, 7, 12])
+    derived = NamedTuple{fields}(prepare_data(replay))
+    @test map(k -> derived[k], roles) ==
+        (; n=3, rows=[[1, 2]], position=[3, 1, 3], labels=[3, 7, 12])
 end
 
 @testset "the provider matches the methods selected for integer weeks" begin

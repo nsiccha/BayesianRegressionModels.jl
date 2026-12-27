@@ -1,6 +1,7 @@
 
 function _sb_censored_delay_likelihood!(stmts, target, f, args, kwargs::NamedTuple, data)
     plan = _brm_censored_delay_plan(f, args, kwargs; prefix="sbimpl")
+    _sb_real_response!(data, target)
     y = get(data, target, nothing)
     if !isnothing(y)
         values(x) = x isa Real ? x : _sb_bound_data(x, data)

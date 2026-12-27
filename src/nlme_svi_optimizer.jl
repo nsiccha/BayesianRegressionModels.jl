@@ -44,15 +44,13 @@ checkpoints.
 `brm_svi_fit` or `brm_svi_resume`; the `save` argument of those functions
 receives such copies while they run. Persist it with Julia
 `Serialization` to a trusted file; loading it needs the same Julia, package
-and model code versions. Write it atomically, so that an abrupt termination
-leaves the last complete checkpoint in place:
+and model code versions. Write it with `Treebars.replace_file`, so that an abrupt
+termination leaves the last complete checkpoint in place:
 
 ```julia
-using Serialization
-function save_checkpoint(path, state)
-    temporary = path * ".partial"
+using Serialization, Treebars
+save_checkpoint(path, state) = Treebars.replace_file(path) do temporary
     open(io -> serialize(io, state), temporary, "w")
-    mv(temporary, path; force=true)
 end
 ```
 
@@ -218,8 +216,7 @@ function _brm_svi_check_binding(rk, saved)
         get(parts, :format, 1) < 2 && replace!(differences,
             "its emitted program" => "its emitted program" * _BRM_SVI_LOCATED_PROGRAM)
         throw(_brm_svi_identity_refusal(join(differences, ", ")))
-    elseif !any(stable -> _brm_rk_binding_identity(rk, _BRM_SVI_BINDING_TAG; stable) == saved.binding,
-            (true, false))
+    elseif !_brm_rk_is_binding(rk, _BRM_SVI_BINDING_TAG, saved.binding)
         throw(_brm_svi_identity_refusal("the model's emitted program, its callables, its bound " *
             "data or frozen preprocessing, or its packed coordinates"))
     end
@@ -230,8 +227,7 @@ end
 function _brm_svi_same_binding(rk, saved)
     hasproperty(saved, :binding_parts) &&
         return isempty(_brm_rk_binding_differences(_brm_rk_binding_parts(rk), saved.binding_parts))
-    any(stable -> _brm_rk_binding_identity(rk, _BRM_SVI_BINDING_TAG; stable) == saved.binding,
-        (true, false))
+    _brm_rk_is_binding(rk, _BRM_SVI_BINDING_TAG, saved.binding)
 end
 
 # An optimizer checkpoint of an older spelling (`_rk_older_spellings`) as one of

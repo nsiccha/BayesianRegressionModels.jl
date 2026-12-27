@@ -104,7 +104,7 @@ function _brmd_builtin_kind(::Val{:prior_allocation},c)
         total=brm_description_math(c,c.keywords.total_scale)
         if scheme.kind===:r2d2
             push!(prose,_brmd_text(c,:whole_predictor_r2d2))
-            isnothing(c.keywords.anchor) || push!(equations,total*"="*string(c.keywords.anchor))
+            isnothing(c.keywords.anchor) || push!(equations,total*"="*_brmd_number(c,c.keywords.anchor))
             if isnothing(r2)
                 push!(prose,_brmd_text(c,:no_allocated_columns))
             end

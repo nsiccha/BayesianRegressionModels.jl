@@ -10,7 +10,8 @@
 using Test
 using BayesianRegressionModels
 using StanBlocks
-using Distributions: Exponential, Normal
+import ReactiveKernels, ReactiveKernelsPPL
+using Distributions: Exponential, Normal, LogNormal
 
 const BRM = BayesianRegressionModels
 
@@ -153,6 +154,148 @@ end
     @test StanBlocks.stan.transpiles(sb.model)
     @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     @test occursin("[1.0, 1.0, 1.0, 1.0, 2.5, 1.0]'", code)
+end
+
+@testset "text factor interactions share the design's labels and priors" begin
+    data = (; y=[0.4, 1.3, -0.2, 2.1, 0.9, 1.7], g=["a", "b", "c", "d", "a", "c"],
+            x=[-1.0, -0.4, 0.1, 0.6, 1.2, -0.7], scales=[0.3, 0.5, 0.7])
+    common = @brm begin
+        w ~ 1 + x + x & factor(g)
+        effect(w, x & g) ~ Normal(0.0, 2.5)
+        y .~ Normal.(w, 1.0)
+    end
+    each = @brm begin
+        w ~ 1 + x + x & factor(g)
+        effect(w, x & g) .~ Normal.(0.0, scales)
+        y .~ Normal.(w, 1.0)
+    end
+    explicit = @brm begin
+        w ~ 1 + x + x & factor(g)
+        effect(w, int_x_x_g_lvl_2) ~ Normal(0.0, scales[1])
+        effect(w, int_x_x_g_lvl_3) ~ Normal(0.0, scales[2])
+        effect(w, int_x_x_g_lvl_4) ~ Normal(0.0, scales[3])
+        y .~ Normal.(w, 1.0)
+    end
+    model = common(data)
+    expected = [:Intercept, :x, :int_x_x_g_lvl_2, :int_x_x_g_lvl_3, :int_x_x_g_lvl_4]
+    @test popcoefnames(model, :w) == expected
+    sb = SBBRMI(model; mod=@__MODULE__)
+    @test [c.label for c in sb.bindings[:pop_w].design_columns] == expected
+    @test occursin("[1.0, 1.0, 2.5, 2.5, 2.5]'", StanBlocks.stan_code(sb))
+    code(builder) = StanBlocks.stan_code(SBBRMI(builder(data); mod=@__MODULE__))
+    @test code(each) == code(explicit)
+end
+
+# These callables have no scalar methods. Asking for a label must not call
+# either emitter or try to evaluate the submodel on a column of the data.
+function custom_mean end
+const custom_mean_calls = Ref(0)
+const custom_mean_cell = StanBlocks.@slic begin
+    delta ~ normal(0, 1)
+    return input + delta
+end
+function BRM._sb_submodel_rhs!(stmts, data, target::Symbol, ::typeof(custom_mean), rhs)
+    custom_mean_calls[] += 1
+    column = only(getargs(rhs))
+    key = name(column)
+    data[key] = collect(parent(parent(column)))
+    push!(stmts, :($target ~ $custom_mean_cell(; input=$key)))
+    :done
+end
+function native_mean end
+BRM._rk_submodel_rhs!(defs, stmts, data, bindings, target::Symbol, ::typeof(native_mean), rhs) =
+    error("naming a submodel must not emit it")
+
+@testset "wildcard priors can name completed and structured columns" begin
+    data = (; y=[0.1, 0.3, 0.4, 0.6], x=[1.0, -0.5, 0.1, 1.1],
+            t=[1.0, 2.0, 3.0, 4.0], z=[1.2, 1.1, 0.9, 2.2],
+            m=[1.0, missing, 0.5, 2.0], conc=[0.7, 0.25, 1.2, 0.4],
+            lloq=[0.25, 0.25, 0.4, 0.4], g=["a", "a", "b", "b"])
+    native = @brm data begin
+        mu ~ native_mean(z)
+        y .~ Normal.(mu, 1.0)
+    end
+    @test isnothing(popcoefnames(native, :mu))
+    custom_mean_calls[] = 0
+    complete = "mi(m) .~ LogNormal.(0, 0.5)"
+    for (declaration, term, label) in (
+            (complete, "m", :m),
+            (complete, "zscale(m)", :zscale_m),
+            (complete, "log(m)", :log_m),
+            (complete, "m & z", :int_m_x_z),
+            ("", "me(z, 0.5)", :me_z),
+            ("", "interval_censored(conc; upper=lloq)", :conc),
+            ("", "ar(t)", :ar_t),
+            ("", "custom_mean(z)", nothing),
+            ("", "sb_group_demo(g)", Symbol[]),
+            ("K = constant(4)", "hsgp(t; by=g, k=K)", Symbol[]))
+        @testset "$term" begin
+            rhs = label isa Symbol ? "1 + $term" : term
+            model = BRM.brm(data, """
+                $declaration
+                mu ~ $rhs
+                shift ~ 1 + x
+                effect(:, x) ~ Normal(0, 2)
+                y .~ Normal.(mu .+ shift, 1)
+                """; mod=@__MODULE__)
+            if !(label isa Symbol)
+                @test only(keys(BRM._sb_effect_prior_overrides(model))) === :shift
+            end
+            sb = SBBRMI(model; mod=@__MODULE__)
+            d = brm_descriptor(sb)
+            for (lp, slope) in ((:mu, label), (:shift, :x))
+                outputs = brm_outputs(d; predictor=lp, role=:population_effect,
+                                      component=:coefficients)
+                if slope isa Symbol
+                    @test popcoefnames(model, lp) == only(outputs).labels == [:Intercept, slope]
+                else
+                    @test isempty(outputs)
+                    @test popcoefnames(model, lp) == popcoefnames(brm_source(sb), lp) == slope
+                    layout = BRM._sb_coefficient_layout(d.plan, lp)
+                    @test BRM._sb_layout_labels(layout) == slope
+                    if !isnothing(slope)
+                        @test isempty(layout.cats)
+                        rk = RKBRMI(model)
+                        @test popcoefnames(brm_source(rk), lp) == Symbol[]
+                        planned = only(p for p in BRM._rk_regression(rk.plan).predictors if p.name === lp)
+                        @test planned.coefficient_order == Symbol[]
+                    end
+                    head = first(split(term, '('))
+                    if head == "hsgp"
+                        @test !isempty(brm_outputs(d; predictor=lp, term=:hsgp_t_by_g,
+                                                   component=:basis_weights))
+                    end
+                    message = head == "hsgp" ? "predictor `mu` contains `hsgp`" :
+                        "predictor `mu` uses submodel `$head`"
+                    @test_throws message brm_powerscale_inputs(sb, zeros(1, 0), String[])
+                end
+            end
+            priors = BRM._sb_effect_prior_overrides(d.plan)
+            @test only(keys(priors)) === :shift
+            @test isnothing.(priors[:shift].pop) == [true, false]
+        end
+    end
+    @test custom_mean_calls[] == 1
+end
+
+@testset "a prior that needs an unnameable term reports it" begin
+    data = (; x=[1.0, 3.0, 2.0], y=[0.1, 0.3, 0.2])
+    # A sampled shift keeps the result out of the data. mo needs data.
+    with_prior(prior) = BRM.brm(data, """
+        shift ~ Normal(0, 1)
+        adjusted = x .- shift
+        bad ~ 1 + mo(adjusted)
+        good ~ 1 + x
+        $prior
+        y .~ Normal.(good .+ bad, 1.0)
+        """; mod=@__MODULE__)
+    good = with_prior("effect(good, x) ~ Normal(0, 2)")
+    @test only(keys(BRM._sb_effect_prior_overrides(good))) === :good
+    for prior in ("effect(:, x) ~ Normal(0, 2)", "effect(bad, :) ~ Horseshoe()")
+        @test_throws "mo(adjusted)" BRM._sb_effect_prior_overrides(with_prior(prior))
+    end
+    bad = with_prior("effect(bad, :) ~ r2d2()")
+    @test_throws "mo(adjusted)" BRM._sb_r2d2_overrides(bad, (), Dict())
 end
 
 @testset "SBBRMI: cont×cat fan-out + per-level refinement" begin

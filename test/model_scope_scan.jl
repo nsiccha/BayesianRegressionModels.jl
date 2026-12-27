@@ -308,6 +308,13 @@ scans_at_model_scope(backend) = count(e -> e.kind === :scan && e.depth == 0,
                 y .~ Poisson.(exp.(h))
             end))
         end
+        # The message quotes the statement without the place it was written at.
+        @test_throws "got `@scan(for t = 2:n" macroexpand(@__MODULE__, :(@brm COUNTS begin
+            @scan for t in 2:n
+                h[t] = h[t - 1]
+            end
+            y .~ Poisson.(h)
+        end))
         @test_throws "found no loop" macroexpand(@__MODULE__, :(@brm COUNTS begin
             @scan begin
                 h[1] = 1.0

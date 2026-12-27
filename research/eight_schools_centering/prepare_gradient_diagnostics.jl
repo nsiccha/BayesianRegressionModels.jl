@@ -113,7 +113,7 @@ function prepare_gradient_diagnostics(fit_dir, output_dir)
     # observation weights. It is retrospective, not recorded warmup history.
     positions = pilot.posterior_position
     gradients = gradient_matrix(stan.density, positions)
-    adaptive = adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND)
+    adaptive = adaptive_centering_problem(stan.sb, stan.density, ENZYME_BACKEND; block_means=false)
     scored = WarmupHMC.candidate_scoring_losses(
         adaptive, positions, gradients)
     loss_rows = NamedTuple[]

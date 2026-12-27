@@ -13,10 +13,14 @@
 # values and the density that `reprocess(rk, design)` gives on the training
 # fit, without binding a training column. Public synthetic models only.
 #
-# Run: julia --startup-file=no --project=test test/rk_fitted_state.jl
+# Run: julia --startup-file=no --project=test test/rk_fitted_state.jl ["part of a set's name" ...]
+# The quickest check of the export is "a design plans"; "a design binds" adds the
+# binding and the densities. A prior's scalar: "scalar". Non-centred completions:
+# "completions". What a term's prior reads is `test/rk_term_prior_scalars.jl`.
 
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+include(joinpath(@__DIR__, "rk_replay_support.jl"))
 using Random, Serialization, Statistics
 
 module FittedStateModels
@@ -233,10 +237,31 @@ function check_planning(build, state, rk, design; resample_groups=())
         design_inputs(replay.plan, BRM._rk_retained_program(replay), state))
 end
 
+# Before every other set, so that nothing has compiled this model yet.
+@stestset "shared smooth fixtures keep module scope and direct first-use evaluation" begin
+    @test parentmodule(FM.smooth) === FittedStateModels
+    function first_use_fitted_replay(build, train, design)
+        rk = RKBRMI(build(train))
+        state = brm_fitted_state(rk)
+        free = RKBRMI(build(design), state)
+        replay = reprocess(rk, design)
+        u = point(replay)
+        graph_value(free, :mu, u), graph_value(replay, :mu, u)
+    end
+    free_mu, replay_mu = first_use_fitted_replay(FM.smooth, TRAIN, rows(TRAIN, 3:7))
+    @test isequal(free_mu, replay_mu)
+end
+
+# Three sets read the same fits.
+const FITS = IdDict{Any,Any}()
+fit_and_state(build) = get!(FITS, build) do
+    rk = RKBRMI(build(TRAIN))
+    (rk, brm_fitted_state(rk))
+end
+
 @stestset "the fitted values replace the training columns" begin
     for build in SUPPORTED
-        rk = RKBRMI(build(TRAIN))
-        state = brm_fitted_state(rk)
+        rk, state = fit_and_state(build)
         # Something is fitted: in the program (an anchor, a level set read
         # through a fit-role input) or by the planner (a factor's levels).
         @test !isempty(state.fitted) || !isempty(state.fits)
@@ -279,8 +304,7 @@ end
 
 @stestset "a design plans from the fitted state alone" begin
     for build in SUPPORTED
-        rk = RKBRMI(build(TRAIN))
-        state = brm_fitted_state(rk)
+        rk, state = fit_and_state(build)
         check_planning(build, state, rk, rows(TRAIN, 3:9))
         check_planning(build, state, rk, rows(TRAIN, [5]))
         check_planning(build, state, rk, without(rows(TRAIN, 2:6), :y))
@@ -305,7 +329,6 @@ end
         FM.centered(TRAIN), TRAIN, other)
 end
 
-include(joinpath(@__DIR__, "rk_replay_support.jl"))
 absent(v) = occursin("Absent", string(nameof(typeof(v))))
 
 # The names a data-free binding of `rk`'s program holds absent: the fit-role
@@ -694,207 +717,6 @@ end
         fill(1.7log(2), 2)
 end
 
-@stestset "a term prior reading a data scalar is the model with its number" begin
-    # The twin states the number; the literal forms have their own parity tests.
-    data = (; x=[-2.0, 1.0, 4.0, 2.5, 0.3, -1.0], w=[0.1, 0.5, 0.3, 0.9, 0.2, 0.8],
-        t=collect(1.0:6.0), y=[0.2, 0.7, -0.1, 0.4, 0.3, 0.1],
-        subject=[1, 1, 2, 2, 3, 3], scale=1.7, rates=[1.7, 2.0, 0.5])
-    area_data = (; area=[1, 2, 3, 1, 2, 3], y=data.y, from=[1, 2], to=[2, 3], half=0.5, low=0.2)
-    panel_data = (; year=[1, 2, 3, 1, 2, 3], kreis=[1, 1, 1, 2, 2, 2], y=data.y,
-        C=[1.0 0.0; 0.0 1.0], scale=1.7)
-    field_data = (; east=[0.1, 0.9, 0.7, 0.3], north=[0.2, 0.4, 0.8, 0.5],
-        time=[0.0, 0.3, 0.3, 1.7], y=[0.4, -0.3, 0.2, 0.1],
-        xy=[0.0 0.0; 1 0; 1 1; 0 1; 0.5 0.5], triangles=[1 2 5; 2 3 5; 3 4 5; 4 1 5],
-        scale=1.7, rates=[1.7, 2.0, 0.5])
-    field_scale = @brm(field_data, begin
-        field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
-        sd(field, gmrf((east, north), time)) ~ Exponential(1.7)
-        y .~ Normal.(field, 0.2)
-    end)
-    twins = (
-        "gmrf scale" => (@brm(field_data, begin
-            field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
-            sd(field, gmrf((east, north), time)) ~ Exponential(scale)
-            y .~ Normal.(field, 0.2)
-        end), field_scale),
-        "gmrf scale from a vector element" => (@brm(field_data, begin
-            field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
-            sd(field, gmrf((east, north), time)) ~ Exponential(rates[1])
-            y .~ Normal.(field, 0.2)
-        end), field_scale),
-        "gmrf scale from an assignment" => (@brm(field_data, begin
-            rate = 1.7
-            field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
-            sd(field, gmrf((east, north), time)) ~ Exponential(rate)
-            y .~ Normal.(field, 0.2)
-        end), field_scale),
-        "gmrf scale from a constant" => (@brm(field_data, begin
-            rate = constant(scale)
-            field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
-            sd(field, gmrf((east, north), time)) ~ Exponential(rate)
-            y .~ Normal.(field, 0.2)
-        end), field_scale),
-        "gmrf lengths" => (@brm(field_data, begin
-            field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
-            length_scale(field, gmrf((east, north), time), space) ~ LogNormal(scale, 0.8)
-            length_scale(field, gmrf((east, north), time), time) ~ LogNormal(0.7, scale)
-            y .~ Normal.(field, 0.2)
-        end), @brm(field_data, begin
-            field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
-            length_scale(field, gmrf((east, north), time), space) ~ LogNormal(1.7, 0.8)
-            length_scale(field, gmrf((east, north), time), time) ~ LogNormal(0.7, 1.7)
-            y .~ Normal.(field, 0.2)
-        end)),
-        "gp scale" => (@brm(data, begin
-            sigma ~ Exponential(1)
-            mu ~ 0 + gp(x, w; jitter=.03)
-            sd(:, gp(x, w)) ~ Exponential(scale)
-            y .~ Normal.(mu, sigma)
-        end), @brm(data, begin
-            sigma ~ Exponential(1)
-            mu ~ 0 + gp(x, w; jitter=.03)
-            sd(:, gp(x, w)) ~ Exponential(1.7)
-            y .~ Normal.(mu, sigma)
-        end)),
-        "dar scale" => (@brm(data, begin
-            sigma ~ Exponential(1)
-            mu ~ 1 + x + dar(t)
-            sd(mu, dar(t)) ~ Normal(0, scale)
-            y .~ Normal.(mu, sigma)
-        end), @brm(data, begin
-            sigma ~ Exponential(1)
-            mu ~ 1 + x + dar(t)
-            sd(mu, dar(t)) ~ Normal(0, 1.7)
-            y .~ Normal.(mu, sigma)
-        end)),
-        "car scale and mixing share" => (@brm(area_data, begin
-            mu ~ 1 + car(area; edges=(from, to), type=:bym2)
-            sd(mu, car(area)) ~ Normal(0, half)
-            mixing(mu, car(area)) ~ Uniform(low, 0.9)
-            y .~ Normal.(mu, 1.0)
-        end), @brm(area_data, begin
-            mu ~ 1 + car(area; edges=(from, to), type=:bym2)
-            sd(mu, car(area)) ~ Normal(0, 0.5)
-            mixing(mu, car(area)) ~ Uniform(0.2, 0.9)
-            y .~ Normal.(mu, 1.0)
-        end)),
-        "cdar scale and persistence" => (@brm(panel_data, begin
-            sigma ~ Exponential(1)
-            mu ~ 1 + cdar(year; by=kreis, cor=C)
-            sd(mu, cdar(year)) ~ Exponential(scale)
-            ar(mu, cdar(year)) ~ Beta(scale, 2.0)
-            y .~ Normal.(mu, sigma)
-        end), @brm(panel_data, begin
-            sigma ~ Exponential(1)
-            mu ~ 1 + cdar(year; by=kreis, cor=C)
-            sd(mu, cdar(year)) ~ Exponential(1.7)
-            ar(mu, cdar(year)) ~ Beta(1.7, 2.0)
-            y .~ Normal.(mu, sigma)
-        end)),
-        "R2D2 reference scale" => (@brm(data, begin
-            sigma ~ Exponential(1)
-            mu ~ 1 + x + (1 | p | subject)
-            sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=scale)
-            y .~ Normal.(mu, sigma)
-        end), @brm(data, begin
-            sigma ~ Exponential(1)
-            mu ~ 1 + x + (1 | p | subject)
-            sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2, concentration=1, reference_scale=1.7)
-            y .~ Normal.(mu, sigma)
-        end)),
-        "block scale from a vector element" => (@brm(data, begin
-            sigma ~ Exponential(1)
-            mu ~ 1 + x + (1 | p | subject)
-            sd(:, p) ~ Exponential(rates[1])
-            y .~ Normal.(mu, sigma)
-        end), @brm(data, begin
-            sigma ~ Exponential(1)
-            mu ~ 1 + x + (1 | p | subject)
-            sd(:, p) ~ Exponential(1.7)
-            y .~ Normal.(mu, sigma)
-        end)),
-        "block scale from a vector reduction" => (@brm(data, begin
-            sigma ~ Exponential(1)
-            mu ~ 1 + x + (1 | p | subject)
-            sd(:, p) ~ Exponential(maximum(rates) - 0.3)
-            y .~ Normal.(mu, sigma)
-        end), @brm(data, begin
-            sigma ~ Exponential(1)
-            mu ~ 1 + x + (1 | p | subject)
-            sd(:, p) ~ Exponential(1.7)
-            y .~ Normal.(mu, sigma)
-        end)))
-    for (label, (read, stated)) in twins
-        @testset "$label" begin
-            a, b = RKBRMI(read), RKBRMI(stated)
-            @test BRM._rk_layout_coordinate_names(a) == BRM._rk_layout_coordinate_names(b)
-            # A scalar it reads is an input of the program. A vector it reduces is
-            # that number, and binds nothing.
-            @test !(:rates in keys(BRM._rk_source_data_columns(a.plan, BRM._rk_emit_ast(a.plan))))
-            for u in (point(a), zeros(a.model.layout.total))
-                @test density(a, u) ≈ density(b, u) rtol=1e-13
-            end
-        end
-    end
-    # Only numbers: anything else is refused in terms of the model.
-    labels = merge(data, (; rates=["a", "b", "c"]))
-    @test_throws "reads data field `rates`" RKBRMI(@brm(labels, begin
-        sigma ~ Exponential(1)
-        mu ~ 1 + x + (1 | p | subject)
-        sd(:, p) ~ Exponential(length(rates))
-        y .~ Normal.(mu, sigma)
-    end))
-end
-
-@stestset "only a scalar the program reads by name gets a definition" begin
-    data = (; x=[-2.0, 1.0, 4.0], y=[0.2, 0.7, -0.1], unused=5.0, scale=1.7)
-    # A population prior folds its argument, and no statement reads the name.
-    folded = @brm data begin
-        sigma ~ Exponential(scale)
-        mu ~ 1 + x
-        effect(mu, x) ~ Normal(0, scale)
-        y .~ Normal.(mu, sigma)
-    end
-    main = BRM._rk_emit_ast(BRM._brm_rk_plan(folded)).main
-    @test !any(s -> Meta.isexpr(s, :(=)) && first(s.args) in (:scale, :unused), main.args)
-
-    # Call heads, keyword names and declaration targets are not value reads, so
-    # a data scalar named like a callee cannot shadow it.
-    @test BRM._rk_value_reads!(Set{Symbol}(), :(b ~ f(g, s; k=v))) == Set([:g, :s, :v])
-    @test BRM._rk_value_reads!(Set{Symbol}(), :(a = Normal.(m, t))) == Set([:m, :t])
-    @test BRM._rk_value_reads!(Set{Symbol}(), :(z[1:n] .~ Normal.(0, s))) == Set([:s])
-
-    # A definition's free reads: not its parameters, locals or sampled names.
-    definition = :(block(a, b) = begin
-        s ~ Exponential(rate)
-        t = a + other
-        x[1:b] ~ Normal(s, t)
-        return x
-    end)
-    @test BRM._rk_free_reads!(Set{Symbol}(), definition) == Set([:rate, :other])
-    @test BRM._rk_free_reads!(Set{Symbol}(), :(block(a; k=1) = begin
-        s ~ Exponential(rate * k)
-        return s + a
-    end)) == Set([:rate])
-    # An ordinary function has no caller scope to read a name from.
-    @test isempty(BRM._rk_free_reads!(Set{Symbol}(), :(function helper(a)
-        return a + rate
-    end)))
-    # A block's local is no read of the data field that shares its name.
-    field_data = (; east=[0.1, 0.9, 0.7, 0.3], north=[0.2, 0.4, 0.8, 0.5],
-        time=[0.0, 0.3, 0.3, 1.7], y=[0.4, -0.3, 0.2, 0.1],
-        xy=[0.0 0.0; 1 0; 1 1; 0 1; 0.5 0.5], triangles=[1 2 5; 2 3 5; 3 4 5; 4 1 5],
-        sigma=1.7)
-    local_named = @brm field_data begin
-        field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
-        y .~ Normal.(field, 0.2)
-    end
-    emitted = BRM._rk_emit_ast(BRM._brm_rk_plan(local_named))
-    @test any(d -> :sigma in BRM._rk_source_outputs!(Set{Symbol}(),
-        BRM._rk_definition_parts(d).statements), emitted.defs)
-    @test !any(s -> Meta.isexpr(s, :(=)) && first(s.args) === :sigma, emitted.main.args)
-end
-
 @stestset "a gmrf prior's data scalar replays as a block prior's does" begin
     build = @brm begin
         field ~ 0 + gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
@@ -1279,9 +1101,8 @@ end
 
 @stestset "a design binds from the fitted state alone" begin
     for build in SUPPORTED
-        rk = RKBRMI(build(TRAIN))
-        state = brm_fitted_state(rk)
-        check_data_free(build, state, rk, rows(TRAIN, 3:9))
+        rk, state = fit_and_state(build)
+        bound = check_data_free(build, state, rk, rows(TRAIN, 3:9))
         check_data_free(build, state, rk, rows(TRAIN, [5]))
         free = check_data_free(build, state, rk, without(rows(TRAIN, 2:6), :y))
         # A data-free backend replays further designs from its state.
@@ -1292,8 +1113,7 @@ end
         io = IOBuffer()
         serialize(io, state)
         back = deserialize(seekstart(io))
-        @test isequal(rk_bound_data(RKBRMI(build(rows(TRAIN, 3:9)), back)),
-            rk_bound_data(RKBRMI(build(rows(TRAIN, 3:9)), state)))
+        @test isequal(rk_bound_data(RKBRMI(build(rows(TRAIN, 3:9)), back)), rk_bound_data(bound))
     end
 end
 
@@ -1306,6 +1126,21 @@ end
     free = check_data_free(FM.grouped, state, rk, newcomers; resample_groups=[:subject])
     @test rk_bound_data(free).subject_fit_levels == [101, 102]
     @test rk_bound_data(free).x_fit_mean == state.fitted.values.x_fit_mean
+end
+
+# The other sets compare densities alone (`rk_density`).
+@stestset "a replay's gradient is the fit's" begin
+    @testset "$label" for (label, build) in
+            ("a smooth" => FM.smooth, "a per-subject model" => FM.grouped)
+        rk = RKBRMI(build(TRAIN))
+        u = point(rk)
+        value, gradient = rk_density_and_gradient(rk, u)
+        for replay in (reprocess(rk, TRAIN), RKBRMI(build(TRAIN), brm_fitted_state(rk)))
+            replay_value, replay_gradient = rk_density_and_gradient(replay, u)
+            @test replay_value ≈ value rtol=1e-13
+            @test replay_gradient ≈ gradient rtol=1e-11
+        end
+    end
 end
 
 @stestset "a value RK preparation folds is frozen too" begin
@@ -1501,6 +1336,7 @@ const PRIOR_READS = (
 end
 
 @stestset "a replay refuses a changed scalar a prior reads by name" begin
+    refusal = ["changes the fitted RK program", "prior input: s = 9.0"]
     for (label, build) in PRIOR_READS
         @testset "$label" begin
             train = merge(SCALAR_TRAIN, (; s=1.7))
@@ -1519,8 +1355,7 @@ end
                     label == "a cell latent's law" && !isempty(groups) && continue
                     @test reprocess(fitted, held(data); resample_groups=groups) isa RKBRMI
                     changed = held(data, 9.0)
-                    @test_throws "changes the fitted RK program" reprocess(fitted, changed; resample_groups=groups)
-                    @test_throws "prior input: s = 9.0" reprocess(fitted, changed; resample_groups=groups)
+                    @test_throws refusal reprocess(fitted, changed; resample_groups=groups)
                 end
                 # A binder refuses it after the first design of the kind too.
                 binder = rk_design_binder(fitted)
@@ -1532,8 +1367,7 @@ end
                 @test !occursin("replayed in full", sprint(show, binder))
             end
             changed = held(SCALAR_DESIGN, 9.0)
-            @test_throws "changes the fitted RK program" RKBRMI(build(changed), state)
-            @test_throws "prior input: s = 9.0" RKBRMI(build(changed), state)
+            @test_throws refusal RKBRMI(build(changed), state)
             # The value reaches the density, and the sanctioned rebuild takes it.
             fresh = reprocess(rk, changed; freeze_constants=false)
             @test density(fresh, u) == density(RKBRMI(build(changed)), u)
@@ -1630,61 +1464,6 @@ end
     end
 end
 
-@stestset "a prior read is what a sampled parameter's law reads" begin
-    defs = Expr[
-        :(effects(X, n, loc, scale) = begin
-            beta[1:n] .~ Normal.(loc, scale)
-            return X * beta
-        end),
-        # `~` on a parameter observes what the caller passes.
-        :(observed_part(v, m, noise) = begin
-            v ~ Normal(m, noise)
-        end),
-        :(nested(g, scale) = begin
-            inner ~ effects(g, 2, 0.0, scale)
-            return inner
-        end),
-    ]
-    main = quote
-        a = 2 .* q
-        b ~ effects(X, n, loc_in, a)
-        c ~ restricted(Normal(0, rate), 0.0, Inf)
-        e ~ observed_part(w, m_in, noise_in)
-        f ~ nested(G, nested_scale)
-        @plate for i in eachindex(t)
-            z[i] .~ Normal.(0, cell_scale)
-            mu = dose .* t[i]
-            out[i] = mu
-        end
-        @plate for i in eachindex(y)
-            y[i] .~ Normal.(out[i], known_sd)
-        end
-    end
-    reads = BRM._rk_prior_reads(BRM._RKEmittedProgram(defs, main), (:y,))
-    @test issubset((:loc_in, :a, :q, :rate, :cell_scale, :nested_scale), reads)
-    @test isdisjoint(reads, (:X, :n, :G, :w, :m_in, :noise_in, :dose, :t, :out, :known_sd, :y))
-
-    # In a plate, the prior reads the second field and the row index.
-    # The default return only affects the observation.
-    push!(defs, :(parts(c, d) = begin
-        u ~ Normal(0, 1)
-        adjustment = u + d
-        location = u + c
-        return adjustment
-    end))
-    plate = quote
-        @plate for i in eachindex(y)
-            m[i] ~ parts(centers[i], offsets[i])
-            loc = m[rows[i]].location
-            z[i] ~ Normal(loc, 1)
-            y[i] ~ Normal(z[i] + m[i].adjustment, 1)
-        end
-    end
-    reads = BRM._rk_prior_reads(BRM._RKEmittedProgram(defs, plate), (:y,))
-    @test issubset((:centers, :rows), reads)
-    @test :offsets ∉ reads
-end
-
 # A fit with non-centred completions (`RKBRMI(brmi; completions)`) wrote them so
 # in its program; the state does not record the choice. Its data-free replay is
 # that fit's: the same completion parametrization, program and density as
@@ -1727,19 +1506,5 @@ end
         completions === :centered || @test older.program != state.program
         @test RKBRMI(two_completions(design), older).fitted.state.program == state.program
     end
-end
-
-@stestset "shared smooth fixtures keep module scope and direct first-use evaluation" begin
-    @test parentmodule(FM.smooth) === FittedStateModels
-    function first_use_fitted_replay(build, train, design)
-        rk = RKBRMI(build(train))
-        state = brm_fitted_state(rk)
-        free = RKBRMI(build(design), state)
-        replay = reprocess(rk, design)
-        u = point(replay)
-        graph_value(free, :mu, u), graph_value(replay, :mu, u)
-    end
-    free_mu, replay_mu = first_use_fitted_replay(FM.smooth, TRAIN, rows(TRAIN, 3:7))
-    @test isequal(free_mu, replay_mu)
 end
 

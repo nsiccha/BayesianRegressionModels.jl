@@ -23,7 +23,7 @@ function summarize_accepted_seal(checkpoints, results)
     @assert bytes2hex(sha256(stan_code(sb))) == strip(read(joinpath(checkpoints,"program-sha256.txt"),String))
     @assert bytes2hex(sha256(repr(grey_seal_brm_fixture()))) == strip(read(joinpath(checkpoints,"data-sha256.txt"),String))
     problem = StanBlocks.stan_instantiate(sb)
-    target = adaptive_centering_problem(sb, problem, AutoEnzyme())
+    target = adaptive_centering_problem(sb, problem, AutoEnzyme(); block_means=false)
     descriptor = brm_descriptor(sb; name=:seal)
     names = constrained_names(problem)
     counts = grey_seal_brm_fixture().obs_aerial_count

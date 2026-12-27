@@ -88,6 +88,13 @@ shrunk(d) = @brm d begin
     effect(mu, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
     y .~ Normal.(mu, sigma)
 end
+# `shrunk` without its group block, whose scale the budget sets from 0.3.106.
+allocated(d) = @brm d begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + x + gs
+    effect(mu, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
+    y .~ Normal.(mu, sigma)
+end
 
 # Subjects with uneven dose and observation rows, listed out of subject order;
 # `s4` has no dose row (`test/rk_jax.jl`).
@@ -114,7 +121,7 @@ const MODELS = (
     flat_pk=(flat_pk, FLAT_PK), flat_pk_two=(flat_pk_two, FLAT_PK_TWO),
     flat_pk_ordered=(flat_pk_ordered, FLAT_PK_ORDERED), zscaled=(zscaled, TRAIN),
     factors=(factors, TRAIN), grouped=(grouped, TRAIN), smooth=(smooth, TRAIN),
-    shrunk=(shrunk, TRAIN))
+    shrunk=(shrunk, TRAIN), allocated=(allocated, TRAIN))
 end
 
 # The stored programs of one file: `## <model>` starts a model, and each line

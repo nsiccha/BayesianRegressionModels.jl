@@ -378,9 +378,6 @@ through_julia(n) = stan_only_floor(n) + 0.0
     @test SBBRMI(wrapped; mod=@__MODULE__) isa SBBRMI
 end
 
-# `coarsened(law; upper)` is a law like any other wrapper: a range per row is
-# one law per row, and Julia's broadcast passes the keyword whole, so the
-# per-row upper end is its second argument.
 # Julia's `MixtureModel` takes a vector of components and one number per
 # component as its weights; weights that differ by entry are each entry's list.
 @testset "mixture weights that differ by entry are each entry's list" begin
@@ -447,6 +444,9 @@ end
     end)) === nothing
 end
 
+# `coarsened(law; upper)` is a law like any other wrapper: a range per row is
+# one law per row, and Julia's broadcast passes the keyword whole, so the
+# per-row upper end is its second argument.
 @testset "a coarsened range per row is refused with its per-entry statement" begin
     levels(v) = categorical(v; levels=0:4, ordered=true)
     d = (; x=collect(range(-1.1, 1.3; length=6)), y_min=levels([0, 1, 2, 2, 3, 1]),
@@ -899,6 +899,85 @@ end
     @test occursin("cells_cell = exp.(a .+ paths[i])", program)
     @test occursin("location_cell = a + sum(cells_cell) - axis[i]", program)
     @test !occursin("stan_add", program) && !occursin("stan_sub", program)
+end
+
+@testset "a cell's law reads the same whichever other responses the data hold" begin
+    full = (; axis=[1.0, 2.0], paths=[[0.1, 0.2], [0.3, 0.4]], obs=[[0.5, 0.6], [0.7, 0.8]],
+        other=[[0.2, 0.1], [0.4, 0.3]], count=[1, 2])
+    without(names...) = Base.structdiff(full, NamedTuple{names})
+    undotted = @brm begin
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(axis)
+            other[i] .~ Normal.(a .* paths[i], 0.5)
+            count[i] ~ Poisson(exp(a) + axis[i])
+            obs[i] ~ Normal(a, 0.7)
+        end
+    end
+    message = refusal(() -> undotted(full))
+    @test message !== nothing && occursin(
+        "`obs[i]` has 2 entries, and one draw of `Normal` is a number", message)
+    # `count` is a function of Julia as well.
+    for missing_ones in ((:other,), (:count,), (:other, :count))
+        @test refusal(() -> undotted(without(missing_ones...))) == message
+    end
+    # A response that is absent itself has no size, so one draw may be meant.
+    @test refusal(() -> RKBRMI(undotted(without(:obs)))) === nothing
+    @test refusal(() -> RKBRMI(undotted(without(:obs, :other, :count)))) === nothing
+    # A cell that reads its absent response reads the value drawn for it.
+    reading = @brm begin
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(axis)
+            other[i] .~ Normal.(a .* paths[i], 0.5)
+            location[i] = a .+ other[i]
+            obs[i] ~ Normal(sum(location[i]), 0.7)
+        end
+    end
+    for data in (full, without(:other))
+        message = refusal(() -> reading(data))
+        @test message !== nothing && occursin("`obs[i]` has 2 entries", message)
+    end
+    # A law with dots does not say how many entries its absent response has:
+    # what is computed from it is not known, and the next statement is read.
+    unsized = @brm begin
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(axis)
+            other[i] .~ Normal.(a, 0.5)
+            share[i] = exp(transpose(other[i]) * paths[i])
+            obs[i] ~ Normal(a, 0.7)
+        end
+    end
+    @test refusal(() -> unsized(without(:other))) == refusal(() -> unsized(full)) !== nothing
+    # Nor does it hide the shape of a value another plate reads.
+    across = @brm begin
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(axis)
+            level[i] = a .* paths[i]
+            other[i] .~ Normal.(level[i], 0.5)
+        end
+        @plate for i in eachindex(axis)
+            obs[i] ~ Normal(level[i], 0.7)
+        end
+    end
+    message = refusal(() -> across(full))
+    @test message !== nothing && occursin("`Normal` of a vector of 2 entries", message)
+    @test refusal(() -> across(without(:other))) == message
+    # An absent response's own law is read as at model scope: its arguments are
+    # arrays with or without the response.
+    @test refusal(() -> across(without(:obs, :other))) == message
+    # A backend reads the cell the same way: RKBRMI has no derivative for the
+    # matrix function of a sampled value.
+    whole = @brm begin
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(axis)
+            E = exp(a .* squares[i])
+            count[i] ~ Poisson(exp(a))
+            obs[i] .~ Normal.(E * paths[i], 0.5)
+        end
+    end
+    squares = [[1.0 0.2; 0.2 1.0], [1.0 0.1; 0.1 1.0]]
+    message = refusal(() -> RKBRMI(whole((; full..., squares))))
+    @test message !== nothing && occursin("has no derivative", message)
+    @test refusal(() -> RKBRMI(whole((; without(:count)..., squares)))) == message
 end
 
 @testset "a law over groups needs a second plate or an explicit concatenation" begin

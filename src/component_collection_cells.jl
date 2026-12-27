@@ -110,7 +110,8 @@ function _sb_replay_collection_cells!(data, preproc, handled, key, entry, df, fr
     record = entry.const_
     fits = SBBRMI[try
             reprocess(fit,
-                (; (formal => _brm_df_column(df, outer)[i] for (formal, outer) in record.inputs)...);
+                _brm_owned_columns(Dict{Symbol,Any}(formal => _brm_df_column(df, outer)[i]
+                    for (formal, outer) in record.inputs));
                 freeze_constants=freeze)
         catch err
             isnothing(source) && rethrow()

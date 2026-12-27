@@ -304,8 +304,12 @@ struct _RKPredictorSpec
     terms::Vector{_RKTermSpec}
     label::Symbol
     row_source::Union{Nothing,Symbol}
+    # RK emits structured terms after ordinary terms. Retain the public order
+    # while both the formula positions and the emitted columns are known.
+    coefficient_order::Vector{Symbol}
 end
-_RKPredictorSpec(name, link, terms, label) = _RKPredictorSpec(name, link, terms, label, nothing)
+_RKPredictorSpec(name, link, terms, label, row_source=nothing) =
+    _RKPredictorSpec(name, link, terms, label, row_source, Symbol[])
 
 # A wrapped family keeps its base and support semantics; bounds remain ordinary
 # arguments, so they can be runtime inputs and vary across coefficient cells.
@@ -414,6 +418,19 @@ function _brm_ranef_positions(requested, fitted, what)
             error("$what has no fitted margin $key among $(Tuple(fitted))")
         end
     end
+end
+
+# An R2D2 allocation assigns its shares by position, so RK's margins must be the
+# block's (`design`), in its order. RK names a factor slope by its level's value
+# and the block by its column number, and one name can mean two levels: compare
+# each indicator's factor and fitted level. The allocation keeps no factor, so
+# its own margins must first be the block's.
+function _rk_check_r2d2_margins(margins, design, allocated; prefix)
+    [(; m.predictor, m.coefficient, m.level) for m in design] == allocated || error(
+        "$prefix: internal: the R2D2 allocation lists other margins than its block")
+    _brm_ranef_margin_key.(margins) == _brm_ranef_margin_key.(design) ||
+        error("$prefix: R2D2 margin order differs from the shared allocation")
+    nothing
 end
 
 struct _RKRanefGrouping
@@ -747,8 +764,11 @@ to SBBRMI's field through the separation's exact linear map.
 
 The three-argument constructor wraps an existing artifact build without
 planning, translation or kernel construction.
-Pass the original `brmi`, `artifact.plan` from `emit_rk_artifact(brmi; case_id)`,
-and that artifact's `built = build_kernel(rk_translate_artifact(artifact))`.
+Pass the original `brmi`, `artifact.plan` and that artifact's
+`built = build_kernel(rk_translate_artifact(artifact))`. For the fit's
+coordinates, save `artifact = BayesianRegressionModels.emit_rk_artifact(rk; case_id)`
+from `rk = RKBRMI(brmi)`. The source-only form on `brmi` precedes the
+decision to split shared effects between fitted and generated predictors.
 The wrapper retains these exact values; the caller must preserve their common
 provenance. Retain the bound program separately for
 queries. This constructor supports coordinate transport and its physical check
@@ -758,9 +778,11 @@ on that existing build.
 `parent(backend)` is that model after prior-address resolution.
 
 A backend constructs its program's definitions, lowers the model and binds its
-data once on first use. Every query reads that binding.
+data once on first use. Every query reads that binding. The data are the copy
+`brmi` holds (see [`@brm`](@ref)), so later changes to the table the model was
+built from reach no query, whether it was prepared before or after them.
 [`reprocess`](@ref) replays share the fit's translated program and bind only
-their own data.
+their own data, a copy of the columns they read from the new data.
 """
 struct RKBRMI{P<:BRMI,PL,M,S<:BRMI}
     parent::P
@@ -787,6 +809,9 @@ struct RKBRMI{P<:BRMI,PL,M,S<:BRMI}
     # The training fit and new rows for a compatible frozen generated-draw
     # replay. They are binding provenance and survive clearing prepared caches.
     generated_design::Union{Nothing,NamedTuple}
+    # A replay's own rows (`_RKReplayRows`), or `nothing` when `parent` is bound
+    # to the rows `plan` holds. A replay's `parent` stays the fitted model.
+    replay_rows::Any
     # What this process prepared from the backend (`_BRMPreparedSlot`).
     prepared::_BRMPreparedSlot
     # The retained parent is the model the plan lowered: `optional(...)`
@@ -794,11 +819,12 @@ struct RKBRMI{P<:BRMI,PL,M,S<:BRMI}
     # (`_brm_resolve_prior_addresses`).
     function RKBRMI(parent::BRMI, plan, model; program::_RKOnce=_RKOnce(),
             bound::_RKOnce=_RKOnce(), source::BRMI=parent, fitted=nothing,
-            model_plan=plan, draw_binding=Ref(nothing), generated_design=nothing)
+            model_plan=plan, draw_binding=Ref(nothing), generated_design=nothing,
+            replay_rows=nothing)
         parent = _brm_resolve_prior_addresses(parent)
         new{typeof(parent),typeof(plan),typeof(model),typeof(source)}(parent,
             plan, model, program, bound, source, fitted, model_plan, generated_design,
-            _BRMPreparedSlot(draw_binding))
+            replay_rows, _BRMPreparedSlot(draw_binding))
     end
 end
 
@@ -868,6 +894,12 @@ A `LogDensityProblems`-compatible density over the backend's packed
 unconstrained coordinates (order 1: value + gradient). `ad_backend` is a
 `DifferentiationInterface` AD type (e.g. reverse-mode `AutoEnzyme`).
 
+`ad_backend = nothing` prepares the density alone, for a check at a fixed point
+or a sampler without gradients: no gradient is compiled and no AD package is
+needed. Such a problem reports order 0, and asking it for a gradient throws an
+`ArgumentError`. The keyword stays required, so a gradient is never left out by
+omission.
+
 `LogDensityProblems.logdensity_and_gradient(problem, u)` returns a fresh
 gradient on each call. To supply the output storage, use
 `ReactiveKernelsPPL.sampler_value_and_gradient!(problem, g, u)`. It returns
@@ -881,8 +913,10 @@ Use one problem per concurrent caller. See [`rk_sampler_query`](@ref)
 to inspect the preparation.
 
 `u0` is the packed point at which the gradient is prepared. Preparation runs
-the model once there, so it must be a point where the model evaluates; the
-returned density does not depend on it. The default is the prior medians,
+the model once there to set up the gradient's buffers. Choose a point where the
+model evaluates: where it throws, preparation warns and goes on, and the
+gradient allocates more on every call. The density and the gradient's values do
+not depend on `u0`. The default is the prior medians,
 `brm_start(backend, (;); base = :prior_median)`, except that a coordinate whose
 prior has no finite median keeps the zero point's value instead of being
 refused: the zero point, the earlier default, is not a point of every model (an
@@ -962,16 +996,18 @@ Base.@nospecializeinfer function _rk_predictor_link(@nospecialize(brmi::BRMI), t
     link_fn === identity && return :identity
     link_fn isa Function || error(
         "$prefix: predictor `$target` has an uninterpretable link; " *
-        "admitted links are identity, logit, log, probit, cloglog, and atanh")
+        "admitted links are identity, logit, log, probit (or norminvcdf), " *
+        "cloglog, and atanh")
     name = nameof(link_fn)
     name === :logit && return :logit
     name === :log && return :log
-    name === :probit && return :probit
+    # Stan's builtin inverse of `Phi`, which BRM exports, is the probit.
+    name in (:probit, :norminvcdf) && return :probit
     name === :cloglog && return :cloglog
     # A correlation-like coefficient in (-1, 1), such as an AR(1) `phi`.
     name === :atanh && return :atanh
     error("$prefix: predictor `$target` uses link `$name`; admitted links " *
-          "are identity, logit, log, probit, cloglog, and atanh")
+          "are identity, logit, log, probit (or norminvcdf), cloglog, and atanh")
 end
 
 _rk_is_predictor_ref(arg, candidates::AbstractVector{Symbol}) =
@@ -3186,7 +3222,7 @@ end
 # as a side effect). No terms or priors: operands feed the cross product.
 function _rk_interaction_side_atoms(side, target::Symbol, origin::String,
         data::AbstractDict, columns::Dict{Symbol,AbstractVector},
-        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol}; first_level::Int,
+        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol}; coding,
         context=nothing)
     prefix = "RK backend"
     # A completed covariate, or a term computed from one. A sampled coefficient
@@ -3220,7 +3256,8 @@ function _rk_interaction_side_atoms(side, target::Symbol, origin::String,
                 "`CategoricalVector` `$source`; pass its integer codes as a " *
                 "plain vector")
             levels = collect(_brm_fitted_levels(source, raw))
-            atoms = _rk_interaction_dummies(source, raw, levels; first_level)
+            atoms = _rk_interaction_dummies(source, raw, levels;
+                first_level=_brm_codes_every_level(coding, side) ? 1 : 2)
             return atoms, (Any[], length(levels))
         end
         raw isa AbstractVector{<:Real} && !(eltype(raw) <: Integer) ||
@@ -3238,7 +3275,7 @@ function _rk_interaction_side_atoms(side, target::Symbol, origin::String,
         "admitted inside `&` operands; use the bare grouping column")
     if f === (&)
         nested, isp = _rk_interaction_columns(side, target, origin, data,
-            columns, derived, taken; first_level, context)
+            columns, derived, taken; coding, context)
         atoms = Any[(name, values, label, false)
                     for (name, values, label) in nested]
         return atoms, isp
@@ -3256,21 +3293,20 @@ end
 # Shared `&` column builder used by top-level interaction terms and nested
 # `&` operands alike. Returns (name, values, label) per crossed pair.
 # Labels are the shared design's, `int_<left>_x_<right>` (continuous operand
-# first), and every pair verifies against its own sides' values. `first_level`
-# is the coding the shared design gives the term: 1 for a coefficient per level,
-# 2 for contrasts.
+# first), and every pair verifies against its own sides' values. `coding` is the
+# whole term's, which a product inside it shares.
 function _rk_interaction_columns(term, target::Symbol, origin::String,
         data::AbstractDict, columns::Dict{Symbol,AbstractVector},
-        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol}; first_level::Int=1,
-        context=nothing)
+        derived::Vector{_RKDerivedSpec}, taken::Set{Symbol};
+        coding=_brm_product_coding(term), context=nothing)
     prefix = "RK backend"
     args = getargs(term)
     length(args) == 2 || error(
         "$prefix: predictor `$target` $origin `&` takes exactly two operands")
     left, lspine = _rk_interaction_side_atoms(args[1], target, origin,
-        data, columns, derived, taken; first_level, context)
+        data, columns, derived, taken; coding, context)
     right, rspine = _rk_interaction_side_atoms(args[2], target, origin,
-        data, columns, derived, taken; first_level, context)
+        data, columns, derived, taken; coding, context)
     # A completed operand has its values only in the graph.
     completed = _sb_term_refs_mi(term)
     spine = (vcat(lspine[1], rspine[1]), lspine[2] + rspine[2])
@@ -3290,19 +3326,6 @@ function _rk_interaction_columns(term, target::Symbol, origin::String,
         name, got, label
     end
     specs, spine
-end
-
-# A `&` term whose every leaf operand is categorical: its full-rank dummy
-# cross partitions the rows, so it structurally spans the intercept.
-function _rk_cross_leaf_categorical(side, data::AbstractDict)
-    if side isa NamedColumn
-        raw = get(data, name(side), nothing)
-        return raw isa AbstractVector && _brm_is_categorical_data(raw)
-    end
-    side isa ExprColumn && getf(side) === (&) || return false
-    args = getargs(side)
-    length(args) == 2 || return false
-    return all(a -> _rk_cross_leaf_categorical(a, data), args)
 end
 
 # Lower a `center`/`zscale`/`standardize` inner form to the bare name of
@@ -3375,6 +3398,8 @@ function _rk_fit_twin!(derived::Vector{_RKDerivedSpec},
     label = _rk_fit_label(vname)
     for spec in derived
         spec.label === label && return spec.name
+        # A fitted anchor's input (`standardize(x)` reads one) is its own twin.
+        spec.name === vname && _rk_fit_twinned(spec.label) !== nothing && return vname
     end
     haskey(data, vname) && return _rk_fit_input!(derived, columns, taken, vname,
         _brm_fit_input_source(vname, data[vname]))
@@ -3561,8 +3586,7 @@ end
 function _rk_term_specs(term, target::Symbol, data::AbstractDict,
         columns::Dict{Symbol,AbstractVector},
         derived::Vector{_RKDerivedSpec}, taken::Set{Symbol},
-        has_intercept::Bool, spines::Dict{Symbol,Any}; per_level::Bool=false,
-        context=nothing)
+        has_intercept::Bool, spines::Dict{Symbol,Any}; context=nothing)
     prefix = "RK backend"
     term isa Integer && term == 1 && return _RKTermSpec[_RKTermSpec(
         :intercept, Symbol[], (;), :Intercept, :Intercept)]
@@ -3715,12 +3739,12 @@ function _rk_term_specs(term, target::Symbol, data::AbstractDict,
             :continuous, [source], (;), source, source)]
     end
     if term isa ExprColumn && getf(term) === (&)
-        full = per_level || _rk_cell_product(term)
         specs, spine = _rk_interaction_columns(term, target,
-            "`&` interaction", data, columns, derived, taken;
-            first_level=full ? 1 : 2, context)
-        # Only a product with a column per level adds up to its spine.
-        full || (spine = (first(spine), 0))
+            "`&` interaction", data, columns, derived, taken; context)
+        # Only a product with a column per combination adds up to its spine.
+        coding = _brm_product_coding(term)
+        all(o -> isnothing(_brm_categorical_source(o)) || _brm_codes_every_level(coding, o),
+            _brm_term_factors(term)) || (spine = (first(spine), 0))
         for (dname, _, _) in specs
             spines[dname] = spine
         end
@@ -4203,30 +4227,22 @@ _rk_zero_width_factor(term::_RKTermSpec) = term.kind === :factor &&
     haskey(term.options, :labels) && isempty(term.options.labels)
 
 # Structural identifiability over full-cover groups: a bare (full-rank)
-# factor and a factor-only `&` cross each structurally span the
-# intercept, so an intercept admits neither, and an intercept-free
-# predictor admits at most one of them. Subsets never span.
-function _rk_gate_cover_identified!(terms::Vector{_RKTermSpec},
-        ordinary::Tuple, target::Symbol, data::AbstractDict,
+# factor structurally spans the intercept, so an intercept admits none, and an
+# intercept-free predictor at most one. Subsets never span. A product of factors
+# has the coefficients the other terms leave open (`_brm_code_products`).
+function _rk_gate_cover_identified!(terms::Vector{_RKTermSpec}, target::Symbol,
         has_intercept::Bool)
     prefix = "RK backend"
     fullrank = Symbol[only(t.columns) for t in terms
         if t.kind === :factor && t.options.coding === :fullrank]
-    purecross = [term for term in ordinary
-        if term isa ExprColumn && getf(term) === (&) &&
-            _rk_cross_leaf_categorical(term, data)]
-    isempty(fullrank) && isempty(purecross) && return nothing
-    who = join([["`$s`" for s in fullrank];
-        ["`$t`" for t in purecross]], ", ")
-    if has_intercept
-        fixes = String["drop the intercept (`0 + ...`)"]
-        isempty(fullrank) || pushfirst!(fixes,
-            "name an explicit reference (`factor(g; ref=...)`)")
-        error("$prefix: predictor `$target` combines an intercept with " *
-              "full-cover group(s) $who — unidentified (each covers " *
-              "every row); " * join(fixes, " or "))
-    end
-    length(fullrank) + length(purecross) >= 2 || return nothing
+    isempty(fullrank) && return nothing
+    who = join(["`$s`" for s in fullrank], ", ")
+    has_intercept && error(
+        "$prefix: predictor `$target` combines an intercept with " *
+        "full-cover group(s) $who — unidentified (each covers every row); " *
+        "name an explicit reference (`factor(g; ref=...)`) or drop the " *
+        "intercept (`0 + ...`)")
+    length(fullrank) >= 2 || return nothing
     error("$prefix: predictor `$target` has full-cover groups $who " *
           "without an intercept — mutually collinear (each covers every " *
           "row); keep one full-cover group and subset the rest " *
@@ -4238,6 +4254,8 @@ end
 # divisions stripped — equal forms denote the same vector up to a
 # nonzero scalar factor) and affine-normalized (scalar additions
 # stripped too — equal forms are affine cousins over the same base).
+# Only a factor or a summand of the whole value is free; a number further
+# inside keeps its place (`_rk_gate_form`).
 # Staged names resolve through the derived registry; predictor terms
 # never reference assignments (NamedColumn needs DataColumn backing),
 # so anything neither data nor staged is an internal error.
@@ -4258,51 +4276,64 @@ function _rk_gate_derived_expr(name::Symbol,
         "is not staged")
 end
 
-function _rk_gate_norm(node, data::AbstractDict,
-        derived::AbstractVector, affine::Bool)
-    _rk_gate_norm_inner(
-        node, data, derived, affine, Set{Symbol}())
+# Whether a lowered expression has one value for every row: a number, a
+# reduction, a fitted anchor (`_rk_transform_defexpr`), or a call on such values.
+# `path` holds the staged names being read.
+_rk_gate_constant(_node, _data, _derived, _path=()) = false
+_rk_gate_constant(::Number, _data, _derived, _path=()) = true
+function _rk_gate_constant(node::Symbol, data, derived, path=())
+    haskey(data, node) && return false
+    node in path && error("RK backend: internal: staged cycle at `$node`")
+    i = findfirst(spec -> spec.name === node, derived)
+    # A model value the graph computes, such as a completed covariate, varies.
+    i !== nothing && _rk_gate_constant(derived[i].expression, data, derived, (path..., node))
 end
+function _rk_gate_constant(node::Expr, data, derived, path=())
+    constant(a) = _rk_gate_constant(a, data, derived, path)
+    _rk_gate_anchor(node) && return true
+    node.head === :. && length(node.args) == 2 && Meta.isexpr(node.args[2], :tuple) &&
+        return all(constant, node.args[2].args)
+    node.head === :call && first(node.args) isa Symbol || return false
+    fn, args = node.args[1], node.args[2:end]
+    haskey(_RK_DERIVED_RED_FN, fn) || fn === :.^ && last(args) == 0 || all(constant, args)
+end
+_rk_gate_anchor(node) = Meta.isexpr(node, :_rk_data_preparation) &&
+    first(node.args) in (:brm_covariate_mean, :brm_covariate_sd)
 
-function _rk_gate_norm_inner(node, data::AbstractDict,
-        derived::AbstractVector, affine::Bool, visited::Set{Symbol})
+# `free` says which changes of the value the form ignores:
+#   :affine  a scalar factor and a scalar added
+#   :scale   a scalar factor
+#   :shift   a scalar added (inside a sum, whose terms keep their factors)
+#   :none    nothing: inside a power, a function or a comparison a number tells
+#            columns apart, as `x^2` from `x^3` and `log(x + 1)` from `log(x + 2)`
+_rk_gate_norm(node, data::AbstractDict, derived::AbstractVector, affine::Bool) =
+    _rk_gate_form(node, data, derived, affine ? :affine : :scale, ())
+
+function _rk_gate_form(node, data, derived, free::Symbol, path)
     prefix = "RK backend"
-    node isa Number && return _RK_GATE_CONST
+    form(a, free) = _rk_gate_form(a, data, derived, free, path)
+    constant(a) = _rk_gate_constant(a, data, derived, path)
+    free === :none || !constant(node) || return _RK_GATE_CONST
+    node isa Number && return (:number, node)
     if node isa Symbol
         haskey(data, node) && return node
-        node in visited && error(
-            "$prefix: internal: staged cycle at `$node`")
-        for spec in derived
-            if spec.name === node
-                push!(visited, node)
-                return _rk_gate_norm_inner(spec.expression, data,
-                    derived, affine, visited)
-            end
-        end
+        i = findfirst(spec -> spec.name === node, derived)
         # A model value the graph computes, such as a completed covariate.
-        return node
+        i === nothing && return node
+        node in path && error("$prefix: internal: staged cycle at `$node`")
+        return _rk_gate_form(derived[i].expression, data, derived, free, (path..., node))
     end
-    node isa Expr || error(
-        "$prefix: internal: cannot normalize `$(repr(node))`")
-    # A fitted anchor (`_rk_transform_defexpr`) is one scalar per fit.
-    node.head === :_rk_data_preparation &&
-        first(node.args) in (:brm_covariate_mean, :brm_covariate_sd) &&
-        return _RK_GATE_CONST
+    node isa Expr || error("$prefix: internal: cannot normalize `$(repr(node))`")
+    _rk_gate_anchor(node) && return node
     if node.head === :.
-        # Dotted math `log.(x)`: all-scalar stays scalar, else keep.
-        length(node.args) == 2 && node.args[1] isa Symbol ||
+        # Dotted math `log.(x)`.
+        length(node.args) == 2 && node.args[1] isa Symbol &&
+            Meta.isexpr(node.args[2], :tuple) ||
             error("$prefix: internal: cannot normalize `$(repr(node))`")
-        tup = node.args[2]
-        tup isa Expr && tup.head === :tuple ||
-            error("$prefix: internal: cannot normalize `$(repr(node))`")
-        parts = Any[_rk_gate_norm_inner(a, data, derived, affine, visited)
-                    for a in tup.args]
-        all(p -> p === _RK_GATE_CONST, parts) && return _RK_GATE_CONST
-        return (:math, node.args[1], parts...)
+        return (:math, node.args[1], (form(a, :none) for a in node.args[2].args)...)
     end
     # An indexed read (`_rk_lower_indexed`) has no affine simplification.
-    node.head === :ref && return (:ref, Any[_rk_gate_norm_inner(
-        a, data, derived, affine, visited) for a in node.args]...)
+    node.head === :ref && return (:ref, (form(a, :none) for a in node.args)...)
     node.head === :call || error(
         "$prefix: internal: cannot normalize `$(repr(node))`")
     fn, args = node.args[1], node.args[2:end]
@@ -4311,58 +4342,34 @@ function _rk_gate_norm_inner(node, data::AbstractDict,
     fn isa _RKDataCall && return (:data_call, fn.callable, fn.keywords, args...)
     fn isa Symbol || error(
         "$prefix: internal: cannot normalize `$(repr(node))`")
-    haskey(_RK_DERIVED_RED_FN, fn) && return _RK_GATE_CONST
+    scaled = free in (:affine, :scale)
+    fn in (:./, :.+, :.-, :.^) && length(args) != 2 && error(
+        "$prefix: internal: cannot normalize `$(repr(node))`")
     if fn === :.*
-        parts = Any[_rk_gate_norm_inner(a, data, derived, affine, visited)
-                    for a in args]
-        rest = filter(p -> p !== _RK_GATE_CONST, parts)
-        isempty(rest) && return _RK_GATE_CONST
-        length(rest) == 1 && return only(rest)
-        return (:prod, sort!(rest; by=repr)...)
+        rest = scaled ? filter(!constant, args) : args
+        length(rest) == 1 && return form(only(rest), free)
+        return (:prod, sort!(Any[form(a, scaled ? :scale : :none) for a in rest]; by=repr)...)
+    elseif fn === :./
+        num, den = args
+        scaled || return (:div, form(num, :none), form(den, :none))
+        constant(den) && return form(num, free)
+        constant(num) && return (:inv, form(den, :scale))
+        return (:div, form(num, :scale), form(den, :scale))
+    elseif fn === :.+ || fn === :.-
+        left, right = args
+        shifted = free in (:affine, :shift)
+        shifted && constant(right) && return form(left, free)
+        shifted && fn === :.+ && constant(left) && return form(right, free)
+        free === :affine && constant(left) && return form(right, free)
+        inner = shifted ? :shift : :none
+        return (fn, form(left, inner), form(right, inner))
+    elseif fn === :.^
+        base, exponent = args
+        exponent == 1 && return form(base, free)
+        return (:pow, form(base, scaled && constant(exponent) ? :scale : :none),
+            form(exponent, :none))
     end
-    if fn === :./
-        length(args) == 2 || error(
-            "$prefix: internal: cannot normalize `$(repr(node))`")
-        num = _rk_gate_norm_inner(
-            args[1], data, derived, affine, visited)
-        den = _rk_gate_norm_inner(
-            args[2], data, derived, affine, visited)
-        den === _RK_GATE_CONST && return num
-        num === _RK_GATE_CONST && return (:inv, den)
-        return (:div, num, den)
-    end
-    if fn === :.+ || fn === :.-
-        length(args) == 2 || error(
-            "$prefix: internal: cannot normalize `$(repr(node))`")
-        left = _rk_gate_norm_inner(
-            args[1], data, derived, affine, visited)
-        right = _rk_gate_norm_inner(
-            args[2], data, derived, affine, visited)
-        if affine
-            right === _RK_GATE_CONST && return left
-            left === _RK_GATE_CONST && return right
-        end
-        left === _RK_GATE_CONST && right === _RK_GATE_CONST &&
-            return _RK_GATE_CONST
-        return (fn, left, right)
-    end
-    if fn === :.^
-        length(args) == 2 || error(
-            "$prefix: internal: cannot normalize `$(repr(node))`")
-        base = _rk_gate_norm_inner(
-            args[1], data, derived, affine, visited)
-        expo = _rk_gate_norm_inner(
-            args[2], data, derived, affine, visited)
-        base === _RK_GATE_CONST && expo === _RK_GATE_CONST &&
-            return _RK_GATE_CONST
-        args[2] isa Number && args[2] == 0 && return _RK_GATE_CONST
-        args[2] isa Number && args[2] == 1 && return base
-        return (:pow, base, expo)
-    end
-    parts = Any[_rk_gate_norm_inner(a, data, derived, affine, visited)
-                for a in args]
-    all(p -> p === _RK_GATE_CONST, parts) && return _RK_GATE_CONST
-    (fn, parts...)
+    (fn, (form(a, :none) for a in args)...)
 end
 
 # A continuous-cat cross over levels that partition the rows sums
@@ -4549,7 +4556,7 @@ function _rk_ranef_recipes!(margins::Vector{_RKRanefMargin}, lowered::Vector{Any
         taken::Set{Symbol}, what::String; context=nothing)
     prefix = "RK backend"
     admitted = "`1`, continuous columns, integer/string/categorical " *
-        "columns, continuous `&` interactions"
+        "columns, `&` interactions"
     for t in lowered
         if t isa Integer
             t == 1 || error(
@@ -4560,11 +4567,10 @@ function _rk_ranef_recipes!(margins::Vector{_RKRanefMargin}, lowered::Vector{Any
         elseif t isa _SBCellMeansTerm
             _rk_ranef_dummies!(margins, target, t.term, columns, what, 1, data)
         elseif t isa ExprColumn && getf(t) === (&)
-            # Same `&` recipe as the population path (D5a in-graph):
-            # each crossed pair is a derived `.*` definition the thin
-            # layer computes from raw columns, and the margin gathers
-            # it like any continuous Z column.
-            _rk_gate_ranef_interaction!(t, target, what, data)
+            # Same `&` recipe as the population path (D5a in-graph), with
+            # the coding the block's effects leave it: each crossed pair is a
+            # derived `.*` definition the thin layer computes from raw
+            # columns, and the margin gathers it like any continuous Z column.
             specs, _ = _rk_interaction_columns(t, target,
                 "random-effect `&` interaction", data, columns,
                 derived, taken; context)
@@ -4610,54 +4616,10 @@ function _rk_ranef_recipes!(margins::Vector{_RKRanefMargin}, lowered::Vector{Any
             head = t isa ExprColumn ? "`$(nameof(getf(t)))`" : "`$t`"
             error("$prefix: $what term $head is not in the draws regime " *
                 "(admitted: $admitted, `center`/`zscale`/`standardize`, " *
-                "indexed reads, numeric data expressions; categorical `&` " *
-                "operands and `offset()` are deferred)")
+                "indexed reads, numeric data expressions; `offset()` is deferred)")
         end
     end
     margins
-end
-
-# Ranef `&` takes continuous leaves only. SB lowers ranef crosses
-# treatment-coded (`_sb_interaction_cols!`: `2:n_levels` loops), while
-# the shared `_rk_interaction_columns` recipe expands categorical
-# leaves full-rank; admitting those would mismatch SB's Z in both
-# count and values. Categorical crosses stay fail-closed here until a
-# treatment-coded cross recipe exists — precompute numeric columns
-# outside the formula. Non-leaf data expressions pass through: the
-# shared recipe validates them, and neither side admits categorical
-# columns inside arithmetic.
-function _rk_gate_ranef_interaction!(t, target::Symbol, what::String,
-        data::AbstractDict)
-    prefix = "RK backend"
-    if t isa ExprColumn && getf(t) === (&)
-        for a in getargs(t)
-            _rk_gate_ranef_interaction!(a, target, what, data)
-        end
-        return nothing
-    end
-    if t isa ExprColumn && getf(t) === factor
-        error("$prefix: $what `factor(...)` inside `&` is not in the " *
-            "draws regime (random-effect crosses take continuous " *
-            "columns; precompute numeric columns outside the formula)")
-    end
-    if t isa ExprColumn && (getf(t) === zscale || getf(t) === center ||
-            getf(t) === standardize)
-        args = getargs(t)
-        length(args) == 1 || error(
-            "$prefix: $what `$(nameof(getf(t)))` inside `&` needs " *
-            "exactly one argument")
-        _rk_gate_ranef_interaction!(only(args), target, what, data)
-        return nothing
-    end
-    t isa NamedColumn || return nothing
-    source = name(t)
-    raw = get(data, source, nothing)
-    raw isa AbstractVector && _brm_is_categorical_data(raw) && error(
-        "$prefix: $what `&` operand `$source` is categorical, which " *
-        "is not in the draws regime (SB codes ranef crosses " *
-        "treatment-coded; precompute numeric columns outside the " *
-        "formula)")
-    return nothing
 end
 
 # Shared margin loop for every draws-regime grouping form (plain, mm,
@@ -5190,12 +5152,8 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
                 "`effect(..., :) ~ r2d2(...)` and random-effect " *
                 "`sd(...) ~ r2d2(...)` decompositions; choose one " *
                 "variance allocation for the block")
-            # A margin address is its predictor and coefficient; the
-            # allocation's margins also carry a factor column's fitted level
-            # (`level`, `_sb_ranef_margin`), which does not address it.
-            addresses = [(; m.predictor, m.coefficient) for m in bucket.margins]
-            addresses == [(; m.predictor, m.coefficient) for m in decomposition.margins] ||
-                error("$prefix: R2D2 margin order differs from the shared allocation")
+            _rk_check_r2d2_margins(bucket.margins, all_margins, decomposition.margins;
+                prefix="$prefix: `|$(bucket.id)|`")
         end
         eta = override === nothing ? bucket.lkj_eta : override.lkj_eta
         sd_priors = override === nothing ? bucket.sd_priors : override.sd_prior
@@ -6597,6 +6555,16 @@ Base.@nospecializeinfer function _rk_horseshoe_priors(@nospecialize(brmi::BRMI),
     priors
 end
 
+# An R2D2 budget's column variances read fit-role copies of the `terms`' columns,
+# so a frozen `reprocess` keeps the training variances (`_rk_fit_twin!`).
+function _rk_fit_variance_columns!(derived, columns, taken, data, terms)
+    for term in terms, column in term.columns
+        term.kind in (:continuous, :factor) && column isa Symbol &&
+            (haskey(data, column) || any(d -> d.name === column, derived)) &&
+            _rk_fit_twin!(derived, columns, taken, data, column)
+    end
+end
+
 # Flat whole-predictor R2D2 (SB `_sb_emit_r2d2_params!` /
 # `_sb_emit_r2d2_popefs!` mirror): the shared `_BRMR2D2Plan` (R2 prior,
 # share indices, alpha, tau literal-or-nothing) becomes an
@@ -6612,13 +6580,7 @@ Base.@nospecializeinfer function _rk_plan_r2d2_prior(@nospecialize(brmi::BRMI), 
         taken::Set{Symbol}, columns::Dict{Symbol,AbstractVector};
         data::AbstractDict, derived::Vector{_RKDerivedSpec})
     prefix = "RK backend"
-    # The budget's column variances read fit-role copies of the columns, so a
-    # frozen `reprocess` keeps the training variances (`_rk_fit_twin!`).
-    for term in terms, column in term.columns
-        term.kind in (:continuous, :factor) && column isa Symbol &&
-            (haskey(data, column) || any(d -> d.name === column, derived)) &&
-            _rk_fit_twin!(derived, columns, taken, data, column)
-    end
+    _rk_fit_variance_columns!(derived, columns, taken, data, terms)
     for term in terms
         # The mo contrast is parameter-derived, so no data variance
         # exists (the thin layer rejects it too); gp latents have no
@@ -6632,6 +6594,12 @@ Base.@nospecializeinfer function _rk_plan_r2d2_prior(@nospecialize(brmi::BRMI), 
         term.kind === :gp && error(
             "$prefix: predictor `$target` combines `gp` with `r2d2`; " *
             "gp latents have no R2D2 term rule in slice 1")
+        # The path and the true covariate are latent too, and have a
+        # coefficient that the allocation has no share for.
+        term.kind in (:ar, :me) && error(
+            "$prefix: predictor `$target` combines `$(term.kind)` with `r2d2`; " *
+            "the column of `$(term.kind)(...)` holds latent values, so no data " *
+            "variance exists to decompose (drop one of them)")
     end
     n = length(design.columns)
     cell_overrides = _brm_simple_population_effect_overrides(
@@ -6767,14 +6735,9 @@ end
 
 # The joint `sd(:, ID) ~ r2d2(...; include=(:population, ...))` budget
 # allocates `target`'s population columns by their sample variances too
-# (`_rk_ast_r2d2m2_population!`). A model built on its own data refuses a
-# constant allocated column (`_brm_check_r2d2_column_variances`); a frozen
-# replay evaluates the fit's draws on other rows and is not checked. The
-# allocation names the predictor's coefficient labels; a label without a
-# materialized design column of that name is not checked here.
-function _rk_check_joint_r2d2_variances(design, ranef_buckets, target::Symbol; prefix)
-    _brm_frozen_replay() === nothing || return nothing
-    labels = Symbol[c.label for c in design.columns]
+# (`_rk_ast_r2d2m2_population!`): `target`'s allocation in each such budget.
+function _rk_joint_r2d2_allocations(ranef_buckets, target::Symbol)
+    allocations = NamedTuple[]
     seen = Set{UInt}()
     for ((predictor, _, _), bucket) in ranef_buckets
         predictor === target && bucket !== nothing || continue
@@ -6786,6 +6749,38 @@ function _rk_check_joint_r2d2_variances(design, ranef_buckets, target::Symbol; p
         allocation === nothing && continue
         objectid(bucket) in seen && continue
         push!(seen, objectid(bucket))
+        push!(allocations, allocation)
+    end
+    allocations
+end
+
+# The label of an allocated factor's first contrast. The allocation addresses
+# the coded block (`h__ref_2` for `factor(h; ref=2)`), whose name the labels of
+# its RK term carry; that term itself is addressed by the source column.
+_rk_r2d2_contrast_label(contrast) = _brm_cellmeans_level_address(contrast.address, 2)
+
+# The fit-role copies of the columns a joint budget allocates by.
+function _rk_fit_joint_r2d2_columns!(derived, columns, taken, data, terms, ranef_buckets,
+        target::Symbol)
+    for allocation in _rk_joint_r2d2_allocations(ranef_buckets, target)
+        names = Set{Symbol}(label for (label, share) in
+            zip(allocation.labels, allocation.share_idx) if share != 0)
+        union!(names, (_rk_r2d2_contrast_label(c) for c in allocation.cats))
+        _rk_fit_variance_columns!(derived, columns, taken, data,
+            filter(t -> t.addressee in names ||
+                any(in(names), get(t.options, :labels, ())), terms))
+    end
+end
+
+# A model built on its own data refuses a constant allocated column
+# (`_brm_check_r2d2_column_variances`); a frozen replay evaluates the fit's
+# draws on other rows and is not checked. The allocation names the predictor's
+# coefficient labels; a label without a materialized design column of that name
+# is not checked here.
+function _rk_check_joint_r2d2_variances(design, ranef_buckets, target::Symbol; prefix)
+    _brm_frozen_replay() === nothing || return nothing
+    labels = Symbol[c.label for c in design.columns]
+    for allocation in _rk_joint_r2d2_allocations(ranef_buckets, target)
         values = Any[let i = findfirst(==(Symbol(label)), labels)
                 i === nothing ? nothing : design.columns[i].values
             end for label in allocation.labels]
@@ -7142,18 +7137,32 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
     terms = _RKTermSpec[]
     spines = Dict{Symbol,Any}()
     cellmeans_block = _brm_predictor_cellmeans_block(brmi, target)
-    for term in ordinary
+    # A position can expand to several labels or none. The separate integer
+    # contrast blocks follow beta_pop in the report, as on StanBlocks.
+    labels = [Symbol[] for _ in raw_terms]
+    structured_positions = Int[]
+    for (i, term) in enumerate(raw_terms)
+        if _brm_prepares_term(term)
+            push!(structured_positions, i)
+            continue
+        end
+        _brm_is_grouped_term(term) && continue
         block = _brm_categorical_term_block(term)
         if block !== nothing
             cellmeans = block === cellmeans_block && !_brm_requests_treatment_coding(term)
             cellmeans && (cellmeans_block = nothing)
-            append!(terms, _rk_shared_factor_spec(term, target, context.data,
-                columns, taken; cellmeans))
+            factor_terms = _rk_shared_factor_spec(term, target, context.data,
+                columns, taken; cellmeans)
+            append!(terms, factor_terms)
+            if term isa NamedColumn && isnothing(_sb_cat_levels(term))
+                append!(labels[i], only(factor_terms).options.labels)
+            end
             continue
         end
-        append!(terms, _rk_term_specs(term, target, context.data,
-            columns, derived, taken, has_intercept, spines;
-            per_level=_brm_slope_per_level(term, ordinary), context))
+        specs = _rk_term_specs(term, target, context.data,
+            columns, derived, taken, has_intercept, spines; context)
+        append!(terms, specs)
+        append!(labels[i], (t.addressee for t in specs if t.kind !== :offset))
     end
     gathered_buckets = Set{Tuple{Symbol,Symbol,Union{Nothing,Symbol}}}()
     for term in grouped
@@ -7171,8 +7180,7 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
         push!(terms, _RKTermSpec(:ranef_gather, [bucket.group],
             (bucket_id=bucket.id, bucket_group=bucket.group), gather, gather))
     end
-    _rk_gate_cover_identified!(
-        terms, ordinary, target, context.data, has_intercept)
+    _rk_gate_cover_identified!(terms, target, has_intercept)
     _rk_gate_cross_identified!(
         terms, spines, derived, context.data, target, has_intercept)
     any(t -> t.kind !== :offset && !_rk_zero_width_factor(t), terms) ||
@@ -7191,7 +7199,7 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
     scope = link === :identity ? string(target) : string(link, "_", target)
     sole = length(structured) == 1 && isempty(grouped) &&
         all(t -> t isa Integer && iszero(t), ordinary) ? Symbol(scope) : nothing
-    for (raw, prepared) in zip(structured, geometry.terms)
+    for (pos, raw, prepared) in zip(structured_positions, structured, geometry.terms)
         before = length(terms)
         if prepared.callable === gp
             push!(terms, _rk_plan_gp_term!(
@@ -7254,6 +7262,9 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
                 (; id, prepared, prepared_data, metadata, field_sources), id, id))
         end
         for i in (before + 1):length(terms)
+            if terms[i].kind in (:monotonic, :ar, :me)
+                push!(labels[pos], _sb_pop_column_label(raw, terms[i].addressee))
+            end
             isempty(_brm_term_prior_slots(prepared.callable)) && continue
             t = terms[i]
             terms[i] = _RKTermSpec(t.kind, t.columns,
@@ -7299,7 +7310,8 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
             terms, taken, columns; data=context.data, derived)
     _rk_check_model_offset_rows(terms, size(design.matrix, 1), target)
     row_source = _rk_predictor_row_source!(design, context, columns, taken, target)
-    _RKPredictorSpec(target, link, terms, target, row_source), priors, r2d2, hs_priors
+    order = collect(Symbol, Iterators.flatten(labels))
+    _RKPredictorSpec(target, link, terms, target, row_source, order), priors, r2d2, hs_priors
 end
 
 function _rk_predictor_row_source!(design, context, columns, taken, target)
@@ -8588,6 +8600,8 @@ function _rk_gate_trials_values!(specs::AbstractVector,
         trials = spec.trials
         n = _rk_trials_rows(spec, columns, n_obs)
         y = columns[spec.response]
+        # A design that omits the response has no counts to compare.
+        y isa _BRMAbsentResponse && continue
         noun = spec.family === :beta_binomial_logit ? "BetaBinomial2" :
             "Binomial"
         all(y .<= n) || error(

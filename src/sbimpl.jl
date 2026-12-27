@@ -1032,8 +1032,8 @@ _sb_frozen_preproc(data) = let ctx = get(data, _SB_PREPROC_KEY, nothing)
     ctx isa _SBPreprocContext ? ctx.frozen : nothing
 end
 
-# Scratch data for a label walker (`_sb_popcoefnames`, `_sb_id_bucket_margins`,
-# the interaction address map) that drives the emitter's own column builders.
+# Scratch data for coefficient and group-margin queries that use the
+# emitter's own column builders.
 # A frozen re-emission names its columns from the same fitted records the
 # emitter reads, so a replay frame with one subject or a subset of levels never
 # refits `zscale(x)` or re-derives a `mo(c)` level set here.
@@ -1385,123 +1385,35 @@ priors_of(sb::SBBRMI)    = priors_of(parent(sb))
 # for each LP is aligned 1:1 with `popcoefnames`; `nothing` means retain the
 # default Normal(0, 1) for that column.
 #
-# A `~` statement whose RHS is a distribution call is a SCALAR PARAMETER PRIOR
-# (`log_F_bottle ~ Normal(0, 0.5)`) that `_sb_emit_prior!` claims at emission
-# time -- it is NOT a population formula. `linear_predictors` reports it all the
-# same (its LHS is a non-data `NamedColumn`). `popcoefnames` answers `nothing`
-# for it; the categorical, level, cell-mean and interaction walkers below have
-# no such answer, so they recognise the shape (`_brm_is_prior_declaration`)
-# before walking its RHS.
-
-# Names of the predictors an `effect(...)` address may legitimately reach.
-_sb_effect_available_predictors(lp_names, labels_of) =
-    sort!(Symbol[lp for lp in lp_names if !isnothing(labels_of(lp))])
-
-# Trailing hint for a `:`-predictor miss: a predictor whose labels could not be
-# resolved was skipped rather than considered, so say so instead of leaving
-# "matches no population coefficient" looking exhaustive. The explicit
-# `effect(linear_predictor, coefficient)` form reports the underlying reason in
-# full, so keep this note bounded to the names.
-_sb_effect_unresolved_note(unresolved) =
-    isempty(unresolved) ? "" :
-    " Predictor(s) " *
-    join(("`$lp`" for lp in sort!(collect(keys(unresolved)))), ", ") *
-    " were skipped because `popcoefnames` cannot name their columns; address " *
-    "such a coefficient explicitly with `effect(linear_predictor, coefficient)` " *
-    "to see why."
-
+# Resolve only the predictors an address reaches. Non-formulas (for example
+# scalar priors) have no cells. A failure to name a formula must reach the
+# caller, even for a wildcard prior.
 function _sb_effect_prior_overrides(brmi::BRMI; frozen_preproc=nothing,
-                                    provenance::Bool=false, design_labels=())
+                                    provenance::Bool=false, prepared=false,
+                                    fitted=nothing)
     specs = effect_priors(brmi)
     isempty(specs) && return Dict{Symbol,Any}()
 
-    lp_names = Symbol[x.name for x in linear_predictors(brmi)]
-    # LAZY, memoised label resolution: `popcoefnames` is only ever asked about a
-    # predictor an `effect(...)` statement actually reaches, and a predictor it
-    # cannot name is SKIPPED rather than fatal. Naming every `linear_predictors`
-    # entry eagerly made one unrelated scalar prior (`log_F_bottle ~ Normal(0,
-    # 0.5)`) fatal for the whole model as soon as any effect prior existed.
-    # A prepared model already knows the labels of its emitted columns. Only
-    # walk a formula when the caller has no design record for that predictor.
-    resolved = Dict{Symbol,Union{Vector{Symbol},Nothing}}(design_labels)
-    unresolved = Dict{Symbol,String}()
-    labels_of(lp::Symbol) = get!(resolved, lp) do
-        # `nothing` for a binding that is not a population formula at all
-        # (a scalar prior, a `kernel(...)` binding): there is nothing to name.
-        try
-            _sb_popcoefnames(brmi, lp; frozen_preproc)
-        catch err
-            # `popcoefnames` covers the standard fixed-effect surface and errors
-            # on shapes that need full model context (`hsgp(x, by=g)`, ...).
-            # That is no reason to reject an `effect(...)` addressed elsewhere;
-            # keep the diagnostic for the messages that do need it.
-            unresolved[lp] = sprint(showerror, err)
-            nothing
+    lp_names = _sb_population_names(brmi; fitted)
+    formula = (prepared || !isnothing(fitted)) ? brmi : _brm_coefficient_formula(brmi)
+    resolved = Dict{Symbol,NamedTuple}()
+    function addresses(lp)
+        get!(resolved, lp) do
+            design = isnothing(fitted) ?
+                _sb_coefficient_layout(formula, lp; frozen_preproc) : _sb_coefficient_layout(fitted, lp)
+            columns = isnothing(design) ? () : design.columns
+            cats = isnothing(design) ? () : design.cats
+            (; labels=_sb_layout_labels(design), cats=_sb_cat_address_map(cats),
+               levels=_sb_cat_level_address_map(cats),
+               cells=Dict(e.emitted => e.n_levels for e in cats if e.cellmeans),
+               blocks=Dict(e.emitted => e for e in cats),
+               positions=_sb_design_block_positions(columns))
         end
     end
-
-    # Categorical addresses are resolved from the SAME lazy/memoised discipline:
-    # a predictor is asked for its `cat_<lp>_<c>` blocks only when an `effect(...)`
-    # statement could reach it, and a shape that cannot be walked is skipped
-    # rather than made fatal for the whole model.
-    resolved_cat = Dict{Symbol,Dict{Symbol,Symbol}}()
-    cat_map_of(lp::Symbol) = get!(resolved_cat, lp) do
-        _brm_is_prior_declaration(brmi, lp) && return Dict{Symbol,Symbol}()
-        try
-            _sb_cat_address_map(brmi, lp)
-        catch
-            Dict{Symbol,Symbol}()
-        end
-    end
-
-    # A cell-mean coded block (decision `0woa6hh`) holds one cell PER LEVEL: its
-    # block address claims every level, and each level also answers to its own
-    # more specific `<c>_lvl_<k>` address. Resolved with the same lazy,
-    # never-fatal discipline as the block map above.
-    resolved_levels = Dict{Symbol,Dict{Symbol,Tuple{Symbol,Int}}}()
-    level_map_of(lp::Symbol) = get!(resolved_levels, lp) do
-        _brm_is_prior_declaration(brmi, lp) && return Dict{Symbol,Tuple{Symbol,Int}}()
-        try
-            _sb_cat_level_address_map(brmi, lp; frozen_preproc)
-        catch
-            Dict{Symbol,Tuple{Symbol,Int}}()
-        end
-    end
-    resolved_cells = Dict{Symbol,Dict{Symbol,Int}}()
-    cellmeans_of(lp::Symbol) = get!(resolved_cells, lp) do
-        _brm_is_prior_declaration(brmi, lp) && return Dict{Symbol,Int}()
-        try
-            _sb_cat_cellmeans_blocks(brmi, lp; frozen_preproc)
-        catch
-            Dict{Symbol,Int}()
-        end
-    end
-    # The coefficient labels of each categorical block, its levels in fitted
-    # order without a treatment block's reference: what an elementwise prior
-    # reads its arguments over. Asked only when one addresses the block.
-    resolved_block_labels = Dict{Symbol,Dict{Symbol,Vector{String}}}()
-    block_labels_of(lp::Symbol) = get!(resolved_block_labels, lp) do
-        Dict{Symbol,Vector{String}}(
-            e.emitted => string.(e.cellmeans ? e.levels : e.levels[2:end])
-            for e in something(_sb_cat_entries(brmi, lp; frozen_preproc), ()))
-    end
-
-    # Interaction `a & b` terms emit one `beta_pop` column per expanded
-    # contrast and are addressable as a TERM through `effect(lp, a & b)`.
-    # Resolved with the same lazy, never-fatal discipline as the maps above:
-    # a predictor is walked for its `&` terms only when a statement could
-    # reach it.
-    resolved_interactions = Dict{Symbol,Dict{Symbol,Vector{Symbol}}}()
-    interaction_map_of(lp::Symbol) = get!(resolved_interactions, lp) do
-        _brm_is_prior_declaration(brmi, lp) && return Dict{Symbol,Vector{Symbol}}()
-        try
-            # Bare string and matrix terms address their design columns as a block.
-            merge(_sb_interaction_address_map(brmi, lp; frozen_preproc),
-                  _sb_design_block_address_map(brmi, lp; frozen_preproc))
-        catch err
-            haskey(unresolved, lp) || (unresolved[lp] = sprint(showerror, err))
-            Dict{Symbol,Vector{Symbol}}()
-        end
+    function matches(lp, coefficient)
+        a = addresses(lp)
+        coefficient in something(a.labels, ()) || haskey(a.cats, coefficient) ||
+            haskey(a.levels, coefficient) || haskey(a.positions, coefficient)
     end
 
     # Every slot is a name or `:`, and `:` means THE DEFAULT: a broader
@@ -1527,7 +1439,7 @@ function _sb_effect_prior_overrides(brmi::BRMI; frozen_preproc=nothing,
         target_cat = get!(cat_overrides, target) do
             Dict{Symbol,Any}()
         end
-        n_cells = get(cellmeans_of(target), emitted, nothing)
+        n_cells = get(addresses(target).cells, emitted, nothing)
         held = get(target_cat, emitted, nothing)
         if isnothing(n_cells) && !(held isa AbstractVector) &&
            !_brm_is_elementwise(spec.expression)
@@ -1536,7 +1448,8 @@ function _sb_effect_prior_overrides(brmi::BRMI; frozen_preproc=nothing,
                     "`$target`'s `$emitted` contrast block")
             return
         end
-        labels = block_labels_of(target)[emitted]
+        block = addresses(target).blocks[emitted]
+        labels = string.(block.cellmeans ? block.levels : block.levels[2:end])
         isnothing(n_cells) || length(labels) == n_cells || error(
             "sbimpl: internal categorical-block error: `$emitted` has " *
             "$(length(labels)) levels and $n_cells cell means")
@@ -1556,30 +1469,19 @@ function _sb_effect_prior_overrides(brmi::BRMI; frozen_preproc=nothing,
         all_coefficients = spec.coefficient === _EFFECT_COLON
 
         if all_predictors
-            # `:` in the predictor slot fans out over every predictor this
-            # address can legitimately reach -- tolerantly, skipping the
-            # unnameable, since a default layer must not be made fatal by an
-            # unrelated scalar prior declaration.
-            targets = Symbol[lp for lp in lp_names
-                             if all_coefficients ?
-                                (!isnothing(labels_of(lp)) || !isempty(cat_map_of(lp))) :
-                                (spec.coefficient in something(labels_of(lp), Symbol[]) ||
-                                 haskey(cat_map_of(lp), spec.coefficient) ||
-                                 haskey(level_map_of(lp), spec.coefficient) ||
-                                 haskey(interaction_map_of(lp), spec.coefficient))]
+            targets = all_coefficients ? lp_names :
+                Symbol[lp for lp in lp_names if matches(lp, spec.coefficient)]
             isempty(targets) && error(
                 "sbimpl: `$(_spelling(spec))` matches no population coefficient " *
                 "or categorical contrast block in any linear predictor. Inspect " *
-                "`popcoefnames(brmi, lp)` for valid labels." *
-                _sb_effect_unresolved_note(unresolved))
+                "`popcoefnames(brmi, lp)` for valid labels.")
         else
             targets = Symbol[spec.predictor]
         end
 
         for target in targets
-            cat_map = cat_map_of(target)
-            labels = labels_of(target)
-            interaction_map = interaction_map_of(target)
+            info = addresses(target)
+            cat_map, labels, interaction_map = info.cats, info.labels, info.positions
 
             if all_coefficients
                 # The default layer for this predictor: every `beta_pop` column
@@ -1588,7 +1490,7 @@ function _sb_effect_prior_overrides(brmi::BRMI; frozen_preproc=nothing,
                 all_predictors || target in lp_names || error(
                     "sbimpl: `$(_spelling(spec))` names no linear predictor. " *
                     "Available predictors: " *
-                    "$(join(_sb_effect_available_predictors(lp_names, labels_of), ", ")).")
+                    "$(join(sort(lp_names), ", ")).")
                 if !isnothing(labels) && !isempty(labels)
                     cells = get!(pop_overrides, target) do
                         Any[nothing for _ in labels]
@@ -1619,7 +1521,7 @@ function _sb_effect_prior_overrides(brmi::BRMI; frozen_preproc=nothing,
             # One cell mean, by its own `<c>_lvl_<k>` address. A data column or
             # population label of that exact spelling would make the address
             # mean two things, so refuse rather than pick one.
-            level_map = level_map_of(target)
+            level_map = info.levels
             if haskey(level_map, spec.coefficient)
                 spec.coefficient in something(labels, Symbol[]) && error(
                     "sbimpl: `$(_spelling(spec))` is ambiguous: `$(spec.coefficient)` " *
@@ -1630,7 +1532,7 @@ function _sb_effect_prior_overrides(brmi::BRMI; frozen_preproc=nothing,
                     Dict{Symbol,Any}()
                 end
                 cells = get!(target_cat, emitted) do
-                    Any[nothing for _ in 1:cellmeans_of(target)[emitted]]
+                    Any[nothing for _ in 1:info.cells[emitted]]
                 end
                 element = only(_brm_effect_elements(spec, (spec.coefficient,);
                                                     prefix="sbimpl"))
@@ -1646,14 +1548,10 @@ function _sb_effect_prior_overrides(brmi::BRMI; frozen_preproc=nothing,
             # direct `int_…` label address refines it (level bonus below),
             # mirroring block vs `<c>_lvl_<k>` for cell means.
             if !isnothing(labels) && haskey(interaction_map, spec.coefficient)
-                term_labels = interaction_map[spec.coefficient]
-                elements = _brm_effect_elements(spec, term_labels; prefix="sbimpl")
-                for (lab, element) in zip(term_labels, elements)
-                    idx = findfirst(==(lab), labels)
-                    isnothing(idx) && error(
-                        "sbimpl: internal interaction-address error: `$lab`, " *
-                        "emitted by `$(_spelling(spec))`'s term, is not among " *
-                        "`$target`'s population labels ($(join(labels, ", "))).")
+                positions = interaction_map[spec.coefficient]
+                elements = _brm_effect_elements(spec, labels[positions]; prefix="sbimpl")
+                for (idx, element) in zip(positions, elements)
+                    lab = labels[idx]
                     cells = get!(pop_overrides, target) do
                         Any[nothing for _ in labels]
                     end
@@ -1664,16 +1562,9 @@ function _sb_effect_prior_overrides(brmi::BRMI; frozen_preproc=nothing,
             end
 
             if isnothing(labels)
-                # An EXPLICITLY addressed target that cannot be named is a
-                # genuine error -- just not one an unrelated predictor may raise
-                # on its behalf.
-                haskey(unresolved, target) && error(
-                    "sbimpl: cannot resolve population-effect labels for predictor ",
-                    "`$target` while applying `$(_spelling(spec))`: ",
-                    unresolved[target])
                 error("sbimpl: `$(_spelling(spec))` names no linear " *
                       "predictor with population coefficients. Available predictors: " *
-                      "$(join(_sb_effect_available_predictors(lp_names, labels_of), ", ")).")
+                      "$(join(sort(lp_names), ", ")).")
             end
             idx = findfirst(==(spec.coefficient), labels)
             isnothing(idx) && error(
@@ -1687,7 +1578,7 @@ function _sb_effect_prior_overrides(brmi::BRMI; frozen_preproc=nothing,
             # A direct `int_…` label refines a whole-term `a & b` address on
             # that column alone — the interaction analogue of the cell-mean
             # `<c>_lvl_<k>` bonus.
-            in_interaction = any(labs -> spec.coefficient in labs,
+            in_interaction = any(indices -> idx in indices,
                                  values(interaction_map))
             element = only(_brm_effect_elements(spec, (spec.coefficient,);
                                                 prefix="sbimpl"))
@@ -2809,6 +2700,8 @@ function generative_plan(plan::GenerativePlan, new_df;
     # exact-total blocks read their fitted grouping records themselves.
     fitted = isempty(selected) ? filter(((_, entry),) ->
         !(entry.kind in (:group_index, :multi_membership)), plan.preproc) : plan.preproc
+    # The builder and the fitted terms below read one copy of the new columns.
+    new_df = _brm_owned_data(new_df)
     brmi = Base.invokelatest(plan.builder,new_df)
     sb = SBBRMI(brmi;mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=selected,
                 _frozen_preproc=isempty(fitted) ? nothing : fitted, _replay=true)
@@ -3425,6 +3318,24 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
     elseif e.kind === :declared_extent
         new_data[key] = freeze ? e.const_ : _sb_refit_extent(key, e, df)
         new_preproc[key] = PreprocEntry(:declared_extent, new_data[key], e.raw_ref, true)
+    elseif e.kind === :family_by_code
+        scalars = _sb_hook_scalar_columns!(Dict{Symbol,Any}(), e.raw_ref)
+        freeze || filter!(field -> !_brm_df_has_column(df, first(field)), scalars)
+        codes = _brm_data_value(_brm_rebind_value(e.raw_ref, _BRMReplayData(df, scalars)))
+        target = e.const_.target
+        n = codes isa AbstractVector ? length(_brm_df_has_column(df, target) ?
+            _brm_df_column(df, target) : codes) : nothing
+        _brm_family_by_check_code(target, codes, e.const_.n_laws, n; prefix="sbimpl: reprocess")
+        new_data[key] = codes isa AbstractVector ? collect(Int, codes) : Int(codes)
+        new_preproc[key] = e
+    elseif e.kind === :prior_constant
+        value, law = e.const_
+        if !freeze
+            constants, law = _sb_refit_prior_constants(e.raw_ref, law, df)
+            value = constants[key]
+        end
+        new_data[key] = copy(value)
+        new_preproc[key] = PreprocEntry(:prior_constant, (; value, law), e.raw_ref, true)
     elseif e.kind === :kernel_subject_count
         if e.const_ isa NamedTuple && get(e.const_, :from_data_length, false)
             # No-random-effects panel: the subject count is the pre-grouped
@@ -3453,18 +3364,21 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
             new_data[key] = rows
         else
             flat = _brm_df_column(df, arg_name)
-            flat isa AbstractVector || error(
+            # Whole rows of a data matrix (`X[p, :]`): one matrix per cell.
+            matrix_rows = get(e.const_, :matrix_rows, false)
+            flat isa (matrix_rows ? AbstractMatrix : AbstractVector) || error(
                 "sbimpl: reprocess: kernel ragged source `$arg_name` must be a " *
-                "vector, got $(typeof(flat))")
-            length(flat) == length(event_groups) || error(
+                "$(matrix_rows ? "matrix" : "vector"), got $(typeof(flat))")
+            size(flat, 1) == length(event_groups) || error(
                 "sbimpl: reprocess: kernel ragged source `$arg_name` has " *
-                "$(length(flat)) rows but grouping column `$event_group` has " *
+                "$(size(flat, 1)) rows but grouping column `$event_group` has " *
                 "$(length(event_groups)); they must describe the same event axis.")
             into = get(e.const_, :into, nothing)
             isnothing(into) || (flat = _brm_kernel_rebase_index(
                 arg_name, flat, event_group, event_groups,
                 into, _brm_df_column(df, into); prefix="sbimpl: reprocess"))
-            new_data[key] = _brm_gather_cells(flat, rows)
+            new_data[key] = matrix_rows ? [flat[r, :] for r in rows] :
+                _brm_gather_cells(flat, rows)
         end
         new_preproc[key] = e
     elseif e.kind === :multi_membership
@@ -3672,12 +3586,17 @@ function _sb_reprocess_entry!(new_data, new_preproc, handled, key::Symbol, e::Pr
             "`ragged(y, group) ~ …` observation, a spelling BRM retired in " *
             "570403f6; this model was built by an older BRM. Rebuild it with the " *
             "observation in its `@plate` cell (`y[rows[i]] ~ …`) and refit.")
-    elseif e.kind === :path_times
-        freeze && _sb_check_path_times(e, _brm_df_column(df, e.raw_ref))
-        new_preproc[key] = freeze ? e : PreprocEntry(:path_times,
-            merge(e.const_, (; times=_brm_ar_time(e.const_.term === :dar ? dar : ar,
-                e.raw_ref, _brm_df_column(df, e.raw_ref); prefix="sbimpl: reprocess"))),
-            e.raw_ref, true)
+    elseif e.kind === :latent_rows
+        columns = _sb_replay_latent_columns(e, df)
+        term = e.const_.term
+        if freeze
+            _sb_check_latent_rows(e, columns)
+        elseif term in (:ar, :dar)
+            columns = map((source, raw) -> _brm_ar_time(term === :dar ? dar : ar,
+                source, raw; prefix="sbimpl: reprocess"), e.raw_ref, columns)
+        end
+        new_preproc[key] = freeze ? e : PreprocEntry(:latent_rows,
+            (; term, columns=map(copy, columns)), e.raw_ref, true)
     elseif e.kind === :rw
         # `rw(time)`: a forecast appends steps past the fitted grid; each row
         # reads its own point.
@@ -4058,8 +3977,7 @@ function _sb_emit_sampled_declaration!(stmts, data, key, callable, rhs)
         base = _brm_response_modifier_plan(rhs; prefix="sbimpl: `$key`", omitted=true).base
         return _sb_emit_sampled_declaration!(stmts, data, key, getf(base), base)
     end
-    _sb_emit_vector_prior!(stmts, data, key, callable, rhs) && return
-    _sb_is_family_by(rhs) && return _sb_emit_family_by_scalar!(stmts, data, key, rhs)
+    _sb_emit_data_prior!(stmts, data, key, callable, rhs) && return
     _sb_check_scalar_bounds(key, rhs)
     # A caller's `@lpxf` family is its own Stan family, whatever shape
     # `brm_distribution_type` declares for it, unless the caller gave it a
@@ -4320,10 +4238,7 @@ function _sb_kernel_lp_groupings(lp_col)
         "sbimpl: kernel(...) positional arg `$(name(lp_col))` is not a formula ",
         "statement; expected `$(name(lp_col)) ~ <terms>` in this @brm block.")
     rhs = getargs(decl)[2]
-    pop_terms, ran_terms, direct_terms = Any[], Any[], Any[]
-    for t in _sb_terms(rhs)
-        _sb_classify_term!(t, pop_terms, ran_terms, direct_terms)
-    end
+    _, ran_terms, _ = _sb_predictor_terms(rhs)
     isempty(ran_terms) && return nothing
     groupings = Any[]
     for rt in ran_terms
@@ -5392,6 +5307,43 @@ when adding methods from a downstream module.
 """
 _sb_emit_vector_prior!(_stmts, _data, _target, _f, _op) = false
 
+# A prior that ships values of its own in the data block: a vector-valued law,
+# or a `family_by` over one value. What it computes there (a Dirichlet's
+# concentration, a `MvNormal`'s mean and scale, a data expression used as an
+# argument, the codes and bounds of a `family_by`) is no column of the data, so
+# each value is recorded: a frozen replay keeps it, a refit replay computes it
+# again from the new data, as a declared length does (`:declared_extent`).
+function _sb_emit_data_prior!(stmts, data, target, f, law)
+    known = Set{Symbol}(keys(data))
+    _sb_emit_vector_prior!(stmts, data, target, f, law) ||
+        _sb_is_family_by(law) && _sb_emit_family_by_scalar!(stmts, data, target, law) ||
+        return false
+    context = get(data, _SB_PREPROC_KEY, nothing)
+    context === nothing && return true
+    recorded = context isa _SBPreprocContext ? context.recorded : context
+    # The columns and fields the law names replay as themselves.
+    named = _rk_raw_data_columns!(Dict{Symbol,Any}(), law)
+    for key in setdiff!(Set{Symbol}(keys(data)), known, keys(recorded), keys(named))
+        entry = _sb_frozen_preproc_entry(data, key, :prior_constant, target)
+        isnothing(entry) ? (entry = PreprocEntry(:prior_constant,
+            (; value=copy(data[key]), law), target, true)) :
+            (data[key] = copy(entry.const_.value))
+        _sb_record_preproc!(data, key, entry)
+    end
+    true
+end
+
+# The constants of the prior `law` of `target` on a refit replay, by data name.
+# A scalar field the new data omits keeps its fitted value.
+function _sb_refit_prior_constants(target::Symbol, law, df)
+    scalars = _sb_hook_scalar_columns!(Dict{Symbol,Any}(), law)
+    filter!(field -> !_brm_df_has_column(df, first(field)), scalars)
+    law = _brm_rebind_value(law, _BRMReplayData(df, scalars))
+    data = Dict{Symbol,Any}()
+    _sb_emit_data_prior!(Any[], data, target, getf(law), law)
+    data, law
+end
+
 _sb_lkj_covariance_factor_spec(target::Symbol, op::ExprColumn) =
     _brm_lkj_covariance_factor_spec(target, op; prefix="sbimpl")
 
@@ -6372,8 +6324,9 @@ _sb_sampling_backed!(stmts, data, key, backing::MissingColumn, rhs;
     rhs_e = _as_expr_column(rhs)
     if !isnothing(rhs_e)
         f = getf(rhs_e)
-        # Group-block terms are claimed before the generic submodel/prior hooks.
-        if !isempty(group_block_lookup)
+        # A grouped hsgp uses its ordinary direct-term emitter even when
+        # it is the entire formula. Only downstream blocks have this hook.
+        if f !== hsgp && !isempty(group_block_lookup)
             block_info = _sb_find_group_block(f, rhs_e, group_block_lookup)
             if !isnothing(block_info)
                 _sb_emit_group_block_term!(stmts, data, key, f, rhs_e, block_info)
@@ -6384,7 +6337,7 @@ _sb_sampling_backed!(stmts, data, key, backing::MissingColumn, rhs;
         # Vector-valued parameter priors first: they need `data` (a multivariate
         # family's hyperparameters carry the declared size), so they cannot ride
         # the four-argument scalar seam below.
-        _sb_emit_vector_prior!(stmts, data, key, f, rhs_e) && return
+        _sb_emit_data_prior!(stmts, data, key, f, rhs_e) && return
         (_sb_emit_prior!(stmts, key, f, rhs_e) ||
          _sb_emit_custom_family_prior!(stmts, key, f, rhs_e)) &&
             (_sb_restricted_prior!(stmts[end]); return)
@@ -6504,6 +6457,25 @@ end
 _sb_classify_term!(t, pop_terms, ran_terms, direct_terms) =
     isnothing(_sb_cat_levels(t)) ? push!(pop_terms, t) : push!(direct_terms, t)
 
+function _sb_predictor_terms(rhs)
+    pop, ran, direct = Any[], Any[], Any[]
+    for t in _sb_terms(rhs)
+        _sb_classify_term!(t, pop, ran, direct)
+    end
+    pop, ran, direct
+end
+
+# The raw terms still carry factor(...; cmc=false). Only the first lowered
+# direct term bearing the chosen block name codes all its levels.
+function _sb_direct_coding(rhs, direct, implicit_intercept)
+    block = _brm_cellmeans_block(_brm_additive_terms(rhs); implicit_intercept)
+    map(direct) do t
+        cellmeans = t isa NamedColumn && name(t) === block
+        cellmeans && (block = nothing)
+        cellmeans
+    end
+end
+
 # The shared design's column hook. A frozen re-emission (`resample_groups`)
 # reuses each recorded transform fit and level set -- the
 # `_sb_hsgp_fit_for_emission` rule -- so a replay frame with one subject, or
@@ -6610,6 +6582,17 @@ function _sb_shared_population_cols!(cols, data,
     cols
 end
 
+# Direct factors and absorbed columns live outside the ordinary pop
+# binding. A split design's prior selectors index the full formula order.
+function _sb_record_predictor!(data, target, key, split, categorical=())
+    if isnothing(split)
+        _sb_record_binding!(data, target, :linear_predictor, key; categorical)
+    else
+        full_design = Tuple(_sb_design_column_record(c) for c in split.design.columns)
+        _sb_record_binding!(data, target, :linear_predictor, key; categorical, full_design)
+    end
+end
+
 function _sb_linear_predictor!(stmts, data, target::Symbol, rhs;
                                 id_lookup=_sb_empty_id_lookup(),
                                 brmi_key::Symbol=target,
@@ -6621,14 +6604,12 @@ function _sb_linear_predictor!(stmts, data, target::Symbol, rhs;
                                 mod::Module=@__MODULE__)
     s2z = get(get(data,_SB_S2Z_PLANS_KEY,Dict()),brmi_key,nothing)
     total = get(get(data,_SB_TOTAL_PLANS_KEY,Dict()),brmi_key,nothing)
-    isnothing(total) || return _sb_emit_total!(stmts,data,target,total;mod)
-    terms = _sb_terms(rhs)
-    pop_terms    = Any[]
-    ran_terms    = Any[]  # `(expr | group)` -> collected per-group below
-    direct_terms = Any[]  # e.g. `mo1(c)` / `s(x)` / `t2(x,z)` -> direct summand
-    for t in terms
-        _sb_classify_term!(t, pop_terms, ran_terms, direct_terms)
+    if !isnothing(total)
+        _sb_record_predictor!(data, target, brmi_key, total)
+        return _sb_emit_total!(stmts,data,target,total;mod)
     end
+    pop_terms, ran_terms, direct_terms = _sb_predictor_terms(rhs)
+    implicit_intercept = brmi_key in get(data, _SB_THRESHOLD_LOCATED_KEY, ())
     isempty(pop_terms) && isempty(ran_terms) && isempty(direct_terms) &&
         error("sbimpl: empty RHS for `$target` — no predictor terms")
     _sb_warn_implicit_integer_categoricals!(target, brmi_key, rhs)
@@ -6673,32 +6654,12 @@ function _sb_linear_predictor!(stmts, data, target::Symbol, rhs;
             extent isa Symbol ? extent : extent.args[2]
         end
         shared_design = _brm_population_design(
-            target, Tuple(pop_terms), data, obs_n; row_source,
+            target, Tuple(pop_terms), data, obs_n; row_source, implicit_intercept,
             population_columns=_sb_population_columns(data))
         if isnothing(shared_design)
-            description_columns=NamedTuple[]
-            for t in pop_terms
-                # `direct_terms` / `ran_terms` ride along for the intercept's
-                # tier-1d / tier-1c length probes: a categorical peer or a group
-                # term names this formula's row axis, and one of them is the only
-                # signal available when the intercept is the sole population term.
-                if _brm_numeric_matrix_term(t)
-                    for col in _brm_design_columns(t)
-                        push!(col_exprs, _sb_matrix_operand!(data, col.preprocess.const_))
-                        push!(description_columns, _sb_design_column_record(col))
-                    end
-                    continue
-                end
-                first_column=length(col_exprs)+1
-                _sb_pop_cols!(col_exprs, t, data, stmts, pop_terms;
-                              obs_n, ran_terms, direct_terms, target,
-                              group_block_lookup, term_overrides)
-                for col in col_exprs[first_column:end]
-                    label=_sb_pop_column_label(t,col)
-                    push!(description_columns,(;label,source=t===1 ? nothing : _brm_raw_column(t),
-                        effect_addresses=(label,),effect_block=label,preprocess=nothing,term=t))
-                end
-            end
+            description_columns = _sb_population_records!(col_exprs, data, stmts, pop_terms;
+                implicit_intercept, obs_n, ran_terms, direct_terms, target,
+                group_block_lookup, term_overrides)
         else
             _sb_shared_population_cols!(col_exprs, data, shared_design;
                                         intercept=legacy_intercept)
@@ -6799,15 +6760,11 @@ function _sb_linear_predictor!(stmts, data, target::Symbol, rhs;
     cat_overrides = _sb_cat_effect_overrides(effect_overrides, brmi_key)
     cat_r2d2 = isnothing(joint_spec) ? Dict{Symbol,NamedTuple}() :
                joint_spec.cat_lookup
-    # The ONE categorical term this predictor codes by cell means (it has no
-    # intercept), decided on the RAW formula terms: the `factor(...)` lowering
-    # in `_sb_terms` has already dropped the `cmc=false` opt-out. Only the first
-    # direct term carrying that block name takes it.
-    cellmeans_block = _brm_cellmeans_block(_brm_additive_terms(rhs);
-        implicit_intercept=brmi_key in get(data, _SB_THRESHOLD_LOCATED_KEY, ()))
-    for dt in direct_terms
-        cellmeans = dt isa NamedColumn && name(dt) === cellmeans_block
-        cellmeans && (cellmeans_block = nothing)
+    coding = _sb_direct_coding(rhs, direct_terms, implicit_intercept)
+    categorical = Tuple((; address=name(t), cellmeans)
+        for (t, cellmeans) in zip(direct_terms, coding) if !isnothing(_sb_cat_levels(t)))
+    _sb_record_predictor!(data, target, brmi_key, s2z, categorical)
+    for (dt, cellmeans) in zip(direct_terms, coding)
         _sb_emit_direct!(stmts, data, target, dt, summands;
                          group_block_lookup, cat_overrides, cat_r2d2,
                          term_overrides, cellmeans, mod)
@@ -6965,26 +6922,35 @@ end
 
 # ---- consumer helper: name the `beta_pop` columns -------------------------
 #
-# `popcoefnames(brmi, lhs)` lets a downstream consumer relabel raw
-# `pop_<lhs>_beta_pop.N` posterior columns WITHOUT re-parsing the formula and
-# WITHOUT re-deriving the (data-dependent) pop-vs-cat-vs-ranef classification.
-# It mirrors the emitter EXACTLY by driving the SAME `_sb_classify_term!` +
-# `_sb_pop_cols!` used to build the design matrix `X` — so the returned labels
-# can never drift from what `popefs` actually multiplies. Standard fixed-effect
-# terms only (covers the whole regression-covariate surface); group-structured
-# terms whose columns need prepass context (e.g. `hsgp(x, by=g)`) are out of
-# scope in v1 and raise a clear, actionable error rather than mis-counting.
-
 # Only a population formula owns `beta_pop` columns. `linear_predictor_op`
 # also answers for every other named `~`/`=` binding, and the emitter claims
 # those before `_sb_linear_predictor!`: declared parameters (`log_F ~
 # Normal(0, 0.5)`), assignments and observations by their semantic role, and a
-# `kernel(...)` binding through its submodel hook. Walking their RHS as a
-# formula used to throw on the distribution or `kernel` call.
-_popcoef_formula(op, rhs) =
-    _brm_operation_role(op) === :predictor && !_popcoef_submodel(rhs)
+# submodel supplying the entire right-hand side through its hook. Inspect
+# methods with the argument types the two back ends supply. Calling either
+# hook here would run the user's emitter and write data just to ask for a name.
 _popcoef_submodel(_) = false
-_popcoef_submodel(::ExprColumn{typeof(kernel)}) = true
+function _popcoef_submodel(@nospecialize(rhs::ExprColumn))
+    f = getf(rhs)
+    f === kernel || f isa BRMComponent ||
+        which(_sb_submodel_rhs!, Tuple{Vector{Any},Dict{Symbol,Any},Symbol,
+                                       Core.Typeof(f),typeof(rhs)}) !==
+            which(_sb_submodel_rhs!, Tuple{Any,Any,Any,Any,Any}) ||
+        which(_rk_submodel_rhs!, Tuple{Vector{Expr},Vector{Expr},Dict{Symbol,Any},
+                                       Vector{Pair{Symbol,Any}},Symbol,Core.Typeof(f),typeof(rhs)}) !==
+            which(_rk_submodel_rhs!, Tuple{Any,Any,Any,Any,Any,Any,Any})
+end
+
+# A lone group term is a predictor with an empty population design. Inspect
+# the declaration methods without asking for the block dimensions. For a
+# grouped hsgp the basis size can still be an unresolved constant here.
+_sb_group_block_rhs(_) = false
+_sb_group_block_rhs(rhs::ExprColumn{typeof(hsgp)}) = haskey(getkwargs(rhs), :by)
+function _sb_group_block_rhs(@nospecialize(rhs::ExprColumn))
+    F = Core.Typeof(getf(rhs))
+    which(_sb_term_group_block, Tuple{F}) !== which(_sb_term_group_block, Tuple{Any}) ||
+        which(_sb_term_group_block, Tuple{F,typeof(rhs)}) !== which(_sb_term_group_block, Tuple{Any,Any})
+end
 
 """
     popcoefnames(brmi::BRMI, lhs::Symbol) -> Union{Vector{Symbol}, Nothing}
@@ -7006,11 +6972,14 @@ formula (left-to-right) order:
   labelled by the column name;
 - single-`beta` wrapped terms (`mo`, `me`, `protect`,
   `log(x)`, `x^2`, …) — one column each, labelled by the emitted design key;
-- an interaction `a & b` — one label per expanded treatment-contrast column:
-  `int_a_x_b` for continuous × continuous; `int_c_x_g_lvl_k` for continuous
-  `c` × categorical `g` (levels `2..K` — the continuous operand first,
-  whatever the surface order); `int_g_lvl_j_x_h_lvl_k` for categorical ×
-  categorical.
+- a bare string column — one indicator per fitted contrast or cell mean,
+  such as `:g_lvl_2`. An ordinal response's thresholds supply the intercept,
+  so `eta ~ 0 + g` uses K−1 contrasts when `eta` is its location predictor;
+- an interaction `a & b` — one label per column the formula allocates.
+  With three text levels, `w ~ 1 + x + x & factor(g)` gives `:Intercept`,
+  `:x`, `:int_x_x_g_lvl_2` and `:int_x_x_g_lvl_3`. Both
+  `effect(w, x & g) ~ Normal(0, 2)` and
+  `effect(w, x & g) .~ Normal.(0, scales)` address the last two columns.
 
 EXCLUDED — emitted as their OWN parameters, NOT `beta_pop`, so they never
 appear in `pop_<lhs>_beta_pop`:
@@ -7024,15 +6993,23 @@ appear in `pop_<lhs>_beta_pop`:
 - explicit-coefficient `coef * a` (own scalar);
 - random-effects blocks `(… | g)` → per-group ranef parameters.
 
-Needs a data-bound `BRMI` (any fitted model has one): the population-vs-
-categorical split reads each predictor's element type. Returns `Symbol[]`
-when `lhs` has no population columns (e.g. `loc ~ (1 | g)`), and `nothing`
-when `lhs` names no population formula of `brmi`: an unknown name, or a
-binding sbimpl emits as its own declaration rather than a `beta_pop` design —
-a declared parameter (`lhs ~ Normal(0, 1)`), an assignment (`lhs = …`), an
-observation, or a `kernel(...)` submodel binding. `linear_predictors` lists
-declared parameters and `kernel(...)` bindings too, and an `entry` of it reads
-as its `name`, so a scan passes each entry as it comes and needs no filtering:
+This query uses the `constant(...)` values bound in the `BRMI` and evaluates
+data-only column assignments. For example, `diet = copy(code)` followed by
+`mu ~ 1 + mo(diet)` gives `[:Intercept, :mo_diet]`. An integer column
+computed this way has its own categorical block just like a supplied one.
+Assignments that read a sampled parameter remain model expressions.
+For a fitted model use the descriptor's recorded labels or
+`brm_population_effect_draws` on RK to retain the fit's values and order.
+
+Returns `Symbol[]` when a predictor has no population columns, as in
+`loc ~ (1 | g)` or `mu ~ hsgp(t; by=g)`. Returns `nothing` for an unknown
+name, a declared parameter
+(`lhs ~ Normal(0, 1)`), an assignment (`lhs = …`), an observation or a
+submodel that supplies the entire right-hand side. This includes `kernel(...)`
+and calls for which a package defines a submodel method.
+
+`linear_predictors` lists declared parameters and submodels too. Each entry
+can be passed directly to `popcoefnames`, so a scan needs no filtering.
 `Dict(lp.name => popcoefnames(brmi, lp) for lp in linear_predictors(brmi))`.
 
 These are the labels the `effect(lhs, label) ~ Normal(...)` prior address
@@ -7055,53 +7032,125 @@ it: `effect(lhs, a & b)` sets one shared Normal prior over every `beta_pop`
 column the term emits, in either operand order; a direct `int_…` label
 address refines it on that column alone.
 """
-popcoefnames(brmi::BRMI, lhs::Symbol) = _sb_popcoefnames(brmi, lhs)
+function popcoefnames(brmi::BRMI, lhs::Symbol)
+    op = _sb_population_formula(brmi, lhs)
+    isnothing(op) && return nothing
+    _sb_group_block_rhs(last(getargs(op, 2))) && return Symbol[]
+    _sb_popcoefnames(_brm_coefficient_formula(brmi), lhs)
+end
 popcoefnames(brmi::BRMI, lp::_LinearPredictorEntry) = popcoefnames(brmi, lp.name)
 
-# `frozen_preproc` is the fitted record a frozen re-emission
-# (`reprocess(...; freeze_constants=true, resample_groups=...)`) builds its
-# columns from. Every emission-time prior resolver passes it, so its labels
-# count the fitted `mo(c)` levels and string-categorical level columns rather
-# than the replay rows' own (snag reprocess-resamp-0a765fc0).
-function _sb_popcoefnames(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
+# With no plan, bind the columns exactly as both backends do. Internal
+# callers that already prepared a formula pass it straight to the layout.
+function _brm_coefficient_formula(brmi::BRMI; prefix="popcoefnames", kwargs...)
+    resolved, _ = _brm_resolve_constants(brmi; prefix, kwargs...)
+    first(_brm_resolve_data_assignments(resolved; prefix))
+end
+
+function _sb_population_formula(brmi::BRMI, lhs::Symbol; fitted=nothing)
     op = linear_predictor_op(brmi, lhs)
     isnothing(op) && return nothing
-    _, rhs = getargs(op, 2)
-    _popcoef_formula(op, rhs) || return nothing
-    pop_terms = Any[]; ran_terms = Any[]; direct_terms = Any[]
-    for t in _sb_terms(rhs)
-        _sb_classify_term!(t, pop_terms, ran_terms, direct_terms)
+    _brm_operation_role(op) === :predictor || return nothing
+    left, rhs = getargs(op, 2)
+    if !isnothing(fitted)
+        # A hook may decline a call. Its replay record or the emitted
+        # predictor binding tells us which path the fit actually took.
+        haskey(fitted.preproc, _sb_submodel_hook_key(lhs)) && return nothing
+        emitted = _brm_lp_emitted_name(lhs, first(_peel_lp_lhs(left)))
+        haskey(get(fitted.bindings, emitted, (;)), :categorical) && return op
     end
-    labels = Symbol[]
-    # Scratch data/stmts: `_sb_pop_cols!` materialises columns into these as a
-    # side effect; we only read back the pushed column reference(s) as labels.
-    scratch = _sb_label_scratch(frozen_preproc); scratch_stmts = Any[]
-    design_columns = _sb_design_coded_columns(pop_terms;
-        population_columns=_sb_population_columns(scratch))
-    for (t, coded) in zip(pop_terms, design_columns)
-        # The intercept is always exactly one all-ones column; skip the
-        # emitter's length probe (irrelevant to naming) and label it directly.
-        if t isa Integer
-            push!(labels, :Intercept)
-            continue
-        end
-        if !isnothing(coded)
-            append!(labels, (c.label for c in coded))
-            continue
-        end
-        cols = Any[]
+    _popcoef_submodel(rhs) ? nothing : op
+end
+
+_sb_population_names(brmi; fitted=nothing) = Symbol[x.name for x in linear_predictors(brmi)
+    if !isnothing(_sb_population_formula(brmi, x.name; fitted))]
+
+function _sb_coefficient_layout(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
+    op = _sb_population_formula(brmi, lhs)
+    isnothing(op) && return nothing
+    left, rhs = getargs(op, 2)
+    _sb_group_block_rhs(rhs) && return (; columns=(), cats=())
+    emitted = _brm_lp_emitted_name(lhs, first(_peel_lp_lhs(left)))
+    implicit_intercept = lhs in _brm_threshold_located_predictors(brmi)
+    scratch = _sb_label_scratch(frozen_preproc)
+    pop, _, direct = _sb_predictor_terms(rhs)
+    columns = _sb_population_records!(Any[], scratch, Any[], pop; implicit_intercept, naming=lhs)
+    coding = _sb_direct_coding(rhs, direct, implicit_intercept)
+    cats = NamedTuple[]
+    for (term, cellmeans) in zip(direct, coding)
+        raw = _sb_cat_levels(term)
+        isnothing(raw) && continue
+        address = name(term)
+        ref = _sb_factor_replay_ref(raw, address)
+        frozen = _sb_frozen_preproc_entry(scratch, Symbol(address, :_idx), :factor, ref)
+        levels = isnothing(frozen) ? _sb_replayed_cat_levels(rhs, term) : frozen.const_
+        push!(cats, _sb_categorical_block(emitted, address, cellmeans, levels))
+    end
+    (; columns, cats)
+end
+
+_sb_categorical_block(lp, address, cellmeans, levels) =
+    (; address, emitted=_sb_cat_block_name(lp, address), cellmeans,
+       n_levels=length(levels), levels)
+
+# No row count is needed to name an intercept. Other terms use the same
+# column builders as emission, including when a structured term such as mo
+# keeps the whole predictor out of the simple population design.
+function _sb_population_records!(cols, data, stmts, terms;
+                                 implicit_intercept, naming=nothing, kwargs...)
+    records = NamedTuple[]
+    flags = _brm_cellmeans_term_flags(Tuple(terms); implicit_intercept)
+    for (t, cellmeans) in zip(terms, flags)
         try
-            _sb_pop_cols!(cols, t, scratch, scratch_stmts, pop_terms)
+            if !isnothing(naming) && t isa Integer
+                push!(records, _sb_design_column_record(_brm_population_column(t)))
+                continue
+            end
+            if _brm_numeric_matrix_term(t) ||
+               (t isa NamedColumn && parent(t) isa DataColumn &&
+                _brm_is_string_categorical_data(parent(parent(t)))) ||
+               (_brm_is_product(t) && !_sb_term_refs_mi(t))
+                coded = _sb_population_columns(data)(t; cellmeans)
+                if !isnothing(coded)
+                    for c in coded
+                        if isnothing(naming)
+                            push!(cols, _brm_numeric_matrix_term(t) ?
+                                _sb_matrix_operand!(data, c.preprocess.const_) :
+                                _sb_shared_population_column!(data, c))
+                        end
+                        push!(records, _sb_design_column_record(c))
+                    end
+                    continue
+                end
+            end
+            start = length(cols) + 1
+            _sb_pop_cols!(cols, t, data, stmts, terms; kwargs...)
+            for i in start:length(cols)
+                label = _sb_pop_column_label(t, cols[i])
+                # A completed covariate is a Stan expression, so its product
+                # has no data design from which to read the whole-term key.
+                args = _brm_is_product(t) ? getargs(t) : ()
+                block = length(args) == 2 && all(a -> a isa NamedColumn, args) ?
+                    _brm_interaction_key(name(args[1]), name(args[2])) : label
+                addresses = block === label ? (label,) : (label, block)
+                push!(records, (; label, source=t === 1 ? nothing : _brm_raw_column(t),
+                    effect_addresses=addresses, effect_block=block, preprocess=nothing, term=t))
+            end
         catch err
+            isnothing(naming) && rethrow()
             error("popcoefnames: cannot resolve the `beta_pop` column(s) for term ",
-                  "`$(_popcoef_show(t))` in predictor `$lhs` without full model context ",
-                  "($(sprint(showerror, err))). This helper covers the standard ",
-                  "fixed-effect terms; for group-structured terms (e.g. `hsgp(x, by=g)`) ",
-                  "read the parameter names off the transpiled `SBBRMI` instead.")
+                  "`$(_popcoef_show(t))` in predictor `$naming`: ", sprint(showerror, err))
         end
-        append!(labels, (_sb_pop_column_label(t, c) for c in cols))
     end
-    labels
+    records
+end
+
+_brm_column_labels(columns) = Symbol[c.label for c in columns]
+_sb_layout_labels(layout) = isnothing(layout) ? nothing : _brm_column_labels(layout.columns)
+_sb_layout_cats(layout) = isnothing(layout) ? nothing : layout.cats
+
+function _sb_popcoefnames(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
+    _sb_layout_labels(_sb_coefficient_layout(brmi, lhs; frozen_preproc))
 end
 
 # The public label of one `beta_pop` column `col` that population term `t`
@@ -7109,78 +7158,44 @@ end
 # of the `pop_<lp>` binding, which the descriptor exposes as `labels`) both
 # take it from here, so the two cannot disagree. Non-intercept columns are
 # Symbol references and label themselves; a stray Expr (only the intercept
-# probe emits one) maps back to `:Intercept`. The formula term, not the column
-# reference, names two families: an `interval_censored` column by its inner
-# data column, and a `mo(c)` column by its term label `mo_<c>` — a repeated
-# `mo(c)` emits a predictor-scoped `mo_<lp>_<c>` carrier, but its public label
-# stays `mo_<c>` on every predictor (snag mo-term-in-sever-fe459870).
+# probe emits one) maps back to `:Intercept`. An `interval_censored` column
+# takes its inner column's name. The public labels `mo_c` and `ar_t` stay
+# the same even when the carrier includes the predictor's name.
 _sb_pop_column_label(t, col) = col isa Symbol ? col : :Intercept
 _sb_pop_column_label(t::ExprColumn, col) = _sb_pop_column_label(getf(t), t, col)
 _sb_pop_column_label(::Any, t, col) = col isa Symbol ? col : :Intercept
 _sb_pop_column_label(::typeof(interval_censored), t, col) =
     name(_sb_named_inner(:interval_censored, only(getargs(t))))
 _sb_pop_column_label(::typeof(mo), t, col) = _brm_term_label(mo, t)
+_sb_pop_column_label(::typeof(ar), t, col) =
+    Symbol(:ar_, name(_sb_named_inner(:ar, only(getargs(t)))))
 
-# ---- consumer helper: name the `cat_<lp>_<c>_beta` contrast blocks ----------
-#
-# The categorical counterpart of `popcoefnames`. A categorical / integer-coded
-# predictor (bare, or wrapped in `factor(...)`) is EXCLUDED from `beta_pop` and
-# owns its own K-1 treatment-contrast block `cat_<lp>_<c>_beta`, so it can never
-# appear in `popcoefnames`. This walker drives the SAME `_sb_terms` +
-# `_sb_classify_term!` the emitter does, so the returned names can never drift
-# from what `_sb_emit_cat!` actually emits.
-#
-# Returns the ordered EMITTED term names (`nothing` when `lhs` is not a linear
-# predictor). `factor(c; ref=k)` recodes into a synthetic `c__ref_k` column, so
-# the emitted name and the name the user wrote differ there; see
-# `_sb_cat_addresses` for the address spellings that resolve onto it.
+# A categorical block owns coefficients outside beta_pop.
 _sb_cat_block_name(lp::Symbol, term::Symbol) = Symbol(:cat_, lp, :_, term)
 
-function _sb_cat_entries(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
-    op = linear_predictor_op(brmi, lhs)
-    isnothing(op) && return nothing
-    predictors = [lp for lp in linear_predictors(brmi) if lp.name === lhs]
-    length(predictors) == 1 || error(
-        "sbimpl: expected one linear predictor named `$lhs`, found $(length(predictors))")
-    emitted_lp = _brm_lp_emitted_name(lhs, only(predictors).link_lhs_fn)
-    _, rhs = getargs(op, 2)
-    pop_terms = Any[]; ran_terms = Any[]; direct_terms = Any[]
-    for t in _sb_terms(rhs)
-        _sb_classify_term!(t, pop_terms, ran_terms, direct_terms)
+_sb_cat_entries(brmi::BRMI, lhs::Symbol) =
+    _sb_layout_cats(_sb_coefficient_layout(_brm_coefficient_formula(brmi), lhs))
+
+# The levels of the categorical term `t` of the formula `rhs`. A releveled factor
+# carries its fitted ones. RKBRMI's frozen replay codes any other term as the
+# shared design does, by the fit's levels.
+function _sb_replayed_cat_levels(rhs, t)
+    raw = _sb_cat_levels(t)
+    (raw isa _SBLeveledVector || isnothing(_brm_frozen_replay())) && return _brm_fit_levels(raw)
+    for term in _brm_additive_terms(rhs)
+        _brm_categorical_term_block(term) === name(t) || continue
+        columns = _brm_population_columns(term; cellmeans=true)
+        isnothing(columns) || isempty(columns) ||
+            return first(columns).preprocess.const_.levels
     end
-    # `cellmeans` marks the ONE entry this predictor codes by cell means -- the
-    # first carrying the block name `_brm_predictor_cellmeans_block` selects,
-    # exactly as `_sb_linear_predictor!` picks it at emission.
-    cellmeans_block = _brm_predictor_cellmeans_block(brmi, lhs)
-    entries = NamedTuple[]
-    for t in direct_terms
-        t isa NamedColumn && !isnothing(_sb_cat_levels(t)) || continue
-        cellmeans = name(t) === cellmeans_block
-        cellmeans && (cellmeans_block = nothing)
-        # A frozen replay counts the FITTED levels (see `_sb_emit_cat!`): the
-        # `<c>_lvl_<k>` addresses name positions in that order, whatever subset
-        # of levels the replayed rows happen to carry.
-        record = isnothing(frozen_preproc) ? nothing :
-            get(frozen_preproc, Symbol(name(t), :_idx), nothing)
-        frozen = !isnothing(record) && record.kind === :factor
-        n_levels = frozen ? length(record.const_) :
-            first(_brm_level_index(_sb_cat_levels(t)))
-        # The fitted level order, reference first: `_sb_emit_cat!`'s coefficients.
-        levels = frozen ? record.const_ : _brm_fit_levels(_sb_cat_levels(t))
-        push!(entries, (; address=name(t),
-                          emitted=_sb_cat_block_name(emitted_lp, name(t)),
-                          term=t, cellmeans, n_levels, levels))
-    end
-    entries
+    _brm_fit_levels(raw)
 end
 
 # Per-level addresses of a predictor's cell-mean block: `<c>_lvl_<k>` ->
 # `(emitted block, k)`, `k` the level's position in the frozen level order.
 # Empty when every categorical term of `lhs` is treatment-coded.
-function _sb_cat_level_address_map(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
+function _sb_cat_level_address_map(entries)
     out = Dict{Symbol,Tuple{Symbol,Int}}()
-    entries = _sb_cat_entries(brmi, lhs; frozen_preproc)
-    isnothing(entries) && return out
     for e in entries
         e.cellmeans || continue
         for level in 1:e.n_levels
@@ -7188,13 +7203,6 @@ function _sb_cat_level_address_map(brmi::BRMI, lhs::Symbol; frozen_preproc=nothi
         end
     end
     out
-end
-
-# Emitted cell-mean blocks of `lhs` with their level counts.
-function _sb_cat_cellmeans_blocks(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
-    entries = _sb_cat_entries(brmi, lhs; frozen_preproc)
-    isnothing(entries) && return Dict{Symbol,Int}()
-    Dict{Symbol,Int}(e.emitted => e.n_levels for e in entries if e.cellmeans)
 end
 
 # `factor(c; ref=k)` is re-encoded at term-collection time into a synthetic
@@ -8062,7 +8070,7 @@ Base.@nospecializeinfer function _sb_prior_overrides(@nospecialize(brmi::BRMI);
         term_priors=_brm_resolve_term_priors(brmi; prefix="sbimpl"),
         hyper_plans=_sb_collect_hyper_plans(brmi),
         frozen_preproc=nothing)
-    effects = _sb_effect_prior_overrides(brmi; frozen_preproc)
+    effects = _sb_effect_prior_overrides(brmi; frozen_preproc, prepared=true)
     terms = _sb_term_prior_overrides(brmi; resolved=term_priors, hyper_plans)
     isempty(terms) && return effects
     out = Dict{Symbol,Any}()
@@ -8076,7 +8084,10 @@ Base.@nospecializeinfer function _sb_prior_overrides(@nospecialize(brmi::BRMI);
 end
 
 function _sb_cat_address_map(brmi::BRMI, lhs::Symbol)
-    entries = _sb_cat_entries(brmi, lhs)
+    _sb_cat_address_map(_sb_cat_entries(brmi, lhs))
+end
+
+function _sb_cat_address_map(entries)
     out = Dict{Symbol,Symbol}()
     isnothing(entries) && return out
     # Exact emitted names bind first and are never displaced: a `mu ~ factor(g) +
@@ -8098,67 +8109,11 @@ function _sb_cat_address_map(brmi::BRMI, lhs::Symbol)
     out
 end
 
-# interaction `&`-key -> the ordered `beta_pop` labels the term emits, for one
-# linear predictor. This walker drives the SAME `_sb_terms` +
-# `_sb_classify_term!` + `_sb_pop_cols!` the emitter (and `popcoefnames`)
-# does, so the claimed labels can never drift from what is actually emitted.
-# Only bare-column operands are keyed — the parse gate rejects anything else,
-# so a transformed operand's columns stay reachable only through their
-# `int_…` labels. Duplicate identical terms append: both emit, both are
-# claimed.
-function _sb_interaction_address_map(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
-    out = Dict{Symbol,Vector{Symbol}}()
-    op = linear_predictor_op(brmi, lhs)
-    isnothing(op) && return out
-    _, rhs = getargs(op, 2)
-    pop_terms = Any[]; ran_terms = Any[]; direct_terms = Any[]
-    for t in _sb_terms(rhs)
-        _sb_classify_term!(t, pop_terms, ran_terms, direct_terms)
-    end
-    scratch = _sb_label_scratch(frozen_preproc); scratch_stmts = Any[]
-    for t in pop_terms
-        te = _as_expr_column(t)
-        (isnothing(te) || getf(te) !== (&)) && continue
-        args = getargs(te)
-        length(args) == 2 || continue
-        all(a -> a isa NamedColumn, args) || continue
-        cols = Any[]
-        _sb_pop_cols!(cols, t, scratch, scratch_stmts, pop_terms)
-        labels = Symbol[c isa Symbol ? c : :Intercept for c in cols]
-        key = _brm_interaction_key(name(args[1]), name(args[2]))
-        append!(get!(out, key, Symbol[]), labels)
-    end
-    out
-end
-
-# The shared design expands a string term into its fitted level indicators
-# and a matrix term into its ordered features. Use those same columns for
-# public labels and block addresses.
-function _sb_design_coded_columns(pop_terms; population_columns=_brm_design_columns)
-    flags = _brm_cellmeans_term_flags(Tuple(pop_terms))
-    map(pop_terms, flags) do t, cellmeans
-        t isa NamedColumn && parent(t) isa DataColumn &&
-            (_brm_is_string_categorical_data(parent(parent(t))) || _brm_numeric_matrix_term(t)) || return nothing
-        population_columns(t; cellmeans)
-    end
-end
-
-# Map a term's block address to its ordered population-coefficient labels.
-function _sb_design_block_address_map(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
-    out = Dict{Symbol,Vector{Symbol}}()
-    op = linear_predictor_op(brmi, lhs)
-    isnothing(op) && return out
-    _, rhs = getargs(op, 2)
-    pop_terms = Any[]; ran_terms = Any[]; direct_terms = Any[]
-    for t in _sb_terms(rhs)
-        _sb_classify_term!(t, pop_terms, ran_terms, direct_terms)
-    end
-    population_columns = _sb_population_columns(_sb_label_scratch(frozen_preproc))
-    for coded in _sb_design_coded_columns(pop_terms; population_columns)
-        isnothing(coded) && continue
-        for c in coded, address in c.effect_addresses
-            address === c.label || push!(get!(out, address, Symbol[]), c.label)
-        end
+# Term addresses fan out over the positions of their emitted columns.
+function _sb_design_block_positions(columns)
+    out = Dict{Symbol,Vector{Int}}()
+    for (i, c) in enumerate(columns), address in c.effect_addresses
+        address === c.label || push!(get!(Vector{Int}, out, address), i)
     end
     out
 end
@@ -8294,9 +8249,10 @@ function _sb_emit_direct_expr!(stmts, data, target::Symbol, ::typeof(mo1), t, su
                                term_overrides=Dict{Symbol,Any}(),
                                mod::Module=@__MODULE__)
     inner_name, raw = _sb_inner_data(:mo1, only(getargs(t)))
-    prepared = _brm_prepare_term(t, target,
-        (; data=Dict{Symbol,Any}(inner_name => raw)))
-    n_levels, idx = length(prepared.state.levels), prepared.state.idx
+    idx_name = Symbol(inner_name, :_idx)
+    prepared = _sb_monotonic_state(data, t, target, inner_name, raw, idx_name)
+    levels, idx = prepared.state.levels, prepared.state.idx
+    n_levels = length(levels)
     # Carrier disambiguation follows `mo` (see `_sb_predictor_term!`): the
     # first `mo1(c)` keeps `mo1_<c>`; repeats take `mo1_<target>_<c>`.
     col_name = last(_sb_unique_structured_term_names(
@@ -8314,9 +8270,9 @@ function _sb_emit_direct_expr!(stmts, data, target::Symbol, ::typeof(mo1), t, su
         push!(summands, 0.0)
         return
     end
-    idx_name = Symbol(inner_name, :_idx)
     data[idx_name] = idx
-    prior = _sb_mo_prior_plan(term_overrides, t, prepared.state.levels, data,
+    _sb_record_preproc!(data, idx_name, PreprocEntry(:mo, levels, inner_name, true))
+    prior = _sb_mo_prior_plan(term_overrides, t, levels, data,
         col_name, inner_name)
     push!(stmts, Expr(:call, :~, col_name,
         _sb_term_model_call(prior.model, term_overrides, t;
@@ -8403,13 +8359,9 @@ _sb_ranef_cols!(cols, data, stmts, t::ExprColumn{typeof(cdar)}, gterms=(); kwarg
 # the graph is not built.
 _sb_ranef_cols!(cols, data, stmts, t::ExprColumn{typeof(car)}, gterms=(); kwargs...) =
     error("sbimpl: `car(...)` is a direct areal effect and cannot appear inside a random-effects term; write it as a predictor summand, `mu ~ 1 + car(area; edges=(from, to), type=...)`")
-# `a & b` in a random-effects LHS lowers through the SAME interaction expander
-# as the population path (treatment coding; cont×cont / cont×cat / cat×cat).
-# Without this the term falls through to the protect-style materializer, which
-# broadcasts `&` over raw vectors and dies with
-# `MethodError: no method matching &(::Float64, ::Float64)`.
+# `a & b` in a random-effects LHS has the columns of the population design.
 _sb_ranef_cols!(cols, data, stmts, t::ExprColumn{typeof(&)}, gterms=(); kwargs...) =
-    _sb_interaction_cols!(cols, t, data, stmts)
+    _sb_product_cols!(cols, t, data, stmts)
 # A structured term inside the block records its carrier as `:group` scope
 # (`_sb_record_term_binding!`), never as an occurrence of the predictor's own
 # population term of the same spelling.
@@ -9329,14 +9281,14 @@ function _sb_ranef_r2d2_joint(brmi::BRMI, id, margins, include, effect_overrides
         intercept = findfirst(i -> margins[i].coefficient === :Intercept, hits)
         ref_index = !isnothing(intercept) ? hits[intercept] :
             length(hits) == 1 ? only(hits) : nothing
-        resolved = try
-            _sb_popcoefnames(brmi, lp; frozen_preproc)
+        layout = try
+            _sb_coefficient_layout(brmi, lp; frozen_preproc)
         catch err
             error("sbimpl: `sd(:, $id) ~ r2d2(...; include=...)` cannot " *
                   "resolve the population columns of `$lp`: " *
                   "$(sprint(showerror, err))")
         end
-        labels = isnothing(resolved) ? Symbol[] : resolved
+        labels = something(_sb_layout_labels(layout), Symbol[])
         share_idx = zeros(Int, length(labels))
         n_shares = 0
         if include.population
@@ -9355,7 +9307,7 @@ function _sb_ranef_r2d2_joint(brmi::BRMI, id, margins, include, effect_overrides
         end
         cats = NamedTuple[]
         if include.contrasts
-            entries = _sb_cat_entries(brmi, lp; frozen_preproc)
+            entries = _sb_layout_cats(layout)
             cat_overrides = _sb_cat_effect_overrides(effect_overrides, lp)
             for e in (isnothing(entries) ? NamedTuple[] : entries)
                 haskey(cat_overrides, e.emitted) && error(
@@ -9629,32 +9581,29 @@ Base.@nospecializeinfer function _sb_r2d2_overrides(@nospecialize(brmi::BRMI), i
     specs = r2d2_priors(brmi)
     isempty(specs) && return Dict{Symbol,NamedTuple}()
 
-    lp_names = Symbol[x.name for x in linear_predictors(brmi)]
-    labels_of(lp) = try _sb_popcoefnames(brmi, lp; frozen_preproc) catch; nothing end
+    lp_names = _sb_population_names(brmi)
 
     out = Dict{Symbol,NamedTuple}()
     for spec in specs
         target = spec.predictor
         if isnothing(target)
-            candidates = Symbol[lp for lp in lp_names
-                                if !isnothing(labels_of(lp))]
-            isempty(candidates) && error(
+            isempty(lp_names) && error(
                 "sbimpl: `effect(:, :) ~ r2d2(...)` matches no linear predictor " *
                 "with population coefficients")
-            length(candidates) == 1 || error(
+            length(lp_names) == 1 || error(
                 "sbimpl: `effect(:, :) ~ r2d2(...)` is ambiguous across linear " *
-                "predictors $(join(candidates, ", ")); use " *
+                "predictors $(join(lp_names, ", ")); use " *
                 "`effect(<linear_predictor>, :) ~ r2d2(...)`.")
-            target = only(candidates)
+            target = only(lp_names)
         end
         haskey(out, target) && error(
             "sbimpl: duplicate `r2d2` statement for linear predictor `$target`")
 
-        labels = labels_of(target)
+        labels = _sb_popcoefnames(brmi, target; frozen_preproc)
         isnothing(labels) && error(
             "sbimpl: `effect($target, :) ~ r2d2(...)` names no linear predictor " *
             "with population coefficients. Available predictors: " *
-            "$(join([lp for lp in lp_names if !isnothing(labels_of(lp))], ", ")).")
+            "$(join(lp_names, ", ")).")
 
         getf(spec.expression) === r2d2 || error(
             "sbimpl: a `Colon` effect address currently supports only the " *
@@ -9983,7 +9932,7 @@ Base.@nospecializeinfer function _sb_horseshoe_overrides(@nospecialize(brmi::BRM
             "sbimpl: predictor `$lp` combines `effect($lp, :) ~ r2d2(...)` " *
             "with `~ Horseshoe(...)`; one predictor takes one structured " *
             "prior in v1 (drop one of them)")
-        labels = try _sb_popcoefnames(brmi, lp; frozen_preproc) catch; nothing end
+        labels = _sb_popcoefnames(brmi, lp; frozen_preproc)
         isnothing(labels) && error(
             "sbimpl: `effect($lp, ...) ~ Horseshoe(...)` names no linear " *
             "predictor with population coefficients")
@@ -10043,7 +9992,8 @@ end
 # each get collected and allocated their own block. Identical instances on one
 # predictor are coalesced later, by `_sb_group_block_plan`. A subsequent emit
 # step allocates one block per declared field and builds the lookup.
-Base.@nospecializeinfer function _sb_collect_group_block_terms(@nospecialize(brmi::BRMI))
+Base.@nospecializeinfer function _sb_collect_group_block_terms(@nospecialize(brmi::BRMI);
+                                                              names_only=false)
     result = Any[]
     for (key, op_nc) in pairs(brmi.operations)
         op = _as_expr_column(parent(op_nc)); isnothing(op) && continue
@@ -10052,7 +10002,15 @@ Base.@nospecializeinfer function _sb_collect_group_block_terms(@nospecialize(brm
         for t in _sb_terms(rhs)
             te = _as_expr_column(t); isnothing(te) && continue
             f = getf(te)
-            fields = _brm_structured_fields(_sb_term_group_block(f, te), f)
+            # The descriptor needs the same block names as the emitter.
+            # Its source formula can still spell the fitted basis size as
+            # `k=K`. Naming the block needs neither that value nor the basis.
+            fields = if names_only && f === hsgp
+                _sb_group_block_rhs(te) || continue
+                (_sb_hsgp_group_field(te),)
+            else
+                _brm_structured_fields(_sb_term_group_block(f, te), f)
+            end
             isnothing(fields) && continue
             push!(result, (; key, f, rhs_e=te, fields))
         end
@@ -10230,21 +10188,11 @@ _sb_ranef_term_ncols(t::_SBCellMeansTerm, _data) =
     _brm_level_index(_sb_ranef_levels(t.term))[1]
 _sb_ranef_named_ncols(::Nothing) = 1
 _sb_ranef_named_ncols(levels) = _brm_level_index(levels)[1] - 1
-# `a & b` expands to one column per operand-contrast product (the population
-# `_sb_interaction_cols!` rule), so the shared-`|ID|` bucket pre-sizer must
-# count it exactly: the emitter later asserts expanded == reserved.
-_sb_ranef_term_ncols(t::ExprColumn{typeof(&)}, _) = begin
-    args = getargs(t)
-    length(args) == 2 ||
-        error("sbimpl: interaction `&` expects exactly 2 operands, got $(length(args))")
-    prod(_sb_interaction_operand_ncols(a) for a in args; init=1)
-end
-_sb_interaction_operand_ncols(t::NamedColumn) =
-    _sb_ranef_named_ncols(_sb_cat_levels(t))
-_sb_interaction_operand_ncols(::ExprColumn) = 1
-_sb_interaction_operand_ncols(t) = error(
-    "sbimpl: interaction operand must be a raw-data NamedColumn or data-materialized ExprColumn, got $(typeof(t)); " *
-    "interactions with parameter-owning terms such as `mo` / `me` / `s` / `gp` / `ar` are not supported")
+# `a & b` has one column per pair of its operands' columns, so the
+# shared-`|ID|` bucket pre-sizer counts the columns the emitter will make: it
+# later asserts expanded == reserved.
+_sb_ranef_term_ncols(t::ExprColumn{typeof(&)}, data) =
+    length(_sb_product_cols!(Any[], t, _sb_label_scratch(_sb_frozen_preproc(data)), Any[]))
 _sb_ranef_term_ncols(::ExprColumn, _) = 1
 _sb_ranef_term_ncols(t, _) = error("sbimpl: unsupported ranef term $(typeof(t)): $t")
 
@@ -11304,12 +11252,12 @@ _sb_collect_terms_expr!(acc, ::typeof(+), x) = foreach(a -> _sb_collect_terms!(a
 # `(expr | group)` is kept as-is; `_sb_linear_predictor!` splits it off into
 # the ranef side of the additive linear predictor.
 _sb_collect_terms_expr!(acc, ::typeof(|), x) = push!(acc, x)
-# `a * b` -- kept whole for the predictor-term layer. Under `~`, a `*` over raw
-# data columns is a protect-style materialised term (popefs supplies its beta);
-# a `*` that references a sampled coefficient is NOT a formula term at all and is
-# rejected in `_sb_predictor_term!(::typeof(*))` with a pointer to the assignment
-# (`=`) form. The old `scalar*data` LP escape hatch was dropped in 84434c7 so `~`
-# stays formula-only and `coef * col` has exactly one spelling (`lp = coef * col`).
+# `a * b` is a term of its own here: the product of two columns was replaced by its
+# main effects and interaction when the model was built (`_brm_resolve_products`).
+# What is left is a column times numbers, one materialised column (popefs supplies
+# its beta), or a `*` that references a sampled coefficient. That is NOT a formula
+# term and is rejected in `_sb_predictor_term!(::typeof(*))` with a pointer to the
+# assignment (`=`) form, so that `coef * col` has exactly one spelling.
 _sb_collect_terms_expr!(acc, ::typeof(*), x) = push!(acc, x)
 # `factor(c, ref=k)`: configurable reference level for a categorical
 # column. Re-encode at term-collection time (swap level k <-> the lowest code)
@@ -11362,7 +11310,8 @@ function _sb_string_factor_column(term, inner, data::AbstractVector)
     any(ismissing, values) && error(
         "sbimpl: `factor($(name(inner)))` has missing values; a categorical " *
         "predictor needs a level on every row")
-    fit = _brm_fit_levels(values)
+    fit = _sb_named_fit(raw -> _brm_fit_levels(_brm_factor_values(raw)), :factor_levels,
+        name(inner), data, training -> get(training, name(inner), data))
     isempty(fit) && error("sbimpl: `factor($(name(inner)))` observes no level")
     ref = get(getkwargs(term), :ref, first(fit))
     levels = _sb_string_factor_levels(fit, ref, name(inner))
@@ -11411,7 +11360,7 @@ end
 # which on its own has no intercept. The per-level decision belongs to the
 # ORIGINAL left-hand side, so every categorical term that is not the one it
 # selects is pinned to treatment coding here, with the same switch a user
-# would write.
+# would write, and a product keeps the coding it has there.
 function _sb_zerocorr_terms(lhs, gname::Symbol)
     inner = filter(!_sb_is_drop_intercept, _zerocorr_inner(lhs))
     isempty(inner) && error(
@@ -11429,7 +11378,7 @@ function _sb_zerocorr_terms(lhs, gname::Symbol)
                 term = _sb_treatment_coded(term)
             end
         end
-        push!(terms, term)
+        push!(terms, _brm_settled_product(term))
     end
     terms
 end
@@ -11468,36 +11417,51 @@ _sb_pop_cols!(cols, t::ExprColumn, data, stmts, pop_terms=(); obs_n=nothing, ran
 _sb_pop_cols_expr!(cols, ::Any, t, data, stmts, pop_terms=(); obs_n=nothing, ran_terms=(), direct_terms=(), target=nothing, group_block_lookup=Dict(), term_overrides=Dict{Symbol,Any}()) =
     _sb_maybe_push_col!(cols, _sb_predictor_col(t, data, stmts, pop_terms; obs_n, ran_terms, direct_terms, target, group_block_lookup, term_overrides))
 _sb_pop_cols_expr!(cols, ::typeof(&), t, data, stmts, pop_terms=(); kwargs...) =
-    _sb_interaction_cols!(cols, t, data, stmts;
-        first_level=_brm_slope_per_level(t, pop_terms) ? 1 : 2)
+    _sb_product_cols!(cols, t, data, stmts)
 
-# `a & b` interaction expansion. Three supported operand-type combinations:
-#   cont x cont -> 1 column (elementwise product)
-#   cont x cat  -> K-1 columns (a .* (c == k ? 1 : 0) for k=2..K), or K from
-#                  `first_level=1` on (`_brm_slope_per_level`)
-#   cat  x cat  -> (K1-1)*(K2-1) columns (product of level-k1, level-k2 dummies)
-# Reference level is always 1 (treatment coding; matches brms).
-# Observed operands are materialised at walker time. Completed covariates
-# remain Stan expressions, multiplied by observed vectors or factor contrasts
-# before their column references enter the downstream design matrix.
-function _sb_interaction_cols!(cols, t::ExprColumn, data, stmts; first_level::Int=2)
-    args = getargs(t)
-    length(args) == 2 ||
-        error("sbimpl: interaction `&` expects exactly 2 operands, got $(length(args))")
-    l = _sb_interaction_operand(args[1], data, stmts)
-    r = _sb_interaction_operand(args[2], data, stmts)
-    _sb_interaction_expand!(cols, data, stmts, l, r; first_level)
+# The columns of one `a & b` term, coded as the formula settled it
+# (`_BRMProductCoding`): the shared design's, with their fitted records. A product
+# with a completed covariate is a Stan expression and expands here instead.
+function _sb_product_cols!(cols, t::ExprColumn, data, stmts)
+    length(getargs(t)) == 2 || error(
+        "sbimpl: interaction `&` expects exactly 2 operands, got $(length(getargs(t)))")
+    columns = _sb_term_refs_mi(t) ? nothing : _sb_population_columns(data)(t)
+    isnothing(columns) && return _sb_interaction_cols!(cols, t, data, stmts)
+    for column in columns
+        push!(cols, _sb_shared_population_column!(data, column))
+    end
+    cols
+end
+
+# The product of every column of the one operand with every column of the other.
+# Observed operands are materialised at walker time. Completed covariates remain
+# Stan expressions, multiplied by observed vectors or factor indicators before
+# their column references enter the downstream design matrix.
+function _sb_interaction_cols!(cols, t::ExprColumn, data, stmts;
+                               coding=_brm_product_coding(t))
+    left, right = map(getargs(t)) do operand
+        _sb_interaction_operand(operand, data, stmts, coding)
+    end
+    for l in left, r in right
+        # The continuous operand comes first in the name, whatever the order.
+        (l, r) = l.kind === :cat && r.kind === :cont ? (r, l) : (l, r)
+        _sb_interaction_product!(cols, data, stmts, Symbol(:int_, l.name, :_x_, r.name),
+            l.name, l.vec, r.name, r.vec; continuous=l.kind === r.kind === :cont)
+    end
+    cols
 end
 
 struct _SBInteractionValue{T}
     expression::T
 end
 
-_sb_interaction_operand(t::NamedColumn, _data, _stmts) = begin
+# One operand of `&` as the columns it stands for: itself, or the indicators
+# `<g>_lvl_<k>` of a factor's coded levels.
+function _sb_interaction_operand(t::NamedColumn, data, _stmts, coding)
     if _sb_term_refs_mi(t)
         _sb_term_refs_param(t) && error(
             "sbimpl: interaction operand `$(name(t))` references a sampled coefficient")
-        return (; kind=:cont, name=name(t), vec=_SBInteractionValue(name(t)))
+        return [(; kind=:cont, name=name(t), vec=_SBInteractionValue(name(t)))]
     end
     d_raw = parent(t)
     d = _as_data_column(d_raw)
@@ -11505,7 +11469,16 @@ _sb_interaction_operand(t::NamedColumn, _data, _stmts) = begin
         "sbimpl: interaction operand `$(name(t))` must be a raw data column, got $(typeof(d_raw))"
     )
     v = parent(d)
-    _sb_interaction_operand_kind(t, v, _sb_cat_levels(t))
+    _brm_is_categorical_data(v) && return _sb_interaction_indicators(t, data, coding)
+    rv = _as_real_vec(v)
+    isnothing(rv) && error("sbimpl: interaction operand `$(name(t))` has unsupported eltype $(eltype(v))")
+    [(; kind=:cont, name=name(t), vec=collect(Float64, rv))]
+end
+function _sb_interaction_indicators(t, data, coding)
+    columns = _sb_population_columns(data)(t; cellmeans=_brm_codes_every_level(coding, t))
+    map(columns) do column
+        (; kind=:cat, name=_sb_shared_population_column!(data, column), vec=column.values)
+    end
 end
 # A transformed raw-data term (for example `zscale(math)`) first uses the
 # ordinary predictor-term lowering. Pure/data-derived terms leave a concrete
@@ -11513,12 +11486,18 @@ end
 # return a Stan variable name instead and are rejected below. This keeps
 # transformed interactions on the same fit/reprocess constants as their
 # standalone term without ever snapshotting a latent parameter as data.
-_sb_interaction_operand(t::ExprColumn, data, stmts) = begin
+function _sb_interaction_operand(t::ExprColumn, data, stmts, coding)
+    if _brm_is_product(t)
+        return map(_sb_interaction_cols!(Any[], t, data, stmts; coding)) do col
+            (; kind=:cont, name=col, vec=get(() -> _SBInteractionValue(col), data, col))
+        end
+    end
+    isnothing(_brm_categorical_term_block(t)) || return _sb_interaction_indicators(t, data, coding)
     if _sb_term_refs_mi(t)
         _sb_term_refs_param(t) && error(
             "sbimpl: interaction operand `$(getf(t))(...)` references a sampled coefficient")
         col_name = _sb_predictor_col(t, data, stmts)
-        return (; kind=:cont, name=col_name, vec=_SBInteractionValue(col_name))
+        return [(; kind=:cont, name=col_name, vec=_SBInteractionValue(col_name))]
     end
     col_name = _sb_predictor_col(t, data, stmts)
     haskey(data, col_name) || error(
@@ -11531,55 +11510,26 @@ _sb_interaction_operand(t::ExprColumn, data, stmts) = begin
     isnothing(rv) && error(
         "sbimpl: transformed interaction operand `$col_name` has unsupported eltype $(eltype(v))"
     )
-    (; kind=:cont, name=col_name, vec=collect(Float64, rv))
+    [(; kind=:cont, name=col_name, vec=collect(Float64, rv))]
 end
-_sb_interaction_operand_kind(t, v, levels) = begin
-    n_levels, idx = _brm_level_index(levels)
-    # Single-level factor: the expander's `2:n_levels` loops are empty, so this
-    # contributes 0 interaction columns uniformly (no shape special-case).
-    (; kind=:cat, name=name(t), n_levels, idx)
-end
-_sb_interaction_operand_kind(t, v, ::Nothing) = begin
-    rv = _as_real_vec(v)
-    isnothing(rv) && error("sbimpl: interaction operand `$(name(t))` has unsupported eltype $(eltype(v))")
-    (; kind=:cont, name=name(t), vec=collect(Float64, rv))
-end
-_sb_interaction_operand(t, _data, _stmts) = error(
+_sb_interaction_operand(t, _data, _stmts, _coding) = error(
     "sbimpl: interaction operand must be a raw-data NamedColumn or data-materialized ExprColumn, got $(typeof(t)); ",
     "interactions with parameter-owning terms such as `mo` / `me` / `s` / `gp` / `ar` are not supported"
 )
 
-# cont x cont
-_sb_interaction_expand!(cols, data, stmts, l::NamedTuple{<:Any,<:Tuple}, r::NamedTuple{<:Any,<:Tuple};
-                        first_level::Int=2) = begin
-    if l.kind === :cont && r.kind === :cont
-        col_name = Symbol(:int_, l.name, :_x_, r.name)
-        _sb_interaction_product!(cols, data, stmts, col_name,
-            l.name, l.vec, r.name, r.vec; continuous=true)
-    elseif l.kind === :cont && r.kind === :cat
-        for lvl in first_level:r.n_levels
-            col_name = Symbol(:int_, l.name, :_x_, r.name, :_lvl_, lvl)
-            dummy = Float64.(r.idx .== lvl)
-            _sb_interaction_product!(cols, data, stmts, col_name,
-                l.name, l.vec, Symbol(r.name, :_lvl_, lvl), dummy)
-        end
-    elseif l.kind === :cat && r.kind === :cont
-        # Symmetric: reuse the :cont × :cat branch with swapped operands so
-        # column names consistently put the cont term first.
-        _sb_interaction_expand!(cols, data, stmts, r, l; first_level)
-    elseif l.kind === :cat && r.kind === :cat
-        n = length(l.idx)
-        length(r.idx) == n || error(
-            "sbimpl: interaction `$(l.name):$(r.name)`: operand lengths mismatch ($n vs $(length(r.idx)))"
-        )
-        for lvl1 in 2:l.n_levels, lvl2 in 2:r.n_levels
-            col_name = Symbol(:int_, l.name, :_lvl_, lvl1, :_x_, r.name, :_lvl_, lvl2)
-            data[col_name] = Float64[(l.idx[i] == lvl1 && r.idx[i] == lvl2) ? 1.0 : 0.0 for i in 1:n]
-            push!(cols, col_name)
-        end
-    else
-        error("sbimpl: unsupported interaction operand combination (`$(l.kind)` x `$(r.kind)`)")
+# The recorded interactions, each after the ones it multiplies.
+function _sb_interaction_order(preproc)
+    order, seen = Symbol[], Set{Symbol}()
+    function visit(key)
+        entry = get(preproc, key, nothing)
+        (isnothing(entry) || entry.kind !== :interaction || key in seen) && return nothing
+        push!(seen, key)
+        foreach(visit, entry.raw_ref)
+        push!(order, key)
+        nothing
     end
+    foreach(visit, keys(preproc))
+    order
 end
 
 # Static interactions retain their fitted preprocessing. Completed operands
@@ -11727,6 +11677,22 @@ _predictor_col_for(t, d, _) = error("sbimpl: expected data-backed NamedColumn fo
 _sb_predictor_col(t::ExprColumn, data, stmts, _pop_terms=(); kwargs...) = _sb_predictor_term!(stmts, data, getf(t), t; kwargs...)
 _sb_predictor_col(t, _data, _stmts, _pop_terms=(); kwargs...) = error("sbimpl: unsupported predictor term $(typeof(t)): $t")
 
+# The levels and codes of a `mo(c)` or `mo1(c)` term. The FITTED level set
+# drives the increment-simplex dimension. On a frozen resample re-emission it
+# comes from the recorded `PreprocEntry(:mo)`, so a prediction frame carrying
+# only a SUBSET of the training levels keeps the fitted `simplex[n_levels-1]`
+# rather than shrinking it and indexing a frozen `<c>_idx` code past the simplex
+# (snag reprocess-freeze-80ddd7e4).
+function _sb_monotonic_state(data, t, target, inner_name, raw, idx_name)
+    frozen = _sb_frozen_preproc_entry(data, idx_name, :mo, inner_name)
+    isnothing(frozen) && return _brm_prepare_term(t, target,
+        (; data=Dict{Symbol,Any}(inner_name => raw)))
+    levels = frozen.const_
+    _BRMPreparedTerm(getf(t), inner_name,
+        (; target, levels, idx=_brm_apply_levels(levels, raw),
+         alpha=ones(length(levels) - 1)), (inner_name,))
+end
+
 # Monotonic-effect predictor: emit `<mo> ~ _sb_mo(; x=<c>_idx)` and return
 # `<mo>` as the column. Scope: single NamedColumn inner arg backed by raw
 # data. Other wrapped terms dispatch to their own methods below.
@@ -11736,29 +11702,17 @@ _sb_predictor_col(t, _data, _stmts, _pop_terms=(); kwargs...) = error("sbimpl: u
 # occurrence owns an independent increment simplex (brms semantics; snag
 # mo-term-in-sever-fe459870). The `<c>_idx` data key stays shared: it carries
 # the same codes for every occurrence (the categorical `<c>_idx` precedent).
-# `target === nothing` is label-derivation mode (`popcoefnames`, which drives
-# this emitter without a target): the returned `mo_<c>` is the STABLE PUBLIC
-# beta label, never a minted carrier — real emission always passes `target`.
+# `target === nothing` is label-derivation mode (`popcoefnames` and
+# `ranefcoefnames`, which drive this emitter without a target): the returned
+# `mo_<c>` is the STABLE PUBLIC beta label, never a minted carrier — real emission
+# always passes `target`. A name needs no prior, and the prior's submodel exists
+# only with StanBlocks loaded, so this mode returns before building it.
 _sb_predictor_term!(stmts, data, ::typeof(mo), t;
                     term_overrides=Dict{Symbol,Any}(), target=nothing,
                     term_scope::Symbol=:population, kwargs...) = begin
     inner_name, raw = _sb_inner_data(:mo, only(getargs(t)))
     idx_name = Symbol(inner_name, :_idx)
-    # The FITTED level set drives the increment-simplex dimension. On a frozen
-    # resample re-emission it comes from the recorded `PreprocEntry(:mo)`, so a
-    # prediction frame carrying only a SUBSET of the training levels keeps the
-    # fitted `simplex[n_levels-1]` rather than shrinking it and indexing a frozen
-    # `<c>_idx` code past the simplex (snag reprocess-freeze-80ddd7e4).
-    frozen = _sb_frozen_preproc_entry(data, idx_name, :mo, inner_name)
-    prepared = if isnothing(frozen)
-        _brm_prepare_term(t, :__sb_term__,
-            (; data=Dict{Symbol,Any}(inner_name => raw)))
-    else
-        idx = _brm_apply_levels(frozen.const_, raw)
-        _BRMPreparedTerm(mo, inner_name,
-            (; target=:__sb_term__, levels=frozen.const_, idx,
-             alpha=ones(length(frozen.const_) - 1)), (inner_name,))
-    end
+    prepared = _sb_monotonic_state(data, t, :__sb_term__, inner_name, raw, idx_name)
     levels = prepared.state.levels
     n_levels = length(levels)
     col_name = isnothing(target) ? Symbol(:mo_, inner_name) :
@@ -11775,6 +11729,7 @@ _sb_predictor_term!(stmts, data, ::typeof(mo), t;
     end
     data[idx_name] = prepared.state.idx
     _sb_record_preproc!(data, idx_name, PreprocEntry(:mo, levels, inner_name, true))
+    isnothing(target) && return col_name
     prior = _sb_mo_prior_plan(term_overrides, t, levels, data, col_name, inner_name)
     push!(stmts, Expr(:call, :~, col_name,
         _sb_term_model_call(prior.model, term_overrides, t;
@@ -11786,8 +11741,9 @@ end
 # likelihood `x_obs ~ normal(me_<x>, sd_x)`. Returns `me_<x>` as the predictor
 # column so popefs supplies a free beta. `sd_x` must be a positive constant;
 # per-row error sizes would require a vector kwarg and a tweaked submodel.
+# Without a `target` it returns the name alone, as `mo` does.
 _sb_predictor_term!(stmts, data, ::typeof(me), t;
-                    term_overrides=Dict{Symbol,Any}(), kwargs...) = begin
+                    term_overrides=Dict{Symbol,Any}(), target=nothing, kwargs...) = begin
     args = getargs(t)
     length(args) == 2 || error("sbimpl: `me(x, sd)` expects 2 args, got $(length(args))")
     inner, sd_arg = args
@@ -11796,9 +11752,11 @@ _sb_predictor_term!(stmts, data, ::typeof(me), t;
         (; data=Dict{Symbol,Any}(xname => raw)))
     sd_arg = prepared.state.sd_x
     data[xname] = prepared.state.x_obs
+    _sb_record_latent_rows!(data, :me, (xname,), (prepared.state.x_obs,))
     sd_name = Symbol(:sd_, xname)
     data[sd_name] = Float64(sd_arg)
     col_name = Symbol(:me_, xname)
+    isnothing(target) && return col_name
     prior = _sb_me_submodel(term_overrides, t)
     stmt = Expr(:call, :~, col_name,
         _sb_term_model_call(prior.model, term_overrides, t;
@@ -12032,6 +11990,7 @@ _sb_predictor_term!(stmts, data, ::typeof(gp), t; group_block_lookup=Dict(),
         t, something(target, :__sb_term__), (; data=term_data))
     data[X_name] = prepared.state.X
     _sb_record_preproc!(data, X_name, PreprocEntry(:gp, nothing, names, false))
+    _sb_record_latent_rows!(data, :gp, Tuple(names), Tuple(axes))
     jitter = prepared.state.jitter
     cov = prepared.state.cov
     if cov === :periodic
@@ -12677,6 +12636,10 @@ function _sb_hsgp_periodic_term!(stmts, data, t, names, raw, is_raw, K, kw,
     _sb_hsgp_gather!(stmts, col_name, at, multiply)
 end
 
+_brm_hsgp_axes_suffix(t) =
+    join((string(name(_sb_named_inner(:hsgp, a))) for a in getargs(t)), "_")
+_sb_hsgp_group_field(call) = (; name=Symbol(:hsgpw_, _brm_hsgp_axes_suffix(call)), group=(; kwarg=:by))
+
 function _sb_term_group_block(::typeof(hsgp), call)
     kw = getkwargs(call)
     haskey(kw, :by) || return nothing
@@ -12686,10 +12649,9 @@ function _sb_term_group_block(::typeof(hsgp), call)
         "grouped periodic basis is not implemented")
     args = getargs(call)
     isempty(args) && error("sbimpl: `hsgp(x...; by=...)` expects at least one positional axis")
-    names = Tuple(name(_sb_named_inner(:hsgp, a)) for a in args)
+    (; name, group) = _sb_hsgp_group_field(call)
     K, _ = _brm_hsgp_options(kw, length(args))
-    fname = Symbol(:hsgpw_, join(string.(names), "_"))
-    field = (; name=fname, n_per_group=prod(K), group=(; kwarg=:by), prior=:iid_normal)
+    field = (; name, n_per_group=prod(K), group, prior=:iid_normal)
     # `cor = multigroup(coordinates, lambda; k)` draws its standardized weights
     # on the `k^D` inducing grid instead of per level (src/level_correlation.jl).
     cor = get(kw, :cor, nothing)
@@ -12698,33 +12660,43 @@ function _sb_term_group_block(::typeof(hsgp), call)
     (; fields=[field])
 end
 
-# An `ar`/`dar` path has one latent value per fitted row, in row order, and the
-# program reads the time column only for its length. So the draws of the fit
-# belong to its times, which this record keeps for `reprocess` to compare: the
-# column itself passes through. `term` is `:ar` or `:dar`.
+# An `ar`/`dar` path, an exact `gp` and an `me` covariate have one latent value
+# per fitted row, in row order. So the draws of the fit belong to the values the
+# term read there, which this record keeps for `reprocess` to compare: the
+# program itself places a latent value by its row alone.
 # A frozen re-emission on other rows (a rebuilt plan) is held to the fit's.
-function _sb_record_path_times!(data, term::Symbol, source::Symbol, times)
-    key = Symbol(:__sb_path_times__, term, :_, source)
-    frozen = _sb_frozen_preproc_entry(data, key, :path_times, source)
-    isnothing(frozen) || _sb_check_path_times(frozen, times)
+function _sb_record_latent_rows!(data, term::Symbol, sources::Tuple, columns::Tuple)
+    key = Symbol(:__sb_latent_rows__, term, :_, join(sources, "_"))
+    frozen = _sb_frozen_preproc_entry(data, key, :latent_rows, sources)
+    isnothing(frozen) || _sb_check_latent_rows(frozen, columns)
     _sb_record_preproc!(data, key, something(frozen,
-        PreprocEntry(:path_times, (; term, times=copy(times)), source, true)))
+        PreprocEntry(:latent_rows, (; term, columns=map(copy, columns)), sources, true)))
 end
 
-# A frozen replay evaluates the fitted path, so its rows must be the fitted
-# ones from the first on: a leading part of the path is that path.
-function _sb_check_path_times(e::PreprocEntry, raw)
-    (; term, times) = e.const_
-    column = "`$term($(e.raw_ref))`"
-    raw isa AbstractVector || error("sbimpl: reprocess: the time column of $column must be a vector")
-    n = length(raw)
-    n <= length(times) && all(i -> isequal(raw[i], times[i]), 1:n) && return nothing
-    error("sbimpl: reprocess: $column holds one latent value per fitted time, in ",
-        "the order of the fitted rows, and the new data has other times. Its path ",
-        "does not carry to them, and a forecast of it is not supported. Keep the ",
-        "fitted times (or the first of them, in their order), or use ",
+# A frozen replay evaluates the fitted latent values, so its rows must be the
+# fitted ones from the first on: the leading part of a path is that path, and of
+# a Gaussian process that process (its Cholesky factor is lower triangular).
+function _sb_check_latent_rows(e::PreprocEntry, columns::Tuple)
+    term = e.const_.term
+    spelled = "`$term($(join(e.raw_ref, ", ")))`"
+    all(raw -> raw isa AbstractVector, columns) || error(
+        "sbimpl: reprocess: the columns of $spelled must be vectors")
+    all(zip(columns, e.const_.columns)) do (raw, fitted)
+        n = length(raw)
+        n <= length(fitted) && all(i -> isequal(raw[i], fitted[i]), 1:n)
+    end && return nothing
+    path = term in (:ar, :dar)
+    error("sbimpl: reprocess: $spelled holds one latent value per fitted ",
+        path ? "time" : "row", ", in the order of the fitted rows, and the new data has other ",
+        path ? "times. Its path does not carry to them, and a forecast of it is not " *
+               "supported. Keep the fitted times" :
+               "values of $(join(string.("`", e.raw_ref, "`"), ", ")). Its latent values " *
+               "do not carry to them. Keep the fitted rows",
+        " (or the first of them, in their order), or use ",
         "`freeze_constants=false` to rebuild the term for a new fit.")
 end
+_sb_replay_latent_columns(e::PreprocEntry, df) =
+    map(source -> _brm_df_column(df, source), e.raw_ref)
 
 # `ar(time; p=1)` AR(1) residual submodel. Routes to `_sb_ar1`, which owns the
 # phi / epsilon parameters and returns the per-row u[t] as a single length-N
@@ -12738,7 +12710,7 @@ _sb_predictor_term!(stmts, data, ::typeof(ar), t; target=nothing, kwargs...) = b
     # for named data columns, but be defensive -- the submodel uses it as a
     # length probe via `num_elements(time)`.
     data[xname] = prepared.state.time
-    _sb_record_path_times!(data, :ar, xname, prepared.state.time)
+    _sb_record_latent_rows!(data, :ar, (xname,), (prepared.state.time,))
     # Namespace the AR(1) column (and thus the `_sb_ar1` phi/epsilon parameters it
     # owns) by the RESPONSE, not just the time column: two `ar(time; p=1)` terms
     # over the SAME time axis on different responses (e.g. a shared-Rt model with
@@ -12759,7 +12731,7 @@ _sb_predictor_term!(stmts, data, ::typeof(dar), t;
     prepared = _brm_prepare_term(t, target,
         (; data=Dict{Symbol,Any}(xname => raw)))
     data[xname] = prepared.state.time
-    _sb_record_path_times!(data, :dar, xname, prepared.state.time)
+    _sb_record_latent_rows!(data, :dar, (xname,), (prepared.state.time,))
     col_name = Symbol(:dar_, target, :_, xname)
     submodel = _sb_dar_submodel_expr(term_overrides, t)
     push!(stmts, Expr(:call, :~, col_name, _sb_term_model_call(
@@ -12919,6 +12891,18 @@ _sb_predictor_term!(stmts, data, ::typeof(car), t;
         submodel, term_overrides, t; data, stem=col_name, keys_...)))
     col_name
 end
+
+# `fit(values)`, where RKBRMI resolves a formula's coefficient names here. On its
+# frozen replay (`_brm_frozen_replay`) this is the fit the shared design reads
+# under the same key, since the replay's rows can be too few or lack a level.
+# Nothing is recorded, and a state without that fit reads the rows.
+function _sb_named_fit(fit, tag::Symbol, source::Symbol, values, training)
+    replay = _brm_frozen_replay()
+    (isnothing(replay) || source in replay.resample) && return fit(values)
+    isnothing(replay.fits) && return fit(training(replay.training))
+    haskey(replay.fits, (tag, source)) ? replay.fits[(tag, source)] : fit(values)
+end
+
 # Vector-wise wrapper predictors: `zscale`, `standardize`, and `center`
 # need the whole inner column to compute (mean / sd are not element-wise),
 # so the generic broadcast-based fallback in `_sb_materialize_vec` won't
@@ -12949,7 +12933,9 @@ for (fn, kind, fitf, applyf) in (
         _sb_claim_generated_name!(data, cn, $(QuoteNode(kind)), inner)
         frozen = _sb_frozen_preproc_entry(data, cn, $(QuoteNode(kind)), inner)
         v = _sb_term_rows(_sb_materialize_vec(inner), inner)
-        c = isnothing(frozen) ? $fitf(v) : frozen.const_
+        c = isnothing(frozen) ? _sb_named_fit($fitf, $(QuoteNode(kind)), cn, v,
+            training -> collect(Float64, _brm_replay_expression(inner, training))) :
+            frozen.const_
         v_t = $applyf(c, v)
         data[cn] = v_t
         _sb_record_preproc!(data, cn, PreprocEntry($(QuoteNode(kind)), c, inner, false))
@@ -13264,6 +13250,11 @@ end
 # An indexed read `x[i]` has its index's row axis; `x` holds one value per group.
 _n_obs_name_deep(t::ExprColumn{typeof(getindex)}, data) =
     length(getargs(t)) == 2 ? _n_obs_name_deep(last(getargs(t)), data) :
+        invoke(_n_obs_name_deep, Tuple{ExprColumn,Any}, t, data)
+# So has a field read at positions: the axes of `hsgp(x, z; at=pos)` are a
+# table of locations, and `pos` has the rows.
+_n_obs_name_deep(t::ExprColumn{typeof(hsgp)}, data) =
+    haskey(getkwargs(t), :at) ? _n_obs_name_deep(getkwargs(t).at, data) :
         invoke(_n_obs_name_deep, Tuple{ExprColumn,Any}, t, data)
 
 # Tier 1c of the intercept length probe (see `_sb_predictor_col(::Int, …)`):
@@ -13684,6 +13675,14 @@ _sb_lik_stan_exprs!(stmts, target, name, arg_exprs) =
 _sb_lik_stan!(stmts, target, name::Symbol, args, data) =
     _sb_lik_stan_exprs!(
         stmts, target, name, map(a -> _sb_scalar_expr(a, data), args))
+
+# The response of a continuous law is a vector of reals in Stan, also when the
+# data hold whole numbers, such as delays in days.
+function _sb_real_response!(data, target)
+    response = get(data, target, nothing)
+    response isa AbstractVector{<:Integer} && (data[target] = Float64.(response))
+    nothing
+end
 
 # `y ~ OrderedLogistic(eta)`: cumulative-link ordinal likelihood. Allocates
 # `ordered[K-1]` cutpoints (K = max(y)) with a std_normal prior via typed-LHS,
@@ -14130,6 +14129,7 @@ function _sb_lik_family!(stmts, target, ::Type{<:InverseGaussian}, args, data)
         "`InverseGaussian(mu, lambda)`, got $(length(args)) positional arguments")
     arg_exprs = map(a -> _sb_scalar_expr(a, data), args)
     mu, lambda = _sb_stan_dist_args(InverseGaussian, arg_exprs)
+    _sb_real_response!(data, target)
     _sb_validate_inverse_gaussian!(data, target, mu, lambda)
     _sb_lik_stan_exprs!(stmts, target, :brm_inverse_gaussian, (mu, lambda))
 end
@@ -14576,6 +14576,7 @@ end
 function _sb_lik_composed!(stmts, target, wrapper, producer,
                            args, kwargs::NamedTuple, data)
     base = _sb_composed_family(wrapper, args)
+    base.kind === :continuous && _sb_real_response!(data, target)
     lower, upper = _sb_wrapper_bounds(wrapper, args, kwargs)
 
     isnothing(lower) && isnothing(upper) && error(
@@ -15139,7 +15140,12 @@ function _sb_lik_family!(stmts, target, ::typeof(family_by), args, data)
         "sbimpl: the `family_by` code of `$target` must be data or an expression over data only")
     _brm_family_by_check_code(target, value, K, value isa AbstractVector ? n_obs : nothing;
         prefix="sbimpl")
-    code = _sb_family_by_code!(data, target, code, value)
+    source = code
+    code = _sb_family_by_code!(data, target, source, value)
+    # The codes of an expression over the data belong to the rows, so a replay
+    # evaluates it on its own (a named column replays as itself).
+    source isa ExprColumn && _sb_record_preproc!(data, code,
+        PreprocEntry(:family_by_code, (; target, n_laws=K), source, false))
     discrete = last(first(shapes)) === Distributions.Discrete
     if discrete
         _sb_mixture_coerce_discrete!(data, target)

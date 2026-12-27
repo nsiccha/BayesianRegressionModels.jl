@@ -9,6 +9,7 @@ const PRODUCT_DATA = (;
     z=Union{Missing,Float64}[missing, 0.6, 1.4, missing, 0.9],
     y=[0.2, -0.3, 0.7, 0.1, -0.6],
 )
+# `x * z` of two columns is `x + z + x & z`, and a repeated term counts once.
 const COMPLETED_PRODUCT = @brm begin
     mi(x) .~ Normal.(0, 1)
     mi(z) .~ LogNormal.(0, 0.5)
@@ -77,7 +78,11 @@ const STANDARDIZED_COMPLETED_CATEGORY = @brm begin
     y .~ Normal.(mu, 1)
 end
 
-function product_reference(q, names, df; z_modelled=true)
+# The predictor's columns: the main effects of `x * z + squared * z` beside its two
+# interactions, or the interactions alone.
+star_columns(x, z, squared) = (x, z, x .* z, squared, squared .* z)
+interaction_columns(x, z, squared) = (x .* z, squared .* z)
+function product_reference(q, names, df; z_modelled=true, columns=interaction_columns)
     at = Dict(zip(names, q))
     function complete(raw, stem, positive)
         j = 0
@@ -90,9 +95,10 @@ function product_reference(q, names, df; z_modelled=true)
         end for value in raw]
     end
     x, z = complete(df.x, "x", false), complete(df.z, "z", true)
-    beta = [at["pop_mu_beta_pop.$i"] for i in 1:3]
     squared = x .* x
-    mu = beta[1] .+ beta[2] .* x .* z .+ beta[3] .* squared .* z
+    terms = columns(x, z, squared)
+    beta = [at["pop_mu_beta_pop.$i"] for i in 1:1+length(terms)]
+    mu = beta[1] .+ sum(beta[2:end] .* terms)
     pointwise = logpdf.(Normal.(mu, 1), df.y)
     z_lp = z_modelled ? sum(logpdf.(LogNormal(0, 0.5), z)) +
         sum((at["z_y_mis.$j"] for j in 1:count(ismissing, df.z)); init=0.0) : 0.0
@@ -101,20 +107,21 @@ function product_reference(q, names, df; z_modelled=true)
     (; lp, x, z, squared, mu, pointwise)
 end
 
-function product_oracle(sb, df; z_modelled=true)
+function product_oracle(sb, df; z_modelled=true, columns=interaction_columns)
     problem = StanBlocks.stan_instantiate(sb.model)
     names = BridgeStan.param_unc_names(problem.model)
-    @test length(names) == 3 + count(ismissing, df.x) + count(ismissing, df.z)
+    @test length(names) == 1 + length(columns(1.0, 1.0, 1.0)) +
+        count(ismissing, df.x) + count(ismissing, df.z)
     descriptor = brm_descriptor(sb)
     full_names = BridgeStan.param_names(problem.model; include_tp=true, include_gq=true)
     for shift in (0.0, 0.13, -0.19)
         q = [shift + 0.11 * (i - 4) for i in eachindex(names)]
-        expected = product_reference(q, names, df; z_modelled)
+        expected = product_reference(q, names, df; z_modelled, columns)
         lp, gradient = BridgeStan.log_density_gradient(problem.model, q;
             propto=false, jacobian=true)
         @test lp ≈ expected.lp atol=1e-9 rtol=0
         fd = BRM_PRODUCT._sb_central_diff(
-            v -> product_reference(v, names, df; z_modelled).lp, q, 1e-6)
+            v -> product_reference(v, names, df; z_modelled, columns).lp, q, 1e-6)
         @test gradient ≈ fd atol=3e-7 rtol=3e-7
         full = BridgeStan.param_constrain(problem.model, q;
             include_tp=true, include_gq=true, rng=BridgeStan.StanRNG(problem.model, 71))
@@ -128,16 +135,20 @@ end
 
 @stestset "completed numeric products and interactions have independent density and output oracles" begin
     original = deepcopy(PRODUCT_DATA)
-    artifacts = map((COMPLETED_PRODUCT, COMPLETED_INTERACTION, COMPLETED_ALIASES)) do builder
+    artifacts = map((COMPLETED_PRODUCT => star_columns,
+            COMPLETED_INTERACTION => interaction_columns,
+            COMPLETED_ALIASES => interaction_columns)) do (builder, columns)
         sb = SBBRMI(builder(PRODUCT_DATA); mod=@__MODULE__, total_groups=())
         code = StanBlocks.stan_code(sb)
         @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
-        @test length(popcoefnames(sb.parent, :mu)) == 3
+        @test length(popcoefnames(sb.parent, :mu)) == 1 + length(columns(1.0, 1.0, 1.0))
         @test all(label -> occursin(r"^[A-Za-z][A-Za-z0-9_]*$", String(label)),
             popcoefnames(sb.parent, :mu))
-        product_oracle(sb, PRODUCT_DATA)
+        product_oracle(sb, PRODUCT_DATA; columns)
         sb
     end
+    @test popcoefnames(artifacts[1].parent, :mu) ==
+        [:Intercept, :x, :z, :int_x_x_z, :squared, :int_squared_x_z]
     @test popcoefnames(artifacts[2].parent, :mu) ==
         [:Intercept, :int_x_x_z, :int_squared_x_z]
     @test isequal(PRODUCT_DATA, original)
@@ -147,37 +158,41 @@ end
     changed = merge(PRODUCT_DATA, (;
         x=Union{Missing,Float64}[0.9, missing, -0.6, 1.8, missing],
         z=Union{Missing,Float64}[missing, 0.8, 1.7, missing, 1.1]))
-    for builder in (COMPLETED_PRODUCT, COMPLETED_INTERACTION)
+    for (builder, columns) in (COMPLETED_PRODUCT => star_columns,
+                               COMPLETED_INTERACTION => interaction_columns)
         sb = SBBRMI(builder(PRODUCT_DATA); mod=@__MODULE__, total_groups=())
         replay = reprocess(sb, changed)
         @test popcoefnames(replay.parent, :mu) == popcoefnames(sb.parent, :mu)
         @test StanBlocks.stan_code(replay) == StanBlocks.stan_code(sb)
         @test replay.data[:x_obs] == [0.9, -0.6, 1.8]
         @test replay.data[:z_obs] == [0.8, 1.7, 1.1]
-        product_oracle(replay, changed)
+        product_oracle(replay, changed; columns)
     end
 end
 
 @stestset "completed products retain gradients with an observed numeric operand" begin
     df = merge(PRODUCT_DATA, (; z=coalesce.(PRODUCT_DATA.z, 1.0)))
-    for builder in (SINGLE_COMPLETED_PRODUCT, SINGLE_COMPLETED_INTERACTION)
+    for (builder, columns) in (SINGLE_COMPLETED_PRODUCT => star_columns,
+                               SINGLE_COMPLETED_INTERACTION => interaction_columns)
         sb = SBBRMI(builder(df); mod=@__MODULE__, total_groups=())
         @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
-        @test length(popcoefnames(sb.parent, :mu)) == 3
-        product_oracle(sb, df; z_modelled=false)
+        @test length(popcoefnames(sb.parent, :mu)) == 1 + length(columns(1.0, 1.0, 1.0))
+        product_oracle(sb, df; z_modelled=false, columns)
     end
 end
 
 @stestset "observed numeric products compile and explicit coefficients retain assignment semantics" begin
     df = (; x=[0.4, 0.7, -0.8, 1.3, -0.2], z=[1.1, 0.6, 1.4, 0.5, 0.9], y=PRODUCT_DATA.y)
-    for builder in (OBSERVED_PRODUCT, OBSERVED_INTERACTION)
+    for (builder, terms) in (OBSERVED_PRODUCT => (df.x, df.z, df.x .* df.z),
+                             OBSERVED_INTERACTION => (df.x .* df.z,))
         sb = SBBRMI(builder(df); mod=@__MODULE__, total_groups=())
         @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
         problem = StanBlocks.stan_instantiate(sb.model)
         names = BridgeStan.param_unc_names(problem.model)
-        q = [0.17, -0.31]
+        q = [0.17, -0.31, 0.23, 0.08][1:1+length(terms)]
         at = Dict(zip(names, q))
-        mu = at["pop_mu_beta_pop.1"] .+ at["pop_mu_beta_pop.2"] .* df.x .* df.z
+        mu = at["pop_mu_beta_pop.1"] .+
+            sum(at["pop_mu_beta_pop.$(i + 1)"] .* terms[i] for i in eachindex(terms))
         expected = sum(logpdf.(Normal(), q)) + sum(logpdf.(Normal.(mu, 1), df.y))
         @test BridgeStan.log_density(problem.model, q; propto=false) ≈ expected atol=1e-9 rtol=0
     end
@@ -249,7 +264,9 @@ end
     @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
     problem = StanBlocks.stan_instantiate(sb.model)
     names = BridgeStan.param_unc_names(problem.model)
-    @test length(names) == 10
+    # Two scales, one correlation, four missing cells and four coefficients:
+    # `x * z + x & z` has its interaction once.
+    @test length(names) == 11
     function reference(q)
         at = Dict(zip(names, q))
         scales = exp.([at["L_scales.$i"] for i in 1:2])
@@ -269,8 +286,9 @@ end
                 completed[row, column] = raw[row]
             end
         end
-        beta = [at["pop_mu_beta_pop.$i"] for i in 1:3]
-        mu = beta[1] .+ (beta[2] + beta[3]) .* completed[:, 1] .* completed[:, 2]
+        beta = [at["pop_mu_beta_pop.$i"] for i in 1:4]
+        x, z = completed[:, 1], completed[:, 2]
+        mu = beta[1] .+ beta[2] .* x .+ beta[3] .* z .+ beta[4] .* x .* z
         lp = factor_prior + sum(logpdf(joint, collect(row)) for row in eachrow(completed)) + sum(logpdf.(Normal(), beta)) +
             sum(logpdf.(Normal.(mu, 1), df.y))
         (; lp, mu)

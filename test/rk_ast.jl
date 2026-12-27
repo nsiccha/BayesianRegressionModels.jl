@@ -637,8 +637,7 @@ strip_source_lines(x::Expr) = Expr(x.head,
     end
     emitted = BRM._rk_emit_ast(BRM._brm_rk_plan(model))
     # The population component owns its coefficient vector, as SBBRMI's popefs.
-    # Its docstring aside (testset "every definition BRM emits is documented",
-    # test/rk_jax_models.jl).
+    # Its docstring aside (`check_documented`, test/rk_jax_parity.jl).
     @test strip_source_lines.(BRM._brm_undoc.(emitted.defs)) == [strip_source_lines(:(
         brm_population_effects(X, ncoef, loc, scale) = begin
             beta_pop[1:ncoef] .~ Normal.(loc, scale)

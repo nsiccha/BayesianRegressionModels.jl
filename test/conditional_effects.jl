@@ -13,9 +13,7 @@
 #   6. summaries        — tested separately in summarize_draws.jl
 #   7. error paths      — every fail-closed branch, all compile-free
 #
-# Run: julia --project=. test/conditional_effects.jl
-# (Everything here resolves in the root env: BRM + BridgeStan +
-# Distributions. No sampler, no test-env bootstrap.)
+# Run: julia --project=test test/conditional_effects.jl
 #
 # Exactly ONE Stan program is compiled (eleven outcomes sharing one source);
 # every error path is exercised without instantiating.
@@ -23,6 +21,8 @@
 using Test
 using BayesianRegressionModels
 using StanBlocks
+# The mean-predictor checks construct RKBRMI even when this file runs alone.
+import ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsDistributionKernels
 using BridgeStan
 using Distributions: Gamma, Weibull, quantile
 using LogExpFunctions: logistic
@@ -611,4 +611,27 @@ end
                                   response=:y, target=:predictive, seed=7)
     @test size(fpred.draws) == (8, 6)
     @test all(isfinite, fpred.draws)
+end
+
+@testset "means: only the arguments of the mean choose the linear predictor" begin
+    data = (; x=[-1.0, 0.0, 0.5, 1.0], y=[0.1, 0.4, 0.2, 0.9], k=[1, 0, 3, 2])
+    grid = (; x=[0.0, 1.0])
+    unc = [0.1 0.2 0.3 0.4; -0.2 0.5 0.1 0.0]
+    normal = RKBRMI(@brm data begin
+        mu ~ 1 + x
+        log(sigma) ~ 1 + x
+        y .~ Normal.(mu, sigma)
+    end)
+    means = brm_conditional_draws(normal, unc, grid)
+    @test means.logical === :mu
+    @test means.draws == brm_conditional_draws(
+        normal, unc, grid; scale=:link, logical=:mu).draws
+    @test_throws "not a mean predictor" brm_conditional_draws(
+        normal, unc, grid; logical=:sigma)
+    counts = RKBRMI(@brm data begin
+        log(m) ~ 1 + x
+        log(phi) ~ 1 + x
+        k .~ NegativeBinomial2.(m, phi)
+    end)
+    @test brm_conditional_draws(counts, unc, grid).logical === :m
 end

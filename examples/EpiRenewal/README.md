@@ -45,22 +45,30 @@ page's fits and figures are this package's fits and figures.
 | reporting delay | `delay(pmf, I, past)` |
 | a delay of a series with nothing before day 1 (one population, or `T × P` patches) | `delay(pmf, I)` |
 | negative-binomial counts with a row mask (a forecast is a mask) | `cases ~ nb_cases(Y, cluster, observed)` |
-| linelist delays, doubly interval-censored and right-truncated | `delay ~ censored_delay(mu, sigma, window)` |
+| linelist delays, doubly interval-censored and right-truncated (BayesianRegressionModels' family) | `delay .~ double_interval_censored.(LogNormal(mu, sigma), Uniform(0, 1), nothing, window; interval=1)` |
 | daily masses of a continuous delay (BayesianRegressionModels' closed form for LogNormal, Gamma and Weibull, with sampled parameters too; a quadrature for other laws) | `censored_pmf(dist; D, drop_zero)` |
 | the distribution of the sum of two delays (infection to onset, then onset to report), whole or capped at `D` days | `convolve_delays(first, second; D)` |
 | sort and validate a frame | `epi_frame(rows; time, by)` |
 
 ## The kernel comes first, as a vector or as a function
 
-Every operator takes its kernel as the **first** argument, so it can also be a
-`do` block — and a function body may read **sampled parameters**, which a data
-vector cannot. This estimates the reporting delay inside the renewal model:
+Every operator takes its kernel as the **first** argument. A vector can be data or
+follow **sampled parameters**. This estimates the reporting delay inside the
+renewal model:
 
 ```julia
 mu_delay    ~ Normal(1.5, 0.2)
 sigma_delay ~ Normal(0.5, 0.1; lower=0.0)
+masses = censored_pmf(LogNormal(mu_delay, sigma_delay); D=15)  # lags 0 … 14
+Y = delay(masses, I, past)
+```
+
+The kernel can also be a `do` block, for masses with a formula of the lag:
+
+```julia
+p_delay ~ Beta(2.0, 4.0)
 Y = delay(I, past, 15) do d                                   # d = 0 … 14
-    censored_lognormal_mass(d, mu_delay, sigma_delay, 15)
+    p_delay * (1 - p_delay)^d / (1 - (1 - p_delay)^15)
 end
 ```
 

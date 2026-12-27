@@ -717,13 +717,28 @@ function _rk_cpp_emitted_assignments(emitted::_RKEmittedProgram)
     assignments
 end
 
+# Whether `rk` holds a fit's preprocessing on other rows (`reprocess`). A replay
+# that keeps the fit's kernel says so. One with a kernel of its own (resampled
+# groups) keeps the fit's declaration, whose columns are then not the bound ones.
+function _rk_replays_fit(rk::RKBRMI, decl_raw::AbstractDict{Symbol}, raw_inputs::NamedTuple)
+    rk.fitted === nothing && rk.generated_design === nothing &&
+        rk.model_plan === rk.plan || return true
+    any(keys(raw_inputs)) do name
+        bound, declared = getproperty(raw_inputs, name), get(decl_raw, name, nothing)
+        bound isa AbstractArray{<:Real} && declared isa AbstractArray{<:Real} &&
+            !isequal(bound, declared)
+    end
+end
+
 function _rk_first_fit_data_plan(rk::RKBRMI, raw_inputs::NamedTuple,
         full_inputs::NamedTuple, emitted::Union{Nothing,_RKEmittedProgram}=nothing)
-    rk.fitted === nothing || throw(ArgumentError(
-        "first-fit C++ data entry: `rk` is a data-free frozen replay (`BRMFittedState`); " *
-        "use `replay=true` for frozen replay or export from a first-fit `RKBRMI`"))
     reg = _rk_regression(rk.plan)
     decl_raw = _rk_cpp_raw_decl_columns(brm_source(rk))
+    _rk_replays_fit(rk, decl_raw, raw_inputs) && throw(ArgumentError(
+        "first-fit C++ data entry: `rk` is a frozen replay (`reprocess`, or a " *
+        "`BRMFittedState`), which keeps the preprocessing of its fit, and this entry " *
+        "computes it from the rows it is given; use `replay=true` for the frozen " *
+        "replay or export from a first-fit `RKBRMI`"))
     recipes = Dict{Symbol,_RKFirstFitRecipe}()
     serial = Ref(0)
     _rk_cpp_collect_recipes!(recipes, rk.plan, reg, decl_raw, raw_inputs, serial)

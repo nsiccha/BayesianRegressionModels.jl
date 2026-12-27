@@ -199,7 +199,7 @@ sd_pen_coordinates(p) = [x for x in brm_description_components(p.distribution)
     md = brm_description_markdown(r)
     @test occursin("coordinatewise `exponential`", md)
     @test occursin("This vector prior is a product of independent per-coordinate priors.", md)
-    @test occursin("\\left[\\operatorname{Exponential}_{\\mathrm{rate}}(0.3333333333333333);\\ " *
+    @test occursin("\\left[\\operatorname{Exponential}_{\\mathrm{rate}}(0.3333);\\ " *
                    "\\operatorname{Exponential}_{\\mathrm{rate}}(1.0);\\ " *
                    "\\operatorname{Exponential}_{\\mathrm{rate}}(2.0)\\right]", md)
 
@@ -261,6 +261,35 @@ end
         @test !occursin("restricted", markdown)
         @test StanBlocks.stan_code(sb) == code
     end
+end
+
+@testset "long bounded blocks print only the coordinate laws" begin
+    bounded = @brm TENSOR_DATA begin
+        mu ~ 1 + t2(x, z)
+        sd(:, t2(x, z), rr) ~ restricted(Normal(0.1357913579, 1.23456789);
+                                           lower=0.123456789, upper=2.987654321)
+        sd(:, t2(x, z), rn) ~ restricted(Normal(0.987654321, 1.23456789);
+                                           lower=0.123456789, upper=2.987654321)
+        sd(:, t2(x, z), nr) ~ Exponential(0.5)
+        y .~ Normal.(mu, 1.0)
+    end
+    sb = SBBRMI(bounded; mod=@__MODULE__, total_groups=())
+    report = brm_description(sb; digits=nothing)
+    @test report.complete
+    index = only(findall(p -> p.id == (:parameter, :t2_mu_x_z, :sd_pen), report.priors))
+    markdown = brm_description_markdown(report)
+    @test count("[0.123456789,2.987654321]", markdown) == 2
+    @test !occursin("\\xi_{P$(index),", markdown)
+
+    # Render the same law on the right of an observation. Its one equation
+    # must still show both bounds, with no extra definition of the raw call.
+    obs = only(c for c in report.components if c.kind === :observation)
+    law = report.priors[index].distribution
+    component = BRMDescriptionComponent(obs.id, obs.kind, obs.callable,
+        (first(obs.arguments), law), obs.keywords, obs.axes, obs.outputs, obs.priors,
+        obs.fitted_constants, (law,), obs.provenance, obs.notation, obs.bindings)
+    equation = only(BRM._brmd_builtin_fragment(component).equations)
+    @test count("[0.123456789,2.987654321]", equation) == 2
 end
 
 @testset "sum-to-zero blocks retain their explicit gap" begin

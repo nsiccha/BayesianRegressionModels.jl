@@ -88,19 +88,21 @@ y1 .~ Normal.(loc, err)
 
     @include pipeline = PipelineRoutes()
 
-    # Library of SLIC submodels shipped by BRM (sbimpl.jl). Each entry is
-    # a `_sb_*` SlicModel that the @brm macro can route to (priors,
-    # predictor terms, missing-data response, ...). Sourced by reflection
-    # over the BayesianRegressionModels module rather than a hand-curated
-    # list -- new submodels added in sbimpl.jl show up automatically.
+    # Library of SLIC submodels shipped by BRM. Each entry is a `_sb_*`
+    # SlicModel that the @brm macro can route to (priors, predictor terms,
+    # missing-data response, ...). They belong to BRM's StanBlocks extension
+    # and are found by reflection over it rather than a hand-curated list, so
+    # new submodels show up automatically.
     @include library = begin
-        # Reflection: every `_sb_*` binding in BRM that's a SlicModel.
-        # Sorted alphabetically for stable display.
+        # Reflection: every `_sb_*` binding in the extension that's a
+        # SlicModel. Sorted alphabetically for stable display.
         slic_submodels() = begin
+            extension = Base.get_extension(BayesianRegressionModels,
+                :BayesianRegressionModelsStanBlocksExt)
             entries = Pair{Symbol,Any}[]
-            for n in names(BayesianRegressionModels; all=true)
-                startswith(string(n), "_sb_") || continue
-                v = getproperty(BayesianRegressionModels, n)
+            for n in names(extension; all=true)
+                startswith(string(n), "_sb_") && isdefined(extension, n) || continue
+                v = getfield(extension, n)
                 v isa StanBlocks.SlicModel || continue
                 push!(entries, n => v)
             end
@@ -112,7 +114,7 @@ y1 .~ Normal.(loc, err)
             h.p(
                 "Reusable ",
                 h.code("StanBlocks.@slic"),
-                " submodels exported by ",
+                " submodels that ship with ",
                 h.code("BayesianRegressionModels"),
                 ". The ",
                 h.code("@brm"),

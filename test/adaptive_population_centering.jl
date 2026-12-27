@@ -214,8 +214,8 @@ start_point(n; shift=0.0) = 0.6 .* sin.((1:n) .+ shift) .+ 0.1 .* cos.(3 .* (1:n
 
 # The wrapper with cells against the one without at each cell's mapped value.
 function check_against_reference(model, problem, blocks, n)
-    with = adaptive_centering_problem(model, problem, AD)
-    without = adaptive_centering_problem(model, problem, AD; population=false)
+    with = adaptive_centering_problem(model, problem, AD; block_means=false)
+    without = adaptive_centering_problem(model, problem, AD; block_means=false, population=false)
     pop = [only(b.effects) for b in blocks]
     ir = WarmupHMC.reparametrizer(with)
     @test first.(ir.pairs)[1:length(pop)] == pop
@@ -255,8 +255,8 @@ end
 # The learned order with cells: the per-pair wrapper's map in the declared
 # order, and an exact inverse, density and gradient in a permuted one.
 function check_learned(model, problem, n)
-    declared = adaptive_centering_problem(model, problem, AD)
-    learned = adaptive_centering_problem(model, problem, AD; ranef_order=:learned)
+    declared = adaptive_centering_problem(model, problem, AD; block_means=false)
+    learned = adaptive_centering_problem(model, problem, AD; block_means=false, ranef_order=:learned)
     il = WarmupHMC.reparametrizer(learned)
     @test il isa AC_EXT.BRMOrderedCenteringReparametrization
     x = start_point(n)
@@ -425,7 +425,7 @@ end
     stan_name(s) = isnothing(s) ? nothing : replace(s, "pop_mu.beta_pop" => "pop_mu_beta_pop")
     function locations(model, f, population)
         cells = adaptive_centering_cells(model, f.names; population).cells
-        wrapped = adaptive_centering_problem(model, f.problem, AD; population)
+        wrapped = adaptive_centering_problem(model, f.problem, AD; block_means=false, population)
         controls = adaptive_centering_controls(wrapped, model)
         name(i) = iszero(i) ? nothing : stan_name(f.names[i])
         matched = Dict((r.level, r.term) => name(r.location.coefficient)
@@ -456,7 +456,7 @@ end
     # cell with prior location 0.3; the random intercepts' locations project the
     # group-level `z` coefficient and the factor's, also cells.
     f = sb_fixture(:normal_scale)
-    rows = adaptive_centering_controls(adaptive_centering_problem(f.sb, f.problem, AD), f.sb)
+    rows = adaptive_centering_controls(adaptive_centering_problem(f.sb, f.problem, AD; block_means=false), f.sb)
     pop = Dict(r.term => r.name for r in rows if r.family === :pop)
     reads(r, name) = r.location !== nothing && name in strip.(last.(split.(
         split(r.location, " + "), "*"; limit=2)))
@@ -469,7 +469,7 @@ end
               intercepts)
     for name in (:joint, :whole), f in (sb_fixture(name), rk_fixture(name))
         model = haskey(f, :rk) ? f.rk : f.sb
-        rows = adaptive_centering_controls(adaptive_centering_problem(model, f.problem, AD), model)
+        rows = adaptive_centering_controls(adaptive_centering_problem(model, f.problem, AD; block_means=false), model)
         pop = [r.name for r in rows if r.family === :pop]
         ranef = filter(r -> r.family === :ranef, rows)
         @test all(r -> any(p -> reads(r, p), pop), ranef)
@@ -487,7 +487,7 @@ end
 
 @stestset "controls report, :midpoint and population = false" begin
     f = sb_fixture(:normal_scale)
-    adaptive = adaptive_centering_problem(f.sb, f.problem, AD)
+    adaptive = adaptive_centering_problem(f.sb, f.problem, AD; block_means=false)
     rows = adaptive_centering_controls(adaptive, f.sb)
     pop = filter(r -> r.family === :pop, rows)
     @test [r.term for r in pop] == [:x1, :z, Symbol("f[b]"), Symbol("f[c]"), Symbol("f[d]")]
@@ -498,24 +498,24 @@ end
     # `:midpoint` starts random-effect cells at 0.5 and leaves population cells
     # at the compiled frame.
     midpoint = adaptive_centering_controls(
-        adaptive_centering_problem(f.sb, f.problem, AD; centeredness=:midpoint), f.sb)
+        adaptive_centering_problem(f.sb, f.problem, AD; block_means=false, centeredness=:midpoint), f.sb)
     @test all(r -> r.c == r.target, filter(r -> r.family === :pop, midpoint))
     @test all(r -> r.c == 0.5, filter(r -> r.family === :ranef, midpoint))
     without = adaptive_centering_controls(
-        adaptive_centering_problem(f.sb, f.problem, AD; population=false), f.sb)
+        adaptive_centering_problem(f.sb, f.problem, AD; block_means=false, population=false), f.sb)
     @test !any(r -> r.family === :pop, without)
     @test [r.name for r in without] == [r.name for r in rows if r.family !== :pop]
-    @test_throws ArgumentError adaptive_centering_problem(f.sb, f.problem, AD;
+    @test_throws ArgumentError adaptive_centering_problem(f.sb, f.problem, AD; block_means=false,
                                                           population=:yes)
     # RKBRMI rows name its layout.
     r = rk_fixture(:r2d2_horseshoe)
-    rows = adaptive_centering_controls(adaptive_centering_problem(r.rk, r.problem, AD), r.rk)
+    rows = adaptive_centering_controls(adaptive_centering_problem(r.rk, r.problem, AD; block_means=false), r.rk)
     @test [(x.binding, x.term, x.name, x.target) for x in rows if x.family === :pop] ==
         [(b.ranef.binding, only(b.ranef.levels), r.names[only(b.effects)], b.target_c)
          for b in r.cells.blocks]
     # A model whose coefficients all have constant scales has no population row.
     c = sb_fixture(:constant)
-    rows = adaptive_centering_controls(adaptive_centering_problem(c.sb, c.problem, AD), c.sb)
+    rows = adaptive_centering_controls(adaptive_centering_problem(c.sb, c.problem, AD; block_means=false), c.sb)
     @test !any(r -> r.family === :pop, rows)
 end
 
@@ -527,7 +527,7 @@ end
         f = fixture(name)
         model = backend == "SBBRMI" ? f.sb : f.rk
         dir = mktempdir()
-        online = adaptive_centering_problem(model, f.problem, AD)
+        online = adaptive_centering_problem(model, f.problem, AD; block_means=false)
         fit = adaptive_warmup_mcmc(Xoshiro(0xfe1c24fa), online; n_draws=20, settings(dir)...)
         controls = WarmupHMC.reparam_controls(WarmupHMC.reparametrizer(online))
         @test all(c -> 0 <= last(c).c <= 1, controls)
@@ -537,7 +537,7 @@ end
         @test all(isfinite, fit.posterior_position)
         payload = deserialize(joinpath(dir, "cp_latest.jls"))
         @test payload.reparam_sources == controls
-        resumed = adaptive_centering_problem(model, f.problem, AD)
+        resumed = adaptive_centering_problem(model, f.problem, AD; block_means=false)
         refit = adaptive_warmup_mcmc(Xoshiro(1), resumed; n_draws=30, resume=true,
                                      settings(dir)...)
         @test size(refit.posterior_position, 2) >= 30
@@ -548,10 +548,10 @@ end
         # A checkpoint without the population cells does not resume into a
         # wrapper with them: the pair order differs.
         other = mktempdir()
-        plain = adaptive_centering_problem(model, f.problem, AD; population=false)
+        plain = adaptive_centering_problem(model, f.problem, AD; block_means=false, population=false)
         adaptive_warmup_mcmc(Xoshiro(2), plain; n_draws=5, settings(other)...)
         @test_throws ArgumentError adaptive_warmup_mcmc(Xoshiro(3),
-            adaptive_centering_problem(model, f.problem, AD); n_draws=5, resume=true,
+            adaptive_centering_problem(model, f.problem, AD; block_means=false); n_draws=5, resume=true,
             settings(other)...)
     end
 end
@@ -590,7 +590,7 @@ end
     # The random intercepts are centred on the intercept plus the slope times
     # each group's mean of `x`, so they read the slope cell.
     for (model, problem) in ((sb.sb, sb.problem), (rk.rk, rk.problem))
-        rows = adaptive_centering_controls(adaptive_centering_problem(model, problem, AD), model)
+        rows = adaptive_centering_controls(adaptive_centering_problem(model, problem, AD; block_means=false), model)
         slope = only(r.name for r in rows if r.family === :pop)
         intercepts = filter(r -> r.family === :ranef, rows)
         @test !isempty(intercepts) &&
@@ -601,5 +601,5 @@ end
     @test isempty(f.cells.blocks)
     @test [(u.predictor, u.coefficient) for u in f.cells.unsupported] == [(:mu, :*)]
     @test occursin("sampled `s`", only(f.cells.unsupported).reason)
-    @test_logs (:warn, r"mu\.\*: its coefficients' prior reads the sampled `s`") match_mode=:any adaptive_centering_problem(f.sb, f.problem, AD)
+    @test_logs (:warn, r"mu\.\*: its coefficients' prior reads the sampled `s`") match_mode=:any adaptive_centering_problem(f.sb, f.problem, AD; block_means=false)
 end

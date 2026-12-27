@@ -122,4 +122,9 @@ end
     sb = SBBRMI(one_formula(data); mod=@__MODULE__)
     @test size(sb.data[:PHI_hsgp_x_z], 1) == 4
     @test occursin("[pos]", StanBlocks.stan_code(sb.model))
+    # The intercept has one value per row, not one per location, so the
+    # program evaluates.
+    stan = StanBlocks.stan_instantiate(sb)
+    lp, grad = LogDensityProblems.logdensity_and_gradient(stan, zeros(LogDensityProblems.dimension(stan)))
+    @test isfinite(lp) && all(isfinite, grad)
 end

@@ -166,9 +166,6 @@ probe_index(data) = [findfirst(==(g), PROBES) for g in data.probe]
 
 rows_of(data, rows) = map(column -> column[rows], data)
 
-rk_density(backend, u) = LogDensityProblems.logdensity(
-    rk_logdensity_problem(backend; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
-
 @testset "AR1Normal" begin
     @testset "groups: the indices of each group" begin
         @test groups(["b", "a", "b", "a"]; order=[4, 9, 1, 2]) == [[4, 2], [3, 1]]

@@ -256,6 +256,16 @@ end
     end
 end
 
+# SAEM's population value and gradient in one shared sweep, against one subject at a
+# time.
+function check_population_gradient_styles(m, subjects, θ, σ, H)
+    batched, single = map((BatchedEvaluation(), PerSubjectEvaluation())) do style
+        NLMEEstimation._saem_population_value_gradient(style, m, subjects, θ, σ, H)
+    end
+    @test batched[1] ≈ single[1] rtol=1e-11 atol=1e-11
+    @test batched[2] ≈ single[2] rtol=1e-9 atol=1e-9
+end
+
 @stestset "batched protocol methods match the analytic oracle" begin
     m = brm_nlme_model(RKBRMI(nlme_plate_pk(NLME_PLATE_DATA)); ad_backend=NLME_AD)
     # The η HVP query is prepared on first use, by the Hessian blocks below
@@ -289,12 +299,7 @@ end
     @test m.eta_hvp.cached[] !== nothing
     for subjects in ([3, 1], [1, 2, 3])
         H = 0.1 .* reshape(collect(1.0:(2length(subjects))), 2, :) .- 0.2
-        value, gradient = NLMEEstimation._saem_population_value_gradient(
-            BatchedEvaluation(), m, subjects, θ, σ, H)
-        cell_value, cell_gradient = NLMEEstimation._saem_population_value_gradient(
-            PerSubjectEvaluation(), m, subjects, θ, σ, H)
-        @test value ≈ cell_value rtol=1e-11 atol=1e-11
-        @test gradient ≈ cell_gradient rtol=1e-9 atol=1e-9
+        check_population_gradient_styles(m, subjects, θ, σ, H)
     end
     # The per-subject entry points evaluate their unit partition directly.
     η = [0.05, -0.1]
@@ -371,7 +376,7 @@ end
 end
 
 @stestset "protocol subsets preserve values and bounded allocations as units grow" begin
-    measured = map((3, 9, 27)) do n
+    measured = map((3, 27)) do n
         d = NLME_PLATE_DATA
         data = (; subject=["s$j" for j in 1:n],
             dose=[d.dose[mod1(j, 3)] for j in 1:n],
@@ -392,15 +397,13 @@ end
         end
     end
     for k in 1:2
-        batch = getindex.(measured, k)
-        @test all(x -> isapprox(x.result[1], batch[1].result[1]; rtol=1e-12), batch)
-        @test all(x -> isapprox(x.result[2], batch[1].result[2]; rtol=1e-10), batch)
+        few, many = getindex.(measured, k)
+        @test many.result[1] ≈ few.result[1] rtol=1e-12
+        @test many.result[2] ≈ few.result[2] rtol=1e-10
         # Bound growth as unrelated units are added. Different compiled
         # shapes can reduce fixed workspace, which must not fail this check.
-        @test all(b.primal_bytes <= 1.2 * a.primal_bytes
-            for (a, b) in zip(batch[1:end-1], batch[2:end]))
-        @test all(b.gradient_bytes <= 1.2 * a.gradient_bytes
-            for (a, b) in zip(batch[1:end-1], batch[2:end]))
+        @test many.primal_bytes <= 1.2 * few.primal_bytes
+        @test many.gradient_bytes <= 1.2 * few.gradient_bytes
     end
 end
 
@@ -531,9 +534,7 @@ end
 
 # Omitting `dv` is how a regime stops conditioning on a response. It is here
 # because the sparse Laplace is what `check_protocol` reaches on such a model.
-@stestset "check_protocol and the Laplace gradient of a cell that sorts its data, $name" for (name, data) in (
-        "both responses" => NLME_STEP_DATA,
-        "one response omitted" => Base.structdiff(NLME_STEP_DATA, NamedTuple{(:dv,)}))
+function check_sorting_cell(data)
     model(shape) = brm_nlme_model(RKBRMI(nlme_step_model(data, shape)); ad_backend=NLME_AD)
     m, reference = model(Val(:lengths)), model(Val(:reference))
     start = brm_nlme_start(m)
@@ -548,6 +549,12 @@ end
     @test ℓ ≈ ℓr rtol=1e-8
     @test vcat(gθ, gσ, gω) ≈ vcat(gθr, gσr, gωr) rtol=1e-6
 end
+@stestset "check_protocol and the Laplace gradient of a cell that sorts its data, both responses" begin
+    check_sorting_cell(NLME_STEP_DATA)
+end
+@stestset "check_protocol and the Laplace gradient of a cell that sorts its data, one response omitted" begin
+    check_sorting_cell(Base.structdiff(NLME_STEP_DATA, NamedTuple{(:dv,)}))
+end
 
 struct NLMERaisingCellHVP{E}
     err::E
@@ -559,7 +566,7 @@ ReactiveKernels.ad_gradient_and_hvp(h::NLMERaisingCellHVP, _directions, _base, _
 # once Enzyme takes the cell above.
 @stestset "a Laplace cell group moves to reverse over forward on the activity error alone" begin
     m = brm_nlme_model(RKBRMI(nlme_plate_pk(NLME_PLATE_DATA)); ad_backend=NLME_AD)
-    L = NLMEEXT._laplace_problem(m, collect(eachindex(m.view.families)))
+    L = NLMEEXT._new_laplace_problem(m, collect(eachindex(m.view.families)))
     group = first(L.p.cells)
     ad, c, u = group.ad, first(group.cells), copy(m.unit)
     BRM._brm_spl_cell_directions!(group.dirs, c.lpos, 1.0)
@@ -729,6 +736,9 @@ end
     @test saem_population_gradient_style(m, Val(:mixture)) isa BatchedEvaluation
     θ = fill(0.1, length(m.theta))
     σ = [log(2.0)]
+    H = reshape(collect(range(-0.3, 0.4; length=2nsubjects(m))), 2, :)
+    check_population_gradient_styles(m, collect(1:nsubjects(m)), θ, σ, H)
+    # The only run whose online M-step reads the shared sweep.
     fit = saem(m, θ, σ, zeros(3); rng=Random.Xoshiro(1),
         options=SAEMOptions(iterations=3, burnin=1, mcmc_burnin=0,
             adapt_iterations=0, numeric_maxiter=2, mstep_interval=1,

@@ -83,5 +83,12 @@ const COORDINATES = [:sigma => "sigma", :mu_tau => "pop_mu_hs_tau",
             # Stan's half-Cauchy statements are `cauchy` densities on (0, ∞).
             check_consumer_stan(problem, stan, COORDINATES, rk, u; density_offset=3log(2))
         end
+        # `brm_coordinate_transport` finds the pairs stated by hand above.
+        transport = brm_coordinate_transport(rk, SBBRMI(brmi; mod=HorseshoeModels, total_groups=()),
+            BridgeStan.param_unc_names(stan.model))
+        @test Set(p.rk => p.stan for p in transport.pairs) == Set(COORDINATES)
+        @test transport.logdensity_offset == 3log(2)
+        @test brm_check_coordinate_transport(transport, rk, stan.model,
+            collect(range(-0.4, 0.6; length=6))).max_error <= 1e-12
     end
 end

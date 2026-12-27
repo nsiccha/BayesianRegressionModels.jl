@@ -132,13 +132,23 @@ end
         brmi = model((; x=[0.0, 1.0], y=[0.1, 0.9]))
         message = try SBBRMI(brmi); "no error" catch err sprint(showerror, err) end
         println("NAMES ", occursin("needs StanBlocks", message) && occursin("using StanBlocks", message))
-        @eval using StanBlocks
+        # Enter this function before the extension adds its signature method.
+        function late_shape()
+            @eval using StanBlocks
+            shift = @eval begin
+                StanBlocks.@deffun late_shift(x::vector[n], a::real)::vector[n] = x + a
+                late_shift
+            end
+            size(BRM._brm_probe_call(shift, ([1.0, 2.0], 0.5), (;)))
+        end
+        println("LATE ", late_shape() == (2,))
         println("EXT ", Base.get_extension(BRM, :BayesianRegressionModelsStanBlocksExt) !== nothing)
         sb = Base.invokelatest(SBBRMI, brmi)
         println("BUILT ", sb isa SBBRMI)
         """)
     @test lines["EAGER"] == ""
     @test lines["NAMES"] == "true"
+    @test lines["LATE"] == "true"
     @test lines["EXT"] == "true"
     @test lines["BUILT"] == "true"
 end
@@ -223,6 +233,7 @@ end
 
 # `invoke` on the fallback's signature gives the answer for a session without
 # StanBlocks: no value is a StanBlocks object there and no SLIC name exists.
+# The function BRM calls asks `…_loaded`, which has the fallback.
 fallback(f, args...) = invoke(f, Tuple{ntuple(_ -> Any, length(args))...}, args...)
 
 StanBlocks.@deffun boundary_shift(x::vector[n], a::real)::vector[n] = x + a
@@ -232,17 +243,17 @@ boundary_plain(x) = 2 .* x
     @test BRM._brm_stan_token(:normal) === StanBlocks.normal
     @test BRM._brm_stan_token(:weighted) === StanBlocks.weighted
     @test BRM._brm_stan_token(:no_such_slic_name) === nothing
-    @test fallback(BRM._brm_stan_token, :normal) === nothing
+    @test fallback(BRM._brm_stan_token_loaded, :normal) === nothing
 
     @test BRM._brm_stan_builtin(:ode_rk45) === StanBlocks.builtin.ode_rk45
     @test BRM._brm_stan_builtin(:no_such_builtin) === nothing
-    @test fallback(BRM._brm_stan_builtin, :ode_rk45) === nothing
+    @test fallback(BRM._brm_stan_builtin_loaded, :ode_rk45) === nothing
     @test BRM._brm_stan_builtin_ref(:ode_rk45) == GlobalRef(StanBlocks.builtin, :ode_rk45)
-    @test_throws r"Stan's builtin spelling, which needs StanBlocks" fallback(BRM._brm_stan_builtin_ref, :ode_rk45)
+    @test_throws r"Stan's builtin spelling, which needs StanBlocks" fallback(BRM._brm_stan_builtin_ref_loaded, :ode_rk45)
 
     for name in (:normal, :student_t, :weighted, :censored, :truncated, :interval_censored)
         @test BRM._brm_stan_family(getfield(StanBlocks, name)) === name
-        @test fallback(BRM._brm_stan_family, getfield(StanBlocks, name)) === nothing
+        @test fallback(BRM._brm_stan_family_loaded, getfield(StanBlocks, name)) === nothing
     end
     # The tokens are told apart by identity, so a Julia value is never one.
     @test BRM._brm_stan_family(Normal) === nothing
@@ -258,7 +269,7 @@ boundary_plain(x) = 2 .* x
     @test_throws ArgumentError BRM._brm_stan_return_shape(boundary_plain, ([1.0],))
 
     message(f, args...) = try fallback(f, args...); "" catch err sprint(showerror, err) end
-    @test occursin("declared by StanBlocks", message(BRM._brm_stan_family_support, sum, 1.0))
+    @test occursin("declared by StanBlocks", message(BRM._brm_stan_family_support_loaded, sum, 1.0))
     @test occursin("needs StanBlocks", message(BRM._brm_stan_param_unc_names, nothing))
 end
 

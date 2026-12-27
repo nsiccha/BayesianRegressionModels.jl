@@ -231,18 +231,16 @@ function population_model(sb::SBBRMI; groups)
         "population_model: S2Z block(s) of $(join(sort!(collect(Set(b.group for b in s2z))), ", ")) ",
         "need recovery-aware population projection, which is not implemented yet"))
     totals = filter(b -> b.group in selected, total_effect_blocks(sb))
-    # A factor with a total block need not have an ordinary block as well, nor
-    # one whose effects are a grouped HSGP's weights.
+    # A factor whose effects are a grouped HSGP's weights need not have an
+    # ordinary block, nor one with a total block.
     total_factors = Set(b.group for b in totals)
     hsgp_blocks = filter(b -> b.group in selected, _grouped_hsgp_blocks(sb))
     plan = _ranef_plan(sb)
     member_blocks = filter(b -> b.group in selected, _member_grouped_hsgp_blocks(plan))
     member_ranef = filter(b -> b.group in selected, _member_ranef_blocks(plan))
     all_blocks = ranef_blocks(sb)
-    blocks = vcat(_ranef_select(all_blocks, setdiff(selected, total_factors);
-                                grouped_hsgp=vcat(hsgp_blocks, member_blocks, member_ranef)),
-                  filter(b -> any(g -> _ranef_group_matches(b, g), total_factors), all_blocks))
-    unique!(b -> b.binding, blocks)
+    blocks = _ranef_select_beside_totals(all_blocks, selected, total_factors;
+        grouped_hsgp=vcat(hsgp_blocks, member_blocks, member_ranef))
     targets = Dict(b.binding => b for b in blocks if !b.population)
 
     body = _sb_plan_copy(sb.model.model)

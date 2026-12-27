@@ -104,6 +104,12 @@ evaluate requested quantities from model-coordinate draws. A latent field,
 a linear predictor and a predictive response are different outputs; adding
 observation noise belongs to prediction.
 
+A replay keeps the fitted effects of every group level, or with
+`resample_groups` draws them all anew. New rows often name both.
+[`brm_predictive_draws`](@ref)`(fit, draws, names, rows; seed, new_levels=[:site])`
+on an `SBBRMI` keeps the effects of the sites the fit has seen, draws those of
+the others from the fitted population, and returns one column per row.
+
 To compare designs under the joint prior, build the RK fit with the response
 columns omitted. Generate the parameters once, then read the same draws on
 each design. The following model has a slope whose scale varies across draws.

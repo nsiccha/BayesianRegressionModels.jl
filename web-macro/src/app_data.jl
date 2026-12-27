@@ -4,23 +4,11 @@
 
     dataset = Dataset()
 
-    # Stan compile concurrency control: per-.stan-path locks for the
-    # "ensure file written + compile_model" sequence (without these, two
-    # requests for the same model `make` concurrently into the same .so
-    # target and corrupt it — subsequent dlopen segfaults Julia, no
-    # stack, no OOM, just process gone), plus a global lock that
-    # serializes ALL compiles across paths (gallery-opening N cards
-    # spawns N parallel `make` jobs at -O3-scale memory peaks, which
-    # OOM-killed a 3.8 GB host). Holding the global lock around
-    # `compile_model` caps the box at one compile in flight; StanModel
-    # construction is left outside the lock (cheap dlopen).
-    @struct stan_locks = begin
-        # Keyed by absolute .stan path. Entries are never reaped; one per
-        # distinct compiled model. `get!(ReentrantLock, per_path, path)`
-        # lazily creates.
-        per_path = ThreadsafeDict{String,ReentrantLock}()
-        global_lock = ReentrantLock()
-    end
+    # One Stan compile at a time. `StanBlocks.stan_library` guards each program
+    # itself, but compiles different ones at the same time, and opening N gallery
+    # cards then runs N C++ builds whose memory a 3.8 GB host does not have.
+    # Building the StanModel stays outside the lock (a cheap dlopen).
+    compile_lock = ReentrantLock()
     # Per-(formula, namespace) cache of the rendered auto-PPC HTML element.
     # The underlying Stan fit is already memoized via polling_fetchindex /
     # @memo! on `r.stan.*`, but `build_ppc_section` itself is non-trivial
@@ -60,48 +48,15 @@
         # step_chain's tuple-path specs (e.g. `(:stan, :src)`).
         @struct stan = begin
             src = stan_code(sbbrmi)
-            # Hash-keyed cache path so identical Stan source reuses the same
-            # .stan (and co-located .so) across requests. `BridgeStan.compile_model`
-            # invokes make, which skips when the .so is newer than the .stan —
-            # so a cache hit resolves in milliseconds instead of re-running
-            # the C++ build.
-            # Hash folds in the make-args so changing compile flags (e.g.
-            # adding STAN_THREADS=true) naturally routes to a fresh path and
-            # triggers a rebuild — BridgeStan doesn't support reloading a
-            # previously-dlopened .so, so we can't reuse old binaries.
-            # `O=0` overrides Stan's default `-O3` (set in
-            # stan_math/make/compiler_flags as `O ?= 3`). Templated Stan
-            # headers blow up g++'s memory at -O3 -- ~2 GB peak per
-            # invocation, which OOM-kills julia on a 3.8 GB host.
-            # -O0 cuts that ~3x at the cost of slower model run-time
-            # (acceptable for a pipeline-explorer demo). The hash includes
-            # make_args so old -O3 .so caches are not reused.
-            _make_args = ["O=0", "STAN_THREADS=true"]
-            file = begin
-                p = joinpath(tempdir(), "brm_stan",
-                             string(hash((src, _make_args))) * ".stan")
-                mkpath(dirname(p))
-                p
-            end
-            # Serialize file-write + compile per .stan path. Two threads
-            # racing into the same `make` invocation produced a half-written
-            # `.so` whose subsequent dlopen segfaulted Julia (the make race
-            # is independently real -- see commit message of the original
-            # lock fix). The lock is held only for the file-write +
-            # compile_model call; StanModel construction is left unguarded
-            # because per-task ReentrantLocks combined with progress-yields
-            # appeared to deadlock the chain in practice.
-            lib = Base.lock(get!(ReentrantLock, stan_locks.per_path, file)) do
-                @info "[stan] before compile_model" file
-                isfile(file) || write(file, src)
-                # Hold the global compile lock only across the actual `make`
-                # invocation -- per-path lock above already short-circuits
-                # cache hits cheaply, so the global queue only fills up with
-                # genuine first-time compiles.
-                rv = Base.lock(stan_locks.global_lock) do
-                    BridgeStan.compile_model(file; make_args=_make_args)
-                end
-                @info "[stan] after compile_model" file
+            # `stan_library` builds in a private directory, publishes only a
+            # finished library, and finds it again for the same source and flags,
+            # also from another process. `O=0` replaces Stan's `-O3`, whose
+            # ~2 GB peak per build a 3.8 GB host does not survive; the model then
+            # runs slower, which a pipeline explorer can afford.
+            lib = Base.lock(compile_lock) do
+                @info "[stan] before stan_library"
+                rv = StanBlocks.stan_library(src; make_args=["O=0", "STAN_THREADS=true"])
+                @info "[stan] after stan_library" rv
                 rv
             end
             # SB's `stan_data` walks the SlicModel → StanModel tracing which
@@ -132,11 +87,12 @@
             @struct generated = begin
                 n     = 50
                 unc   = 0.1 .* randn(Xoshiro(44), dim, n)
-                names = BridgeStan.param_names(instance; include_tp=true, include_gq=true)
+                constrained = StanBlocks.stan_constrain_draws(instance, unc; seed=45)
+                names = constrained.names
                 # `value` is the constrained-draws matrix (m × n where m
                 # includes p+tp+gq); access via `generated.value` from
                 # outside.
-                value = constrain_draws(unc, instance; rng_seed=45)
+                value = permutedims(constrained.values)
                 dfs   = dfs_from_constrained(value, names)
                 df         = dfs.long
                 wide_df    = dfs.wide
@@ -164,6 +120,8 @@
                     n_indices = [count(==(p), base_names) for p in uniq_base],
                 )
             end
+            # The names of the entries of an unconstrained draw, in their order.
+            unc_names = StanBlocks.stan_unc_names(sbbrmi.model; order=:values)
             # Ground-truth overlays for plot scatter/vrule layers. `df` uses
             # constrained-with-TP/GQ parameter names (matches
             # `generated.df`'s long-format layout); `unc_df` uses the
@@ -176,7 +134,7 @@
                     DataFrame(; param=params, index, truth=collect(truth_col))
                 end
                 unc_df = begin
-                    (; params, index) = split_param_names(BridgeStan.param_unc_names(fit.instance))
+                    (; params, index) = split_param_names(unc_names)
                     DataFrame(; param=params, index, truth=fit.truth_unc)
                 end
             end
@@ -280,9 +238,8 @@
                 # raw sampler output) — constrained/TP/GQ adds lots of derived
                 # noise (y_gen, y_likelihood) that drowns out the actual
                 # parameter posterior. Keep prior-predictive plots on the full
-                # constrained set; fit plots use `param_unc_names` here.
-                unc_names = BridgeStan.param_unc_names(__parent__.fit.instance)
-                dfs       = dfs_from_constrained(value, unc_names)
+                # constrained set; fit plots use the unconstrained names here.
+                dfs       = dfs_from_constrained(value, __parent__.unc_names)
                 long_df    = dfs.long
                 wide_df    = dfs.wide
                 summary_df = dfs.summary
@@ -291,18 +248,16 @@
                 # `log_odds`). The base long_df above intentionally excludes
                 # TPs/GQs to keep the generic plot tabset focused on raw
                 # parameters.
-                constrained_full = constrain_draws(value, __parent__.fit.instance; rng_seed=46)
+                constrained_full = StanBlocks.stan_constrain_draws(__parent__.fit.instance, value; seed=46)
                 full_long_df = dfs_from_constrained(
-                    constrained_full,
-                    BridgeStan.param_names(__parent__.fit.instance; include_tp=true, include_gq=true),
-                ).long
+                    permutedims(constrained_full.values), constrained_full.names).long
 
                 @struct warmup = begin
                     # Parallel set for the warmup+MCMC path. The IP cache is
                     # warmed by `fetchindex!` in `compute_steps`; `@memo!`
                     # hits it here.
                     draws = (@memo! __parent__.__parent__.warmup_fit(__parent__.__parent__.fit.instance, __parent__.__parent__.init)).posterior_position
-                    dfs   = dfs_from_constrained(draws, __parent__.unc_names)
+                    dfs   = dfs_from_constrained(draws, __parent__.__parent__.unc_names)
                     long_df    = dfs.long
                     wide_df    = dfs.wide
                     summary_df = dfs.summary
@@ -310,11 +265,9 @@
                         w = @memo! __parent__.__parent__.warmup_fit(__parent__.__parent__.fit.instance, __parent__.__parent__.init)
                         (; w.n_divergent_samples, ess=w.ess)
                     end
-                    constrained_full = constrain_draws(draws, __parent__.__parent__.fit.instance; rng_seed=47)
+                    constrained_full = StanBlocks.stan_constrain_draws(__parent__.__parent__.fit.instance, draws; seed=47)
                     full_long_df = dfs_from_constrained(
-                        constrained_full,
-                        BridgeStan.param_names(__parent__.__parent__.fit.instance; include_tp=true, include_gq=true),
-                    ).long
+                        permutedims(constrained_full.values), constrained_full.names).long
                 end
             end
         end
@@ -372,7 +325,7 @@
         brmi             = merge(wrap,       (; brmi=:brmi))
         slic_model       = merge(brmi,       (; slic_model=:sbbrmi))
         stan_code        = merge(slic_model, (; stan_code=(:stan, :src)))
-        stan_compile     = merge(stan_code,  (; stan_compile=(; file=(:stan, :file), lib=(:stan, :lib))))
+        stan_compile     = merge(stan_code,  (; stan_compile=(; lib=(:stan, :lib))))
         stan_instantiate = merge(stan_compile, (; stan_instantiate=(; instance=(:stan, :instance), dim=(:stan, :dim), init=(:stan, :init))))
         stan_eval        = merge(stan_instantiate, (; stan_eval=(:stan, :log_density)))
         stan_shapes      = merge(stan_eval,  (; stan_shapes=(:stan, :param_shapes_df)))

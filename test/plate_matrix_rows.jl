@@ -126,6 +126,14 @@ end
 
 @stestset "rows of a data matrix" begin
     check_same(data_rows(D), data_columns(D), "data")
+    # A replay gathers the rows of the new matrix.
+    sb = SBBRMI(data_rows(D); mod=@__MODULE__, total_groups=())
+    @test reprocess(sb, D).data == sb.data
+    first_series = findall(==(1), D.series)
+    part = merge(D, (; y=D.y[first_series], series=D.series[first_series], X=D.X[first_series, :]))
+    replayed = reprocess(sb, part)
+    @test any(==([part.X]), values(replayed.data))
+    @test_throws "rows" reprocess(sb, merge(part, (; X=D.X)))
 end
 
 @stestset "the description reads the rows and the reshape as written" begin
@@ -332,7 +340,7 @@ end
 
 @stestset "only scalar row indices give vectors in a Stan cell" begin
     data = Dict(:idx => [2, 1], :rows => [[2], [1, 2]])
-    scope = BRM._SBCellScope(@__MODULE__, data, [:idx, :rows], [:j, :ks])
+    scope = BRM._SBCellScope(@__MODULE__, data, [:idx, :rows], [:j, :ks], :cells, :(M[idx, :]))
     spell(x) = BRM._sb_cell_value(x, scope)
     @test spell(:(M[2, :])) == :(transpose(M[2, :]))
     @test spell(:(M[j, :])) == :(transpose(M[j, :]))

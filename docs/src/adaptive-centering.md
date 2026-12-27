@@ -74,6 +74,75 @@ language. An HSGP cell's log scale need not be rebuilt from its row:
 [`adaptive_centering_log_scale`](@ref) computes it from them, natively or in the
 source ReactiveKernels' `jax_source` and `cpp_source` emit.
 
+For a factor slope, the per-level projection uses the fitted levels and reference of
+the random-effect term. For example, suppose `h` takes values 2, 3 and 4.
+With `1 + factor(h; ref=3) + (1 + factor(h; ref=3) | a)`, a group containing
+all three levels has two slope locations, the population contrasts for 2
+and 4 against 3. If the population and group terms use different references
+or a group lacks a level, inspect the weights in each cell's `location.terms`.
+They come from the fit on that group's rows.
+
+The separate RK chart returned by `rk_centering_cells` covers these slopes
+too. Its `design` lists each as `(; column, level)`, the data column and
+fitted level whose indicator the slope multiplies.
+
+Earlier versions could omit these contributions or use another level's
+coefficient. If the correction changes a location, WarmupHMC rejects the
+old controls before restoring a position. Resume or back-transform that
+checkpoint with the original BRM version, or start a fresh run. Unchanged
+locations need no migration for this correction. Draws already in model
+coordinates remain valid. With grouping means separated, a contribution
+common to all groups can cancel in the contrasts. The compatibility check
+uses the resulting locations. Turning off `block_means` leaves the factor
+correction in place.
+
+From BRM 0.3.186, a column computed from data in the model body enters the
+locations like a supplied column. For example, with `x = log.(dose)` and
+`mu ~ 1 + x + (1 | g)`, the slope of `x` contributes to each group’s
+intercept location with weight equal to the group mean of `log.(dose)`.
+
+WarmupHMC rejects older controls when this changes a location or the split
+of grouping means. There is one extra case on `RKBRMI`. Between the
+coefficient fix and this release, `mo(u)` with a computed `u` and
+`factor(site)` with a computed `site` could already use the new locations.
+Their controls lack the new marker, so they too require the original BRM
+revision to resume. Alternatively, start a fresh run. Draws already in
+model coordinates remain valid.
+
+A replay of an `RKBRMI` fit, `reprocess(rk, new_data)` or
+`RKBRMI(model, state)`, has the cells of a model fitted on the replay's rows.
+Each group's weights come from its rows there, read with the fit's levels,
+standardization and constants. A fitted group without rows in the replay
+keeps its coordinates, and its cells are centred on their matched population
+coefficients alone. `rk_centering_cells` covers these replays.
+
+Through 0.3.179 these cells read the fitted rows instead, and those inside a
+record component standardized the new rows anew. Where that changes a location,
+WarmupHMC also rejects the controls of a run on such a replay. Runs on the
+fitted data are not affected.
+
+When two groupings vary the same coefficient, as in
+`mu ~ 1 + (1 | a) + (1 | b)`, a constant can move between the intercept and the
+mean of either grouping's effects without changing the predictor. No centering
+of a level removes that direction. The wrapper therefore samples the intercept
+plus the groupings' weighted means, each of those means, and the contrasts
+between levels. It does the same for a slope, on a covariate or a factor. This is
+a fixed change of coordinates with a Jacobian determinant of one: the model, its
+priors and the returned draws stay the same. The rows of such a grouping in
+`adaptive_centering_controls` have `level = :mean` or `(:contrast, level)`. Pass
+`block_means = false` for one cell per level instead, which is also what
+`adaptive_centering_cells` lists. `adaptive_centering_frame(rk; block_means = true)`
+describes the default (an `SBBRMI` also needs its `unc_names`).
+
+The sampler's positions are therefore not the model's coordinates. The returned
+draws are, but a position you pass as `init` is read in the sampler's coordinates.
+Map a model point, such as one of [`brm_start`](@ref), first:
+
+```julia
+to_sampler = WarmupHMC.InverseFunctions.inverse(WarmupHMC.reparametrizer(adaptive))
+init = [last(to_sampler(start)) for start in brm_start(rk; chains = 4)]
+```
+
 The wrapper exposes a grid from zero
 to one per supported cell. A position loss measures scale variation in
 candidate frames; a gradient loss measures position–gradient dependence.

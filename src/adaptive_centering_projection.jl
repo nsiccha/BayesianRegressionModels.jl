@@ -102,7 +102,7 @@ emitted declaration raises.
 function _adaptive_walk_terms(model, unc_names)
     descriptor = model isa BRMDescriptor ? model : brm_descriptor(model)
     plan = descriptor.plan
-    brmi = plan.parent
+    brmi = _adaptive_formula(descriptor)
     out = _AdaptiveWalkTerm[]
     context = nothing
     for predictor in linear_predictors(brmi)
@@ -172,13 +172,19 @@ struct _AdaptiveCategoricalColumns
     coordinates::Vector{Int}
 end
 
+struct _AdaptiveGroupingDesign
+    labels::Vector{Symbol}
+    original::Vector{Symbol}
+    values::Matrix{Float64}
+    codes::Vector{Int}
+end
+
 # What a predictor's rows read, per grouping: the grouping's random-effect
 # design columns by coefficient label, and the summands its cells are centred
 # on. `nothing` entries mean the shared geometry cannot be read for it.
 struct _AdaptivePredictorRows
     n_rows::Int
-    # grouping column => (labels, design matrix n_rows × M, row level codes)
-    designs::Dict{Symbol,Tuple{Vector{Symbol},Matrix{Float64},Vector{Int}}}
+    designs::Dict{Symbol,_AdaptiveGroupingDesign}
     numeric::Vector{_AdaptiveNumericColumn}
     categorical::Vector{_AdaptiveCategoricalColumns}
     walks::Vector{_AdaptiveWalkTerm}
@@ -189,8 +195,8 @@ end
 # coefficient labels of its random-effect columns in plan order, their values on
 # the predictor's rows, and each row's level code. A grouping whose plans
 # disagree on the rows, or repeat a label, has no design.
-function _adaptive_grouping_designs(brmi, context, predictor)
-    out = Dict{Symbol,Tuple{Vector{Symbol},Matrix{Float64},Vector{Int}}}()
+function _adaptive_grouping_designs(column_name, brmi, context, predictor)
+    out = Dict{Symbol,_AdaptiveGroupingDesign}()
     # One declaration at a time: the shared planner plans a predictor's blocks
     # together and refuses one that repeats a grouping (`(1 | h) + (0 + x | h)`),
     # which adaptive centring maps as two blocks whose design is joint here.
@@ -213,19 +219,35 @@ function _adaptive_grouping_designs(brmi, context, predictor)
     for (group, ps) in groups
         n = length(first(ps).indices)
         all(p -> length(p.indices) == n && p.indices == first(ps).indices, ps) || continue
-        labels = Symbol[c.label for p in ps for c in p.columns]
-        allunique(labels) || continue
+        labels = Symbol[column_name(c) for p in ps for c in p.columns]
+        original = Symbol[c.label for p in ps for c in p.columns]
+        # A repeated name used to suppress the whole grouping. Keep that
+        # distinction for checking checkpoint compatibility only.
+        allunique(labels) || empty!(labels)
+        allunique(original) || empty!(original)
+        isempty(labels) && isempty(original) && continue
         all(p -> all(c -> length(c.values) == n, p.columns), ps) || continue
         Z = reduce(hcat, [Float64.(c.values) for p in ps for c in p.columns])
-        out[group] = (labels, reshape(Z, n, length(labels)), collect(Int, first(ps).indices))
+        out[group] = _AdaptiveGroupingDesign(labels, original, reshape(Z, n, size(Z, 2)),
+                                             collect(Int, first(ps).indices))
     end
     out
 end
 
+# The formula adaptive centring reads the design from. A column the model
+# computes (`x = f(z)`) is data there, as it is for the emitter, so a cell reads
+# it like a supplied one. Bind it once and pass it on: a bound formula comes back
+# unchanged, and binding evaluates every assignment again.
+_adaptive_formula(brmi::BRMI) =
+    _brm_coefficient_formula(brmi; prefix="BRM adaptive centering")
+_adaptive_formula(d::BRMDescriptor) =
+    _brm_fitted_formula(d.plan; prefix="BRM adaptive centering")
+
 # The numeric population columns of `predictor` its cells read: every column of
 # the shared population design whose label is a population coefficient that
 # `coordinate(label)` resolves to a sampled, unbounded coordinate (0 otherwise),
-# on `n` rows.
+# on `n` rows. `brmi` is a bound formula (`_adaptive_formula`) and `context` its
+# backend context.
 # `row_source` names a data column on the predictor's rows, for a caller that
 # knows them when no population column or observed response does: an
 # intercept-only predictor read only inside a `@plate` likelihood.
@@ -245,16 +267,23 @@ function _adaptive_numeric_columns(brmi, context, predictor, n, coordinate;
     # predictor's data columns alone. Before, such a term left the predictor
     # without any design, so the cells projected none of its data columns.
     data_columns(term; cellmeans) = something(_brm_design_columns(term; cellmeans), ())
-    design = _brm_population_design(predictor, terms, context.data,
-                                    get(context.target_obs, predictor, nothing);
+    # A response a replay leaves out has no rows to count. The predictor has `n`.
+    response = get(context.target_obs, predictor, nothing)
+    data = isnothing(response) ||
+        !(get(context.data, response, nothing) isa _BRMAbsentResponse) ? context.data :
+        merge(context.data, Dict{Symbol,Any}(response => n))
+    design = _brm_population_design(predictor, terms, data, response;
                                     fallback_row_source=isnothing(row_source) ? nothing :
                                         () -> row_source,
                                     population_columns=data_columns)
     isnothing(design) && return out
-    names = popcoefnames(brmi, predictor)
+    # On a replay's rows only `coordinate` knows the fit's coefficients: the rows
+    # can lack a fitted level, or be too few to fit a column's scale again.
+    # `popcoefnames` would bind a formula that is read as written.
+    names = isnothing(_brm_frozen_replay()) ? _sb_popcoefnames(brmi, predictor) : nothing
     for column in design.columns
         label = column.label
-        label in names || continue
+        isnothing(names) || label in names || continue
         length(column.values) == n || continue
         j = coordinate(label)
         j == 0 || push!(out, _AdaptiveNumericColumn(label, j, Float64.(column.values)))
@@ -313,9 +342,9 @@ struct _AdaptiveProjectedEntries
     walks::Matrix{Vector{Tuple{Any,Int,Float64}}}
 end
 
-function _adaptive_project_grouping(rows::_AdaptivePredictorRows, group::Symbol,
+function _adaptive_project_grouping(rows::_AdaptivePredictorRows, Z, labels,
                                     codes::AbstractVector{<:Integer}, G::Int)
-    labels, Z, _ = rows.designs[group]
+    isempty(labels) && return nothing
     M = length(labels)
     factors = [Tuple{Int,Float64,Int}[] for _ in 1:M, _ in 1:G]
     walks = [Tuple{Any,Int,Float64}[] for _ in 1:M, _ in 1:G]
@@ -366,12 +395,12 @@ end
 
 # The rows of `predictor` adaptive centring projects on, or `nothing` when its
 # shared geometry has no grouping design.
-function _adaptive_predictor_rows(brmi, context, predictor, walks, coordinate,
+function _adaptive_predictor_rows(column_name, brmi, context, predictor, walks, coordinate,
                                   categorical)
-    designs = _adaptive_grouping_designs(brmi, context, predictor)
+    designs = _adaptive_grouping_designs(column_name, brmi, context, predictor)
     isempty(designs) && return nothing
-    n = length(last(first(values(designs))))
-    all(d -> length(last(d)) == n, values(designs)) || return nothing
+    n = length(first(values(designs)).codes)
+    all(d -> length(d.codes) == n, values(designs)) || return nothing
     numeric = _adaptive_numeric_columns(brmi, context, predictor, n, coordinate)
     cats = filter(c -> length(c.codes) == n, categorical)
     ws = filter(w -> w.predictor === predictor && length(w.time_idx) == n, walks)
@@ -380,22 +409,41 @@ end
 
 # Projected entries by `(predictor, grouping)`, computed on first use.
 struct _AdaptiveProjector
-    brmi::Any
+    column_name::Any      # shared design column -> this backend's margin
+    brmi::Any             # the bound formula (`_adaptive_formula`)
     context::Base.RefValue{Any}
     walks::Vector{_AdaptiveWalkTerm}
     coordinate::Any       # (predictor, label) -> coordinate, 0 for none
     categorical::Any      # predictor -> Vector{_AdaptiveCategoricalColumns}
     rows::Dict{Symbol,Any}
     entries::Dict{Tuple{Symbol,Symbol},Any}
+    # As `context`, with the columns only `mm(...)` reads.
+    members::Base.RefValue{Any}
+    # This projector on the formula as written, which BRM read before it bound the
+    # computed columns, or `nothing` where binding changes nothing. Only
+    # `_adaptive_scope_locations!` reads it, to see which locations moved.
+    written::Union{Nothing,_AdaptiveProjector}
 end
 
-_AdaptiveProjector(brmi, walks, coordinate, categorical) =
-    _AdaptiveProjector(brmi, Ref{Any}(nothing), walks, coordinate, categorical,
-                       Dict{Symbol,Any}(), Dict{Tuple{Symbol,Symbol},Any}())
+function _AdaptiveProjector(column_name, brmi, walks, coordinate, categorical;
+                            written=brmi, written_categorical=categorical)
+    projector(formula, categorical, written) = _AdaptiveProjector(column_name, formula,
+        Ref{Any}(nothing), walks, coordinate, categorical, Dict{Symbol,Any}(),
+        Dict{Tuple{Symbol,Symbol},Any}(), Ref{Any}(nothing), written)
+    formula = _adaptive_formula(brmi)
+    projector(formula, categorical, formula === written ? nothing :
+        projector(written, written_categorical, nothing))
+end
 
 function _adaptive_projector_context(p::_AdaptiveProjector)
     isnothing(p.context[]) && (p.context[] = _brm_backend_context(p.brmi))
     p.context[]
+end
+
+function _adaptive_member_context(p::_AdaptiveProjector)
+    isnothing(p.members[]) &&
+        (p.members[] = _brm_backend_context(p.brmi; retain_mm_sources=true))
+    p.members[]
 end
 
 # Whether two row codings group the rows the same way: each level of one is
@@ -409,31 +457,52 @@ function _adaptive_same_partition(a::AbstractVector, b::AbstractVector)
     true
 end
 
+# The old lookup needs only the old names over the same fit. Refit only
+# when one design was ambiguous or the set of directly matched numeric
+# columns differs. Neither lookup tries an ordinal as a fallback for a value.
+function _adaptive_projections(rows, design, codes, G)
+    (; labels, original, values) = design
+    projected = _adaptive_project_grouping(rows, values, labels, codes, G)
+    previous = if labels == original
+        projected
+    elseif isnothing(projected) || isempty(original) ||
+           any(c -> (c.label in labels) != (c.label in original), rows.numeric)
+        _adaptive_project_grouping(rows, values, original, codes, G)
+    else
+        _AdaptiveProjectedEntries(original, projected.factors, projected.walks)
+    end
+    (; projected, previous, codes=collect(codes))
+end
+
 # Cell `(term coefficient, level g)` of a block grouped by `group` on
 # `predictor` with row codes `block_rows`: the projected entries of every level,
 # as `(factors, walks)` vectors indexed by level, or `nothing` when the grouping
 # cannot be projected (its geometry is unreadable, its rows group differently
 # from the block's, or the term is not one of its design columns).
 function _adaptive_projected_term(p::_AdaptiveProjector, predictor::Symbol, group::Symbol,
-                                  coefficient::Symbol, block_rows::AbstractVector, G::Int)
+                                  coefficient::Symbol, block_rows::AbstractVector, G::Int,
+                                  previous)
     entries = get!(p.entries, (predictor, group)) do
         rows = get!(p.rows, predictor) do
             context = _adaptive_projector_context(p)
-            _adaptive_predictor_rows(p.brmi, context, predictor, p.walks,
+            _adaptive_predictor_rows(p.column_name, p.brmi, context, predictor, p.walks,
                                      label -> p.coordinate(predictor, label),
                                      p.categorical(predictor))
         end
-        isnothing(rows) || !haskey(rows.designs, group) ||
-            !_adaptive_same_partition(rows.designs[group][3], block_rows) ? nothing :
-            (; projected=_adaptive_project_grouping(rows, group, block_rows, G),
-               codes=collect(block_rows))
+        isnothing(rows) && return nothing
+        design = get(rows.designs, group, nothing)
+        isnothing(design) && return nothing
+        _adaptive_same_partition(design.codes, block_rows) || return nothing
+        _adaptive_projections(rows, design, block_rows, G)
     end
     isnothing(entries) && return nothing
     entries.codes == block_rows || return nothing
-    m = findfirst(==(coefficient), entries.projected.labels)
+    projection = previous ? entries.previous : entries.projected
+    isnothing(projection) && return nothing
+    m = findfirst(==(coefficient), projection.labels)
     isnothing(m) && return nothing
-    size(entries.projected.factors, 2) == G || return nothing
-    (entries.projected.factors[m, :], entries.projected.walks[m, :])
+    size(projection.factors, 2) == G || return nothing
+    (projection.factors[m, :], projection.walks[m, :])
 end
 
 # The walks the wrapper maps for `model`, as `_adaptive_cell_blocks` reads them.

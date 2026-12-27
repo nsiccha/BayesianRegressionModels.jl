@@ -149,10 +149,8 @@ end
         stan_data(reprocess(SBBRMI(two_parts_copied(COPIES); mod=@__MODULE__),
             shifted(COPIES)))
     u = fill(0.1, length(rk_names(rg)))
-    density(rk) = LogDensityProblems.logdensity(
-        rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse)), u)
-    @test density(reprocess(rg, shifted(TABLE))) ≈
-        density(reprocess(rc, shifted(COPIES))) atol=1e-10 rtol=1e-10
+    @test rk_density(reprocess(rg, shifted(TABLE)), u) ≈
+        rk_density(reprocess(rc, shifted(COPIES)), u) atol=1e-10 rtol=1e-10
 end
 
 @stestset "car_units keyed by gathered names separates each part's field" begin

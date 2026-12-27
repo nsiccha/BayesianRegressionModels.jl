@@ -136,7 +136,7 @@ function main(ARM)
     stan = make_stan(out)
     names = String.(BS.param_unc_names(stan.density.model))
     counted = CountedDensity(stan.density, Ref(0))
-    adaptive = adaptive_centering_problem(stan.sb, counted, ENZYME_BACKEND; unc_names=names)
+    adaptive = adaptive_centering_problem(stan.sb, counted, ENZYME_BACKEND; block_means=false, unc_names=names)
     indices = first.(WarmupHMC.reparam_sources(adaptive))
     controls = zeros(length(indices)); pilot_cost = 0
     if ARM == "cp"

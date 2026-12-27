@@ -90,7 +90,8 @@ Julia's rules.
   `y .~ truncated.(Normal.(mu, s); lower=0.0)` uses the same lower bound for
   all rows.
 - Predictor formulas keep their own operators. In `mu ~ 1 + x * z + (1 | g)`,
-  `*` is the interaction and `|` the grouping.
+  `*` stands for both main effects and their interaction, `x + z + x & z`, and
+  `|` for the grouping.
 
 ### Migrating a model from BRM 0.2
 
@@ -256,6 +257,15 @@ model = signals(data)
 using BayesianRegressionModels
 model = Main.BRMDocsComparisons.example_module(:RecordComponentGuide).model
 [call.path for call in brm_components(model)]
+```
+
+Members whose settings select the same declarations form one group, and the
+model declares each group once. The generated names tell the groups apart by a
+code. A printed model and its description show the members' keys instead, and
+`brm_collections` lists both.
+
+```@example record_components
+first(brm_collections(model)).names
 ```
 
 `channels` follows the order of the supplied records. Fitted parameters keep

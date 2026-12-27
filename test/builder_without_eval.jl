@@ -333,6 +333,42 @@ interpret(x) = BRM._brm_interpret(BRM._brm_expand(x, @__MODULE__), BRM._BRMScope
     @test_throws UndefVarError interpret(:(let SCALE; SCALE end))
 end
 
+@testset "a message quotes code as it is written" begin
+    # A macro call holds the place of its source, which no message shows.
+    refused = outcome(x -> BRM._brm_interpret(x, BRM._BRMScope(@__MODULE__)),
+        :(function f(x)
+            @views x[1:2]
+        end))
+    @test occursin("@views", refused) && !occursin("#=", refused)
+    @test BRM._brm_cell_text(:(q = @views x[1:2])) == "q = @views(x[1:2])"
+end
+
+# A fitted state stores the declaration's text and compares it with the text of
+# the model it is replayed on. So the place of a macro call in a closure cell
+# stays in that text, as BRM 0.3.159 and earlier wrote it, and only a reader's
+# print goes without it. The cell keeps its text when it has a dotted law.
+@testset "a closure cell prints without places, and its stored text has them" begin
+    data = (; x=[[0.1, 0.2], [0.3, 0.4]], y=[[0.5, 0.6], [0.7, 0.8]])
+    dotted = (@brm begin
+        a ~ Normal(0, 1)
+        y ~ kernel(x, y) do xi, yi
+            m = @views(xi) .* a
+            yi .~ Normal.(m, 0.5)
+        end
+    end)(data)
+    undotted = (@brm begin
+        a ~ Normal(0, 1)
+        y ~ kernel(x, y) do xi, yi
+            m = @views(xi) .* a
+            yi ~ normal(m, 0.5)
+        end
+    end)(data)
+    for model in (dotted, undotted)
+        @test occursin("m = #= line 0 =# @views(xi) .* a", BRM._brm_declaration_text(model))
+        @test occursin("m = @views(xi) .* a", string(model)) && !occursin("#=", string(model))
+    end
+end
+
 # A generative plan, a descriptor and a per-chain copy `deepcopy` the model. A
 # `brm` model holds a constant's evaluator as an interpreted closure over the
 # builder's scope, which holds `mod`, and `deepcopy` refuses a module (snag

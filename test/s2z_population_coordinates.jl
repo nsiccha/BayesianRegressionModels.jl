@@ -146,6 +146,18 @@ end
     th = BS.param_constrain(c.sm, u; include_tp = true)
     tn = BS.param_names(c.sm; include_tp = true)
     @test all(r -> th[findfirst(==("mu.$r"), tn)] ≈ 0.5 + 2.0 * data.x[r], 1:N)
+    # `term_draws` removes the sampled slope and refuses the absorbed intercept,
+    # which has no unconstrained coordinate; its label list names both.
+    unc = BS.param_unc_names(c.sm)
+    udraws = randn(MersenneTwister(3), 2, length(unc)) .+ 10
+    removed = term_draws(c.d, udraws, unc; predictor = :mu, term = :x)
+    @test findall(iszero, removed[1, :]) == brm_population_effect_coordinates(
+        c.d, :mu, unc; coefficient = :x).coordinates
+    @test count(iszero, removed) == 2
+    @test_throws "absorbed by a sum-to-zero block" term_draws(
+        c.d, udraws, unc; predictor = :mu, term = :Intercept)
+    @test_throws "population coefficient labels are (:x, :Intercept)" term_draws(
+        c.d, udraws, unc; predictor = :mu, term = :z)
 end
 
 @testset "a block absorbing both coefficients" begin

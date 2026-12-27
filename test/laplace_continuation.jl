@@ -186,6 +186,86 @@ end
 
 # The coordinate `name` of p's population.
 coordinate(p, name) = only(findall(==(Symbol(name)), p.names))
+
+# At the zero population point the conditional log density, up to a constant,
+# is -z²/2 - w((1 + |z-a|)² + (2-z)²)/2. Its maximum sits at a from weight
+# a/(3-a) to a/(1-a) for 0 < a < 1. On either smooth piece the maximizer
+# is w(a+3)/(1+2w) on the left or w(a+1)/(1+2w) on the right.
+function corner_model(a)
+    n = length(a)
+    data = (; g=collect(1:n), a, y=fill(-1.0, n), x=fill(2.0, n))
+    RKBRMI(@brm data begin
+        mu ~ 1 + (1 | g)
+        effect(mu, Intercept) ~ Normal(0, 10)
+        sd(mu, g) ~ LogNormal(0, 1)
+        @plate for i in eachindex(mu)
+            distance = abs(mu[i] - a[i])
+            y[i] ~ Normal(distance, 1.0)
+            x[i] ~ Normal(mu[i], 1.0)
+        end
+    end)
+end
+
+@testset "Sparse continuation past a temporary corner" begin
+    # A small jump in the slope, a longer stay at a corner, and a smooth unit.
+    a = [0.005, 0.25, 2.0]
+    rk = corner_model(a)
+    modes = [(1 + a[1]) / 3, 5 / 12, 5 / 3]
+    expected = logpdf(Normal(0, 10), 0.0) + logpdf(LogNormal(), 1.0) +
+        sum(logpdf(Normal(), z) + logpdf(Normal(abs(z - b), 1), -1.0) +
+            logpdf(Normal(z, 1), 2.0) + log(2π / 3) / 2 for (z, b) in zip(modes, a))
+    for solver in (:exact, :matrixfree)
+        p = brm_laplace_problem(rk; ad_backend=NLME_AD, integrate=:g, solver, maxiter=50)
+        value, gradient = LogDensityProblems.logdensity_and_gradient(p, zeros(2))
+        @test value ≈ expected atol=1e-9
+        @test sort(p.u[p.integrated]) ≈ modes atol=1e-9
+        @test all(isfinite, gradient)
+        @test gradient[coordinate(p, :mu_Intercept)] ≈ sum(modes) atol=1e-8
+        @test all(in((:tol, :floor)), p.search.stop)
+        @test count(iszero, p.search.folds) == 1
+    end
+
+    @testset "The mode moves along the corner" begin
+        # With one random intercept and slope, the two predictors at zero
+        # population coordinates are v = z₁ + z₂ and u = z₁ - z₂. The prior
+        # contributes -(v² + u²)/4. From w = 1/22 to 1/6, v stays at 1/4
+        # while u = 12w/(1 + 4w) moves. At w = 1, (v, u) = (1/2, 12/5).
+        data = (; g=["one", "one"], t=[1.0, -1.0], threshold=[0.25, 3.0],
+            y=[-1.0, -1.0], x=[2.0, 2.0])
+        slope = RKBRMI(@brm data begin
+            mu ~ 1 + (1 + t | g)
+            effect(mu, Intercept) ~ Normal(0, 10)
+            sd(mu, g, Intercept) ~ LogNormal(0, 1)
+            sd(mu, g, t) ~ LogNormal(0, 1)
+            @plate for i in eachindex(mu)
+                distance = abs(mu[i] - threshold[i])
+                y[i] ~ Normal(distance, 1.0)
+                x[i] ~ Normal(mu[i], 1.0)
+            end
+        end)
+        for solver in (:exact, :matrixfree)
+            p = brm_laplace_problem(slope; ad_backend=NLME_AD, integrate=:g, solver)
+            point = zeros(length(p.population))
+            value, gradient = LogDensityProblems.logdensity_and_gradient(p, point)
+            @test isfinite(value) && all(isfinite, gradient)
+            @test only(p.search.folds) > 0
+            @test only(p.search.stop) in (:tol, :floor)
+            @test sort(p.u[p.integrated]) ≈ [-19 / 20, 29 / 20] atol=1e-9
+            @test gradient[coordinate(p, :mu_Intercept)] ≈ 29 / 20 atol=1e-8
+        end
+    end
+
+    # Here the peak stays sharp at weight one. The intermediate rule must
+    # neither stop the path early nor report a final mode.
+    p = brm_laplace_problem(corner_model([0.75]); ad_backend=NLME_AD, integrate=:g,
+        maxiter=50)
+    pop = BRM._brm_spl_population(p, zeros(2))
+    search = BRM._brm_spl_search(1, BRM._brm_lap_stages(false))
+    r = BRM._brm_spl_follow!(p, pop, zeros(1), search)
+    @test r.status === :unconverged && only(r.weight) == 1
+    @test only(search.stop) ∉ (:tol, :floor)
+end
+
 # The modes of p's last evaluation against the paths', unit by unit in
 # whichever order p packs its effects.
 function same_modes(p, paths)

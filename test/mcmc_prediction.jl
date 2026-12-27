@@ -55,22 +55,37 @@ end
     channel(observed) = (; subjects=[1, 1, 2], times=data.x, observed)
     channels = [:z => channel(data.z), :y => channel(data.y)]
 
-    # The descriptor's native operation must run once for each selected
-    # column, even when the table requests both responses in reverse order.
-    seeds = Int[]
-    function counted_predict(_descriptor; seed, kwargs...)
-        push!(seeds, seed)
-        brm_execute(d, :predict; seed, kwargs...)
+    # A supplied operation receives each selected column and its scalar seed
+    # once, even when the table requests both responses in reverse order.
+    calls = NamedTuple[]
+    function counted_predict(_descriptor; draws, seed, kwargs...)
+        push!(calls, (; draws, seed))
+        brm_execute(d, :predict; draws, seed, kwargs...)
     end
     counted = brm_descriptor(sb; operations=Dict(:predict => counted_predict))
     rows = ppc_rows(counted, fit, channels; n_ppc=4, seed=73)
-    @test seeds == collect(73:76)
+    selected = permutedims(U[:, 1:2:7])
+    expected_calls = [(; draws=selected[i, :], seed=72+i) for i in axes(selected, 1)]
+    @test all(c -> c.draws isa Vector && c.seed isa Integer, calls)
+    @test calls == expected_calls
     @test fit.chains == saved
 
+    # A replacement may retain the native operation's metadata.
+    native = brm_operation(d, :predict)
+    supplied = BRMOperation(native.name, native.title, native.inputs, native.outputs,
+                            native.origin, counted_predict)
+    custom = brm_descriptor(sb; operations=Dict(:predict => supplied))
+    empty!(calls)
+    joint = brm_predictive_draws(custom, selected; problem, seed=73)
+    @test calls == expected_calls
+    @test joint == brm_predictive_draws(d, selected; problem, seed=73)
+    batch = brm_execute(d, :predict; problem, draws=permutedims(selected), seed=73:76)
+    @test joint.y == permutedims(batch.y_gen)
+    @test joint.z == permutedims(batch.z_gen)
+
     # Compare every output field with the former per-response calculation.
-    selected = permutedims(U[:, 1:2:7])
     expected = map(channels) do (response, ch)
-        draws = getproperty(brm_predictive_draws(d, selected; problem, seed=73), response)
+        draws = getproperty(joint, response)
         map(eachindex(ch.observed)) do j
             q = quantile(draws[:, j], [0.025, 0.25, 0.5, 0.75, 0.975])
             (String(response), ch.subjects[j], ch.times[j], ch.observed[j], fmt.(q)...)

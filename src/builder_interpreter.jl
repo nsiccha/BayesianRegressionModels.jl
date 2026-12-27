@@ -151,6 +151,11 @@ _brm_plumbing_macro(name::GlobalRef) =
 # A name a `let` declares holds this until it is assigned.
 struct _BRMUnassigned end
 
+# What a `@plate` cell's probe binds an input to whose value is not known: a
+# response the data do not hold, or a value computed from one. The name is
+# taken, and an expression that reads it cannot be evaluated.
+struct _BRMAbsentValue end
+
 # One lexical scope: the builder's, a `let` block's or one call of an
 # anonymous function. Names not bound in any scope are globals of `mod`.
 struct _BRMScope
@@ -175,7 +180,12 @@ function _brm_lookup(scope::_BRMScope, name::Symbol)
     isnothing(owner) && return getglobal(scope.mod, name)
     value = owner.vars[name]
     value isa _BRMUnassigned && throw(UndefVarError(name))
+    value isa _BRMAbsentValue && throw(_BRMDeferredCall())
     value
+end
+function _brm_is_absent(scope::_BRMScope, name::Symbol)
+    owner = _brm_binding_scope(scope, name)
+    !isnothing(owner) && owner.vars[name] isa _BRMAbsentValue
 end
 
 function _brm_isdefined(scope::_BRMScope, name::Symbol)
@@ -202,7 +212,7 @@ _brm_interpret(::LineNumberNode, scope::_BRMScope) = nothing
 _brm_interpret(x::Expr, scope::_BRMScope) = _brm_interpret(Val(x.head), x, scope)
 
 _brm_interpret(::Val, x::Expr, scope::_BRMScope) = error(
-    "brm: `$(sprint(Base.show_unquoted, Base.remove_linenums!(deepcopy(x))))` is " *
+    "brm: `$(sprint(Base.show_unquoted, _brm_display_source(x, true)))` is " *
     "not admitted in a model built without evaluating code: it defines or " *
     "mutates something, or is a form the builder does not walk. Define it as a " *
     "function in $(scope.mod) and call that.")

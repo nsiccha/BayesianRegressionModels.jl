@@ -22,6 +22,8 @@ struct _RKAdaptiveMember
     index::Int
     plan::_RKValuePlan
     parent::Any
+    # What a replay reads `parent`'s rows with (`_rk_member_replay`), or `nothing`.
+    replay::Union{Nothing,_BRMFrozenReplay}
     records::Vector{Any}
     pos::Dict{String,Int}
     fitted_names::Dict{Symbol,Symbol}
@@ -69,7 +71,7 @@ function _rk_adaptive_members(rk, pos=nothing)
         for (i, own) in pairs(r.member_adaptive)
             records = _rk_adaptive_member_records(own.coordinates, tables, i)
             push!(members, _RKAdaptiveMember(r.declaration, i, r.member_plans[i],
-                own.source, records, Dict{String,Int}(), r.member_fits, fitted, rk))
+                own.source, own.replay, records, Dict{String,Int}(), r.member_fits, fitted, rk))
         end
         ranges[r.declaration] = first_member:length(members)
     end
@@ -140,7 +142,7 @@ _rk_adaptive_multi(record) =
 function _rk_adaptive_levels(rk, record)
     haskey(record, :fitted_levels) && return collect(record.fitted_levels)
     _rk_adaptive_multi(record) ?
-        _rk_grouping_levels(vcat((rk.plan.columns[c] for c in record.group)...)) :
+        _rk_grouping_levels(vcat(_rk_fit_role_columns(rk.plan, record.group)...)) :
         _rk_ranef_record_levels(rk, record)
 end
 
@@ -523,15 +525,17 @@ end
 
 # Each block's row codes, `1:n_groups` into its levels, when every row names one
 # of its levels: the rows `_adaptive_containers` reads. One stratum of a
-# stratified block has none.
-function _rk_adaptive_group_rows(index, blocks)
+# stratified block has none. `omitted` also reads rows that name no last level,
+# as a replay's can.
+function _rk_adaptive_group_rows(index, blocks; omitted=false)
     rows = Dict{Symbol,AbstractVector}()
     for block in blocks
         column = get(index, block.ranef.binding, nothing)
         isnothing(column) && continue
         lookup = Dict{Any,Int}(l => i for (i, l) in enumerate(block.ranef.levels))
         codes = Int[get(lookup, v, 0) for v in column]
-        !isempty(codes) && extrema(codes) == (1, block.ranef.n_groups) &&
+        !isempty(codes) && (omitted ? minimum(codes) >= 1 :
+                            extrema(codes) == (1, block.ranef.n_groups)) &&
             (rows[block.ranef.binding] = codes)
     end
     rows
@@ -566,17 +570,19 @@ end
 #
 # The projection of the predictor's other summands on each level's design
 # (`src/adaptive_centering_projection.jl`, snag adaptive-centrin-647119ba) reads
-# the same shared geometry as on SBBRMI, from `rk.parent`; RK supplies the
+# the same shared geometry as on SBBRMI, on the rows `rk.plan` holds; RK supplies the
 # coordinates: population coefficients from `:population` records, categorical
 # levels from `:population_block` records, walk cells from `:rw` records
 # (`_rk_adaptive_walk_terms`). As on SBBRMI, a multi-membership block (its group
 # a tuple of member columns) stays centred on 0: its rows average several levels.
 function _adaptive_ranef_locations(rk::RKBRMI, blocks, unc_names;
-                                   walks=_AdaptiveWalkTerm[])
+                                   walks=_AdaptiveWalkTerm[], means=nothing,
+                                   held=_AdaptiveHeldCoefficients())
     out = IdDict{Any,_AdaptiveRanefLocations}()
     isempty(blocks) && return out
     (; pos, transforms, members) = _rk_adaptive_layout(rk, unc_names)
-    isempty(members) && return _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks)
+    isempty(members) && return _rk_adaptive_locations!(out, rk, blocks, pos, transforms,
+                                                       walks; means, held)
     # A grouping in a different record is never a container, even when
     # the predictor, level names and row codes happen to be identical.
     by_binding = Dict{Symbol,Vector{AbstractAdaptiveCenteringBlock}}()
@@ -590,13 +596,14 @@ function _adaptive_ranef_locations(rk::RKBRMI, blocks, unc_names;
             append!(own, pop!(by_binding, binding, ()))
         end
         isempty(own) || _rk_adaptive_locations!(out, member, own, member.pos,
-            transforms, _AdaptiveWalkTerm[])
+            transforms, _AdaptiveWalkTerm[]; means, held)
     end
     outer = filter(b -> haskey(by_binding, b.ranef.binding), blocks)
-    _rk_adaptive_locations!(out, rk, outer, pos, transforms, walks)
+    _rk_adaptive_locations!(out, rk, outer, pos, transforms, walks; means, held)
 end
 
-function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks)
+function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks;
+                                 means=nothing, held=_AdaptiveHeldCoefficients())
     isempty(blocks) && return out
     # Random-effect locations also use unpaired R2D2 coefficients. The car
     # and cdar callers keep the ordinary inventory.
@@ -604,17 +611,95 @@ function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks)
     population = _rk_adaptive_population(rk, pos, transforms; records)
     margins = _rk_adaptive_scope_margins((rk,))
     index = _rk_adaptive_group_index(rk, blocks)
-    rows = _rk_adaptive_group_rows(index, blocks)
+    replayed = _rk_is_replay(rk)
+    rows = _rk_adaptive_group_rows(index, blocks; omitted=replayed)
     nested = _adaptive_nested_bindings(index, margins)
     coefficient(predictor, label) = get(population, (predictor, label), 0)
-    projector = _AdaptiveProjector(rk.parent, walks, coefficient,
-        predictor -> _rk_adaptive_categorical_columns(rk, predictor, pos, transforms; records))
-    for block in blocks
-        out[block] = _adaptive_block_locations(block, blocks, margins, rows, nested,
-                                               projector, coefficient)
+    locate!(out, brmi, rows, walks, means) = _adaptive_scope_locations!(out, blocks, margins,
+        rows, nested, _AdaptiveProjector(_rk_adaptive_column_name, brmi, walks, coefficient,
+            predictor -> _rk_adaptive_categorical_columns(rk, predictor, pos, transforms;
+                records)), means, held, coefficient)
+    own = isnothing(means) ? nothing : empty(means)
+    _rk_on_own_rows(brmi -> locate!(out, brmi, rows, walks, own), rk)
+    isnothing(means) || append!(means, own)
+    replayed || return out
+    # Up to 0.3.179 a replay's cells read the fitted rows, those of a record member
+    # the new ones without the fit's scales, and nothing on a block whose last
+    # level had no rows. Saved controls of such a replay belong to other
+    # coordinates wherever the locations differ.
+    function previous()
+        before = IdDict{Any,_AdaptiveRanefLocations}()
+        split = isnothing(means) ? nothing : empty(means)
+        locate!(before, rk.parent, _rk_adaptive_group_rows(index, blocks),
+            _rk_fitted_walk_rows(rk, walks), split)
+        before, split
+    end
+    before, split = _rk_keeps_fitted_rows(rk) ? previous() : _rk_if_located(previous)
+    same_means = isnothing(means) || !isnothing(split) && length(own) == length(split) &&
+        all(_adaptive_same_split(a, b) for (a, b) in zip(own, split))
+    for b in blocks
+        # Every older version left the computed column out, whatever rows it read.
+        out[b].location_rule == _ADAPTIVE_COMPUTED_COLUMNS && continue
+        out[b] = _adaptive_with_rule(out[b], !isnothing(before) && same_means &&
+            _adaptive_same_location(out[b], before[b]) ? before[b].location_rule :
+                                                         _ADAPTIVE_REPLAY_ROWS)
     end
     out
 end
+
+# Whether `parent` holds the fitted rows. That of a saved state's replay, and that of
+# a record member, holds the new ones. Its cells read them with levels and scales of
+# their own, and raised where the rows gave none, as a constant column does to
+# `standardize`. No controls were saved then.
+_rk_keeps_fitted_rows(rk::RKBRMI) = rk.fitted === nothing
+_rk_keeps_fitted_rows(::_RKAdaptiveMember) = false
+_rk_if_located(previous) = try
+    previous()
+catch err
+    err isa InterruptException && rethrow()
+    nothing, nothing
+end
+
+_adaptive_same_split(a::_AdaptiveBlockMeans, b::_AdaptiveBlockMeans) =
+    a.block === b.block && a.levels == b.levels && length(a.shifts) == length(b.shifts) &&
+    all(x.term == y.term && x.coefficient == y.coefficient && x.weights == y.weights
+        for (x, y) in zip(a.shifts, b.shifts))
+
+# Whether `rk.plan` holds the rows of a replay. A replay's `parent` is bound to
+# the fitted rows, a record member's to the replay's.
+_rk_is_replay(rk::RKBRMI) = rk.replay_rows !== nothing
+_rk_is_replay(member::_RKAdaptiveMember) = _rk_is_replay(member.backend)
+_rk_on_own_rows(f, member::_RKAdaptiveMember) = member.replay === nothing ?
+    f(member.parent) : _brm_with_frozen_replay(() -> f(member.parent), member.replay)
+
+# `walks` with the steps of the fitted rows in place of the replay's.
+function _rk_fitted_walk_rows(rk, walks)
+    isempty(walks) && return walks
+    brmi = _adaptive_formula(rk.parent)
+    context = _brm_backend_context(brmi)
+    sources = Dict(r.declaration => r.time for r in _rk_coordinate_records(rk) if r.kind === :rw)
+    map(walks) do w
+        st = _rk_adaptive_walk_state(brmi, context, w.predictor, sources[w.term])
+        _AdaptiveWalkTerm(w.predictor, w.term, w.order, w.sum_to_zero, w.sigma, w.path,
+            collect(Int, st.time_idx), w.block)
+    end
+end
+
+# The prepared state of `predictor`'s `rw` term over `time`, on `brmi`'s rows.
+function _rk_adaptive_walk_state(brmi, context, predictor, time)
+    for entry in _brm_term_coordinate_entries(brmi, predictor)
+        getf(entry.value) === rw || continue
+        candidate = _brm_prepare_term(entry.value, predictor, context)
+        candidate.source === time && return candidate.state
+    end
+    error("BRM adaptive centering on RKBRMI: internal: no `rw` term of ",
+          "`$predictor` reads `$time`.")
+end
+
+# `_adaptive_column_name` for RK's margins, which name a level by its value.
+_rk_adaptive_column_name(column) = _brm_population_column_is_categorical(column) ?
+    Symbol(column.effect_block, :_dummy_, string(_brm_population_level_value(column))) :
+    column.label
 
 # Every categorical population term of `predictor` as the projected locations
 # read it (`_adaptive_categorical_columns` on SBBRMI): each row's level code
@@ -652,7 +737,9 @@ cells) and a sum-to-zero walk of order 1 (its standardized path
 as the log of a positive value (`:exp`, or `:floored` at 0). A sum-to-zero walk of order 2 samples
 its level, slope and roughness in a basis, not a path, and is not read.
 """
-function _rk_adaptive_walk_terms(rk::RKBRMI, unc_names=_rk_layout_coordinate_names(rk))
+_rk_adaptive_walk_terms(rk::RKBRMI, unc_names=_rk_layout_coordinate_names(rk)) =
+    _rk_on_own_rows(brmi -> _rk_adaptive_walk_terms(rk, unc_names, brmi), rk)
+function _rk_adaptive_walk_terms(rk::RKBRMI, unc_names, brmi)
     (; pos, transforms, bounds) = _rk_adaptive_layout(rk, unc_names)
     out = _AdaptiveWalkTerm[]
     context = nothing
@@ -671,17 +758,11 @@ function _rk_adaptive_walk_terms(rk::RKBRMI, unc_names=_rk_layout_coordinate_nam
         any(iszero, path) && error(
             "BRM adaptive centering on RKBRMI: walk `$(r.declaration)` lacks path ",
             "coordinates in the RK layout.")
-        isnothing(context) && (context = _brm_backend_context(rk.parent))
-        prepared = nothing
-        for entry in _brm_term_coordinate_entries(rk.parent, r.predictor)
-            getf(entry.value) === rw || continue
-            candidate = _brm_prepare_term(entry.value, r.predictor, context)
-            candidate.source === r.time && (prepared = candidate; break)
+        if isnothing(context)
+            brmi = _adaptive_formula(brmi)
+            context = _brm_backend_context(brmi)
         end
-        isnothing(prepared) && error(
-            "BRM adaptive centering on RKBRMI: internal: no `rw` term of ",
-            "`$(r.predictor)` reads `$(r.time)`.")
-        st = prepared.state
+        st = _rk_adaptive_walk_state(brmi, context, r.predictor, r.time)
         st.n_steps == length(r.steps) || error(
             "BRM adaptive centering on RKBRMI: walk `$(r.declaration)` has ",
             "$(length(r.steps)) steps, its prepared term $(st.n_steps).")

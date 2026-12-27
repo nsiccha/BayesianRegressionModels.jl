@@ -3,6 +3,7 @@
 # source module identities never cross from one backend's implementation to
 # the other.
 brm_components(model::Union{SBBRMI,RKBRMI}) = brm_components(brm_source(model))
+brm_collections(model::Union{SBBRMI,RKBRMI}) = brm_collections(brm_source(model))
 function _brm_component_input_axis(input::_BRMComponentInput)
     value = input.value
     if value isa NamedColumn
@@ -249,7 +250,7 @@ function _sb_replay_component!(new_data, new_preproc, handled, key, entry, sb, d
         computed = _brm_extent_value(value)
         isnothing(computed) || (inputs[input] = computed)
     end
-    replay = reprocess(record.fitted, (; inputs...); freeze_constants=freeze)
+    replay = reprocess(record.fitted, _brm_owned_columns(inputs); freeze_constants=freeze)
     for (inner, outer) in record.columns
         haskey(replay.data, inner) || error(
             "component `$(record.target)` replay lost prepared input `$inner`")
@@ -261,6 +262,15 @@ function _sb_replay_component!(new_data, new_preproc, handled, key, entry, sb, d
             record.inputs),
         entry.raw_ref, entry.dim_coupled)
     nothing
+end
+
+# What a replayed record member's rows are read with after planning: its own
+# levels, anchors and constants of the fit, under the member's names
+# (`_brm_component_replay_scope`). `nothing` outside a replay.
+function _rk_member_replay()
+    frozen = _brm_frozen_replay()
+    frozen === nothing ? nothing :
+        _BRMFrozenReplay(frozen.training, frozen.resample, frozen.fits, nothing)
 end
 
 # State keys for repeated component calls use the fitted member order.
@@ -431,11 +441,13 @@ end
 function _rk_submodel_rhs!(definitions, statements, data, bindings,
         target::Symbol, component::BRMComponent, call; reserved=(), cell=nothing,
         collection_cell::Bool=cell !== nothing)
-    plan, instance, formals, constants, transforms = _brm_component_replay_scope(
+    plan, instance, formals, constants, transforms, replay = _brm_component_replay_scope(
             target, component, call; cell) do
         plan, instance, formals, constants = _brm_component_rk_plan(component, call;
             member=cell !== nothing, collection_cell)
-        plan, instance, formals, constants, isnothing(cell) ? nothing : _rk_member_transform_plan(plan, instance)
+        plan, instance, formals, constants,
+            isnothing(cell) ? nothing : _rk_member_transform_plan(plan, instance),
+            isnothing(cell) ? nothing : _rk_member_replay()
     end
     collection_cell && _rk_collection_smooth_inputs!(plan)
     cells = Dict{Symbol,Symbol}()
@@ -580,7 +592,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # Its coordinate records let transport pair declarations by meaning. Keep
     # each member's plan for the levels of its own random-effect blocks.
     cell === nothing || return (; fits=outer_fits, labels, coordinates, transforms, observed, plan,
-        source=instance, fitted_names=Dict(key => renames[key] for key in keys(fitted)),
+        source=instance, replay, fitted_names=Dict(key => renames[key] for key in keys(fitted)),
         levels=_rk_member_level_records(plan, emitted, renames, column_names, coordinates), law)
     row_cells = Dict{Symbol,Any}()
     for (output, raw) in cells

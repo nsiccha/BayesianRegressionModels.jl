@@ -30,6 +30,8 @@ using SparseArrays: SparseMatrixCSC, sparse, spzeros, spdiagm, nonzeros, rowvals
 using Bessels: besselk, besselk0, besselk1
 import SparseArrays
 import PowerScaling
+import Treebars
+using Treebars: ProgressNode
 import FixedEffects
 using StatsBase: AbstractWeights, AnalyticWeights, FrequencyWeights, ProbabilityWeights, UnitWeights, Weights, aweights, fweights, pweights, uweights, weights
 import CategoricalArrays as CA
@@ -37,6 +39,7 @@ import StatsFuns
 using StatsFuns: normcdf, norminvcdf
 using Serialization
 using SHA: sha256
+using Preferences: @load_preference
 using DataStructures: IntDisjointSets, find_root
 using DataStructures: BinaryMinHeap
 using ReparametrizableDistributions: PartiallyCentered, reparam
@@ -79,6 +82,7 @@ include("descriptor.jl")
 include("prediction.jl")
 include("grouped_hsgp_blocks.jl")
 include("population_model.jl")
+include("new_level_draws.jl")
 include("coordinate_transport.jl")
 include("nlme_joint_start.jl")
 include("nlme_conditional.jl")

@@ -14,8 +14,9 @@
 # exports of the models below from BRM 0.2.424 (3dfa94d1), the release before
 # the rewrite. Regenerate it by running that revision's test file with
 # `--write-fixture`. Oracle: each replays, its converted state is the state this
-# BRM exports from the same fit, value for value, and the replay has the fit's
-# density on the training rows and the training fit's replay on new rows.
+# BRM exports from the same fit, value for value up to rounding (`same_value`),
+# and the replay has the fit's density on the training rows and the training
+# fit's replay on new rows.
 #
 # Run: julia --startup-file=no --project=test test/rk_fitted_state_smooth_terms.jl
 
@@ -153,8 +154,18 @@ end
 include(joinpath(@__DIR__, "testset_filter.jl"))
 const STATES = deserialize(fixture)
 
+# The file's numbers were computed on the machine that wrote it, and this BRM's
+# on the one that runs the test. Projections and spline bases go through BLAS and
+# LAPACK, whose last digits depend on the processor, so floating-point numbers
+# agree up to rounding, relative to their array. Types, shapes and everything
+# else agree exactly.
+const ROUNDING = 1e-12
+close_numbers(a, b) = isapprox(a, b; rtol=ROUNDING, nans=true)
 same_value(a, b) = typeof(a) == typeof(b) && isequal(a, b)
 same_value(a::Tuple, b::Tuple) = length(a) == length(b) && all(splat(same_value), zip(a, b))
+same_value(a::AbstractFloat, b::AbstractFloat) = typeof(a) == typeof(b) && close_numbers(a, b)
+same_value(a::AbstractArray, b::AbstractArray) = typeof(a) == typeof(b) && axes(a) == axes(b) &&
+    (eltype(a) <: AbstractFloat ? close_numbers(a, b) : all(splat(same_value), zip(a, b)))
 density(rk, u) = Base.invokelatest(
     prepare_query(rk.model, rk_bound_plan(rk), :sampler), u)
 # A state as `state` with another stored program.
@@ -169,6 +180,20 @@ function rows_of(data, rows)
         value isa AbstractVector && length(value) == N || return value
         name === :pos ? [get(position, value[row], 1) for row in rows] : value[rows]
     end)
+end
+
+@stestset "stored and computed values agree up to rounding only" begin
+    value = ([1, 2], [0.5, -3.0], [[1.0, 2.0], [4.0]])
+    @test same_value(value, ([1, 2], [0.5, prevfloat(-3.0)], [[1.0, nextfloat(2.0)], [4.0]]))
+    # A change of a millionth, another integer, type, shape or length is another value.
+    for other in (([1, 2], [0.5, -3.0], [[1.0, 2.0], [4.0 * (1 + 1e-6)]]),
+            ([1, 3], [0.5, -3.0], [[1.0, 2.0], [4.0]]),
+            ([1.0, 2.0], [0.5, -3.0], [[1.0, 2.0], [4.0]]),
+            ([1, 2], [0.5 -3.0], [[1.0, 2.0], [4.0]]),
+            ([1, 2], [0.5, -3.0], [[1.0, 2.0]]),
+            ([1, 2], [0.5, -3.0]))
+        @test !same_value(value, other)
+    end
 end
 
 @stestset "a state exported before 0.2.441 replays as this BRM's own export" begin
@@ -201,10 +226,11 @@ end
         @test keys(converted.fits) == keys(current.fits)
         # The fit's density at a draw, on the training rows and from the state alone.
         u = collect(range(-0.2, 0.3; length=length(current.coordinates)))
-        @test density(replay, u) == density(fit, u)
+        @test same_value(density(replay, u), density(fit, u))
         # New rows: the replay from the older state is the replay on the training fit.
         design = rows_of(DATA, 4:21)
-        @test density(RKBRMI(build(design), old), u) == density(reprocess(fit, design), u)
+        @test same_value(density(RKBRMI(build(design), old), u),
+            density(reprocess(fit, design), u))
         # It exports again as this BRM's state.
         again = brm_fitted_state(replay)
         @test again.program == current.program
@@ -225,8 +251,8 @@ end
     # Three fitted values per term became one.
     @test haskey(old.fitted.values, :hsgp_t_fit) && haskey(old.fitted.values, :hsgp_t_modes)
     @test new.fitted.values.hsgp_t_basis isa Tuple{Vector{Int},Vector{Float64},Vector{Float64}}
-    @test new.fitted.values.hsgp_t_basis[2:3] ==
-        ([old.fitted.values.hsgp_t_fit[1]], [old.fitted.values.hsgp_t_fit[2]])
+    @test same_value(new.fitted.values.hsgp_t_basis[2:3],
+        ([old.fitted.values.hsgp_t_fit[1]], [old.fitted.values.hsgp_t_fit[2]]))
     # A repeat in a sum was numbered; now it is named for its predictor.
     old, new = STATES[:repeat_in_sums], brm_fitted_state(RKBRMI(MODELS[:repeat_in_sums](DATA)))
     @test Symbol("hsgp_t_2.sigma") in old.coordinates

@@ -26,13 +26,31 @@ function _brm_is_doc(x)
 end
 _brm_undoc(x) = _brm_is_doc(x) ? _brm_undoc(x.args[4]) : x
 
+# `Expr(head, args...)` around the argument list `args`, which it then owns.
+function _brm_expr(head::Symbol, args::Vector{Any})
+    x = Expr(head)
+    x.args = args
+    x
+end
+# A fresh expression with `f` applied to each argument of `x`. BRM copies whole
+# programs this way for every comparison of their text, and
+# `Expr(x.head, map(f, x.args)...)` narrows and widens the element type of the
+# argument list on the way, at about twenty times the cost.
+function _brm_map_args(f::F, x::Expr) where {F}
+    args = Vector{Any}(undef, length(x.args))
+    for i in eachindex(args)
+        args[i] = f(x.args[i])
+    end
+    _brm_expr(x.head, args)
+end
+
 # Julia inserts Core.@doc in top-level blocks, but retains a literal followed
 # by its declaration as two statements inside loops. Canonicalize that surface
 # before either collecting metadata or compiling the scientific declaration.
 _brm_normalize_docs(x) = x
 function _brm_normalize_docs(x::Expr)
     x.head in (:quote, :$) && return deepcopy(x)
-    x.head === :block || return Expr(x.head, map(_brm_normalize_docs, x.args)...)
+    x.head === :block || return _brm_map_args(_brm_normalize_docs, x)
     statements = Any[]
     location = LineNumberNode(0)
     i = 1
@@ -55,12 +73,12 @@ function _brm_normalize_docs(x::Expr)
         push!(statements, _brm_normalize_docs(statement))
         i += 1
     end
-    Expr(:block, statements...)
+    _brm_expr(:block, statements)
 end
 _brm_strip_docs(x) = _brm_strip_normalized_docs(_brm_normalize_docs(x))
 _brm_strip_normalized_docs(x) = x
 _brm_strip_normalized_docs(x::Expr) = _brm_is_doc(x) ? _brm_strip_normalized_docs(x.args[4]) :
-    x.head in (:quote, :$) ? deepcopy(x) : Expr(x.head, map(_brm_strip_normalized_docs, x.args)...)
+    x.head in (:quote, :$) ? deepcopy(x) : _brm_map_args(_brm_strip_normalized_docs, x)
 
 function _brm_documentation_lhs(lhs)
     lhs isa Symbol && return (lhs,)
@@ -306,32 +324,46 @@ function _brm_restore_indexed_documentation(x::Expr, docs, path)
     result
 end
 
-function _brm_print_documented_cell(io, source)
-    docs = get(io, :brm_cell_documentation, ())
-    isempty(docs) && return print(io, source)
-    statements = _brm_restore_documentation(_brm_source_block(source), docs).args
-    started = false
-    for statement in statements
-        statement isa LineNumberNode && continue
-        started && println(io)
-        started = true
-        _brm_print_source(io, statement)
-    end
-end
-
 """
-    brm_documentation_markdown(model)
+    brm_documentation_markdown(model; heading_level=3)
 
 Render authored declaration documentation as Markdown for HTML and PDF
 pipelines. The same records back source printing and semantic model views;
 the Markdown remains authored prose, not a claim of generated scientific
-description coverage.
+description coverage. Each declaration's name is a heading of `heading_level`.
+At another level than the default, the headings inside the authored prose move
+by the same number of levels.
 """
-function brm_documentation_markdown(model)
+function brm_documentation_markdown(model; heading_level::Integer=3)
     io = IOBuffer()
     for doc in brm_documentation(model)
         path = isempty(doc.path) ? (doc.owner,) : doc.path
-        println(io, "### `", join(string.(path), "."), "`\n\n", doc.markdown, "\n")
+        println(io, _brm_heading(heading_level), " `", join(string.(path), "."), "`\n\n",
+            _brm_move_headings(doc.markdown, heading_level - 3), "\n")
     end
     String(take!(io))
+end
+
+# Markdown has six heading levels.
+_brm_heading(level) = "#"^clamp(level, 1, 6)
+# `markdown` with its headings `by` levels deeper. A `#` line inside a fenced
+# code block is code.
+function _brm_move_headings(markdown, by)
+    iszero(by) && return markdown
+    fence = nothing
+    lines = map(split(markdown, '\n')) do line
+        mark = match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if !isnothing(mark)
+            if isnothing(fence)
+                fence = mark[1]
+            elseif startswith(mark[1], fence) && isempty(strip(mark[2]))
+                fence = nothing
+            end
+            return line
+        end
+        heading = isnothing(fence) ? match(r"^( {0,3})(#{1,6})(?=[ \t]|$)(.*)$", line) : nothing
+        isnothing(heading) ? line :
+            string(heading[1], _brm_heading(length(heading[2]) + by), heading[3])
+    end
+    join(lines, '\n')
 end

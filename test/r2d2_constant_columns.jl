@@ -164,10 +164,14 @@ end
         @test isfinite(value)
     end
     names_the_column(refusal(() -> reprocess(fitted, CONSTANT; freeze_constants=false)))
-    # RKBRMI replays a random-effect R2D2 block only with
-    # `freeze_constants=false` (brm-use r2d2), a rebuild on the new rows, so
-    # its joint budget is judged by them.
+    # The joint budget's frozen replay keeps them too. `freeze_constants=false`
+    # rebuilds on the new rows, so it is judged by them.
     jointly = RKBRMI(joint(VARIED))
+    frozen = reprocess(jointly, CONSTANT)
+    if RUNTIME
+        value, _ = rk_density(frozen)
+        @test isfinite(value)
+    end
     names_the_column(refusal(() ->
         reprocess(jointly, CONSTANT; freeze_constants=false)); joint=true)
 end

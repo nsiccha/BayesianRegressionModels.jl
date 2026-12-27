@@ -119,7 +119,7 @@ end
     @test any(o -> o.logical === :dar_mu_t, d.outputs)
     @test :reprocess in Symbol[op.name for op in d.operations]
     # The times a replay is held to are no fitted constant of the model.
-    @test !any(c -> any(k -> k.kind === :path_times, c.fitted_constants),
+    @test !any(c -> any(k -> k.kind === :latent_rows, c.fitted_constants),
         brm_description(sb).components)
 
     duplicate_time = (; t=[1.0, 2.0, 2.0, 4.0], y=zeros(4))

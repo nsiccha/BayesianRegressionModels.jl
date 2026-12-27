@@ -30,6 +30,8 @@ using SparseArrays: SparseMatrixCSC, sparse, spzeros, spdiagm, nonzeros, rowvals
 using Bessels: besselk, besselk0, besselk1
 import SparseArrays
 import PowerScaling
+import Treebars
+using Treebars: ProgressNode
 import FixedEffects
 # Fitting-time packages (KLU, Krylov, KrylovKit, LimitedLDLFactorizations,
 # MCMCDiagnosticTools, MUMPS, SelectedInversion, SparseMatrixColorings) are weak
@@ -41,6 +43,7 @@ using StatsBase: AbstractWeights, AnalyticWeights, FrequencyWeights,
                  aweights, fweights, pweights, uweights, weights
 import CategoricalArrays as CA
 import StatsFuns
+using Preferences: @load_preference
 using StatsFuns: normcdf, norminvcdf
 include("traceable_definitions.jl")
 include("likelihood_distributions.jl")
@@ -68,6 +71,7 @@ include("preparation_replay.jl")
 include("preparation_numeric.jl")
 include("generated_names.jl")
 include("backend_plan.jl")
+include("formula_products.jl")
 include("observation_selection.jl")
 include("preparation_program.jl")
 include("preparation_priors.jl")
@@ -257,6 +261,7 @@ using SHA: sha256
 include("description.jl")
 include("adaptive_centering.jl")
 include("adaptive_centering_projection.jl")
+include("adaptive_centering_means.jl")
 include("adaptive_population_centering.jl")
 include("rk_adaptive_centering.jl")
 include("rk_adaptive_population.jl")
@@ -296,7 +301,7 @@ include("formula_screen.jl")
 # Public surface. The macros and value types everything downstream
 # (web-macro, downstream extensions, tests) reaches for.
 export @brm, @n, @x, @getproperty
-export BRMComponent, brm_components
+export BRMComponent, brm_components, brm_collections
 export brm_subject_value
 export assign, effect, r2d2, doublepipe, gr, mm, gp, offset, zscale, center, standardize, constant, protect, factor
 export restricted
@@ -397,8 +402,7 @@ export brm_ordinal, brm_ordinal_lpmf, brm_ordinal_lpmfs, brm_ordinal_rng,
        brm_ordinal_logcdf, brm_ordinal_logccdf, brm_ordinal_cdf,
        brm_ordinal_range, brm_ordinal_range_lpmf, brm_ordinal_range_lpmfs,
        brm_ordinal_range_rng,
-       multi_std_normal, multi_std_normal_lpdf, ranef_b_matrix,
-       brm_ranef_sd, brm_ranef_sd_lpdf
+       multi_std_normal, multi_std_normal_lpdf, ranef_b_matrix
 export Data, MaybeData, maybedata
 export AbstractColumn, MissingColumn, DataColumn, NamedColumn,
        ExprColumn, LikelihoodColumn
@@ -418,7 +422,7 @@ export brm_description_record
 export brm_description_prior_anchor, brm_description_prior_references
 export BRMDescriptionTexts, description_texts, brm_description_texts
 export brm_descriptor, brm_output, brm_outputs, brm_output_coordinates,
-       brm_population_effect_coordinates, brm_term_coordinates,
+       brm_population_effect_coordinates, brm_population_effect_draws, brm_term_coordinates,
        brm_length_scale_floor,
        brm_ranef_sd_coordinates, brm_ranef_draws,
        brm_multigroup_coherence, brm_multigroup_field,
@@ -474,7 +478,7 @@ export AbstractAdaptiveCenteringBlock, AdaptiveCenteringBlock,
        adaptive_centering_scale_table,
        select_hsgp_centeredness,
        select_ranef_centeredness
-export brm_output_draws, brm_predictive_draws, hsgp_coordinate_draws, hsgp_transform_draws, hsgp_boundary_check
+export brm_output_draws, brm_predictive_draws, brm_response_rows, hsgp_coordinate_draws, hsgp_transform_draws, hsgp_boundary_check
 export brm_output_tree, brm_ranef_tree, brm_predictive_tree, brm_conditional_tree, rk_draw_tree
 export BRMPowerscaleSensitivity, brm_powerscale_sensitivity, brm_powerscale_inputs
 export brm_prediction_grid, brm_conditional_draws, brm_contrast_draws,
@@ -508,7 +512,6 @@ export brm_stan_submodel
 export brm_scatter_margins,
        brm_col_variances, brm_r2d2_scale, brm_cat_variances, brm_member_effects,
        multi_membership_intercept, multi_membership_correlated,
-       _sb_s, _sb_t2,
        brm_exp_quad_cov, brm_hsgp_sqrt_spd, brm_hsgp_log_sqrt_spd, brm_hsgp_multigroup_weights,
        brm_hsgp_multigroup_coordinate_weights, brm_multigroup_coordinate_grid,
        brm_hsgp_multigroup_inducing_weights, brm_multigroup_inducing_resolution,
@@ -519,7 +522,7 @@ export brm_scatter_margins,
        brm_hsgp_by_hyper_sqrt_spd, brm_hsgp_by_level_rows,
        brm_periodic_cov, brm_hsgp_periodic_sqrt_spd,
        brm_hsgp_space_periodic_rows,
-       _sb_mi_normal, mi_merge,
+       mi_merge,
        zero_inflated_poisson, zero_inflated_poisson_lpmf,
        zero_inflated_poisson_lpmfs, zero_inflated_poisson_rng,
        hurdle_poisson, hurdle_poisson_lpmf,

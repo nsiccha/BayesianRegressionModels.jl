@@ -428,10 +428,17 @@ const _BRM_MEAN_FAMILIES =
 _brm_mean_family_mapped(family) =
     family isa Type && any(T -> family <: T, _BRM_MEAN_FAMILIES)
 
+# How many of a family's leading arguments its mean reads (`_brm_mean_formula`).
+# The rest, such as the scale of a `Normal`, have no part in a response mean.
+_brm_n_mean_args(_family) = typemax(Int)
+_brm_n_mean_args(::Type{<:Union{Normal,NegativeBinomial2}}) = 1
+_brm_mean_args(outcome) =
+    first(outcome.args, min(_brm_n_mean_args(outcome.family), length(outcome.args)))
+
 function _brm_validate_mean_args(outcome, grid)
     _brm_mean_family_mapped(outcome.family) ||
         _brm_mean_formula(outcome.family, ())
-    for classified in outcome.args
+    for classified in _brm_mean_args(outcome)
         isnothing(classified) && error(
             "BRM prediction: response `$(outcome.response)` has a family " *
             "argument with no response-mean reading (a bare linear " *
@@ -541,8 +548,11 @@ end
 function _brm_evaluate_mean_arguments(measured, outcome, grid, n_grid,
                                        n_draws)
     # Arguments were validated by `_brm_validate_mean_args` before any Stan
-    # execution; this evaluates the same record.
-    map(outcome.args) do classified
+    # execution; this evaluates the same record. An argument the mean does not
+    # read keeps its place in the family's argument list, without a value.
+    n_mean = _brm_n_mean_args(outcome.family)
+    map(collect(enumerate(outcome.args))) do (i, classified)
+        i > n_mean && return nothing
         if classified.role === :linear_predictor
             draws = measured[classified.link_lp]
             return classified.link_fn.(draws)
@@ -655,7 +665,7 @@ function brm_conditional_draws(d::Union{BRMDescriptor,RKBRMI}, unc_draws::Abstra
     end
     lp_names = _brm_grid_lps(d)
     outcome = _brm_mean_outcome(brmi, selected_response, lp_names)
-    mean_lps = Symbol[c.link_lp for c in outcome.args
+    mean_lps = Symbol[c.link_lp for c in _brm_mean_args(outcome)
                       if !isnothing(c) && c.role === :linear_predictor]
     unique!(mean_lps)
     lps = lp_names
@@ -701,7 +711,7 @@ function brm_conditional_draws(d::Union{BRMDescriptor,RKBRMI}, unc_draws::Abstra
         [selected_logical]
     end
     param_needs = scale === :response ? unique!(Symbol[
-        c.link_param for c in outcome.args
+        c.link_param for c in _brm_mean_args(outcome)
         if !isnothing(c) && c.role === :parameter]) : Symbol[]
     if scale === :response
         _brm_validate_mean_args(outcome, grid)

@@ -153,9 +153,9 @@ function _cdar_level_reparametrizer(frame, ordinary, derived, hsgp, levels, car,
             pair_derived, _NO_SCALAR_CELLS, car; locations=pair_locations,
             level_blocks=levels, population_blocks)
         pair_controls, state_controls = _cdar_start_controls(centeredness, state,
-            WarmupHMC.reparam_controls(learned), nstates)
+            _cell_controls(learned), nstates)
         isnothing(pair_controls) ||
-            WarmupHMC.restore_reparam_controls!(learned, pair_controls)
+            _set_cell_controls!(learned, pair_controls)
         chains = _cdar_level_chains(frame; centeredness=state_controls)
         return state, WarmupHMC.OrderedReparametrization(
             _cdar_learned_stage(learned, paths),
@@ -236,8 +236,8 @@ end
 # -Inf, instead of a NaN from dividing a level path by that scale. The scale
 # and persistence coordinates are hyperparameters no adaptive cell rewrites,
 # so the sampler position holds them in the fixed frame's meaning.
-function _outside_cdar_level_support(problem, x)
-    for block in problem.reparametrizer.fixed.frame.paths
+function _outside_cdar_level_support(problem, frame, x)
+    for block in frame.paths
         # Even with fixed sigma, persistence can drive the innovation SD to zero.
         iszero(block.sigma) || isfinite(x[block.sigma]) || continue
         ls, lq = BRM._adaptive_cdar_frame_scales(block, x)
@@ -252,14 +252,14 @@ function _outside_cdar_level_support(problem, x)
 end
 
 function LogDensityProblems.logdensity(problem::_CDARLevelProblem, x::AbstractVector)
-    _outside_cdar_level_support(problem, x) && return -Inf
+    _outside_cdar_level_support(problem, problem.reparametrizer.fixed.frame, x) && return -Inf
     invoke(LogDensityProblems.logdensity,
         Tuple{WarmupHMC.ReparametrizedProblem,AbstractVector}, problem, x)
 end
 
 function LogDensityProblems.logdensity_and_gradient(problem::_CDARLevelProblem,
         x::AbstractVector)
-    _outside_cdar_level_support(problem, x) &&
+    _outside_cdar_level_support(problem, problem.reparametrizer.fixed.frame, x) &&
         return (-Inf, zeros(eltype(x), length(x)))
     invoke(LogDensityProblems.logdensity_and_gradient,
         Tuple{WarmupHMC.ReparametrizedProblem,AbstractVector}, problem, x)
@@ -283,7 +283,7 @@ function _cdar_stage_values(stage::WarmupHMC.IndexedReparametrization)
      vcat([Float64(last(p).target.c) for p in stage.pairs], ones(length(states))))
 end
 _cdar_stage_values(stage::WarmupHMC.AdaptiveStage) =
-    (WarmupHMC.reparam_controls(stage.map), copy(stage.map.map.targets))
+    (_cell_controls(stage.map.map), copy(stage.map.map.targets))
 
 _centering_state(ir::_CDARLevelMap) = ir
 _centering_orders(::_CDARLevelMap) = nothing

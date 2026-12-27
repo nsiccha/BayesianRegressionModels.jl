@@ -9,7 +9,7 @@
 
 using Test, Random
 using BayesianRegressionModels, StanBlocks
-using Distributions: Normal, LogNormal, Gamma, Exponential, Uniform
+using Distributions: Normal, LogNormal, Gamma, Beta, Exponential, Uniform
 import LogDensityProblems, BridgeStan, Distributions
 
 include(joinpath(@__DIR__, "..", "src", "EpiRenewal.jl"))
@@ -75,7 +75,7 @@ end
     @test epi_frame(rows; time=:time, by=:patch) == rows
 end
 
-@testset "reporting delay: the package family is the page's" begin
+@testset "reporting delay: BayesianRegressionModels' family is the page's" begin
     data = Page.reporting_delay_data()
     same_posterior(build(epirenewal_delay_model(data)), Page.build(Page.reporting_delay_model(data)).problem)
 end
@@ -111,7 +111,7 @@ end
     lp, grad = LogDensityProblems.logdensity_and_gradient(problem, q)
     @test isfinite(lp) && all(isfinite, grad)
     @test grad[findfirst(==("mu_delay"), names)] != 0               # the counts inform the delay
-    # at the true delay parameters the function form reproduces the data-vector model's expected cases
+    # at the true delay parameters the sampled masses reproduce the data-vector model's expected cases
     # (closed-form masses in Stan vs 400-point quadrature in Julia: equal to quadrature accuracy)
     reference = build(epirenewal_single_model(data))
     reference_names = BridgeStan.param_unc_names(reference.model)
@@ -121,9 +121,21 @@ end
         values = BridgeStan.param_constrain(problem_.model, q_; include_tp=true)
         values[[startswith(name, "Y.") for name in all_names]]
     end
-    Y_function, Y_vector = expected(problem, q), expected(reference, q_reference)
-    @test length(Y_function) == 56
-    @test isapprox(Y_function, Y_vector; rtol=1e-4)
+    Y_sampled, Y_data = expected(problem, q), expected(reference, q_reference)
+    @test length(Y_sampled) == 56
+    @test isapprox(Y_sampled, Y_data; rtol=1e-4)
+
+    # masses given as a function of the lag that reads a sampled parameter: the
+    # expected cases of the data-vector model with the same masses
+    geometric = build(epirenewal_geometric_delay_model(data))
+    names = BridgeStan.param_unc_names(geometric.model)
+    q = 0.1 .* randn(Xoshiro(6), length(names))
+    p = 0.3
+    q[findfirst(==("p_delay"), names)] = log(p / (1 - p))
+    masses = [p * (1 - p)^d for d in 0:14] ./ (1 - (1 - p)^15)
+    reference = build(epirenewal_single_model(merge(data, (; delay_pmf=masses))))
+    q_reference = [q[findfirst(==(name), names)] for name in BridgeStan.param_unc_names(reference.model)]
+    @test expected(geometric, q) ≈ expected(reference, q_reference)
 end
 
 # ── the same operators and families on ReactiveKernels (RKBRMI) ──────────────────
@@ -156,13 +168,14 @@ function same_posterior_rk(brmi; seeds=1:3)
     rk, problem
 end
 
-function same_jax_module(rk, problem; seeds=1:2)
+function same_jax_module(rk, problem; seeds=1:2,
+        forms=(BRM_JAX_DENSITY_FORMS..., "constrain_jit"))
     src = jax_source(rk.model, BRM.rk_bound_plan(rk))
     @test src isa JAXSource
     brm_jax_require_python() || return
     n = LogDensityProblems.dimension(problem)
     us = [0.1 .* randn(Xoshiro(seed), n) for seed in seeds]
-    run = brm_jax_run(src, [BRM.rk_bound_data(rk, src)], [us])
+    run = brm_jax_run(src, [BRM.rk_bound_data(rk, src)], [us]; forms)
     for (j, u) in enumerate(us)
         lp, grad = LogDensityProblems.logdensity_and_gradient(problem, u)
         point = run.datasets[1]["points"][j]
@@ -207,10 +220,11 @@ end
     # (`ContractValidationError: assignment references unknown name s`). Both models now
     # build, and their RK posterior is the Stan one. From ReactiveKernels 0.1.611 on (BRM
     # 0.2.528 pins 0.1.613), `jax_source` translates the lambda, a data-only one (`s ->
-    # gen_pmf[s]`) and one reading parameters (`d -> …mu_delay…`) alike: the JAX module is
+    # gen_pmf[s]`) and one reading parameters (`d -> …p_delay…`) alike: the JAX module is
     # the native program.
     data = Page.renewal_single_data()
-    for model in (epirenewal_single_model_functions, epirenewal_estimated_delay_model)
+    for model in (epirenewal_single_model_functions, epirenewal_estimated_delay_model,
+            epirenewal_geometric_delay_model)
         same_jax_module(same_posterior_rk(model(data); seeds=1:2)...)
     end
 end
@@ -411,7 +425,9 @@ end
     end
     patches = Page.renewal_patch_data()
     pool = [200.0 * g for g in eachindex(patches.pop)]
-    same_jax_module(same_posterior_rk(epirenewal_pooled_patch_model(merge(patches, (; pool))); seeds=1:1)...; seeds=1:1)
+    # Every form of this module has to run in Python, not only the compared ones.
+    same_jax_module(same_posterior_rk(epirenewal_pooled_patch_model(merge(patches, (; pool))); seeds=1:1)...;
+        seeds=1:1, forms=BRM_JAX_FORMS)
 end
 
 # ── the model's own rule for a day's infections: `renewal(...; infect)` ──────────────
