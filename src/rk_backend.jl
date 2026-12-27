@@ -304,8 +304,12 @@ struct _RKPredictorSpec
     terms::Vector{_RKTermSpec}
     label::Symbol
     row_source::Union{Nothing,Symbol}
+    # RK emits structured terms after ordinary terms. Retain the public order
+    # while both the formula positions and the emitted columns are known.
+    coefficient_order::Vector{Symbol}
 end
-_RKPredictorSpec(name, link, terms, label) = _RKPredictorSpec(name, link, terms, label, nothing)
+_RKPredictorSpec(name, link, terms, label, row_source=nothing) =
+    _RKPredictorSpec(name, link, terms, label, row_source, Symbol[])
 
 # A wrapped family keeps its base and support semantics; bounds remain ordinary
 # arguments, so they can be runtime inputs and vary across coefficient cells.
@@ -7093,17 +7097,32 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
     terms = _RKTermSpec[]
     spines = Dict{Symbol,Any}()
     cellmeans_block = _brm_predictor_cellmeans_block(brmi, target)
-    for term in ordinary
+    # A position can expand to several labels or none. The separate integer
+    # contrast blocks follow beta_pop in the report, as on StanBlocks.
+    labels = [Symbol[] for _ in raw_terms]
+    structured_positions = Int[]
+    for (i, term) in enumerate(raw_terms)
+        if _brm_prepares_term(term)
+            push!(structured_positions, i)
+            continue
+        end
+        _brm_is_grouped_term(term) && continue
         block = _brm_categorical_term_block(term)
         if block !== nothing
             cellmeans = block === cellmeans_block && !_brm_requests_treatment_coding(term)
             cellmeans && (cellmeans_block = nothing)
-            append!(terms, _rk_shared_factor_spec(term, target, context.data,
-                columns, taken; cellmeans))
+            factor_terms = _rk_shared_factor_spec(term, target, context.data,
+                columns, taken; cellmeans)
+            append!(terms, factor_terms)
+            if term isa NamedColumn && isnothing(_sb_cat_levels(term))
+                append!(labels[i], only(factor_terms).options.labels)
+            end
             continue
         end
-        append!(terms, _rk_term_specs(term, target, context.data,
-            columns, derived, taken, has_intercept, spines; context))
+        specs = _rk_term_specs(term, target, context.data,
+            columns, derived, taken, has_intercept, spines; context)
+        append!(terms, specs)
+        append!(labels[i], (t.addressee for t in specs if t.kind !== :offset))
     end
     gathered_buckets = Set{Tuple{Symbol,Symbol,Union{Nothing,Symbol}}}()
     for term in grouped
@@ -7140,7 +7159,7 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
     scope = link === :identity ? string(target) : string(link, "_", target)
     sole = length(structured) == 1 && isempty(grouped) &&
         all(t -> t isa Integer && iszero(t), ordinary) ? Symbol(scope) : nothing
-    for (raw, prepared) in zip(structured, geometry.terms)
+    for (pos, raw, prepared) in zip(structured_positions, structured, geometry.terms)
         before = length(terms)
         if prepared.callable === gp
             push!(terms, _rk_plan_gp_term!(
@@ -7203,6 +7222,9 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
                 (; id, prepared, prepared_data, metadata, field_sources), id, id))
         end
         for i in (before + 1):length(terms)
+            if terms[i].kind in (:monotonic, :ar, :me)
+                push!(labels[pos], _sb_pop_column_label(raw, terms[i].addressee))
+            end
             isempty(_brm_term_prior_slots(prepared.callable)) && continue
             t = terms[i]
             terms[i] = _RKTermSpec(t.kind, t.columns,
@@ -7248,7 +7270,8 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
             terms, taken, columns; data=context.data, derived)
     _rk_check_model_offset_rows(terms, size(design.matrix, 1), target)
     row_source = _rk_predictor_row_source!(design, context, columns, taken, target)
-    _RKPredictorSpec(target, link, terms, target, row_source), priors, r2d2, hs_priors
+    order = collect(Symbol, Iterators.flatten(labels))
+    _RKPredictorSpec(target, link, terms, target, row_source, order), priors, r2d2, hs_priors
 end
 
 function _rk_predictor_row_source!(design, context, columns, taken, target)

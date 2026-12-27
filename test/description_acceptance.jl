@@ -23,7 +23,7 @@ end
         mu ~ 1+x&z+squared
         y .~ Normal.(mu,1)
     end
-    for model in (products,interactions)
+    for (model,main_effects) in ((products,true),(interactions,false))
         sb=SBBRMI(model;mod=@__MODULE__,total_groups=())
         before=StanBlocks.stan_code(sb)
         r=brm_description(sb)
@@ -31,8 +31,14 @@ end
         @test StanBlocks.stanc_check(before;warn_pedantic=false).ok
         @test StanBlocks.stan_code(sb)==before
         @test any(e->startswith(e,"\\mathrm{squared}=") && occursin("\\mathrm{x}",e),r.equations)
-        @test any(e->startswith(e,"\\mathrm{mu}=") && occursin("\\mathrm{x}",e) &&
-            occursin("\\mathrm{z}",e) && occursin("\\mathrm{squared}",e),r.equations)
+        # A long predictor wraps into aligned rows. Only x*z adds both main effects.
+        mu=only(filter(e->startswith(e,raw"\mathrm{mu}=") ||
+            startswith(e,raw"\begin{aligned}\mathrm{mu}&="),r.equations))
+        @test occursin(raw"\beta_{mu,int\_x\_x\_z}",mu)
+        @test occursin(raw"\mathrm{x}",mu) && occursin(raw"\mathrm{z}",mu)
+        @test occursin(raw"\beta_{mu,squared}\,\mathrm{squared}",mu)
+        @test occursin(raw"\beta_{mu,x}\,\mathrm{x}",mu) == main_effects
+        @test occursin(raw"\beta_{mu,z}\,\mathrm{z}",mu) == main_effects
     end
 end
 

@@ -5,6 +5,11 @@ using Distributions: Normal, Exponential, logpdf
 using Statistics: mean, std
 import TreeArrays
 const BRM = BayesianRegressionModels
+const origin_calls = Ref(0)
+function counted_origin(x)
+    origin_calls[] += 1
+    first(x)
+end
 @test !isnothing(Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernelsExt))
 @test isnothing(Base.get_extension(BRM, :BayesianRegressionModelsStanBlocksExt))
 
@@ -160,6 +165,12 @@ reversed_names = names_rk[perm]
         # the draws have the names of `popcoefnames`, read without StanBlocks.
         for (builder, names) in (
                 (@brm(begin mu ~ 1 + x + mo(c); y .~ Normal.(mu, 1) end), [:Intercept, :x, :mo_c]),
+                (@brm(begin
+                    diet = c .+ 0
+                    kind = copy(g)
+                    mu ~ 1 + mo(diet) + x + kind
+                    y .~ Normal.(mu, 1)
+                end), [:Intercept, :mo_diet, :x, :kind_lvl_2, :kind_lvl_3]),
                 (@brm(begin mu ~ 1 + ar(t); y .~ Normal.(mu, 1) end), [:Intercept, :ar_t]),
                 (@brm(begin mu ~ 1 + me(x, 0.5); y .~ Normal.(mu, 1) end), [:Intercept, :me_x]),
                 (@brm(begin mu ~ 1 + zscale(x) + log(t) + x & z + g; y .~ Normal.(mu, 1) end),
@@ -169,6 +180,18 @@ reversed_names = names_rk[perm]
             @test popcoefnames(brm_source(fit), :mu) == names
             @test brm_population_effect_draws(fit, rk_restore_draws(fit, u), :mu).coefficients == names
         end
+
+        calibrated = RKBRMI((@brm begin
+            origin = constant(counted_origin(x))
+            adjusted = x .- origin
+            mu ~ 1 + adjusted
+            y .~ Normal.(mu, 1)
+        end)(rows))
+        restored = rk_restore_draws(calibrated, zeros(calibrated.model.layout.total, 1))
+        calls = origin_calls[]
+        @test brm_population_effect_draws(calibrated, restored, :mu).coefficients ==
+            [:Intercept, :adjusted]
+        @test origin_calls[] == calls
     end
 
     @testset "fitted categories of population draw columns" begin

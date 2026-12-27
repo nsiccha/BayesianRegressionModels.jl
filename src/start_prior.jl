@@ -126,14 +126,10 @@ end
 # median, then deterministic assignments/data. No random draw is a fallback.
 function _brm_start_prior_values(brmi, inits; constants=(;), inputs=Dict(),
         component_value=key -> nothing, lenient=false)
-    # A constant is a declaration marker, not a callable distribution argument.
-    # Restore the backend's fitted values before traversing ordinary priors.
-    brmi, _ = _brm_resolve_constants(brmi; prefix="brm_start",
+    # Restore fitted constants before evaluating data-only assignments such
+    # as a subset used as a CAR area or CDAR axis.
+    brmi = _brm_coefficient_formula(brmi; prefix="brm_start", require_fitted=true,
         fitted=(key, _source) -> get(constants, key, nothing))
-    # Match backend preparation: derived column assignments (for example a
-    # subset used as a CAR area or CDAR axis) are data too. Resolve them after
-    # restoring fitted constants and before collecting the prior context.
-    brmi, _ = _brm_resolve_data_assignments(brmi; prefix="brm_start")
     context = _brm_backend_context(brmi)
     program = _brm_prepare_program(brmi; context)
     operations = Dict(op.name => op for op in program.operations)
@@ -388,7 +384,7 @@ end
 # categorical, through `add(indices, law, spelling)`. `names` may be a component
 # call's local names (`_brm_sb_component_local_names`).
 function _brm_sb_start_prior_population!(add, sb, d, names)
-    overrides = _sb_effect_prior_overrides(parent(sb); frozen_preproc=d.plan.preproc)
+    overrides = _sb_effect_prior_overrides(d.plan)
     for entry in _brm_population_effect_entries(parent(sb))
         scheme = get(get(d.plan.bindings, entry.block, (;)), :prior_scheme, (; kind=:ordinary))
         scheme.kind === :ordinary || continue # joint shrinkage blocks stay neutral
@@ -404,7 +400,7 @@ function _brm_sb_start_prior_population!(add, sb, d, names)
         end
         cats = _sb_cat_effect_overrides(overrides, entry.logical)
         for cat in _brm_categorical_effect_entries(d, entry.logical, entry.link)
-            q = brm_categorical_effect_coordinates(d, entry.logical, names; coefficient=cat.address)
+            q = brm_population_effect_coordinates(d, entry.logical, names; coefficient=cat.address)
             prior = get(cats, cat.emitted, nothing)
             for (j, i) in enumerate(q.coordinates)
                 p = prior isa AbstractVector ? prior[j] : prior
