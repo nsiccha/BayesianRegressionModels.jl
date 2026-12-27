@@ -8,7 +8,7 @@
 # `zscale`/`center` anchors, cell flattens) as translated host code. With
 # `RK_JAX_PYTHON` naming a Python that has `jax`, each module's `log_density`
 # and `jax.grad` are also compared with the native density and its central
-# differences, through the pinned RK checkout's own driver
+# differences, through the driver in ReactiveKernelsJAX
 # (`test/jax_python.jl`); without it those checks are skipped.
 #
 # Run: RK_JAX_PYTHON=<python with jax> julia --project=test test/rk_jax.jl
@@ -18,7 +18,7 @@ using BayesianRegressionModels, Distributions
 using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsJAX
 import CategoricalArrays
 
-include(joinpath(pkgdir(ReactiveKernels), "test", "jax_python.jl"))
+include(joinpath(pkgdir(ReactiveKernelsJAX), "test", "jax_python.jl"))
 
 module JaxModels
 using BayesianRegressionModels, Distributions

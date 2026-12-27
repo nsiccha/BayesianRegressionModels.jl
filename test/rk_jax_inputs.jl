@@ -2,7 +2,7 @@
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
 using ReactiveKernelsJAX
-include(joinpath(pkgdir(ReactiveKernels), "test", "jax_python.jl"))
+include(joinpath(pkgdir(ReactiveKernelsJAX), "test", "jax_python.jl"))
 
 module JAXInputModels
 using BayesianRegressionModels

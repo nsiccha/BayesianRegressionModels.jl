@@ -107,8 +107,10 @@ be selected through `values`.
 can report a numerical failure at a trial point, the first entry names a JAX
 fork. The module refuses to import on a released JAX.
 
-**For checked responses with batched loops**, replace an older JAX fork entry
-with the following requirement.
+For checked responses with batched loops, ReactiveKernels 0.2.380 and later
+select the repaired fork automatically. Install the requirements returned by
+`jax_requirements(source)`. If an older ReactiveKernels lists an earlier
+fork revision, replace that entry with
 
 ```text
 jax @ git+https://github.com/nsiccha/jax.git@d9060efacb6acdeebb650b6a57f6eb9b34c3f1e4

@@ -31,7 +31,7 @@
 # `enzyme-use`).
 #
 # ReactiveKernels contributes six developed paths from ONE pinned checkout: the
-# monorepo root and its nested packages, which have no standalone repos.
+# core and its siblings under packages/.
 # `ReactiveKernelsPPL` has its own repository and its own pin.
 #
 # All developed paths enter ONE `Pkg.develop` call on EVERY Julia version we run.

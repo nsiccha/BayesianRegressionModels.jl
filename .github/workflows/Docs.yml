@@ -118,13 +118,14 @@ jobs:
             for name in ["DocsFits", "DocumenterVitepress", "NodeJS"]
               push!(pinned, PackageSpec(path=checkout(name, docsources[name])))
             end
-            rk = checkout("ReactiveKernels", testenv["ReactiveKernels"])
-            # ReactiveKernelsPPL has its own repository, pinned beside RK.
+            # The core and back ends are siblings in one checkout.
+            rk = checkout("ReactiveKernels", docsources["ReactiveKernels"])
+            packages = dirname(rk)
             for path in [rk,
-                         joinpath(rk, "packages", "ReactiveKernelsDistributionKernels"),
-                         joinpath(rk, "packages", "ReactiveKernelsJAX"),
-                         joinpath(rk, "packages", "ReactiveKernelsCpp"),
-                         checkout("ReactiveKernelsPPL", testenv["ReactiveKernelsPPL"])]
+                         joinpath(packages, "ReactiveKernelsDistributionKernels"),
+                         joinpath(packages, "ReactiveKernelsJAX"),
+                         joinpath(packages, "ReactiveKernelsCpp"),
+                         checkout("ReactiveKernelsPPL", docsources["ReactiveKernelsPPL"])]
               push!(pinned, PackageSpec(path=path))
             end
             Pkg.develop([

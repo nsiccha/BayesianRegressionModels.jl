@@ -3368,9 +3368,9 @@ to zero, which ReactiveKernelsPPL rejects in the same way.
 `nlme_svi_authored_factors.jl` need a Python with our JAX fork.** Their modules
 report a missing factor or a scale of zero, which no JAX release supports. With a
 released JAX (`pip install "jax[cpu]"`) they refuse to import, so the test fails and
-is not skipped. For `family_by_exports.jl`, use
-[nsiccha/jax at `d9060efac`](../docs/src/jax.md#python-packages) even if
-`jax_requirements(source)` lists an older commit. With `cd740566d` the truncated
+is not skipped. For `family_by_exports.jl`, install the fork listed by
+[`jax_requirements(source)`](../docs/src/jax.md#python-packages).
+With `cd740566d` the truncated
 Normal/Gamma module imports but fails at `log_density` on the batched Gamma series.
 A module exported with `runtime_checks = :debug_check` runs on a
 released JAX. `rk_multigroup_hsgp_graph.jl` checks that this export requests
@@ -4599,9 +4599,8 @@ The script materializes every external dependency at an exact full-SHA revision
 in this host's package store,
 `~/.local/share/BayesianRegressionModels/package-sets/<pkg>-<sha12>`
 (`BRM_TEST_PACKAGE_STORE` overrides the directory). ReactiveKernels
-contributes its monorepo root **and** the nested
-`ReactiveKernelsDistributionKernels` and `ReactiveKernelsPPLExamples` packages
-from that same checkout; those nested packages have no standalone repositories.
+contributes `packages/ReactiveKernels` and its siblings from one checkout.
+Keep the whole checkout for the C++ fixtures under `benchmark/`.
 `ReactiveKernelsPPL` has its own repository,
 [`nsiccha/ReactiveKernelsPPL.jl`](https://github.com/nsiccha/ReactiveKernelsPPL.jl),
 and its own pin. When the ReactiveKernels pin moves, move it to an RKPPL commit
