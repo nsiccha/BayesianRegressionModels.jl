@@ -20,6 +20,7 @@
 # - `ad_backend = nothing` prepares the same density without a gradient, reports
 #   order 0, and refuses to give a gradient;
 # - BRM's own preparations: the NLME pointwise sampler and both cut forms.
+# It also checks that the explicit cut's first replay compiles in seconds.
 # Public synthetic models only.
 #
 # Run: julia --startup-file=no --project=test test/rk_preparation_point.jl
@@ -190,6 +191,14 @@ end
     @test !isempty(pointwise)
 end
 
+# The compiled calls of keyword function `f`, and the methods Julia inferred with
+# one of them inside.
+compiled_calls(f) = [mi for m in methods(Core.kwcall, Tuple{Any,typeof(f),Vararg{Any}})
+    for mi in Base.specializations(m)
+    if m.sig isa DataType && m.sig.parameters[3] === typeof(f)]
+direct_callers(f) = [e for mi in compiled_calls(f) if isdefined(mi, :backedges)
+    for e in mi.backedges if e isa Core.MethodInstance]
+
 @stestset "cut targets prepare at the preparation point" begin
     joint = RKBRMI(PrepModels.joint((; x=X, y=Y, y_up=[0.3, -0.1, 0.4])))
     upstream = RKBRMI(PrepModels.joint((; x=X, y_up=[0.3, -0.1, 0.4])))
@@ -212,6 +221,15 @@ end
     down = RKBRMI(PrepModels.downstream((; x=X, y=Y, c=zeros(length(X)))))
     explicit = brm_cut_family(u -> (; c=fill(u[1], length(X))), down, (; x=X, y=Y),
         upstream, U; ad_backend=AD)
+    # The comparison of a stored program with older spellings calls itself. This
+    # call does not run it, but Julia inferred it inside the callers, and that
+    # took 25 minutes in a fresh process; so nothing calls it directly. Opening a
+    # stored fit runs it, which shows that `compiled_calls` finds it.
+    stored = RKBRMI(PrepModels.downstream((; x=X, y=Y, c=zeros(length(X)))),
+        brm_fitted_state(down))
+    @test value_names(stored) == value_names(down)
+    @test !isempty(compiled_calls(BRM._rk_checked_fitted_state))
+    @test isempty(direct_callers(BRM._rk_checked_fitted_state))
     @test explicit.names == [:log_k, :sigma]
     for k in axes(U, 2)
         value, gradient = LogDensityProblems.logdensity_and_gradient(explicit.targets[k], x)

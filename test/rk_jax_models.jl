@@ -347,9 +347,7 @@ end
 # (snag `jax-source-membe-a8a378ae`).
 include("keyed_members_fixture.jl")
 @stestset "keyed members of mixed shape" begin
-    # A collection's branch variant loses its component's docstring
-    # (`_brm_variant_component`).
     for model in KeyedMembers.examples()
-        check_model(RKBRMI(model); undocumented = r"_member_\w+_component")
+        check_model(RKBRMI(model))
     end
 end

@@ -182,6 +182,17 @@ balanced = let rng = Xoshiro(12)
     (; x, g, y=1.0 .+ 0.5 .* x .+ b0[g] .+ b1[g] .* x .+ 0.5 .* randn(rng, length(g)))
 end
 
+# A fit that samples as the exact gradient lets it. The draws after a seed differ
+# between processors, so no count is exact. Over 12 seeds and four settings, 2,000
+# draws took 14,700 to 40,500 gradients without a divergence. A gradient of the log
+# scale that is zero or has the wrong sign gives no divergence either: every
+# trajectory then runs to the depth limit, 2,046,000 gradients in all. Errors of
+# a few per cent show only in the exact gradient checks above.
+function check_sampling(fit)
+    @test fit.n_divergent_samples <= 20
+    @test fit.sampling_evaluation_counter < 100_000
+end
+
 @testset "Online and post-hoc S2Z contrast fits" begin
     sb = SBBRMI(builder(balanced); mod=@__MODULE__, s2z_groups=[:g], s2z_rho=0.0,
         total_groups=())
@@ -199,7 +210,7 @@ end
         end)
     @test size(fit.posterior_position, 2) >= 2000
     @test all(isfinite, fit.posterior_position)
-    @test fit.n_divergent_samples == 0
+    check_sampling(fit)
     sources = [last(p).c for p in WarmupHMC.reparam_sources(rp)]
     @test all(c -> 0 <= c <= 1, sources)
     # Adaptation moved away from the compiled noncentered frame.
@@ -227,7 +238,7 @@ end
         refit = adaptive_warmup_mcmc(Xoshiro(29), fixed; init=start, n_draws=2000,
             nonlinear_adapt=false, monitor_ess=false)
         @test all(isfinite, refit.posterior_position)
-        @test refit.n_divergent_samples == 0
+        check_sampling(refit)
         println("S2Z_POSTHOC_COMPLETE criterion=", criterion,
             " sampling_gradients=", refit.sampling_evaluation_counter,
             " centeredness=", selected.centeredness); flush(stdout)
