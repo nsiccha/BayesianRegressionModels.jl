@@ -588,8 +588,8 @@ saved controls a replay accepts.
 body computes from data, on both backends, against within-group fits computed
 in the test: groupings, covariates, factors, a text interaction, a constant
 from the data, an R2D2 scale, a walk and a `cdar` level. It covers `RKBRMI`
-replays and record members, which saved controls a model accepts, and how often
-an assignment is evaluated. It compiles no Stan model.
+and `SBBRMI` replays, record members, which saved controls a model accepts,
+and how often an assignment is evaluated. It compiles no Stan model.
 
 `rk_adaptive_centering.jl` checks `adaptive_centering_problem(rk, problem,
 backend)` on RKBRMI random effects: the blocks name the RK layout's draws, scales

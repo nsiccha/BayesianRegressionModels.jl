@@ -635,16 +635,7 @@ function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks;
         before, split
     end
     before, split = _rk_keeps_fitted_rows(rk) ? previous() : _rk_if_located(previous)
-    same_means = isnothing(means) || !isnothing(split) && length(own) == length(split) &&
-        all(_adaptive_same_split(a, b) for (a, b) in zip(own, split))
-    for b in blocks
-        # Every older version left the computed column out, whatever rows it read.
-        out[b].location_rule == _ADAPTIVE_COMPUTED_COLUMNS && continue
-        out[b] = _adaptive_with_rule(out[b], !isnothing(before) && same_means &&
-            _adaptive_same_location(out[b], before[b]) ? before[b].location_rule :
-                                                         _ADAPTIVE_REPLAY_ROWS)
-    end
-    out
+    _adaptive_location_rule!(out, blocks, own, before, split, _ADAPTIVE_REPLAY_ROWS)
 end
 
 # Whether `parent` holds the fitted rows. That of a saved state's replay, and that of

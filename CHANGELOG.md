@@ -14,6 +14,13 @@ instead of failing at run time.
 
 ## 0.3.188
 
+- Adaptive centring on `reprocess(sb, new_data)` now computes each group's
+  location on the new rows. The Stan backend could read the training rows
+  or leave out the projection. Recreate older replays from the fit to use
+  the new rows for centring.
+- **Breaking:** WarmupHMC rejects older controls where this changes a
+  location or the split of grouping means. Resume with the original BRM
+  version or start a fresh run. The posterior draws remain valid.
 - A frozen replay of an `RKBRMI` fit with a random slope over a factor, such as
   `(1 + factor(h) | a)`, now takes new rows that lack a fitted level of `h`, down
   to one row. `reprocess(rk, new_data)` and `RKBRMI(model, state)` stopped with

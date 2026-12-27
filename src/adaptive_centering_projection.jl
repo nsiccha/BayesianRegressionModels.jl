@@ -101,8 +101,12 @@ emitted declaration raises.
 """
 function _adaptive_walk_terms(model, unc_names)
     descriptor = model isa BRMDescriptor ? model : brm_descriptor(model)
+    _sb_on_own_rows(descriptor, _adaptive_formula(descriptor)) do brmi
+        _adaptive_walk_terms(descriptor, unc_names, brmi)
+    end
+end
+function _adaptive_walk_terms(descriptor, unc_names, brmi)
     plan = descriptor.plan
-    brmi = _adaptive_formula(descriptor)
     out = _AdaptiveWalkTerm[]
     context = nothing
     for predictor in linear_predictors(brmi)
@@ -242,6 +246,22 @@ _adaptive_formula(brmi::BRMI) =
     _brm_coefficient_formula(brmi; prefix="BRM adaptive centering")
 _adaptive_formula(d::BRMDescriptor) =
     _brm_fitted_formula(d.plan; prefix="BRM adaptive centering")
+
+# A Stan replay retains the fit as its template. Rebind the resolved formula:
+# the replay already evaluated its data assignments, and a fitted constant
+# need not have its input columns on these rows. Group and categorical codes
+# come from the emitted data. The shared planner supplies the numeric design.
+function _sb_on_own_rows(f, d, fitted)
+    record = get(d.plan.preproc, _SB_REPLAY_ROWS_KEY, nothing)
+    isnothing(record) && return f(fitted)
+    (; columns, freeze) = record.const_
+    training = _rk_training_columns(fitted)
+    rows = _brm_rebind_brmi(fitted, _BRMReplayData((;), merge(training, columns)))
+    freeze || return f(rows)
+    redraw = Set{Symbol}(e.raw_ref for (key, e) in d.plan.preproc if
+        e.kind === :group_index && !(get(d.plan.data, key, nothing) isa AbstractVector))
+    _brm_with_frozen_replay(() -> f(rows), _BRMFrozenReplay(training, redraw))
+end
 
 # The numeric population columns of `predictor` its cells read: every column of
 # the shared population design whose label is a population coefficient that

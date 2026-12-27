@@ -2789,8 +2789,11 @@ function _sb_resample_preproc(training, template, groups, new_df)
     # A consumer term's record is the template's own call, which the replay
     # re-invokes on the new frame; an artifact built before those records
     # existed has none.
-    training_keys = Set(k for (k, e) in training if e.kind !== :submodel_hook)
-    template_keys = Set(k for (k, e) in template if e.kind !== :submodel_hook)
+    # The replay rows describe a binding, never the program being re-emitted.
+    program_keys(records) = Set(k for (k, e) in records if
+        e.kind ∉ (:submodel_hook, :replay_rows))
+    training_keys = program_keys(training)
+    template_keys = program_keys(template)
     training_keys == template_keys || error(
         "sbimpl: resample replay: the re-emission changed the preprocessed model " *
         "shape (training-only keys: " *
@@ -3879,6 +3882,32 @@ function _sb_replay_data(sb::SBBRMI, df, freeze::Bool)
         (value isa _BRMReplayFailure || _brm_is_data_value(value)) && (values[key] = value)
     end
     isempty(values) ? df : _BRMReplayData(df, values)
+end
+
+# The fitted formula and its levels stay on the SBBRMI. For a grouping's
+# within-level design, also keep the fields bound on this replay. The emitted
+# data alone need not contain them (e.g. only a standardized column is sent
+# to Stan). Keep no unrelated input fields. The replay already owns these
+# arrays, including any data assignments it evaluated.
+const _SB_REPLAY_ROWS_KEY = Symbol("#replay_rows")
+function _sb_record_replay_rows!(records, sb, df, freeze, absent)
+    any(e -> e.kind in (:group_index, :cdar, :rw), values(records)) || return
+    inputs = Dict{Symbol,Any}()
+    seen = _BRMVisitedDeclarations()
+    for (name, op) in _brm_operation_entries(sb.parent)
+        _rk_raw_data_columns!(inputs, op, seen)
+        isnothing(_brm_assignment_column(op)) || (inputs[name] = nothing)
+    end
+    columns = Dict{Symbol,Any}()
+    for (name, value) in inputs
+        if name in absent && value isa AbstractVector
+            columns[name] = _BRMAbsentResponse{eltype(value)}(name)
+        elseif _brm_df_has_column(df, name)
+            columns[name] = getproperty(df, name)
+        end
+    end
+    records[_SB_REPLAY_ROWS_KEY] = PreprocEntry(:replay_rows, (; columns, freeze), nothing, false)
+    nothing
 end
 
 # A constant's value on a replay. `_sb_replay_data` reads it first; its record

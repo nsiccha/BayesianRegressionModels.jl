@@ -4785,7 +4785,7 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
     # 1. Regenerate every independent transform-output key from its preproc
     #    record. Interactions wait until their raw/transformed operands exist.
     for (key, e) in sb.preproc
-        e.kind in (:interaction, :submodel_hook, :cell_formulas, :collection_cells, :brm_component,
+        e.kind in (:interaction, :submodel_hook, :replay_rows, :cell_formulas, :collection_cells, :brm_component,
             :component_cell) && continue
         _sb_reads_level_codes(e) && continue
         # A joint response's emission reads its rows through its own density,
@@ -4925,6 +4925,7 @@ function reprocess(sb::SBBRMI, new_df; freeze_constants::Bool=true,
     # The cell recipes above use raw labels/coordinates to regenerate their
     # numeric inputs. StanBlocks types every data key, including unused ones.
     _sb_prune_prepared_inputs!(new_data, new_preproc, sb.model.model.args)
+    _sb_record_replay_rows!(new_preproc, sb, new_df, freeze_constants, forecast_columns)
     new_model = _sb_slic(sb.model.model, new_data, sb.model)
     replay = SBBRMI(sb.parent, new_model, new_data, new_preproc, forecast, sb.bindings,
                     sb.source)
