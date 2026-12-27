@@ -3748,9 +3748,10 @@ factor needs no row of every fitted level. On rows without a level, and on one
 row of each level, its coordinates, prior density and predictions are the fit's,
 from the fit and from its saved state. It covers correlated and independent
 slopes, one effect per level, a changed reference, priors that name a level,
-integer, text and categorical columns, `x & h`, and a component call. A level the
-fit never saw is refused, also by `rk_design_binder` on a later design and where
-the fit saw one level alone. Start values address a replay's blocks as the fit's.
+integer, text and categorical columns, `x & h`, a component call, and redrawn
+groups of record members. A level the fit never saw is refused, also by
+`rk_design_binder` on a later design and where the fit saw one level alone. Start
+values address a replay's blocks as the fit's.
 
 `rk_coordinate_transport.jl` checks the public complete semantic RK/Stan
 coordinate map: scalar and population coefficients, categorical reference and

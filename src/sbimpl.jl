@@ -8141,7 +8141,7 @@ _sb_cat_levels_data(_d) = nothing
 _sb_cat_levels_vec(v::AbstractVector{<:Integer}) = v
 _sb_cat_levels_vec(v::CA.CategoricalVector) = v
 _sb_cat_levels_vec(v::_SBReleveledFactor{<:AbstractString}) = v
-_sb_cat_levels_vec(v::_SBFittedLevels{<:CA.CategoricalValue}) = v
+_sb_cat_levels_vec(v::_SBFittedLevels{<:Union{Missing,CA.CategoricalValue}}) = v
 _sb_cat_levels_vec(_v) = nothing
 
 # Random slopes follow the shared formula classifier, including plain strings.

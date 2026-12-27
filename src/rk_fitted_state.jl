@@ -1286,7 +1286,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     declaration == stored || _rk_explicit_declaration(declaration, stored) || error(
         "$prefix: the fitted state was exported from another model:\n" *
         "  fitted: $(state.declaration)\n  replay: $declaration")
-    groups = _rk_resample_group_set(template, resample_groups; prefix)
+    groups = _rk_resample_group_set(template, resample_groups; prefix, state)
     _rk_refuse_grouped_hsgp_resample(template, groups; prefix)
     unknown = setdiff(groups, keys(state.columns))
     isempty(unknown) || error(
@@ -2043,8 +2043,15 @@ end
 # lack the level it names.
 Base.@nospecializeinfer _rk_fitted_optional_priors(@nospecialize(brmi::BRMI), state,
         training=state.scalars, groups=Set{Symbol}()) =
-    _brm_with_frozen_replay(() -> _brm_resolve_optional_priors(brmi),
-        _BRMFrozenReplay(training, groups, state.fits, nothing))
+    _rk_on_fitted_levels(() -> _brm_resolve_optional_priors(brmi), state, training, groups)
+
+# `f()` with the fit's levels in place of those of a replay's rows.
+_rk_on_fitted_levels(f, ::Nothing) = f()
+_rk_on_fitted_levels(f, state::BRMFittedState, training=state.scalars, groups=Set{Symbol}()) =
+    _brm_with_frozen_replay(f, _BRMFrozenReplay(training, groups, state.fits, nothing))
+
+# The state a data-free replay was made from.
+_rk_replayed_state(rk::RKBRMI) = rk.fitted === nothing ? nothing : rk.fitted.state
 
 # The data columns of a model, as the replay data they rebind to under `state`.
 Base.@nospecializeinfer function _rk_brmi_data(@nospecialize(brmi::BRMI), state=nothing)
@@ -2165,7 +2172,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     coordinates === :growing && !isempty(resample_groups) && throw(ArgumentError(
         "$prefix: growing windows retain the fitted group levels"))
     template = _rk_fitted_constant_fields(template, state)
-    groups = _rk_resample_group_set(template, resample_groups; prefix)
+    groups = _rk_resample_group_set(template, resample_groups; prefix, state)
     # A replay of a data-free backend keeps the roles that backend was stated in.
     plan, emitted, state, replay_rows = _rk_fitted_replay_plan(template, new_data, state;
         resample_groups=groups, prefix,

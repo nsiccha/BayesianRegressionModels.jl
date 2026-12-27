@@ -230,6 +230,55 @@ end
 
 # Which declared levels the rows hold, and in which order, is data: a slice or
 # window with the same coefficients keeps the preprocessing of the last one.
+@stestset "slope levels: a categorical column that allows missing values" begin
+    allowed(rows) = merge(rows, (; c=convert(
+        CA.CategoricalVector{Union{Missing,CA.leveltype(rows.c)}}, rows.c)))
+    model = models.categorical
+    fit, plain = RKBRMI(model(allowed(fit_rows))), RKBRMI(model(fit_rows))
+    state = brm_fitted_state(fit)
+    u = point(fit)
+    for I in (1:6, [1])
+        rows = take(fit_rows, I)
+        expected = value(reprocess(plain, rows), :mu, u)
+        @test value(reprocess(fit, allowed(rows)), :mu, u) ≈ expected
+        @test value(RKBRMI(model(allowed(rows)), state), :mu, u) ≈ expected
+    end
+end
+
+@brm function level_member(entry)
+    base ~ 1 + (1 | entry.unit)
+    @plate for i in eachindex(entry.y)
+        entry.y[i] ~ Normal(base[i], 1)
+    end
+    return (; base)
+end
+
+@stestset "slope levels: redrawn member groups beside a named level" begin
+    model = @brm begin
+        mu ~ 1 + x + (1 + factor(h) | a)
+        sd(mu, a, h_dummy_3) ~ Exponential(0.3)
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+        for entry in records
+            members[entry.id] ~ level_member(entry)
+        end
+    end
+    records = [(; id=:one, unit=[1, 2, 1], y=[0.1, 0.2, 0.3]),
+        (; id=:two, unit=[2, 1], y=[0.1, 0.2])]
+    fit = RKBRMI(model(merge(fit_rows, (; records))))
+    state = brm_fitted_state(fit)
+    u = point(fit)
+    # Row 1 has the reference level alone, so `h_dummy_3` names no column of its own.
+    rows = merge(take(fit_rows, [1]), (; records))
+    replay = RKBRMI(model(rows), state; resample_groups=(:unit,))
+    @test replay.model.layout.total == fit.model.layout.total
+    @test value(replay, :mu, u) ≈ value(fit, :mu, u)[[1]]
+    # A replay is asked about its groups by the fit's names too.
+    kept = RKBRMI(model(rows), state)
+    @test value(reprocess(kept, rows; resample_groups=(:unit,)), :mu, u) ≈ value(fit, :mu, u)[[1]]
+    @test rk_design_binder(kept; resample_groups=(:unit,)) isa Any
+end
+
 @stestset "slope levels: a slice of the rows" begin
     fit = RKBRMI(models.categorical(fit_rows))
     state = brm_fitted_state(fit)
