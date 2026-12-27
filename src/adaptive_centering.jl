@@ -3156,7 +3156,9 @@ end
 # rule of decision 1wxltaq); any other enters by its within-level projection.
 function _adaptive_categorical_columns(d, predictor, unc_names)
     out = _AdaptiveCategoricalColumns[]
-    entries = _sb_cat_entries(d.plan.parent, predictor)
+    # On the formula as written: a computed factor stays out of the locations, as
+    # its numeric columns do, so saved controls keep the coordinates they name.
+    entries = _sb_layout_cats(_sb_coefficient_layout(d.plan.parent, predictor))
     isnothing(entries) && return out
     for e in entries
         codes = get(d.plan.data, Symbol(e.address, :_idx), nothing)

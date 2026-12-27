@@ -81,7 +81,7 @@ function _brm_component_call_key(source, key)
     rhs isa ExprColumn && getf(rhs) isa BRMComponent
 end
 _brm_component_formula_key(source, key) = !_brm_component_call_key(source, key) &&
-    (!isnothing(popcoefnames(source, key)) || !isnothing(ranefcoefnames(source, key)))
+    (!isnothing(_sb_population_formula(source, key)) || !isnothing(ranefcoefnames(source, key)))
 
 # A component's own predictor is computed, never a sampled value.
 function _brm_component_formula_targets(source, formula)

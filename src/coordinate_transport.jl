@@ -2199,9 +2199,8 @@ function _brm_transport_member_blocks!(pairs, record, d, stan)
     nothing
 end
 
-# As at SB emission, a local alias of a record field is a data column.
-# Use the resolved formula to identify the blocks and the member's original
-# fit for the levels and coding. RK addresses a factor by its source column.
+# The member's fit records each block and its coding, including factors
+# computed from record fields. RK addresses a factor by its source column.
 function _brm_transport_member_factors(plan, rk_plan, factors, scope)
     predictors = Set(r.predictor for r in factors)
     options = Dict{Tuple{Symbol,Symbol},NamedTuple}()
@@ -2212,11 +2211,10 @@ function _brm_transport_member_factors(plan, rk_plan, factors, scope)
             "brm_coordinate_transport: member $scope has multiple RK factors for $key")
         options[key] = term.options
     end
-    formula, _ = _brm_resolve_data_assignments(plan.parent; prefix="brm_coordinate_transport")
     blocks = Dict{Tuple{Symbol,Symbol},NamedTuple}()
-    for entry in _brm_population_effect_entries(formula)
+    for entry in _brm_population_effect_entries(plan.parent)
         entry.logical in predictors || continue
-        for fitted in _brm_categorical_effect_entries(plan, entry.logical, entry.link; formula)
+        for fitted in _brm_categorical_effect_entries(plan, entry.logical, entry.link)
             key = (entry.logical, fitted.predictor)
             haskey(blocks, key) && error(
                 "brm_coordinate_transport: member $scope has multiple categorical blocks for $key")

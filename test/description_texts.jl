@@ -100,6 +100,16 @@ end
     @test keys(DE.texts)==keys(EN.texts)
     pages=map(d->_page(brm_description(d;texts=DE)),TEXT_DESCRIPTORS)
     english_pages=map(d->_page(brm_description(d)),TEXT_DESCRIPTORS)
+    # The car keyword keeps its spelling in both languages. Only the ICAR
+    # label for the same word is translated.
+    keyword=raw"\mathrm{edges}="
+    for model in (:bym2,:icar)
+        @test occursin(keyword,english_pages[model])
+        @test occursin(keyword,pages[model])
+        @test occursin(raw"\operatorname{ICAR}(\text{edges}",english_pages[model])
+        @test occursin(raw"\operatorname{ICAR}(\text{Kanten}",pages[model])
+    end
+    math_pages=map(p->replace(p,keyword=>""),pages)
     used=Set{Symbol}()
     for name in keys(EN.texts)
         en=EN.texts[name]; de=DE.texts[name]
@@ -111,7 +121,7 @@ end
         end
         if startswith(string(name),"math_")
             for wrapper in ("\\mathrm{","\\text{","\\operatorname{")
-                @test !any(p->occursin(wrapper*en*"}",p),pages)
+                @test !any(p->occursin(wrapper*en*"}",p),math_pages)
             end
         end
         # Record which German texts the models exercised.

@@ -149,6 +149,24 @@ coefficient(values, predictor) = getproperty(values, Symbol(predictor, :_Interce
         component_inits=[:left => (; rates=(; effects=["zz" => [.1, .2]]))])
 end
 
+@brm function grouped_curve(t, g)
+    mu ~ hsgp(t; by=g, k=4)
+    return mu
+end
+
+@testset "a component's grouped HSGP is a predictor with no population slots" begin
+    data = (; t=[1.0, 2.0, 3.0, 4.0], g=["a", "a", "b", "b"], y=[0.1, 0.3, 0.4, 0.6])
+    model = @brm data begin
+        curve ~ grouped_curve(t, g)
+        y .~ Normal.(curve, 1)
+    end
+    rk = RKBRMI(model)
+    base = fill(0.1, rk.model.layout.total)
+    @test brm_start(rk, (;); component_inits=[:curve => (; mu=(;))], base) ≈ base atol=1e-14 rtol=0
+    @test_throws "`mu` is a linear predictor" brm_start(rk, (;);
+        component_inits=[:curve => (; mu=0.1)], base)
+end
+
 if "--stan" in ARGS
     using BridgeStan
     # The component blocks' coordinates are not in `brm_coordinate_transport`'s

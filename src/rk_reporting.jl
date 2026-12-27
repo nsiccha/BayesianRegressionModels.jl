@@ -185,7 +185,9 @@ from named rows of unconstrained RK draws or the result of
 
 `predictor` is the name inside the link: `:lambda` for `log(lambda) ~ …`. A
 coefficient with a `Horseshoe` prior is the product of its standardized draw and
-its scales, and `mo_c` is the coefficient of `mo(c)`.
+its scales, and `mo_c` is the coefficient of `mo(c)`. The plan records
+coefficient order when it builds the predictor, including columns computed
+from data. Reporting uses this order without running the assignments again.
 `coefficient` selects one coefficient by its name, or all coefficients of a
 factor by its term. For example, with `mu ~ 0 + g`, find the column for the
 category `"z"` by its fitted value, even if the category order changes.
@@ -210,7 +212,9 @@ function brm_population_effect_draws(rk::RKBRMI, restored::NamedTuple, predictor
         "brm_population_effect_draws: the model has no linear predictor `$predictor`; it has " *
         "$(Tuple(lp.name for lp in linear_predictors(brm_source(rk))))"))
     link = first(entries).link_lhs_fn
-    order = something(popcoefnames(brm_source(rk), predictor), Symbol[])
+    planned = [p for p in _rk_regression(rk.plan).predictors if p.name === predictor]
+    order = isempty(planned) ? Symbol[] : only(planned).coefficient_order
+    positions = Dict(label => i for (i, label) in enumerate(order))
     # Each coefficient by its name and the term it belongs to. Its value is
     # `factor` times the product of the restored entries `reads`.
     found = NamedTuple[]
@@ -238,7 +242,7 @@ function brm_population_effect_draws(rk::RKBRMI, restored::NamedTuple, predictor
                  ((part, ()) for part in (parts..., r.global_scale))...; factor=r.ratio)
         end
     end
-    rank(entry) = something(findfirst(==(entry.name), order), length(order) + 1)
+    rank(entry) = get(positions, entry.name, length(order) + 1)
     sort!(found; by=rank)
     allunique(e.name for e in found) || throw(ArgumentError(
         "brm_population_effect_draws: two coefficients of `$predictor` share a name: " *
