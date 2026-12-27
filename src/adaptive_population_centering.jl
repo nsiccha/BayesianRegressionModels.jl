@@ -77,11 +77,12 @@ function _adaptive_population_cells(model, unc_names;
     context = Ref{Any}(nothing)
     for entry in _brm_population_effect_entries(brmi)
         logical = entry.logical
+        layout = _sb_coefficient_layout(d.plan, logical)
         decl = _adaptive_population_declaration(ctx, entry.block)
         columns = Ref{Any}(nothing)
         column(label) = begin
             isnothing(columns[]) && (columns[] =
-                _adaptive_design_columns(brmi, context, logical))
+                _adaptive_design_columns(d, context, logical))
             get(columns[], label, nothing)
         end
         if !isnothing(decl) && decl.family in _ADAPTIVE_POPULATION_NORMAL
@@ -103,13 +104,12 @@ function _adaptive_population_cells(model, unc_names;
         elseif !isnothing(decl)
             n_blocks = length(blocks)
             _adaptive_horseshoe_cells!(blocks, unsupported, ctx, logical,
-                                       popcoefnames(brmi, logical), entry.block)
+                                       something(_sb_layout_labels(layout), ()),
+                                       entry.block)
             length(blocks) == n_blocks &&
                 _adaptive_population_prior_parameters!(unsupported, ctx, decl, logical)
         end
-        cats = _sb_cat_entries(brmi, logical)
-        isnothing(cats) && continue
-        for e in cats
+        for e in something(_sb_layout_cats(layout), ())
             decl = _adaptive_population_declaration(ctx, e.emitted)
             isnothing(decl) && continue
             decl.family in _ADAPTIVE_POPULATION_NORMAL || continue
@@ -286,14 +286,15 @@ end
 # columns `_adaptive_numeric_columns` reads), built once per call. A term with
 # no data columns (a gathered latent field, a covariate computed from
 # parameters) contributes none, as there, and leaves the others' columns.
-function _adaptive_design_columns(brmi, context, logical)
+# `context` keeps the bound formula's context for the next predictor.
+function _adaptive_design_columns(d::BRMDescriptor, context, logical)
     out = Dict{Symbol,Vector{Float64}}()
-    op = linear_predictor_op(brmi, logical)
+    isnothing(context[]) && (context[] = _brm_backend_context(_adaptive_formula(d)))
+    op = linear_predictor_op(context[].parent, logical)
     isnothing(op) && return out
     _, rhs = getargs(op, 2)
     terms = Tuple(t for t in _brm_additive_terms(rhs) if
                   !_brm_prepares_term(t) && !(t isa ExprColumn{typeof(offset)}))
-    isnothing(context[]) && (context[] = _brm_backend_context(brmi))
     data_columns(term; cellmeans) = something(_brm_design_columns(term; cellmeans), ())
     design = _brm_population_design(logical, terms, context[].data,
                                     get(context[].target_obs, logical, nothing);

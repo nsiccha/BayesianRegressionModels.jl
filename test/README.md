@@ -584,6 +584,13 @@ a response, with one row or without a fitted factor level, groupings that nest
 only on its rows, a `cdar` level frame, the RK chart of each replay, and which
 saved controls a replay accepts.
 
+`adaptive_computed_columns.jl` checks adaptive centring of columns the model
+body computes from data, on both backends, against within-group fits computed
+in the test: groupings, covariates, factors, a text interaction, a constant
+from the data, an R2D2 scale, a walk and a `cdar` level. It covers `RKBRMI`
+replays and record members, which saved controls a model accepts, and how often
+an assignment is evaluated. It compiles no Stan model.
+
 `rk_adaptive_centering.jl` checks `adaptive_centering_problem(rk, problem,
 backend)` on RKBRMI random effects: the blocks name the RK layout's draws, scales
 and correlation-factor coordinates; each cell is located on its population

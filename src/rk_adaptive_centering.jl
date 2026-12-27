@@ -638,6 +638,8 @@ function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks;
     same_means = isnothing(means) || !isnothing(split) && length(own) == length(split) &&
         all(_adaptive_same_split(a, b) for (a, b) in zip(own, split))
     for b in blocks
+        # Every older version left the computed column out, whatever rows it read.
+        out[b].location_rule == _ADAPTIVE_COMPUTED_COLUMNS && continue
         out[b] = _adaptive_with_rule(out[b], !isnothing(before) && same_means &&
             _adaptive_same_location(out[b], before[b]) ? before[b].location_rule :
                                                          _ADAPTIVE_REPLAY_ROWS)
@@ -673,10 +675,11 @@ _rk_on_own_rows(f, member::_RKAdaptiveMember) = member.replay === nothing ?
 # `walks` with the steps of the fitted rows in place of the replay's.
 function _rk_fitted_walk_rows(rk, walks)
     isempty(walks) && return walks
-    context = _brm_backend_context(rk.parent)
+    brmi = _adaptive_formula(rk.parent)
+    context = _brm_backend_context(brmi)
     sources = Dict(r.declaration => r.time for r in _rk_coordinate_records(rk) if r.kind === :rw)
     map(walks) do w
-        st = _rk_adaptive_walk_state(rk.parent, context, w.predictor, sources[w.term])
+        st = _rk_adaptive_walk_state(brmi, context, w.predictor, sources[w.term])
         _AdaptiveWalkTerm(w.predictor, w.term, w.order, w.sum_to_zero, w.sigma, w.path,
             collect(Int, st.time_idx), w.block)
     end
@@ -755,7 +758,10 @@ function _rk_adaptive_walk_terms(rk::RKBRMI, unc_names, brmi)
         any(iszero, path) && error(
             "BRM adaptive centering on RKBRMI: walk `$(r.declaration)` lacks path ",
             "coordinates in the RK layout.")
-        isnothing(context) && (context = _brm_backend_context(brmi))
+        if isnothing(context)
+            brmi = _adaptive_formula(brmi)
+            context = _brm_backend_context(brmi)
+        end
         st = _rk_adaptive_walk_state(brmi, context, r.predictor, r.time)
         st.n_steps == length(r.steps) || error(
             "BRM adaptive centering on RKBRMI: walk `$(r.declaration)` has ",

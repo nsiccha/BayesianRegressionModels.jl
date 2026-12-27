@@ -12,6 +12,42 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.187
+
+- A frozen replay of an `RKBRMI` fit with a random slope over a factor, such as
+  `(1 + factor(h) | a)`, now takes new rows that lack a fitted level of `h`, down
+  to one row. `reprocess(rk, new_data)` and `RKBRMI(model, state)` stopped with
+  "the new data changes the fitted RK program" or "has a single observed level".
+  The replay keeps the fit's coordinates, and its predictions are those of the
+  same rows inside a larger replay. A level the fit never saw is refused, and the
+  message names it. `SBBRMI` already replayed such rows. `brm_start` on a replay
+  takes the fit's block scales, also inside a component call.
+- `rk_design_binder(rk)` now refuses a level the fit never saw in the column of a
+  random factor slope, `(1 + factor(h) | a)`, or of an interaction, `x & h`, also
+  inside a component call. From the second design of a kind on, it read such a
+  level as the reference level without a message. Check the predictions of a
+  binder that may have been given such rows. `reprocess` already refused them.
+- A saved state from an earlier version replays such rows too, except with a slope
+  over a `CategoricalVector` of text: it does not say which declared levels the
+  fit observed. It still replays rows that hold every level. For other rows,
+  export it again from the fit (`brm_fitted_state`). The draws stay valid.
+- `read_rk_artifact` cannot read a file that an earlier version wrote, since the
+  plan in it has one more field. Write the artifact again.
+
+## 0.3.186
+
+- Adaptive centring now treats columns computed from data in the model body
+  like supplied columns. This fixes the limitation in the earlier
+  `popcoefnames` entry below. Covariates and factors enter group locations,
+  and a computed grouping such as `h = copy(g)` works in `(1 | h)`. This
+  also covers interactions and the inputs to `mo`, `rw` and `cdar`.
+- **Breaking:** WarmupHMC rejects older controls when a computed column
+  changes a centring location or the split of grouping means. For `RKBRMI`,
+  this also affects controls saved since the coefficient fix for `mo(u)`
+  or `factor(site)` with a computed `u` or `site`, even when the location
+  stayed the same. Resume with the original BRM revision or start a fresh
+  run. Posterior draws in model coordinates remain valid.
+
 ## Unreleased
 
 - **Breaking** for Stan models whose ordinal location predictor contains a
@@ -57,28 +93,6 @@ instead of failing at run time.
   where it tried every later one before it, prints each program once per
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
-
-## 0.3.186
-
-- A frozen replay of an `RKBRMI` fit with a random slope over a factor, such as
-  `(1 + factor(h) | a)`, now takes new rows that lack a fitted level of `h`, down
-  to one row. `reprocess(rk, new_data)` and `RKBRMI(model, state)` stopped with
-  "the new data changes the fitted RK program" or "has a single observed level".
-  The replay keeps the fit's coordinates, and its predictions are those of the
-  same rows inside a larger replay. A level the fit never saw is refused, and the
-  message names it. `SBBRMI` already replayed such rows. `brm_start` on a replay
-  takes the fit's block scales, also inside a component call.
-- `rk_design_binder(rk)` now refuses a level the fit never saw in the column of a
-  random factor slope, `(1 + factor(h) | a)`, or of an interaction, `x & h`, also
-  inside a component call. From the second design of a kind on, it read such a
-  level as the reference level without a message. Check the predictions of a
-  binder that may have been given such rows. `reprocess` already refused them.
-- A saved state from an earlier version replays such rows too, except with a slope
-  over a `CategoricalVector` of text: it does not say which declared levels the
-  fit observed. It still replays rows that hold every level. For other rows,
-  export it again from the fit (`brm_fitted_state`). The draws stay valid.
-- `read_rk_artifact` cannot read a file that an earlier version wrote, since the
-  plan in it has one more field. Write the artifact again.
 
 ## 0.3.185
 

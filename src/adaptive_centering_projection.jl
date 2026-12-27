@@ -102,7 +102,7 @@ emitted declaration raises.
 function _adaptive_walk_terms(model, unc_names)
     descriptor = model isa BRMDescriptor ? model : brm_descriptor(model)
     plan = descriptor.plan
-    brmi = plan.parent
+    brmi = _adaptive_formula(descriptor)
     out = _AdaptiveWalkTerm[]
     context = nothing
     for predictor in linear_predictors(brmi)
@@ -234,10 +234,20 @@ function _adaptive_grouping_designs(column_name, brmi, context, predictor)
     out
 end
 
+# The formula adaptive centring reads the design from. A column the model
+# computes (`x = f(z)`) is data there, as it is for the emitter, so a cell reads
+# it like a supplied one. Bind it once and pass it on: a bound formula comes back
+# unchanged, and binding evaluates every assignment again.
+_adaptive_formula(brmi::BRMI) =
+    _brm_coefficient_formula(brmi; prefix="BRM adaptive centering")
+_adaptive_formula(d::BRMDescriptor) =
+    _brm_fitted_formula(d.plan; prefix="BRM adaptive centering")
+
 # The numeric population columns of `predictor` its cells read: every column of
 # the shared population design whose label is a population coefficient that
 # `coordinate(label)` resolves to a sampled, unbounded coordinate (0 otherwise),
-# on `n` rows.
+# on `n` rows. `brmi` is a bound formula (`_adaptive_formula`) and `context` its
+# backend context.
 # `row_source` names a data column on the predictor's rows, for a caller that
 # knows them when no population column or observed response does: an
 # intercept-only predictor read only inside a `@plate` likelihood.
@@ -269,7 +279,8 @@ function _adaptive_numeric_columns(brmi, context, predictor, n, coordinate;
     isnothing(design) && return out
     # On a replay's rows only `coordinate` knows the fit's coefficients: the rows
     # can lack a fitted level, or be too few to fit a column's scale again.
-    names = isnothing(_brm_frozen_replay()) ? popcoefnames(brmi, predictor) : nothing
+    # `popcoefnames` would bind a formula that is read as written.
+    names = isnothing(_brm_frozen_replay()) ? _sb_popcoefnames(brmi, predictor) : nothing
     for column in design.columns
         label = column.label
         isnothing(names) || label in names || continue
@@ -399,7 +410,7 @@ end
 # Projected entries by `(predictor, grouping)`, computed on first use.
 struct _AdaptiveProjector
     column_name::Any      # shared design column -> this backend's margin
-    brmi::Any
+    brmi::Any             # the bound formula (`_adaptive_formula`)
     context::Base.RefValue{Any}
     walks::Vector{_AdaptiveWalkTerm}
     coordinate::Any       # (predictor, label) -> coordinate, 0 for none
@@ -408,12 +419,21 @@ struct _AdaptiveProjector
     entries::Dict{Tuple{Symbol,Symbol},Any}
     # As `context`, with the columns only `mm(...)` reads.
     members::Base.RefValue{Any}
+    # This projector on the formula as written, which BRM read before it bound the
+    # computed columns, or `nothing` where binding changes nothing. Only
+    # `_adaptive_scope_locations!` reads it, to see which locations moved.
+    written::Union{Nothing,_AdaptiveProjector}
 end
 
-_AdaptiveProjector(column_name, brmi, walks, coordinate, categorical) =
-    _AdaptiveProjector(column_name, brmi, Ref{Any}(nothing), walks, coordinate, categorical,
-                       Dict{Symbol,Any}(), Dict{Tuple{Symbol,Symbol},Any}(),
-                       Ref{Any}(nothing))
+function _AdaptiveProjector(column_name, brmi, walks, coordinate, categorical;
+                            written=brmi, written_categorical=categorical)
+    projector(formula, categorical, written) = _AdaptiveProjector(column_name, formula,
+        Ref{Any}(nothing), walks, coordinate, categorical, Dict{Symbol,Any}(),
+        Dict{Tuple{Symbol,Symbol},Any}(), Ref{Any}(nothing), written)
+    formula = _adaptive_formula(brmi)
+    projector(formula, categorical, formula === written ? nothing :
+        projector(written, written_categorical, nothing))
+end
 
 function _adaptive_projector_context(p::_AdaptiveProjector)
     isnothing(p.context[]) && (p.context[] = _brm_backend_context(p.brmi))

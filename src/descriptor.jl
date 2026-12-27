@@ -1477,6 +1477,16 @@ function _sb_needs_design_record(plan::GenerativePlan, logical::Symbol)
     !isnothing(op) && !_sb_group_block_rhs(last(getargs(op, 2)))
 end
 
+# The formula with the values this fit bound: every constant and every column
+# the model computes is a data field. A constant used only to compute a column
+# may have no Stan data field. The formula still holds the value the builder
+# recorded.
+function _brm_fitted_formula(plan::GenerativePlan; prefix="brm_descriptor")
+    scratch = _sb_label_scratch(plan.preproc)
+    _brm_coefficient_formula(plan.parent; prefix, require_fitted=true,
+        fitted=(key, source) -> _sb_fitted_constant(scratch, key, source))
+end
+
 # Older plans can have population bindings without the predictor records
 # that say which direct factors they used. Restore only missing records on
 # reflection. Even a plan with no bindings must take constants from the fit.
@@ -1486,11 +1496,7 @@ function _brm_restore_design_bindings(plan::GenerativePlan)
                           :categorical) &&
                   _sb_needs_design_record(plan, e.logical)]
     isempty(entries) && return plan
-    scratch = _sb_label_scratch(plan.preproc)
-    # A constant used only to compute a column may have no Stan data field.
-    # The bound formula still holds the value the builder recorded.
-    formula = _brm_coefficient_formula(plan.parent; prefix="brm_descriptor", require_fitted=true,
-        fitted=(key, source) -> _sb_fitted_constant(scratch, key, source))
+    formula = _brm_fitted_formula(plan)
     bindings = Dict{Symbol,NamedTuple}(plan.bindings)
     for (; logical, link, block) in entries
         layout = _sb_coefficient_layout(formula, logical; frozen_preproc=plan.preproc)
