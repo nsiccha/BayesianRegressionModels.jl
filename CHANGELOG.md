@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.189
+
+- The whole-model solver in `brm_laplace_problem` can now pass a sharp
+  corner that disappears as the likelihood weight increases. Previously
+  one unit could stall there and make the entire point score `-Inf` even
+  when every final mode was smooth. At full weight, each unit still has
+  to pass the usual convergence and curvature checks.
+
 ## 0.3.188
 
 - Stan prediction and adaptive centring now read the fitted basis size of
