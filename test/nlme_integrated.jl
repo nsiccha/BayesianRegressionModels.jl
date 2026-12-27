@@ -180,6 +180,8 @@ end
     integrated = [2]                       # the units; each subject's effect is sampled
     ℓ, G = NE.laplace_conditionals_and_gradients(m, integrated, 1:n, θ, σ, ω, H)
     @test all(isfinite, ℓ)
+    @test_throws DimensionMismatch NE.laplace_conditionals_and_gradients(m, integrated,
+        1:n, θ, σ, ω, H[1:end-1])
     sampled = findfirst(!iszero, G[2])
     for others in (1:n, [3, 2, 1])
         # Subject 2's rate overflows at this effect.
@@ -203,4 +205,14 @@ end
     # Where the whole batch fails, all of it is -Inf.
     @test NE.laplace_conditionals_and_gradients(m, integrated, [2], θ, σ, ω,
         [setindex!(copy(H[2]), 800.0, sampled)])[1] == [-Inf]
+
+    # With all effects integrated, there is no sampled effect to reset. At
+    # this intercept the Poisson rate overflows even at the prior mode.
+    all_families = collect(eachindex(m.view.families))
+    marginal(θ) = NE.laplace_conditionals_and_population_gradient(m, all_families,
+        1:n, θ, σ, ω, H)
+    bad_values, bad_θ, _, bad_ω = marginal(fill(800.0, length(θ)))
+    @test all(==(-Inf), bad_values)
+    @test all(isnan, bad_θ) && all(isnan, bad_ω)
+    @test all(isfinite, first(marginal(θ)))
 end

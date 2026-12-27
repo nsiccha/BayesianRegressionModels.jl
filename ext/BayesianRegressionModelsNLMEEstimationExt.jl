@@ -763,25 +763,26 @@ function _laplace_point(m::BRM.BRMNLMEModel, L, subjects, θ, σ, ω, H)
     u, mapping
 end
 
-# The mode search covers all units at once. A subject at whose sampled effects its own
-# search finds no mode leaves the batch: its effects go to zero, as those of any
-# subject outside the batch are, and the search runs again, so the others keep the
-# values they have without it. `kept` marks the subjects the state holds. There is no
-# state when the failure is not one subject's or does not come from its sampled effects.
-# Every search runs on `L`, the problem the caller holds (`_with_laplace`), and the state
-# is that of the last one.
+# The search covers all units. Reset failed subjects' sampled effects to the
+# values used outside the batch and retry on the same pooled problem. Only the
+# last search's state is valid, and only for the subjects marked in `kept`.
 function _laplace_state(m::BRM.BRMNLMEModel, L, subjects, θ, σ, ω, H)
     kept = trues(length(subjects))
+    u, mapping = _laplace_point(m, L, subjects, θ, σ, ω, H)
+    u === nothing && return nothing, mapping, kept
     while true
-        u, mapping = _laplace_point(m, L, subjects[kept], θ, σ, ω,
-            H isa AbstractMatrix ? H[:, kept] : H[kept])
-        u === nothing && return nothing, mapping, kept
         state = BRM._brm_spl_mode!(L.p, u[L.p.population])
         state.finite && return state, mapping, kept
+        # With every family integrated a retry would use exactly the same point.
+        length(L.key) == length(m.view.families) && return nothing, mapping, kept
         units = Set(L.owners[t] for t in findall(state.failed))
         failed = kept .& [i in units for i in subjects]
         any(failed) && failed != kept || return nothing, mapping, kept
-        kept = kept .& .!failed
+        for i in subjects[failed]
+            pos = m.view.subject_coordinates[i]
+            u[pos] .= view(m.unit, pos)
+        end
+        kept[failed] .= false
     end
 end
 
