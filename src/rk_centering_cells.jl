@@ -251,6 +251,20 @@ end
     brm_level_joint_projection(level, Z, m, indicators, n_levels)
 end
 
+# The indicator columns of codes `offset + 1` to `offset + n_codes`, one row per
+# entry of `codes`: the design of a factor whose `n_codes` coefficients follow
+# `offset` reference codes.
+@_brm_source function brm_code_indicators(codes::AbstractVector, offset::Integer,
+                                          n_codes::Integer)
+    indicators = zeros(length(codes), n_codes)
+    for i in 1:length(codes)
+        if codes[i] > offset
+            indicators[i, codes[i] - offset] = 1.0
+        end
+    end
+    indicators
+end
+
 # An HSGP weight's log scale from the spectral scale `scale` the program
 # multiplies it by: `log s` above `exp(-110)`, and adaptive centring's smooth
 # floor at `exp(-150)` below (`_adaptive_hsgp_floor`, whose bounds
@@ -484,9 +498,9 @@ function _rk_centering_population_in(assignments, calls, records, entries, read:
             declaration === nothing && continue
             any(r -> r.kind === :population_block && r.declaration === declaration,
                 records) || continue
-            rhs = get(assignments, codes, nothing)
-            Meta.isexpr(rhs, :call) && rhs.args[1] in (:brm_prepared_indices,
-                :brm_level_indices) || return nothing
+            # A component's program calls the index helper by a name of its own.
+            haskey(assignments, codes) &&
+                _rk_centering_data_only(assignments, calls, sampled, codes) || return nothing
             push!(factors, (; declaration, vector, codes, offset))
         end
     end
@@ -1608,6 +1622,19 @@ function _rk_centering_member_matched(cx::_RKCenteringContext, sub, m::Int, marg
     return "its matched coefficient `$(cx.names[i])` is not an unbounded population value"
 end
 
+# The length `n` a component's program declares a coefficient block with
+# (`D[1:n] .~ law`): a program value or a number. `nothing` without one.
+function _rk_centering_block_length(sub, declaration::Symbol)
+    for s in sub.statements
+        Meta.isexpr(s, :call, 3) && s.args[1] === :.~ &&
+            Meta.isexpr(s.args[2], :ref, 2) && s.args[2].args[1] === declaration || continue
+        range = s.args[2].args[2]
+        Meta.isexpr(range, :call, 3) && range.args[1] === :(:) && range.args[2] == 1 &&
+            (range.args[3] isa Union{Symbol,Integer}) && return range.args[3]
+    end
+    nothing
+end
+
 function _rk_centering_member_component_coordinates(cx::_RKCenteringContext, sub, m::Int, c)
     if c.split !== nothing
         coords = Int[]
@@ -1909,6 +1936,10 @@ function _rk_centering_member_ranef(cx::_RKCenteringContext, rows, sub,
         population isa AbstractString && return population
         population === nothing && return "the program's population summands are not in " *
             "a form the bridge reads"
+        for f in population.factors
+            _rk_centering_block_length(sub, f.declaration) === nothing && return "the " *
+                "program declares the factor coefficients `$(f.declaration)` without a length"
+        end
         member_covered = Dict{Int,Dict{Int,Any}}()
         for m in active
             covered_m = Dict{Int,Any}()
@@ -2040,18 +2071,19 @@ function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key
                 "(data-only), the weights of `$(p.latent)`'s cell locations.")
             append!(summands, _rk_centering_component_summands(c, weights))
         end
+        # Records can hold different numbers of codes per level, and `jax_source`
+        # does not gather by an index table whose width differs by member. The
+        # weights of every coefficient, times the coefficients, need no table.
         for f in t.population.factors
-            index = define!("centering_share_index",
-                Expr(:call, :brm_level_share_index, level, f.codes, n_levels),
-                "Per-member codes of `$(f.declaration)` each level's rows hold (data-only).")
-            weights = define!("centering_share_weights", joint === nothing ?
-                Expr(:call, :brm_level_share_weights, level, design, f.codes, n_levels) :
-                Expr(:call, :brm_level_joint_share_weights, level, joint, t.joint.m,
-                     f.codes, n_levels),
-                "Per-member least-squares weights of those codes on each level's design (data-only).")
-            push!(summands, Expr(:call, :vec, Expr(:call, :sum,
-                Expr(:parameters, Expr(:kw, :dims, 2)),
-                Expr(:call, :.*, weights, Expr(:ref, f.vector, index)))))
+            indicators = define!("centering_indicators", Expr(:call, :brm_code_indicators,
+                    f.codes, f.offset, _rk_centering_block_length(sub, f.declaration)),
+                "Per-member indicator columns of `$(f.declaration)` (data-only).")
+            weights = define!("centering_factor_weights", joint === nothing ?
+                Expr(:call, :brm_level_projection, level, design, indicators, n_levels) :
+                Expr(:call, :brm_level_joint_projection, level, joint, t.joint.m,
+                     indicators, n_levels),
+                "Per-member least-squares weights of those columns on each level's design (data-only).")
+            push!(summands, Expr(:call, :*, weights, f.declaration))
         end
         push!(columns, length(summands) == 1 ? only(summands) : Expr(:call, :.+, summands...))
     end

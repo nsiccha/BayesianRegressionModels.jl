@@ -37,6 +37,13 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.178
+
+- `rk_centering_cells` now covers a record component's random effects when
+  their predictor also has a population factor, as in
+  `base ~ 1 + factor(config.h) + (1 | config.unit)`. It used to list them in
+  `skipped`. Records may hold different levels of the factor.
+
 ## 0.3.177
 
 - `rk_centering_cells` now covers random-effect blocks with factor slopes,

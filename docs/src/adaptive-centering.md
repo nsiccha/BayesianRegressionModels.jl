@@ -84,8 +84,7 @@ They come from the fit on that group's rows.
 
 The separate RK chart returned by `rk_centering_cells` covers these slopes
 too. Its `design` lists each as `(; column, level)`, the data column and
-fitted level whose indicator the slope multiplies. Inside a record component,
-a predictor with a population factor is still listed in `skipped`.
+fitted level whose indicator the slope multiplies.
 
 Earlier versions could omit these contributions or use another level's
 coefficient. If the correction changes a location, WarmupHMC rejects the

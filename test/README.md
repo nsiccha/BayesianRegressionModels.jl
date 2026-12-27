@@ -571,8 +571,8 @@ different reference levels, missing levels and a model without an intercept.
 It checks the control order, inverse and checkpoint compatibility for both
 declared and learned order, with and without separate grouping means. It
 compares full centering against compiled Stan predictions.
-It compares the RK chart for explicit indicator columns to the native factor
-locations. The direct factor-slope chart is a known gap (todo `1h6j53v`).
+It compares the RK chart to the native locations for factor slopes and for
+explicit indicator columns.
 Pass a testset substring to the file or set `BRM_TEST_FILTER` in the shared runner.
 
 `rk_adaptive_centering.jl` checks `adaptive_centering_problem(rk, problem,
