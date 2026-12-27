@@ -926,7 +926,7 @@ subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsFlatPPL]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+rev = "37d5b64e67ac930cec7deef67e2e176d3f6342ed"
 subdir = "packages/ReactiveKernelsFlatPPL"
 
 [sources.ReactiveKernelsJAX]

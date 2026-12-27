@@ -2883,13 +2883,27 @@ written density and its derivatives there. `gmrf_vecchia_stan.jl` checks
 valid Stan, the shared helper, RK/Stan parity through coordinate transport, replay
 and descriptions.
 
-`flatppl_forms.jl` checks the helpers that a FlatPPL program reads in another form
-than Julia's: the exact GP's latent and the daily masses of a lognormal delay
-(`censored_pmf`). It compares each form with the native function, in every branch of
-the tail integrals and for an invalid scale, and writes both programs of a model.
-To load the program of a delay in Python, FlatPPL's compiler (flatppl-rust) must be at
-commit `c33f095c` or later. In earlier versions the load time doubles with every
-function in a chain of calls that ends in `erfc`, and this program does not finish.
+Run the four FlatPPL files together with a Python environment containing
+`flatppl` and CPU JAX to include the numerical checks. The Julia tests also
+run without Python.
+
+```sh
+BRM_FLATPPL_PYTHON=/path/to/python julia --project=test test/run.jl \
+    flatppl_forms flatppl_family_by flatppl_series gmrf_vecchia_flatppl
+```
+
+`flatppl_forms.jl` checks the exact GP with fixed and inferred scales, and
+the daily masses of a lognormal delay (`censored_pmf`). It compares each
+helper with the native function, including both tails and invalid scales,
+and exercises both exports. Use flatppl-rust commit `c33f095c` or later
+to load the delay program. Earlier compilers double the load time with
+each nested function call ending in `erfc`.
+
+`flatppl_series.jl` exports a pair of unequal-length hidden Markov series
+and the five keyed member models shared with `rk_jax_models.jl`. With
+Python it checks both formats at three points against the Julia score
+and its five-point numerical derivatives. It also checks ten individual
+lookups and their gradients, including matrices with one state or step.
 
 `flatppl_family_by.jl` checks the mean and dispersion of a negative binomial
 in a response that selects a family by row. Set `BRM_FLATPPL_PYTHON` to check

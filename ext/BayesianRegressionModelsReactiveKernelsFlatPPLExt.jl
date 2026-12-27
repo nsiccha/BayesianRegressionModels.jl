@@ -1,8 +1,8 @@
 module BayesianRegressionModelsReactiveKernelsFlatPPLExt
 
 # FlatPPL programs (`ReactiveKernels.flatppl_source`, `ReactiveKernelsPPL.flatppl_model`)
-# of a footprint `gmrf` field, an exact GP, a lognormal delay and NB2 responses.
-# Their native code loops in place or throws, which a program cannot. Each gets a form
+# of BRM terms, response families, state emissions and keyed member collections.
+# Some native helpers mutate arrays, throw exceptions or dispatch on the data shape. Each gets a form
 # that FlatPPL alone reads, by a method of `translate_call`. A source registered with
 # `ReactiveKernels.register_source_provider!` would go to JAX and C++ too.
 
@@ -150,14 +150,16 @@ function ReactiveKernelsFlatPPL.elementwise(ctx, ::typeof(BRM._brm_vecchia_mater
     end
 end
 
-# An exact GP's latent. `gp_chol_latent` throws where the covariance has no factor. A
-# program answers NaN there, which rejects the trial point: RK's factor is then NaN.
+# Both exact GP latents use the same product. Julia distinguishes a failed
+# trial from an invalid fixed covariance. A FlatPPL program has no exceptions
+# and the failed factor contains NaNs.
 ReactiveKernels.@kernel function _gp_latent_graph(K, z)
     (L, factored) = ReactiveKernels.rk_try_cholesky_lower(K)
     return L * z
 end
 const _gp_latent_flat = ReactiveKernels.prepare(_gp_latent_graph)
-ReactiveKernelsFlatPPL.translate_call(ctx, ::typeof(Prep.gp_chol_latent), args) =
+const _GPLatent = Union{typeof(Prep.gp_chol_latent),typeof(Prep.gp_known_chol_latent)}
+ReactiveKernelsFlatPPL.translate_call(ctx, ::_GPLatent, args) =
     ReactiveKernelsFlatPPL.call(ctx, _gp_latent_flat, args)
 
 # The daily masses of a lognormal delay (`censored_pmf`). `_cd_pmf_lognormal` fills
@@ -237,5 +239,67 @@ end
 const _cd_pmf_lognormal_flat = ReactiveKernels.prepare(_cd_pmf_lognormal_graph)
 ReactiveKernelsFlatPPL.translate_call(ctx, ::typeof(BRM._cd_pmf_lognormal), args) =
     ReactiveKernelsFlatPPL.call(ctx, _cd_pmf_lognormal_flat, args)
+
+# Select the index before reading. Reading the other branch first would
+# go out of bounds on a singleton. Ask RK for the length in the program,
+# since even vectors in the same column can have different lengths.
+function _flat_axis_index(ctx, n, i)
+    F = ReactiveKernelsFlatPPL
+    one = F.input_operand("1", 1)
+    singleton = F.call(ctx, ==, (n, one))
+    F.call(ctx, ifelse, (singleton, one, i))
+end
+
+function _flat_subject_value(ctx, x, i)
+    F = ReactiveKernelsFlatPPL
+    if x isa F.Operand
+        x.element === Float64 || return nothing
+        (x.n === nothing || x.mapped) && return x
+    elseif !(x isa F.CellOperand)
+        return nothing
+    end
+    index = _flat_axis_index(ctx, F.call(ctx, length, (x,)), i)
+    F.call(ctx, getindex, (x, index))
+end
+ReactiveKernelsFlatPPL.translate_call(ctx, ::typeof(BRM.brm_subject_value), args) =
+    _flat_subject_value(ctx, args...)
+
+function ReactiveKernelsFlatPPL.translate_call(ctx, ::typeof(BRM._brm_hmm_at), args)
+    F = ReactiveKernelsFlatPPL
+    x, k, t = args
+    x isa F.MatrixOperand || return _flat_subject_value(ctx, x, k)
+    # An emission matrix is states × steps. Inside a plate the two indices
+    # are paired, so a rectangular two-axis gather would be wrong. Check
+    # each axis before linearizing to avoid crossing into another column.
+    for (n, i) in ((x.rows, k), (x.cols, t))
+        n == 1 && continue
+        i isa F.Operand && i.bounds !== nothing && 1 <= first(i.bounds) <= last(i.bounds) <= n ||
+            F.refuse("unverified state or step in a hidden Markov emission matrix")
+    end
+    one = F.input_operand("1", 1)
+    rows = F.call(ctx, size, (x, one))
+    cols = F.call(ctx, size, (x, F.input_operand("2", 2)))
+    row = _flat_axis_index(ctx, rows, k)
+    col = _flat_axis_index(ctx, cols, t)
+    offset = F.call(ctx, *, (rows, F.call(ctx, -, (col, one))))
+    F.call(ctx, getindex, (F.call(ctx, vec, (x,)), F.call(ctx, +, (offset, row))))
+end
+
+# Mirror _brm_concat_member_vectors. Promote scalar members only if a
+# vector column is present. A column of just scalars stays a real vector.
+ReactiveKernels.@kernel function _singleton_members(x)
+    return vcat.(x)
+end
+const _singletons = ReactiveKernels.prepare(_singleton_members)
+function ReactiveKernelsFlatPPL.translate_call(ctx, ::typeof(BRM._brm_concat_members), args)
+    F = ReactiveKernelsFlatPPL
+    scalar(x) = x isa F.Operand && x.element === Float64 && x.n !== nothing && !x.mapped
+    column(x) = x isa F.CellOperand || (x isa F.Operand && x.element === Vector{Float64})
+    all(a -> scalar(a) || column(a), args) || return nothing
+    if any(column, args)
+        args = map(a -> scalar(a) ? F.call(ctx, _singletons, (a,)) : a, args)
+    end
+    F.call(ctx, vcat, args)
+end
 
 end

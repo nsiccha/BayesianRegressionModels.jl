@@ -10,11 +10,14 @@ const FLAT_EXT = Base.get_extension(BRM, :BayesianRegressionModelsReactiveKernel
 
 @testset "an exact GP's latent" begin
     latent, native = FLAT_EXT._gp_latent_flat, BRM.StatisticalPreparation.gp_chol_latent
+    known = BRM.StatisticalPreparation.gp_known_chol_latent
     x, z = collect(1:12) ./ 12, sin.(1:12)
     K = [exp(-(a - b)^2 / 0.18) + 1e-6 * (a == b) for a in x, b in x]
     @test latent(K, z) ≈ native(K, z) rtol=1e-12
-    # Julia throws where there is no factor, and a program answers NaN.
-    @test_throws ArgumentError native(K - 2I, z)
+    @test known(K, z) == native(K, z)
+    # A bad trial point is recoverable. Invalid fixed data must still raise.
+    @test_throws ReactiveKernels.FactorizationFailure native(K - 2I, z)
+    @test_throws ArgumentError known(K - 2I, z)
     @test all(isnan, latent(K - 2I, z))
 end
 
@@ -47,13 +50,20 @@ flat_gp() = @brm FLAT_DATA begin
     mu ~ 1 + gp(x)
     y .~ Normal.(mu, 0.5)
 end
+flat_known_gp() = @brm FLAT_DATA begin
+    mu ~ 1 + gp(x)
+    length_scale(mu, gp(x)) = 0.3
+    sd(mu, gp(x)) = 0.7
+    y .~ Normal.(mu, 0.5)
+end
 flat_masses() = @brm FLAT_DATA begin
     mu ~ Normal(0, 1)
     pmf = censored_pmf(LogNormal(mu, 0.6); D=n)
     y .~ Normal.(pmf, 0.5)
 end
 @testset "both programs of a model: $name" for (name, build, call) in (
-        ("exact GP", flat_gp, "lower_cholesky"), ("daily masses", flat_masses, "logsumexp"))
+        ("exact GP", flat_gp, "lower_cholesky"), ("fixed scales", flat_known_gp, "lower_cholesky"),
+        ("daily masses", flat_masses, "logsumexp"))
     rk = RKBRMI(build())
     plan = rk_bound_plan(rk)
     for program in (flatppl_model(rk.model, plan), ReactiveKernels.flatppl_source(rk.model, plan))
