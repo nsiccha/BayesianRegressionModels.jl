@@ -50,7 +50,7 @@ function _rk_ast_r2d2m2_population!(definitions, statements, taken, predictors, 
         for contrast in allocation.cats
             contrast.n_contrasts == 0 && continue
             term = only(t for t in predictor.terms if t.kind === :factor &&
-                t.addressee === contrast.address)
+                _rk_r2d2_contrast_label(contrast) in t.options.labels)
             length(term.options.labels) == contrast.n_contrasts || error(
                 "RK backend: R2D2 contrast order differs from the shared allocation")
             scales = Symbol[]

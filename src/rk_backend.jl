@@ -6751,13 +6751,18 @@ function _rk_joint_r2d2_allocations(ranef_buckets, target::Symbol)
     allocations
 end
 
+# The label of an allocated factor's first contrast. The allocation addresses
+# the coded block (`h__ref_2` for `factor(h; ref=2)`), whose name the labels of
+# its RK term carry; that term itself is addressed by the source column.
+_rk_r2d2_contrast_label(contrast) = _brm_cellmeans_level_address(contrast.address, 2)
+
 # The fit-role copies of the columns a joint budget allocates by.
 function _rk_fit_joint_r2d2_columns!(derived, columns, taken, data, terms, ranef_buckets,
         target::Symbol)
     for allocation in _rk_joint_r2d2_allocations(ranef_buckets, target)
         names = Set{Symbol}(label for (label, share) in
             zip(allocation.labels, allocation.share_idx) if share != 0)
-        union!(names, (c.address for c in allocation.cats))
+        union!(names, (_rk_r2d2_contrast_label(c) for c in allocation.cats))
         _rk_fit_variance_columns!(derived, columns, taken, data,
             filter(t -> t.addressee in names ||
                 any(in(names), get(t.options, :labels, ())), terms))

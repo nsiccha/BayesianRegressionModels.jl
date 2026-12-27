@@ -58,6 +58,14 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.182
+
+- `RKBRMI` now builds a model with `factor(x; ref=...)` whose contrasts share
+  a budget `sd(...) ~ r2d2(...; include=(:population, :contrasts))` with the
+  random effects. It stopped with "Collection is empty, must contain exactly 1
+  element". Each contrast takes the share and the variance of its own level,
+  as with `SBBRMI`.
+
 ## 0.3.181
 
 - An `RKBRMI` fit whose random-effect scales share an R2D2 budget

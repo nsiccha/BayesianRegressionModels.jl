@@ -33,6 +33,13 @@ const population = @brm begin
     sd(:, p) ~ r2d2(R2=Beta(1, 1), reference_scale=sigma, include=(:population, :contrasts))
     y .~ Normal.(mu, sigma)
 end
+# A changed reference codes a block of its own, `h__ref_3` for the column `h`.
+const releveled = @brm begin
+    sigma ~ Exponential(1)
+    mu ~ 1 + factor(h; ref=3) + factor(c; ref="q") + (1 | p | a)
+    sd(:, p) ~ r2d2(R2=Beta(1, 1), reference_scale=sigma, include=(:population, :contrasts))
+    y .~ Normal.(mu, sigma)
+end
 const two_predictors = @brm begin
     s1 ~ Exponential(1)
     s2 ~ Exponential(1)
@@ -61,7 +68,7 @@ replays(model, fit, state, rows) = (reprocess(fit, rows), RKBRMI(model(rows), st
     designs = [(1:n, fit_rows), (2:9, take(fit_rows, 2:9)), (3:3, take(fit_rows, 3:3)),
         (nothing, constant), ([1, 2, 4, 5, 7], take(fit_rows, [1, 2, 4, 5, 7]))]
     for (model, lost_levels) in ((group_scales, true), (population, true),
-            (two_predictors, true), (factor_slopes, false))
+            (releveled, true), (two_predictors, true), (factor_slopes, false))
         fit = RKBRMI(model(fit_rows))
         state = brm_fitted_state(fit)
         u = point(fit)
