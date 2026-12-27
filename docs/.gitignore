@@ -5,3 +5,9 @@ Manifest.toml
 site/
 cache
 start/.sources/
+# Shared theme files and the plotting runtime, written by make.jl on each build.
+src/.vitepress/theme/docsfits-figure.ts
+src/.vitepress/theme/backend-comparison.ts
+src/.vitepress/theme/backend-comparison.css
+src/.vitepress/vega-head.mts
+src/public/aov/

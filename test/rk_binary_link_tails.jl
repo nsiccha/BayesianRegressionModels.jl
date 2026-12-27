@@ -9,7 +9,7 @@
 #
 # Oracle: the log probabilities written out in log space, and their derivatives.
 using Test, BayesianRegressionModels, Distributions, LogDensityProblems
-using ReactiveKernels, ReactiveKernelsPPL, Enzyme
+using ReactiveKernels, ReactiveKernelsPPL, ReactiveKernelsCpp, Enzyme
 using DifferentiationInterface: AutoEnzyme
 import LogExpFunctions
 const BRM = BayesianRegressionModels
@@ -44,8 +44,8 @@ end
 @stestset "binary responses keep their tails under cloglog" begin
     for (label, response, build) in TAIL_MODELS
         @testset "$label" begin
-            problem = rk_logdensity_problem(RKBRMI(build(TAIL_DATA));
-                ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
+            rk = RKBRMI(build(TAIL_DATA))
+            problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
             # 1 - p rounds to 0 from 3.7.
             for eta in (-2.0, 0.3, 3.6, 3.7, 5.0, 9.0)
                 value, gradient = LogDensityProblems.logdensity_and_gradient(problem, [eta])
@@ -53,6 +53,9 @@ end
                 @test value ≈ want rtol=1e-10
                 @test only(gradient) ≈ slope rtol=1e-8
             end
+            # The predictor-scale densities used to stop C++ emission at _LOG_HALF_EPS.
+            source = cpp_source(rk; want=:sampler, name=:cloglog_lp)
+            @test occursin("cloglog_lp", string(source))
         end
     end
 end

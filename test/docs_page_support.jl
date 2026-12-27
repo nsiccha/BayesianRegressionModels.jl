@@ -16,3 +16,16 @@ function check_stan_pane(rendered)
     @test length(stan) == 1
     @test StanBlocks.stanc_check(only(stan); warn_pedantic=false).ok
 end
+
+# The form DocsFits' theme script draws: a `vega-lite` fence holding the
+# specification, then the caption as a paragraph that is all italic.
+function check_figure(rendered)
+    @test rendered isa Markdown.MD
+    marker, caption = rendered.content
+    @test marker isa Markdown.Code && marker.language == "vega-lite"
+    spec = BRMDocsComparisons.JSON.parse(marker.code)
+    # Screen readers announce the chart by the description.
+    @test haskey(spec, "\$schema") && !isempty(spec["description"])
+    @test caption isa Markdown.Paragraph && only(caption.content) isa Markdown.Italic
+    @test !isempty(only(only(caption.content).text))
+end

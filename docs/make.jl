@@ -5,6 +5,8 @@ using StanBlocks
 # The terms reference builds `car` models, whose preparation needs BRM's
 # SelectedInversion extension (a weak dependency).
 import SelectedInversion
+# The shared parts of the site's theme, copied below.
+import AlgebraOfVega, DocsFits, HTMXObjects
 
 include("backend_comparisons.jl")
 include("backend_exports.jl")
@@ -51,6 +53,15 @@ BRMDocsComparisons.validate_no_bypasses(DOCS_MARKDOWN_PAGES)
 # A legacy JuliaBayes workflow therefore cannot create a drifting second site.
 const DOCS_DEVBRANCH = "ns/devibe"
 
+# Theme files our documentation sites share, copied from the pinned packages on
+# each build and never tracked (docs/.gitignore): the figure script, the tabs that
+# compare the back ends, and the plotting runtime, which this site serves itself.
+let vitepress = joinpath(@__DIR__, "src", ".vitepress"), theme = joinpath(vitepress, "theme")
+    DocsFits.vitepress_theme_install(theme)
+    HTMXObjects.vitepress_theme_install(theme; parts=:comparison)
+    AlgebraOfVega.write_vitepress_head(joinpath(vitepress, "vega-head.mts"),
+                                       joinpath(@__DIR__, "src", "public"); source=:vendor)
+end
 
 # Write generated downloads after examples expand and before VitePress renders.
 # Normal rendering then builds every version base and its siteinfo.js.
@@ -74,12 +85,6 @@ function Documenter.Selectors.runner(::Type{WriteBRMAssets}, doc::Documenter.Doc
         destination = joinpath(build, "public", "downloads", "jax")
         mkpath(dirname(destination))
         cp(source, destination; force=true)
-    end
-
-    # Publish the pinned plotting runtime as build output, never as tracked assets.
-    let vendor = joinpath(build, "public", "vendor")
-        mkpath(dirname(vendor))
-        cp(BRMDocsComparisons.AlgebraOfVega.vega_vendor_dir(), vendor; force=true)
     end
 
     return nothing

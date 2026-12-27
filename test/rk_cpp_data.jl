@@ -194,11 +194,13 @@ end
                      "f_modes_fit", "f_period_fit", "week_fit", "x_fit")
         @test !occursin(internal, inputs_block)
     end
-    # All 8 BRM-internal raw inputs + RKPPL derived outputs appear in toy_data_outputs
+    # The covariance code selects a periodic or nonperiodic basis at run time.
+    # Data preparation builds both matrices for the sampler.
     outputs_block = match(r"typedef struct toy_data_outputs \{([^}]*)\}", hdr).captures[1]
     for out_name in ("rk_b_length", "rk_f_boundary_fit", "rk_f_kernel_fit", "rk_f_kernels",
                      "rk_f_modes_fit", "rk_f_period_fit", "rk_week_fit", "rk_x_fit",
-                     "rk_f_modes", "rk_f_PHI", "rk_rw_w_week_rows", "rk_week_fit_levels")
+                     "rk_f_modes", "rk_f_sine_basis", "rk_f_waves",
+                     "rk_rw_w_week_rows", "rk_week_fit_levels")
         @test occursin(out_name, outputs_block)
     end
 
@@ -234,6 +236,7 @@ end
         host_cpp = raw"""
 #include "toy_data.h"
 #include "toy_sampler.h"
+#include <cassert>
 #include <iostream>
 #include <iomanip>
 #include <vector>
@@ -260,6 +263,13 @@ static void run_case(const char* label, int64_t code, int64_t m, int64_t n,
     int st = toy_data(&din, &q);
     if (st != 0) return report(st, -1, 0.0);
 
+    auto check_basis_shapes = [&](const toy_data_outputs& out) {
+        const auto rows = static_cast<int64_t>(x.size());
+        assert(out.rk_f_sine_basis.rows == rows && out.rk_f_sine_basis.cols == m);
+        assert(out.rk_f_waves.rows == rows && out.rk_f_waves.cols == 2 * m);
+    };
+    check_basis_shapes(q);
+
     // Allocate caller buffers from query
     std::vector<double> b_boundary(q.rk_f_boundary_fit.length);
     std::vector<int64_t> b_kernel(q.rk_f_kernel_fit.length);
@@ -269,8 +279,8 @@ static void run_case(const char* label, int64_t code, int64_t m, int64_t n,
     std::vector<int64_t> b_week_fit(q.rk_week_fit.length);
     std::vector<double> b_x_fit(q.rk_x_fit.length);
     std::vector<int64_t> b_f_modes(q.rk_f_modes.length);
-    // The HSGP basis matrix, prepared once per data set since RKPPL 0.2.61.
-    std::vector<double> b_PHI(q.rk_f_PHI.rows * q.rk_f_PHI.cols);
+    std::vector<double> b_sine_basis(q.rk_f_sine_basis.rows * q.rk_f_sine_basis.cols);
+    std::vector<double> b_waves(q.rk_f_waves.rows * q.rk_f_waves.cols);
     std::vector<double> b_spec_scale(q.rk_f_spectral_scale.length);
     std::vector<double> b_spectrum(q.rk_f_spectrum.length);
     std::vector<toy_data_outputs_rk_rw_w_week_rows_element> b_rows_desc(q.rk_rw_w_week_rows.length);
@@ -287,7 +297,8 @@ static void run_case(const char* label, int64_t code, int64_t m, int64_t n,
     d.rk_week_fit = {b_week_fit.data(), (int64_t)b_week_fit.size(), 0};
     d.rk_x_fit = {b_x_fit.data(), (int64_t)b_x_fit.size(), 0};
     d.rk_f_modes = {b_f_modes.data(), (int64_t)b_f_modes.size(), 0};
-    d.rk_f_PHI = {b_PHI.data(), (int64_t)b_PHI.size(), 0, 0};
+    d.rk_f_sine_basis = {b_sine_basis.data(), (int64_t)b_sine_basis.size(), 0, 0};
+    d.rk_f_waves = {b_waves.data(), (int64_t)b_waves.size(), 0, 0};
     d.rk_f_spectral_scale = {b_spec_scale.data(), (int64_t)b_spec_scale.size(), 0};
     d.rk_f_spectrum = {b_spectrum.data(), (int64_t)b_spectrum.size(), 0};
     d.rk_rw_w_week_rows.data = b_rows_desc.data();
@@ -300,6 +311,8 @@ static void run_case(const char* label, int64_t code, int64_t m, int64_t n,
     // Pass 2: evaluate toy_data
     st = toy_data(&din, &d);
     if (st != 0) return report(st, -1, 0.0);
+
+    check_basis_shapes(d);
 
     // Wire nested descriptors into toy_sampler_inputs
     std::vector<toy_sampler_inputs_rk_rw_w_week_rows_element> s_rows(d.rk_rw_w_week_rows.length);
@@ -325,7 +338,8 @@ static void run_case(const char* label, int64_t code, int64_t m, int64_t n,
     sin.rk_f_modes = {b_f_modes.data(), d.rk_f_modes.length};
     sin.rk_f_rho_iso = d.rk_f_rho_iso;
     sin.rk_f_sigma = d.rk_f_sigma;
-    sin.rk_f_PHI = {b_PHI.data(), d.rk_f_PHI.rows, d.rk_f_PHI.cols};
+    sin.rk_f_sine_basis = {b_sine_basis.data(), d.rk_f_sine_basis.rows, d.rk_f_sine_basis.cols};
+    sin.rk_f_waves = {b_waves.data(), d.rk_f_waves.rows, d.rk_f_waves.cols};
     sin.rk_f_spectral_scale = {b_spec_scale.data(), d.rk_f_spectral_scale.length};
     sin.rk_f_spectrum = {b_spectrum.data(), d.rk_f_spectrum.length};
     sin.rk_f_weights = d.rk_f_weights;
