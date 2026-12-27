@@ -77,12 +77,13 @@ end
 @stestset "a gather reads the probit predictor and a Normal reads the probability" begin
     data = (; x=[-1.0, 1.0], rows=[2, 1, 2], y=[0, 1, 0], z=[0.6, 0.3])
     rk = RKBRMI(@brm data begin
-        probit(p) ~ 1 + x
+        norminvcdf(p) ~ 1 + x
         q = p[rows]
         y .~ Bernoulli.(q)
         z .~ Normal.(p, 1.0)
     end)
     plan = rk_bound_plan(rk)
+    @test any(contains("brm_invprobit.("), brm_fitted_state(rk).program)
     probability = prepare_query(rk.model, plan, (:p,))
     likelihood = prepare_query(rk.model, plan, :likelihood)
     us = [[4.0, 5.0], [0.2, 0.5]]
