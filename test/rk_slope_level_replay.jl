@@ -14,8 +14,8 @@ const texts = ["lo", "mid", "top"][levels .- 1]
 const fit_rows = (; h=levels, t=texts, c=CA.categorical(texts; levels=["top", "none", "lo", "mid"]),
     k=CA.categorical(levels; levels=[4, 3, 2, 1]), a=repeat(["s1", "s2", "s3", "s4"], inner=6),
     b=repeat(["g1", "g2"], 12), x=[sin(1.3i) for i in 1:n],
-    y=[0.4sin(2.1i) for i in 1:n])
-take(d, I) = map(v -> v[I], d)
+    y=[0.4sin(2.1i) for i in 1:n], rates=[0.2, 0.4])
+take(d, I) = merge(map(v -> v[I], Base.structdiff(d, (; rates=0))), (; d.rates))
 
 # A component call plans its body on its own rows.
 @brm function sloped(h, a, x)
@@ -47,7 +47,7 @@ const models = (;
     addressed=@brm(begin
         mu ~ 1 + x + (1 + factor(h; ref=3) | p | a)
         sd(mu, p, h__ref_3_dummy_3) ~ Exponential(0.3)
-        optional(sd(mu, p, h__ref_3_dummy_4)) ~ Exponential(0.2)
+        optional(sd(mu, p, h__ref_3_dummy_2)) ~ Exponential(rates[1])
         sigma ~ Exponential(1)
         y .~ Normal.(mu, sigma)
     end),
@@ -73,12 +73,20 @@ const models = (;
         sigma ~ Exponential(1)
         y .~ Normal.(mu, sigma)
     end),
+    interaction=@brm(begin
+        mu ~ 1 + x + (1 + x & h | a)
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+    end),
     component=@brm(begin
         mu ~ sloped(h, a, x)
         sigma ~ Exponential(1)
         y .~ Normal.(mu, sigma)
     end))
 
+# Whether the binder kept the first design's lowering, so that only its own checks
+# see the values of a later design.
+keeps_lowering(binder) = !BRM._rk_design_planned(only(values(binder.classes)))
 layout(rk) = BRM._rk_layout_coordinate_names(rk)
 point(rk) = randn(Xoshiro(3), length(layout(rk))) ./ 3
 function value(rk, want, u)
@@ -112,11 +120,26 @@ for (label, model) in pairs(models)
             c=CA.categorical(["lo", "new"]), k=CA.categorical([2, 9])))
         @test_throws r"value `(9|new)` is not a training level" reprocess(fit, unseen)
         @test_throws r"value `(9|new)` is not a training level" RKBRMI(model(unseen), state)
-        # The binder replans the first design of a kind, and only checks the next.
+        # The binder replans the first design of a kind, and only checks the next. A
+        # `factor` of a categorical column is a computed one, planned every time.
         binder = rk_design_binder(fit)
         binder(take(fit_rows, 1:2))
+        @test keeps_lowering(binder) == !(label in (:factors, :integer_categorical))
         @test_throws r"value `(9|new)` is not a training level" binder(unseen)
     end
+end
+
+@stestset "slope levels: a population interaction in the design binder" begin
+    model = @brm begin
+        mu ~ 1 + x + x & h + (1 | a)
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+    end
+    binder = rk_design_binder(RKBRMI(model(fit_rows)))
+    binder(take(fit_rows, 1:2))
+    @test keeps_lowering(binder)
+    @test_throws "value `9` is not a training level" binder(
+        merge(take(fit_rows, 1:2), (; h=[2, 9])))
 end
 
 @stestset "slope levels: start values of a replay" begin
@@ -149,8 +172,8 @@ end
 
 # The binder checks a component's slope by the column the caller passes. It replans
 # a design whose values it cannot trace to a column.
-@brm function nested(h, a, x)
-    inner ~ sloped(h, a, x)
+@brm function nested(dose, unit, z)
+    inner ~ sloped(dose, unit, z)
     return inner
 end
 @brm function shifted(h, a, x)
@@ -167,14 +190,15 @@ end
         mu ~ nested(h, a, x)
         sigma ~ Exponential(1)
         y .~ Normal.(mu, sigma)
-    end), @brm(begin
+    end) => true, @brm(begin
         mu ~ shifted(h, a, x)
         sigma ~ Exponential(1)
         y .~ Normal.(mu, sigma)
-    end))
-    for model in calls
+    end) => false)
+    for (model, keeps) in calls
         binder = rk_design_binder(RKBRMI(model(fit_rows)))
         binder(take(fit_rows, 1:2))
+        @test keeps_lowering(binder) == keeps
         @test binder(take(fit_rows, 2:3)) isa NamedTuple
         @test_throws r"value `(9|10)` is not a training level" binder(
             merge(take(fit_rows, 1:2), (; h=[2, 9])))
@@ -201,7 +225,7 @@ end
     @test reprocess(fit, take(rows, 1:6)).model === fit.model
     binder = rk_design_binder(fit)
     binder(take(rows, 1:6))
-    @test !BRM._rk_design_planned(only(values(binder.classes)))
+    @test keeps_lowering(binder)
 end
 
 # Which declared levels the rows hold, and in which order, is data: a slice or

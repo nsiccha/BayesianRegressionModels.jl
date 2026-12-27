@@ -240,7 +240,7 @@ Base.@nospecializeinfer function _rk_recorded_fits(@nospecialize(rk::RKBRMI))
     # Only its resampled groups have acquired current level sets.
     if rk.fitted !== nothing
         template = brm_source(rk)
-        _rk_fitted_replay_plan(template, _rk_brmi_data(template), rk.fitted.state;
+        _rk_fitted_replay_plan(template, _rk_brmi_data(template, rk.fitted.state), rk.fitted.state;
             resample_groups=rk.fitted.resample,
             record, prefix="brm_fitted_state", inactive=_rk_regression(rk.plan).inactive)
         return record
@@ -1304,10 +1304,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
         tag === :omitted_response && (absent[name] = _BRMAbsentResponse{T}(name, true))
     end
     training = merge(state.scalars, _rk_kept_joint_groups(template, state, groups))
-    # An optional prior stays if the fit has its address, also where the new rows
-    # lack the level it names.
-    resolved = _brm_with_frozen_replay(() -> _brm_resolve_optional_priors(template),
-        _BRMFrozenReplay(training, groups, state.fits, nothing))
+    resolved = _rk_fitted_optional_priors(template, state, training, groups)
     rebound = _brm_rebind_brmi(_rk_declare_scalars(resolved, state.scalars),
         _BRMReplayData(new_data, absent))
     # Earlier partial exports lack the element type of an omitted response.
@@ -2039,14 +2036,22 @@ every replay. Re-exporting the state preserves the mark.
 Base.@nospecializeinfer function RKBRMI(@nospecialize(brmi::BRMI), state::BRMFittedState;
         @nospecialize(resample_groups=()), kwargs...)
     _rk_check_keywords(kwargs)
-    _rk_fitted_replay(brmi, _rk_brmi_data(brmi), state; resample_groups)
+    _rk_fitted_replay(brmi, _rk_brmi_data(brmi, state), state; resample_groups)
 end
 
-# The data columns of a model, as the replay data they rebind to.
-Base.@nospecializeinfer function _rk_brmi_data(@nospecialize(brmi::BRMI))
+# An optional prior stays if the fit has its address, also where the model's rows
+# lack the level it names.
+Base.@nospecializeinfer _rk_fitted_optional_priors(@nospecialize(brmi::BRMI), state,
+        training=state.scalars, groups=Set{Symbol}()) =
+    _brm_with_frozen_replay(() -> _brm_resolve_optional_priors(brmi),
+        _BRMFrozenReplay(training, groups, state.fits, nothing))
+
+# The data columns of a model, as the replay data they rebind to under `state`.
+Base.@nospecializeinfer function _rk_brmi_data(@nospecialize(brmi::BRMI), state=nothing)
     # Data preparation resolves prior addresses too. Match the training
     # constructor before it sees optional addresses for absent model terms.
-    brmi = _brm_resolve_optional_priors(brmi)
+    brmi = state === nothing ? _brm_resolve_optional_priors(brmi) :
+        _rk_fitted_optional_priors(brmi, state)
     columns = _brm_backend_context(brmi; retain_mm_sources=true).data
     # Reconstruction needs the original payloads, before backend preparation
     # turns collection axes and observed-member rows into numeric arrays.

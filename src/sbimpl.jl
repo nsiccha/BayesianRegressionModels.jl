@@ -740,6 +740,8 @@ struct _SBFittedLevels{T,V<:AbstractVector{T},L<:AbstractVector} <: _SBLeveledVe
     values::V
     levels::L
 end
+_brm_is_categorical_data(raw::_SBFittedLevels) = _brm_is_categorical_data(raw.values)
+_brm_is_string_categorical_data(raw::_SBFittedLevels) = _brm_is_string_categorical_data(raw.values)
 
 # `factor(x; ref=k)` on integer levels swaps level `k` with the lowest code
 # (`_brm_integer_factor_base`), so the treatment coding's first level, the
@@ -8139,6 +8141,7 @@ _sb_cat_levels_data(_d) = nothing
 _sb_cat_levels_vec(v::AbstractVector{<:Integer}) = v
 _sb_cat_levels_vec(v::CA.CategoricalVector) = v
 _sb_cat_levels_vec(v::_SBReleveledFactor{<:AbstractString}) = v
+_sb_cat_levels_vec(v::_SBFittedLevels{<:CA.CategoricalValue}) = v
 _sb_cat_levels_vec(_v) = nothing
 
 # Random slopes follow the shared formula classifier, including plain strings.
@@ -9021,11 +9024,12 @@ function _sb_replayed_slope_values(term::ExprColumn{typeof(factor)}, source::Sym
     _SBFittedLevels(raw, _brm_fitted_or_own(values -> _brm_fit_levels(_brm_factor_values(values)),
         column isa CA.CategoricalVector ? :factor_levels : :levels, source, column))
 end
-# A bare `CategoricalVector` keeps its declared levels, in their order.
+# A bare `CategoricalVector` keeps its declared levels, in their order. The
+# program binds the column as given.
 function _sb_replayed_slope_values(::NamedColumn, source::Symbol, raw::CA.CategoricalVector)
     levels = map(_sb_level_value, _brm_fitted_or_own(_brm_fit_levels, :levels, source, raw))
     _brm_apply_fitted_levels(levels, raw)
-    CA.categorical(_brm_factor_values(raw); levels, ordered=CA.isordered(raw))
+    _SBFittedLevels(raw, levels)
 end
 
 # A margin's category comes from the same fitted record that emitted its

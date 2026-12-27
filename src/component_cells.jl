@@ -204,12 +204,12 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     # component and then over the plate. Keep the actual names at both steps.
     fitted_names = isempty(adaptive) ? Dict{Symbol,Symbol}() :
         Dict(key => fields[name] for (key, name) in head.fitted_names)
-    # A design's values are checked against the levels of a random slope
-    # (`_rk_plan_slope_levels`), and here they stand in each cell's own rows.
-    sloped = any(plan -> !isempty(_rk_plan_slope_levels(plan)), called)
+    # Whether a design's values must be compared with fitted levels
+    # (`_rk_plan_compared_levels`). They stand in each cell's own rows here.
+    compares = any(plan -> !isempty(_rk_plan_compared_levels(plan)), called)
     (; defs, statement=last(statements), preparations, bound, fields, sliced, fits, labels,
         coordinates=records, plans, adaptive, fitted_names, transforms, observed=responses, levels,
-        sloped, law=_rk_canonical_component_law(law))
+        compares, law=_rk_canonical_component_law(law))
 end
 
 # Lift the member's existing fitted recipes over its input cells. Each named

@@ -567,11 +567,11 @@ struct _RKStructuralPlan
     # over both kinds once per kind, so the sampler fits the active part only.
     # Empty when every predictor has one role.
     inactive::Set{Symbol}
-    # Each random slope's categorical column and the levels its rows may take:
-    # the reference and every level with a coefficient. A design's values are
-    # checked against them (`_rk_design_checks`), since the program reads any
-    # other value as the reference.
-    slope_levels::Vector{Pair{Symbol,AbstractVector}}
+    # Each categorical column that a random slope or an interaction compares with
+    # its levels, and the levels its rows may take. A design's values are checked
+    # against them (`_rk_design_checks`), since the program reads any other value
+    # as the reference.
+    compared_levels::Vector{Pair{Symbol,AbstractVector}}
 end
 _RKStructuralPlan(responses, predictors, population_priors, parameters, assignments,
         derived, columns, n_obs, ranef_buckets, vector_parameters, r2d2_priors,
@@ -581,10 +581,10 @@ _RKStructuralPlan(responses, predictors, population_priors, parameters, assignme
         horseshoe_priors, inputs, Dict{Symbol,Any}())
 _RKStructuralPlan(responses, predictors, population_priors, parameters, assignments,
         derived, columns, n_obs, ranef_buckets, vector_parameters, r2d2_priors,
-        horseshoe_priors, inputs, prior_reads, slope_levels=Pair{Symbol,AbstractVector}[]) =
+        horseshoe_priors, inputs, prior_reads, compared_levels=Pair{Symbol,AbstractVector}[]) =
     _RKStructuralPlan(responses, predictors, population_priors, parameters, assignments,
         derived, columns, n_obs, ranef_buckets, vector_parameters, r2d2_priors,
-        horseshoe_priors, inputs, prior_reads, _rk_planned_inactive(), slope_levels)
+        horseshoe_priors, inputs, prior_reads, _rk_planned_inactive(), compared_levels)
 
 # The formula part of a plan: a `_RKStructuralPlan` is one, and a `_RKValuePlan`
 # holds one beside its assignments and observations. Its predictors, group
@@ -3212,8 +3212,8 @@ end
 # (`k` the level's position). An unobserved declared level compares against its
 # own level value (an all-zero column, not a crash).
 function _rk_interaction_dummies(source::Symbol, values::AbstractVector,
-        levels::AbstractVector; first_level::Int)
-    codes = _brm_apply_fitted_levels(levels, values)
+        levels::AbstractVector; first_level::Int, checked)
+    codes = _rk_check_compared_levels!(checked, source, levels, values, "BRM replay")
     map(first_level:length(levels)) do i
         lvl = levels[i]
         atom = Expr(:call, :.==, source, lvl)
@@ -3228,7 +3228,7 @@ end
 function _rk_interaction_side_atoms(side, target::Symbol, origin::String,
         data::AbstractDict, columns::Dict{Symbol,AbstractVector},
         derived::Vector{_RKDerivedSpec}, taken::Set{Symbol}; coding,
-        context=nothing)
+        context)
     prefix = "RK backend"
     # A completed covariate, or a term computed from one. A sampled coefficient
     # is no operand of a formula interaction.
@@ -3262,7 +3262,8 @@ function _rk_interaction_side_atoms(side, target::Symbol, origin::String,
                 "plain vector")
             levels = collect(_brm_fitted_levels(source, raw))
             atoms = _rk_interaction_dummies(source, raw, levels;
-                first_level=_brm_codes_every_level(coding, side) ? 1 : 2)
+                first_level=_brm_codes_every_level(coding, side) ? 1 : 2,
+                checked=_rk_compared_levels(context))
             return atoms, (Any[], length(levels))
         end
         raw isa AbstractVector{<:Real} && !(eltype(raw) <: Integer) ||
@@ -3303,7 +3304,7 @@ end
 function _rk_interaction_columns(term, target::Symbol, origin::String,
         data::AbstractDict, columns::Dict{Symbol,AbstractVector},
         derived::Vector{_RKDerivedSpec}, taken::Set{Symbol};
-        coding=_brm_product_coding(term), context=nothing)
+        coding=_brm_product_coding(term), context)
     prefix = "RK backend"
     args = getargs(term)
     length(args) == 2 || error(
@@ -4500,14 +4501,14 @@ function _rk_ranef_dummies!(margins::Vector{_RKRanefMargin}, target::Symbol,
         "a treatment contrast is empty (SB drops such slopes silently; " *
         "the RK path needs an explicit slope — drop it or code it " *
         "intercept-free for its one cell mean)")
-    # The program compares each row's value with a level, so it reads the data's
-    # own column. `raw` can be a copy that holds the fit's levels.
-    column = get(data, source, raw)
+    # A replay's bare categorical column comes with the fit's declared levels.
+    raw isa _SBFittedLevels && (raw = raw.values)
     keep = if raw isa CA.CategoricalVector
         # The thin layer derives levels from bound data, so only observed
         # levels cross (SB keeps unobserved declared levels as prior-only
         # coefficients; those columns contribute nothing observable).
         # `factor(x)` over text codes the levels it observed.
+        column = get(data, source, raw)
         observed = column isa CA.CategoricalVector ? _brm_fitted_or_own(
             _rk_observed_levels, :observed_levels, source, column) :
             map(_sb_level_value, fitted)
@@ -4518,17 +4519,16 @@ function _rk_ranef_dummies!(margins::Vector{_RKRanefMargin}, target::Symbol,
     kept_values = map(_sb_level_value, fitted[keep])
     # The reference has no coefficient. Any other level needs one of the fit's,
     # also where the fit observed the reference alone and has no such slope.
-    _rk_check_slope_levels!(checked, source, first_level == 2 ?
+    _rk_check_compared_levels!(checked, source, first_level == 2 ?
         [_sb_level_value(first(fitted)); kept_values] : kept_values,
         raw, "$prefix: $what slope `$source`")
     isempty(keep) && return 0
-    raw isa _SBFittedLevels && (raw = raw.values)
     if raw isa CA.CategoricalVector
         length(unique(string.(kept_values))) == length(kept_values) || error(
             "$prefix: $what slope `$source` has distinct levels with the " *
             "same string form; the draws regime needs unambiguous levels")
     end
-    columns[source] = raw isa CA.CategoricalVector && column isa CA.CategoricalVector ? column : raw
+    columns[source] = raw
     raw isa _BRMMemberCodes && (columns[raw.extent] = collect(eachindex(raw.keys)))
     for k in kept_values
         push!(margins, _RKRanefMargin(target,
@@ -4544,12 +4544,13 @@ function _rk_observed_levels(values)
     [level for level in map(_sb_level_value, _brm_fit_levels(values)) if level in present]
 end
 
-# Refuse a slope's rows outside `levels`, and keep the levels for the plan.
-function _rk_check_slope_levels!(checked, source::Symbol, levels::AbstractVector, raw, prefix)
-    _brm_apply_fitted_levels(levels, raw; prefix)
+# Refuse rows outside `levels`, and keep the levels for the plan. A member's codes
+# are its positions among the fitted members, which no design changes.
+function _rk_check_compared_levels!(checked, source::Symbol, levels::AbstractVector, raw, prefix)
+    codes = _brm_apply_fitted_levels(levels, raw; prefix)
     entry = Pair{Symbol,AbstractVector}(source, levels)
-    any(isequal(entry), checked) || push!(checked, entry)
-    nothing
+    raw isa _BRMMemberCodes || any(isequal(entry), checked) || push!(checked, entry)
+    codes
 end
 
 # A `factor(x; ref=k)` slope, which SBBRMI lowers to its coded block `x__ref_k`
@@ -4572,7 +4573,7 @@ function _rk_releveled_dummies!(margins::Vector{_RKRanefMargin}, target::Symbol,
     first_level == 2 && length(levels) < 2 && error(
         "$prefix: $what slope `factor($(origin.source); ...)` has a single " *
         "observed level, so a treatment contrast is empty")
-    _rk_check_slope_levels!(checked, origin.source, levels, raw,
+    _rk_check_compared_levels!(checked, origin.source, levels, raw,
         "$prefix: $what slope `$(origin.source)`")
     columns[origin.source] = raw
     for level in levels[first_level:end]
@@ -4583,10 +4584,10 @@ function _rk_releveled_dummies!(margins::Vector{_RKRanefMargin}, target::Symbol,
     length(levels) - first_level + 1
 end
 
-# The levels a planning pass checked its random slopes against
-# (`_RKStructuralPlan.slope_levels`).
-_rk_checked_slope_levels(context) = get!(() -> Pair{Symbol,AbstractVector}[],
-    context.prepass, :slope_levels)::Vector{Pair{Symbol,AbstractVector}}
+# The levels a planning pass compared categorical columns with
+# (`_RKStructuralPlan.compared_levels`).
+_rk_compared_levels(context) = get!(() -> Pair{Symbol,AbstractVector}[],
+    context.prepass, :compared_levels)::Vector{Pair{Symbol,AbstractVector}}
 
 function _rk_ranef_recipes!(margins::Vector{_RKRanefMargin}, lowered::Vector{Any},
         target::Symbol, data::AbstractDict,
@@ -4595,7 +4596,7 @@ function _rk_ranef_recipes!(margins::Vector{_RKRanefMargin}, lowered::Vector{Any
     prefix = "RK backend"
     admitted = "`1`, continuous columns, integer/string/categorical " *
         "columns, `&` interactions"
-    checked = _rk_checked_slope_levels(context)
+    checked = _rk_compared_levels(context)
     for t in lowered
         if t isa Integer
             t == 1 || error(
@@ -10337,5 +10338,5 @@ Base.@nospecializeinfer function _brm_rk_prepared_plan(@nospecialize(brmi::BRMI)
     _RKStructuralPlan(response_specs, predictor_specs, prior_specs,
         parameters, assignments, derived, columns, n_obs, ranef_buckets,
         [vector_specs; implicit_vectors; components.vectors],
-        r2d2_specs, hs_specs, inputs, prior_reads, _rk_checked_slope_levels(context))
+        r2d2_specs, hs_specs, inputs, prior_reads, _rk_compared_levels(context))
 end

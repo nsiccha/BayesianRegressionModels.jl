@@ -69,14 +69,16 @@ instead of failing at run time.
   message names it. `SBBRMI` already replayed such rows. `brm_start` on a replay
   takes the fit's block scales, also inside a component call.
 - `rk_design_binder(rk)` now refuses a level the fit never saw in the column of a
-  random factor slope, also inside a component call. From the second design of a
-  kind on, it read such a level as the reference level without a message. Check
-  the predictions of a binder that may have been given such rows. `reprocess`
-  already refused them.
+  random factor slope, `(1 + factor(h) | a)`, or of an interaction, `x & h`, also
+  inside a component call. From the second design of a kind on, it read such a
+  level as the reference level without a message. Check the predictions of a
+  binder that may have been given such rows. `reprocess` already refused them.
 - A saved state from an earlier version replays such rows too, except with a slope
   over a `CategoricalVector` of text: it does not say which declared levels the
   fit observed. It still replays rows that hold every level. For other rows,
   export it again from the fit (`brm_fitted_state`). The draws stay valid.
+- `read_rk_artifact` cannot read a file that an earlier version wrote, since the
+  plan in it has one more field. Write the artifact again.
 
 ## 0.3.185
 
