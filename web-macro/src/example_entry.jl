@@ -178,7 +178,7 @@
             document.querySelector('textarea[name=formula]').value = this.dataset.formula;
             document.querySelectorAll('.brm-preset-btn').forEach(b => b.classList.add('outline'));
             this.classList.remove('outline');
-            const tab = document.querySelector('.tab-row a.primary') || document.querySelector('.tab-row a');
+            const tab = document.querySelector('.tab-row a.contrast') || document.querySelector('.tab-row a');
             if (tab) tab.click();
         """,
     )

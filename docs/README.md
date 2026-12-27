@@ -10,7 +10,12 @@ pins together, with any docs-specific overrides in `[docs_pins]`. It removes
 the active docs project's URL sources before developing their exact local
 checkouts, as required by Pkg 1.11 and later.
 
-Generated downloads and the plotting runtime enter `build/public/` after
+`make.jl` copies the theme files our documentation sites share from the pinned
+packages on each build: the figure script from DocsFits, the tabs that compare the
+back ends from HTMXObjects, and the plotting runtime from AlgebraOfVega. Git ignores
+the copies. DocumenterVitepress supplies the version picker itself.
+
+Generated downloads enter `build/public/` after
 Documenter's examples expand and before VitePress renders. Normal rendering
 then builds each version base and its `siteinfo.js`; a separate call to
 `DocumenterVitepress.build_docs` would bypass that version setup.

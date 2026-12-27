@@ -73,7 +73,7 @@ LinearSolve = "5.19.0"
 KLU = "0.6.2"
 ReparametrizableDistributions = "0.3.2, 0.4"
 TreeArrays = "0.2.6"
-AlgebraOfVega = "0.2.207"
+AlgebraOfVega = "0.2.210"
 Distributions = "0.25.136"
 BridgeStan = "2.9"
 Enzyme = "0.13.222"
@@ -92,10 +92,10 @@ OptimizationBase = "5.10.2"
 PowerScaling = "0.1.3"
 Revise = "3"
 SequentialMonteCarlo = "0.7.0"
-StanBlocks = "0.2.112"
+StanBlocks = "0.2.133"
 StatsBase = "0.34"
-Treebars = "0.1.12"
-WarmupHMC = "0.3.47"
+Treebars = "0.1.18"
+WarmupHMC = "0.3.59"
 julia = "1.10"
 DocStringExtensions = "0.10.2"
 # 3.60 is the first registered release that admits DocStringExtensions 0.10,
@@ -127,21 +127,23 @@ rev = "8d58a9337328cc8c9bf2508c039c132cfa3535ed"
 
 [sources.DynamicObjects]
 url = "https://github.com/nsiccha/DynamicObjects.jl"
-# 0.5.75, pre-inference
-rev = "b40fbb507691843445e5b8000b9e036f0739576b"
+# 0.5.86, pre-inference
+rev = "a35af3efcb4cde05328d95e936097339993d4f3c"
 
 [sources.HTMXObjects]
 url = "https://github.com/nsiccha/HTMXObjects.jl"
-# 0.1.311, devibe
-rev = "5dd6bf59efd241883d90f6d01bcc2c04842de01e"
+# 0.1.347, devibe, with the centred comparison dialog. It needs DynamicObjects 0.5.85, HTMX 1.4.13 and Treebars 0.1.18.
+rev = "ea6b9f65b7ca8b558e4bd5dd79ce6a2477755bff"
 
 [sources.HTMX]
 url = "https://github.com/nsiccha/HTMX.jl"
-rev = "f8c2376e18e3aeab72ff20418652a1bc7a0c91e9"
+rev = "d6c162053b3ec281d38359648142c1bbc2ac09f7"
 
 [sources.AlgebraOfVega]
 url = "https://github.com/nsiccha/AlgebraOfVega.jl"
-rev = "a61bae86c4c13b4afd97026898443af7bf261078"
+# 9c15cb22 is 0.2.216. From 0.2.208 vdraw refuses `weights=` for linear(),
+# smooth() and density(); BRM's plots pass none.
+rev = "9c15cb228d85e94266d2ff1d455dde16ba5e779d"
 
 [sources.Distributions]
 url = "https://github.com/nsiccha/Distributions.jl.git"
@@ -242,7 +244,9 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # `held_out=` model or a forecast is for prediction given a fit (snag
 # stanblocks-use-3-5eb79cd7; test/prior_predictive.jl).
 # 0.2.112 checks derived data dependencies when rebinding a SlicModel or StanModel.
-rev = "c997aa5e879554ac0f606614db5f970e9d403037"
+# 0.2.133: `stan_execute` takes one seed per draw, `stan_constrain_draws`, and
+# `stan_unc_names(...; order=:values)`. 8dec0bad is 0.2.134.
+rev = "8dec0bad6e7f9de44b038d98eb0c6407288fbe85"
 
 [sources.BridgeStan]
 url = "https://github.com/nsiccha/bridgestan"
@@ -258,7 +262,8 @@ url = "https://github.com/nsiccha/Treebars.jl"
 # Treebars 0.1.5 also satisfies the pinned ReactiveKernelsPPL extension floor.
 # 0.1.5: nested progress used by recoverable adaptive SMC pilots.
 # 0.1.7: DynamicObjects 0.5.21 (required by HTMXObjects 0.1.135) requires Treebars 0.1.6.
-rev = "36a242687ea8c7634c3d89431e7c5b2aba017191"
+# 0.1.18: `replace_file` for the snapshots of a running SVI fit. debb49e7 is 0.1.19.
+rev = "debb49e7f10991c3329df9e256c671e8ce7229a1"
 
 [sources.WarmupHMC]
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"
@@ -277,7 +282,9 @@ url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 # 0.3.53 takes SciMLBase from the registry (3.60 or later) instead of our fork.
 # 0.3.54: a poor centering also restarts a window under a CandidateScoringPlan,
 # which BRM problems have (published on WarmupHMC dev).
-rev = "18c18c30035da7f3c4c91469a5be64cd904f72ae"
+# 0.3.59: `completion_warmup_mcmc(rng, lpdf; n_chains)` seeds the chains and sets
+# the quorum (docs/examples/quorum.jl). 52db9d97 is 0.3.61.
+rev = "52db9d9743463d95f965a2c20d0b917f98ff5269"
 
 [sources.SequentialMonteCarlo]
 url = "https://github.com/awllee/SequentialMonteCarlo.jl.git"
@@ -703,7 +710,12 @@ url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
 # (test/rk_growing_tables.jl).
 # 0.2.286 (18c9f3de): the back ends ReactiveKernelsJAX, ReactiveKernelsCpp and
 # ReactiveKernelsJS are packages of their own, which the tests that ask for code load.
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+# 0.2.288 fixes the C++ gradient of truncated responses at a tight bound
+# (test/family_by_exports.jl). 0.2.308 gives a Cholesky factorization the failure
+# to throw, which a sampler rejects (test/rk_rejected_factorization.jl), and has
+# `cpp_library`. This pin is 0.2.314 with the data split fix from 001735684.
+# Keep backport-0.2.314-data-split until both test and docs move off this commit.
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 
 [sources.SpecialFunctions]
 url = "https://github.com/nsiccha/SpecialFunctions.jl.git"
@@ -907,22 +919,23 @@ subdir = "lib/EnzymeCore"
 
 [sources.ReactiveKernelsDistributionKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+# 0.1.48 includes the C++ export fix for cloglog links in 0.1.47.
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsDistributionKernels"
 
 [sources.ReactiveKernelsJAX]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsJAX"
 
 [sources.ReactiveKernelsCpp]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsCpp"
 
 [sources.ReactiveKernelsJS]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsJS"
 
 [sources.ReactiveKernelsPPL]
@@ -997,12 +1010,14 @@ subdir = "packages/ReactiveKernelsJS"
 # (test/rk_reprocess_rows.jl).
 # 0.2.130 (c92b375f) compiles the SMC bridge and moves once for every density
 # type (test/smc.jl).
+# 0.2.152 (d6d4a2c4) exports a JAX module that needs no fork of JAX, with
+# `runtime_checks = :debug_check` (test/rk_multigroup_hsgp_graph.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "c92b375ffe26a5c103a754c3a52e884ea8911adb"
+rev = "d6d4a2c490252ea7f2b844e3d337ef3c307531c0"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsPPLExamples"
 
 [sources.Pathfinder]

@@ -380,7 +380,10 @@ function _brm_hsgp_frequency_exponent(omega2::AbstractMatrix, rho, b)
 end
 
 # Plain-loop lower Cholesky factor of a symmetric positive-definite matrix, so
-# Enzyme differentiates it without a LAPACK rule.
+# Enzyme differentiates it without a LAPACK rule. The matrices are the multigroup
+# weights' unit-diagonal kernels with a jitter, so finite positive scales always
+# have a factor, known ones included. One is missing where the scales a sampler
+# tries overflow, and it rejects that point (`StatisticalPreparation._no_factor`).
 _brm_lower_cholesky(C::AbstractMatrix{T}) where {T} =
     _brm_lower_cholesky_into!(zeros(T, size(C)...), C)
 # In place on a freshly allocated, exclusively owned matrix: its lower
@@ -399,8 +402,8 @@ function _brm_lower_cholesky_into!(chol::AbstractMatrix, C::AbstractMatrix)
         for k in 1:(j - 1)
             d -= chol[j, k]^2
         end
-        d > 0 || error("brm_hsgp_multigroup_weights: the multigroup coherence " *
-                       "is not positive definite (pivot $j is $d)")
+        d > 0 || throw(StatisticalPreparation._no_factor(
+            "multigroup HSGP: a correlation matrix is not positive definite (pivot $j)"))
         chol[j, j] = sqrt(d)
         for i in (j + 1):n
             t = C[i, j]
@@ -457,6 +460,9 @@ brm_gp_covariance(x, sigma, rho, period, jitter) = iszero(period) ?
     StatisticalPreparation.gp_periodic_cov(x, sigma, rho, period, jitter)
 
 brm_gp_latent(covariance, z) = StatisticalPreparation.gp_chol_latent(covariance, z)
+# The same for a covariance of known values only (`_rk_ast_gp_block!`).
+brm_known_gp_latent(covariance, z) =
+    StatisticalPreparation.gp_known_chol_latent(covariance, z)
 
 # A grouping's level coding: its fitted levels (`g_fit_levels =
 # brm_fit_levels(g_fit)`) and each row's position among them (`g_level =

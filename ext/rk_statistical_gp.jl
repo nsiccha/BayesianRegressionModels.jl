@@ -1,7 +1,8 @@
 # GP statistical construction adopted from public RK 4d4b7608478a389c472dc14282c4053330517650.
 # Dense factorization is a general numerical operation supplied by RK proper.
 const Prep = BRM.StatisticalPreparation
-Prep._gp_cholesky_lower(K) = ReactiveKernels.rk_cholesky_lower(K)
+Prep._gp_cholesky_lower(K, failure) = ReactiveKernels.rk_cholesky_lower(K, failure)
+Prep._no_factor(::Nothing, message) = ReactiveKernels.FactorizationFailure(message)
 
 for name in (:gp_pair_locations, :gp_exp_quad_cov, :gp_periodic_cov)
     definition = Expr(:macrocall, GlobalRef(ReactiveKernels, Symbol("@kernel")),

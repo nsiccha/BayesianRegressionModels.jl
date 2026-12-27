@@ -2,8 +2,10 @@
 AlgebraOfVega = "a2420894-485a-4f42-a4fc-c4323ec6fb2b"
 BayesianRegressionModels = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
+DocsFits = "66c51dce-5c3a-463d-ac68-e5e6d4c53273"
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 DocumenterVitepress = "4710194d-e776-4893-9690-8d956a29c365"
+HTMXObjects = "b12ef442-5798-4353-80f3-9562b03a0cb6"
 JSON = "682c06a0-de6a-54ab-a142-c8b1cf79cde6"
 KLU = "ef3ab10e-7fda-4108-b977-705223b18434"
 LogExpFunctions = "2ab3a3ac-af41-5b50-aa03-7779005ae688"
@@ -17,12 +19,14 @@ StanBlocks = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
 ZipFile = "a5390f91-8eb1-5f08-bee0-b1d1ffed6cea"
 
 [compat]
-AlgebraOfVega = "0.2.207"
+AlgebraOfVega = "0.2.210"
+DocsFits = "0.1.12"
 DocumenterVitepress = "0.3.14"
+HTMXObjects = "0.1.337"
 JSON = "1"
 KLU = "0.6.2"
 NodeJS = "2.0.2"
-StanBlocks = "0.2.112"
+StanBlocks = "0.2.133"
 ZipFile = "0.10"
 
 [sources.BayesianRegressionModels]
@@ -37,7 +41,16 @@ path = ".."
 
 [sources.AlgebraOfVega]
 url = "https://github.com/nsiccha/AlgebraOfVega.jl.git"
-rev = "a61bae86c4c13b4afd97026898443af7bf261078"
+rev = "9c15cb228d85e94266d2ff1d455dde16ba5e779d"
+
+[sources.DocsFits]
+url = "https://github.com/nsiccha/DocsFits.jl.git"
+rev = "764cc2b6f0de4674fa518ec750e400be3248d474"
+
+[sources.HTMXObjects]
+# Same commit as test/Project.toml.
+url = "https://github.com/nsiccha/HTMXObjects.jl"
+rev = "ea6b9f65b7ca8b558e4bd5dd79ce6a2477755bff"
 
 [sources.Distributions]
 url = "https://github.com/nsiccha/Distributions.jl.git"
@@ -45,26 +58,26 @@ rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.ReactiveKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 
 [sources.ReactiveKernelsJAX]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsJAX"
 
 [sources.ReactiveKernelsCpp]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "18c9f3dea37bc61892e31cd8ea66b6d711c63b8c"
+rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
 subdir = "packages/ReactiveKernelsCpp"
 
 [sources.ReactiveKernelsPPL]
 # RKPPL's own repository; same commit as test/Project.toml.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "c92b375ffe26a5c103a754c3a52e884ea8911adb"
+rev = "d6d4a2c490252ea7f2b844e3d337ef3c307531c0"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl.git"
-rev = "c997aa5e879554ac0f606614db5f970e9d403037"
+rev = "8dec0bad6e7f9de44b038d98eb0c6407288fbe85"
 
 [sources.SelectedInversion]
 url = "https://github.com/nsiccha/SelectedInversion.jl.git"

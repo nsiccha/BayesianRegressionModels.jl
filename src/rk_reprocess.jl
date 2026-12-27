@@ -1209,7 +1209,8 @@ end
 
 function _rk_identity_program(emitted::_RKEmittedProgram, plan)
     emitted = _rk_constant_literals(emitted, plan)
-    lines = map(_rk_joint_identity_statement, _rk_program_statements(emitted))
+    lines = map(_rk_unnamed_failures ∘ _rk_joint_identity_statement,
+        _rk_program_statements(emitted))
     for (i, definition) in enumerate(emitted.defs)
         lines[i] = _rk_entry_weights_identity(lines[i], definition)
     end
@@ -1248,6 +1249,31 @@ function _rk_tupled_ragged_axes(statement::AbstractString)
         Expr(:call, head, arguments..., Expr(:tuple, unique(columns)...))))
 end
 
+# Earlier programs did not say what a factorization without a factor means: the
+# multigroup coherence named no failure, and an exact GP of known scales called
+# the same helper as a sampled one. The values and the density are the same, so
+# identities keep the earlier spelling and a stored program is read in this one.
+const _RK_COHERENCE_FACTOR_TEXT = _rk_program_text(_RK_COHERENCE_FACTOR)
+const _RK_REJECTING_COHERENCE_FACTOR_TEXT = _rk_program_text(_RK_REJECTING_COHERENCE_FACTOR)
+_rk_unnamed_failures(line::AbstractString) = replace(line,
+    _RK_REJECTING_COHERENCE_FACTOR_TEXT => _RK_COHERENCE_FACTOR_TEXT,
+    "brm_known_gp_latent(" => "brm_gp_latent(")
+# Each definition of `emitted` that names a failure is matched by its name, so a
+# stored definition may still differ in what the other rewrites change.
+function _rk_named_failures(stored::Vector{String}, emitted::_RKEmittedProgram, current)
+    named, unnamed = _RK_REJECTING_COHERENCE_FACTOR_TEXT, _RK_COHERENCE_FACTOR_TEXT
+    for (i, definition) in enumerate(emitted.defs)
+        line = current[i]
+        rewrite = occursin(named, line) ? unnamed => named :
+            occursin("brm_known_gp_latent(", line) ? "brm_gp_latent(" => "brm_known_gp_latent(" :
+            continue
+        head = findfirst(string(_rk_definition_parts(definition).name, "("), line)
+        prefix = line[1:last(head)]
+        stored = String[startswith(s, prefix) ? replace(s, rewrite) : s for s in stored]
+    end
+    stored
+end
+
 # A stored program as this BRM writes it for `emitted`: each statement's own
 # rewrites (`_rk_stored_statement`), the observation loop rewrite that reads
 # the plate's cell column from `emitted`, and the 0.2 -> 0.3 explicit-syntax
@@ -1256,7 +1282,8 @@ end
 # `current` is `emitted`'s own text, for a caller that has printed it already.
 function _rk_stored_program(program, emitted::_RKEmittedProgram,
         current::Vector{String}=_rk_program_statements(emitted))
-    rewritten = _rk_cell_looped_observations(map(_rk_stored_statement, program), emitted)
+    named = _rk_named_failures(map(_rk_stored_statement, program), emitted, current)
+    rewritten = _rk_cell_looped_observations(named, emitted)
     _rk_stored_statement_order(_rk_stored_explicit_program(rewritten, emitted, current), current)
 end
 
