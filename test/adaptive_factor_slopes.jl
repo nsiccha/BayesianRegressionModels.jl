@@ -145,42 +145,68 @@ function check_fitted_levels()
     check_checkpoint(bounded, Coordinates(length(names)), names)
 end
 
-function check_rk_chart()
-    rk = RKBRMI(numeric_levels(data))
-    cells = adaptive_centering_cells(rk).cells
-    direct = rk_centering_cells(rk)
-    # The graph reader only parses named multipliers. Track the existing
-    # brm_dummy gap separately (BRM todo 1h6j53v).
-    @test_broken isempty(direct.skipped)
-    @test direct.coverage.in_cells + length(direct.skipped) == length(cells)
+function without_four_in_a1()
+    h = copy(data.h)
+    h[(data.a .== "a1") .& (h .== 4)] .= 2
+    merge(data, (; h))
+end
 
-    # The same design with explicit indicator columns is readable in the
-    # graph. Compare its actual endpoint to the native factor-slope cells.
+# The chart reads a factor slope as its column's fitted level and computes the
+# same locations as the native cells.
+function check_chart(rk, columns)
+    cells = adaptive_centering_cells(rk; population=false).cells
+    chart = rk_centering_cells(rk)
+    @test isempty(chart.skipped)
+    @test chart.coverage.in_cells == length(cells)
+    key = only(keys(chart.design))
+    @test chart.design[key].columns == columns
+    x = randn(Xoshiro(5), length(layout(rk)))
+    query = ReactiveKernelsPPL.prepare_query(chart.model, chart.plan,
+        (chart.cells[key].location,); exemplars=(x,))
+    locations = vec(Base.invokelatest(query, x))
+    @test locations ≈ [location(cells[i], x) for i in chart.design[key].rows]
+    locations
+end
+
+function check_rk_chart()
+    slope(column, level) = (; column, level)
+    df = merge(data, (; g=mod1.(cld.(1:n, 3), 3) .+ 1))
+    locations = check_chart(RKBRMI(numeric_levels(data)), (nothing, slope(:h, 3), slope(:h, 4)))
+    check_chart(RKBRMI(strings(data)), (nothing, slope(:f, "f2"), slope(:f, "f3")))
+    check_chart(RKBRMI(releveled(data)), (nothing, slope(:h, 2), slope(:h, 4)))
+    for builder in (numeric_levels, releveled)
+        # Group a1 has no 4: its locations need the joint fit on its own rows.
+        levels = builder === releveled ? (2, 4) : (3, 4)
+        check_chart(RKBRMI(builder(without_four_in_a1())), (nothing, slope.(:h, levels)...))
+    end
+    # Two factors with the same levels beside a numeric slope, and scales
+    # derived from an R2D2 budget.
+    check_chart(RKBRMI(@brm df begin
+        mu ~ 1 + factor(h) + x + (1 + factor(h) + x + factor(g) | a)
+        sigma ~ Exponential(1.0)
+        sd(:, a) ~ r2d2(reference_scale=sigma)
+        y .~ Normal.(mu, sigma)
+    end), (nothing, slope(:h, 3), slope(:h, 4), :x, slope(:g, 3), slope(:g, 4)))
+
+    # The same design with explicit indicator columns.
     df = merge(data, (; three=Float64.(data.h .== 3), four=Float64.(data.h .== 4)))
     indicators = RKBRMI(@brm df begin
         mu ~ 1 + factor(h) + (1 + three + four | a)
         sigma ~ Exponential(1.0)
         y .~ Normal.(mu, sigma)
     end)
-    chart = rk_centering_cells(indicators)
-    @test isempty(chart.skipped)
-    @test chart.coverage.in_cells == length(cells)
-    @test layout(rk) == layout(indicators)
-    named = adaptive_centering_cells(indicators).cells
-    @test [(c.effect, c.level, c.location) for c in named] ==
-          [(c.effect, c.level, c.location) for c in cells]
-    key = only(keys(chart.design))
-    x = randn(Xoshiro(5), length(layout(rk)))
-    query = ReactiveKernelsPPL.prepare_query(chart.model, chart.plan,
-        (chart.cells[key].location,); exemplars=(x,))
-    @test vec(Base.invokelatest(query, x)) ≈
-          [location(cells[i], x) for i in chart.design[key].rows]
-end
+    @test check_chart(indicators, (nothing, :three, :four)) ≈ locations
 
-function without_four_in_a1()
-    h = copy(data.h)
-    h[(data.a .== "a1") .& (h .== 4)] .= 2
-    merge(data, (; h))
+    # The chart computes the indicators from the rows it is bound to.
+    rk = RKBRMI(numeric_levels(data))
+    new = (; a=repeat(sort(unique(data.a)); inner=3), h=repeat([4, 2, 3], 4), y=zeros(12))
+    for (model, h) in ((rk, data.h), (reprocess(rk, new), new.h))
+        chart = rk_centering_cells(model)
+        x = zeros(length(layout(rk)))
+        query = ReactiveKernelsPPL.prepare_query(chart.model, chart.plan,
+            (:centering_design_b_a_z,); exemplars=(x,))
+        @test Base.invokelatest(query, x) == hcat(ones(length(h)), h .== 3, h .== 4)
+    end
 end
 
 function check_missing_levels()
@@ -331,34 +357,74 @@ function check_means()
     end
 end
 
+# Independently of either backend's slope names: margin `k` has the scale
+# `sigma * sqrt(phi[k] * R2 / (1 - R2))` and multiplies column `k` of `Z`.
+function check_r2d2_scales(rk, df, Z, X, coefficients)
+    names = layout(rk)
+    at(key) = only(findall(==(key), names))
+    stem = chopsuffix(only(filter(endswith("_r2d2_1_R2"), names)), "_r2d2_1_R2")
+    K, groups = size(Z, 2), sort(unique(df.a))
+    block = only(adaptive_centering_blocks(rk))
+    @test block isa R2D2AdaptiveCenteringBlock
+    @test [only(s.simplex).entry for s in block.scales] == 1:K
+    x = 0.7 .* randn(Xoshiro(3), length(names))
+    read = (:mu, :sigma, Symbol.(stem, ("_tau", "_r2d2_1_phi", "_r2d2_1_R2", ".L"))...)
+    query = ReactiveKernelsPPL.prepare_query(rk.model,
+        BayesianRegressionModels.rk_bound_plan(rk), read; exemplars=(x,))
+    mu, sigma, tau, phi, R2, L = Base.invokelatest(query, x)
+    @test allunique(phi)
+    scales = sigma .* sqrt.(phi .* R2 ./ (1 - R2))
+    @test tau ≈ scales
+    z = [x[at("$stem.z.$g.$k")] for g in eachindex(groups), k in 1:K]
+    effects = (z * (Diagonal(scales) * L)')[indexin(df.a, groups), :]
+    @test mu ≈ X * x[at.(coefficients)] .+ vec(sum(Z .* effects; dims=2))
+    (; names, x, mu, sigma, tau, phi, R2, L, z)
+end
+
 function check_r2d2_checkpoint()
-    model = @brm data begin
-        mu ~ 1 + factor(h) + (1 + factor(h) | a)
+    allocated(formula) = Core.eval(@__MODULE__, BayesianRegressionModels._brm("""
+        mu ~ $formula
         sigma ~ Exponential(1.0)
         sd(:, a) ~ r2d2(reference_scale=sigma)
         y .~ Normal.(mu, sigma)
+        """))
+    # `g` has the levels of `h`, so a level alone does not name a slope.
+    df = merge(data, (; g=mod1.(cld.(1:n, 3), 3) .+ 1))
+    h(level) = df.h .== level
+    f(level) = df.f .== level
+    g(level) = df.g .== level
+    one = ones(n)
+    for (formula, Z, coefficients) in (
+            ("1 + factor(h) + (1 + factor(h) | a)", hcat(one, h(3), h(4)), ["mu_h.1", "mu_h.2"]),
+            ("1 + f + (1 + f | a)", hcat(one, f("f2"), f("f3")), ["mu_f.1", "mu_f.2"]),
+            ("1 + factor(h; ref=3) + (1 + factor(h; ref=3) | a)", hcat(one, h(2), h(4)),
+                ["mu_h.1", "mu_h.2"]),
+            ("1 + factor(h) + factor(g) + (1 + factor(h) + factor(g) | a)",
+                hcat(one, h(3), h(4), g(3), g(4)), ["mu_h.1", "mu_h.2", "mu_g.1", "mu_g.2"]))
+        rk = RKBRMI(allocated(formula)(df))
+        point = check_r2d2_scales(rk, df, Z, Z, ["mu_Intercept"; coefficients])
+        check_checkpoint(rk, Coordinates(length(point.names)), point.names)
     end
-    # RK compares fitted values to column numbers in the R2D2 order check.
-    # Catch only this refusal outside @test_broken so other errors fail.
-    built = try
-        RKBRMI(model)
-        true
-    catch err
-        err isa ErrorException &&
-            err.msg == "RK backend: R2D2 margin order differs from the shared allocation" ||
-            rethrow()
-        false
+
+    # The shares go by position. Margins that are not the block's, in its
+    # order, would give a slope another slope's scale.
+    check = BayesianRegressionModels._rk_check_r2d2_margins
+    slope(source, column, level) = (; predictor=:mu,
+        coefficient=Symbol(source, :_dummy_, column), level, source)
+    design = [(; predictor=:mu, coefficient=:Intercept, level=nothing, source=nothing),
+        slope(:h, 2, 3), slope(:h, 3, 4), slope(:g, 2, 3)]
+    shares = [(; m.predictor, m.coefficient, m.level) for m in design]
+    @test isnothing(check(design, design, shares; prefix="block"))
+    for wrong in ([1, 3, 2, 4], [1, 4, 3, 2], [1, 2, 3], [1, 2, 2, 4])
+        @test_throws "R2D2 margin order" check(design[wrong], design, shares; prefix="block")
+        @test_throws "other margins than its block" check(design, design, shares[wrong];
+            prefix="block")
     end
-    @test_broken built
 
     # An explicit reference exposes the old Stan slope lookup, so the
     # checkpoint must carry the factor-slope tag even with derived scales.
-    sb = SBBRMI(@brm(data, begin
-        mu ~ 1 + factor(h; ref=3) + (1 + factor(h; ref=3) | a)
-        sigma ~ Exponential(1.0)
-        sd(:, a) ~ r2d2(reference_scale=sigma)
-        y .~ Normal.(mu, sigma)
-    end); mod=@__MODULE__)
+    model = allocated("1 + factor(h; ref=3) + (1 + factor(h; ref=3) | a)")(data)
+    sb = SBBRMI(model; mod=@__MODULE__)
     target = Base.invokelatest(StanBlocks.stan_instantiate, sb.model)
     names = BS.param_unc_names(target.model)
     block = only(adaptive_centering_blocks(sb, names))
@@ -366,6 +432,35 @@ function check_r2d2_checkpoint()
     @test block.ranef.n_terms == 3
     @test [only(s.simplex).entry for s in block.scales] == [1, 2, 3]
     check_checkpoint(sb, target, names)
+
+    # Both backends at the same parameter values. RK calls the last slope
+    # `h__ref_3_dummy_4` and Stan calls it `h__ref_3_dummy_3`.
+    rk = RKBRMI(model)
+    slopes(cells) = unique(c.margin.coefficient for c in cells.cells)
+    @test last(slopes(adaptive_centering_cells(rk))) === :h__ref_3_dummy_4
+    @test last(slopes(adaptive_centering_cells(sb, names))) === :h__ref_3_dummy_3
+    p = check_r2d2_scales(rk, df, hcat(one, h(2), h(4)), hcat(one, h(2), h(4)),
+        ["mu_Intercept", "mu_h.1", "mu_h.2"])
+    coefficient(key) = p.x[only(findall(==(key), p.names))]
+    stem = "b_mu__a_a"
+    values = Dict("sigma" => p.sigma, "$(stem)_r2d2_1_R2" => p.R2,
+        "pop_mu_beta_pop.1" => coefficient("mu_Intercept"),
+        ("cat_mu_h__ref_3_beta.$k" => coefficient("mu_h.$k") for k in 1:2)...,
+        ("$(stem)_r2d2_1_phi.$k" => p.phi[k] for k in 1:3)...,
+        ("$(stem)_L.$i.$j" => p.L[i, j] for i in 1:3, j in 1:3)...,
+        ("$(stem)_z_flat.$(3 * (g - 1) + k)" => p.z[g, k] for g in 1:4, k in 1:3)...)
+    parameters = BS.param_names(target.model)
+    @test Set(keys(values)) == Set(parameters)
+    u = BS.param_unconstrain(target.model, [values[name] for name in parameters])
+    outputs = BS.param_names(target.model; include_tp=true)
+    constrained = BS.param_constrain(target.model, u; include_tp=true)
+    of(name) = constrained[findall(startswith(name * "."), outputs)]
+    @test of("$(stem)_r2d2_tau") ≈ p.tau
+    @test of("mu") ≈ p.mu
+    plan = BayesianRegressionModels.rk_bound_plan(rk)
+    density(part) = Base.invokelatest(ReactiveKernelsPPL.prepare_query(rk.model, plan, part), p.x)
+    @test density(:prior) + sum(density(:pointwise).y) ≈
+        BS.log_density(target.model, u; propto=false, jacobian=false)
 end
 
 function check_resume()

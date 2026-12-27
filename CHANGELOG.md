@@ -106,6 +106,24 @@ instead of failing at run time.
 - In the web app, a click on an example reloads the tab that is open. It always
   went back to the first tab.
 
+## 0.3.177
+
+- `rk_centering_cells` now covers random-effect blocks with factor slopes,
+  such as `(1 + factor(h) | a)`. It used to list every cell of the grouping in
+  `skipped`, the intercept's included. In `design`, `columns` names a factor
+  slope as `(; column, level)`, the data column and fitted level of its
+  indicator. Entries for other slopes are unchanged. Code that reads `columns`
+  or `column` as names should accept this form.
+
+## 0.3.176
+
+- `RKBRMI` now builds a random-effect block with factor slopes and
+  `sd(...) ~ r2d2(...)` scales whatever the factor's levels are. Text levels,
+  integer levels other than `1:K`, a changed reference and reordered
+  categorical levels stopped with "R2D2 margin order differs from the shared
+  allocation". Each slope takes the share of its own fitted level, as with
+  `SBBRMI`. Models that already built are unchanged.
+
 ## 0.3.175
 
 - Adaptive centering now projects each factor slope onto the correct fitted

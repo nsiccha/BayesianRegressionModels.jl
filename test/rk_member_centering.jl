@@ -54,6 +54,25 @@ const member_slopes = @brm begin
     y .~ Normal.(curves, 1)
 end
 
+# A factor slope's indicator is computed from each member's own rows.
+@brm function factor_slope_member(config)
+    base ~ 1 + config.x + (1 + factor(config.h) | q | config.unit)
+    return sum(base)
+end
+
+const member_factor_slopes = @brm begin
+    for e in records
+        curves[e.id] ~ factor_slope_member(e)
+    end
+    y .~ Normal.(curves, 1)
+end
+
+const RECORDS_FACTOR = [
+    (; id=:a, unit=repeat(["u1", "u2"]; inner=3), h=[2, 3, 4, 4, 3, 2],
+       x=[-1.0, 0.2, 1.1, 0.5, -0.5, 2.0]),
+    (; id=:b, unit=["v1", "v1", "v1", "v2", "v2", "v3"], h=[2, 4, 3, 2, 3, 4],
+       x=[-0.8, 0.4, 1.2, -0.4, 0.9, 0.3])]
+
 # The budget sets the slope's prior. Each member's intercept location
 # includes the slope times that unit's mean of x.
 @brm function r2d2_member(config)
@@ -425,6 +444,10 @@ end
     end
     push!(cases, ("r2d2", rk, rows, 1))
 
+    # Case 6: factor slopes, with fitted levels 2 to 4 and units missing some.
+    rk = RKBRMI(member_factor_slopes((; records=RECORDS_FACTOR, y=[0.2, -0.1])))
+    push!(cases, ("factor slope", rk, adaptive_centering_cells(rk), 3))
+
     for (label, rk, rows, expected_k) in cases
         names = String.(BRM._rk_layout_coordinate_names(rk))
         chart = check_accounting(rk, rows; nskipped=0)
@@ -440,6 +463,9 @@ end
             @test d.mixing !== nothing
         elseif label == "known scale"
             @test chart.cells[key].log_scale ≈ log(0.5)
+        elseif label == "factor slope"
+            @test d.columns == (nothing, (; column=:curves_all_config_h, level=3),
+                                (; column=:curves_all_config_h, level=4))
         elseif label == "joined"
             # Each term reads its own column's level index into the joint table.
             @test d.level_indices == (Symbol("curves_member_all.config_unit_level"),
@@ -699,6 +725,7 @@ for (label, build, data, checks) in (
         ("mixed", jax_mixed, JAX_MIXED, (;)),
         ("r2d2", member_r2d2, (; records=JAX_SLOPE, y=[0.2, -0.1]), (;)),
         ("corr_slopes", member_slopes, (; records=JAX_SLOPE, y=[0.2, -0.1]), (; scalar_charts=true)),
+        ("factor_slopes", member_factor_slopes, (; records=RECORDS_FACTOR, y=[0.2, -0.1]), (;)),
         ("ungrouped_hsgp_vary_k", ungrouped_trends, (; records=jax_hsgp(3, 4), y=[0.3, -0.2]), (;)),
         # A grouped term draws a level by basis matrix per record, so here both the
         # rows ([3, 2]) and the columns ([3, 4]) differ.

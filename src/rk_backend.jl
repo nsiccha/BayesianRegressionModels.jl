@@ -416,6 +416,19 @@ function _brm_ranef_positions(requested, fitted, what)
     end
 end
 
+# An R2D2 allocation assigns its shares by position, so RK's margins must be the
+# block's (`design`), in its order. RK names a factor slope by its level's value
+# and the block by its column number, and one name can mean two levels: compare
+# each indicator's factor and fitted level. The allocation keeps no factor, so
+# its own margins must first be the block's.
+function _rk_check_r2d2_margins(margins, design, allocated; prefix)
+    [(; m.predictor, m.coefficient, m.level) for m in design] == allocated || error(
+        "$prefix: internal: the R2D2 allocation lists other margins than its block")
+    _brm_ranef_margin_key.(margins) == _brm_ranef_margin_key.(design) ||
+        error("$prefix: R2D2 margin order differs from the shared allocation")
+    nothing
+end
+
 struct _RKRanefGrouping
     form::Symbol # :plain | :mm | :gr
     columns::Tuple # mm: membership group columns; gr: (group,); plain: (group,),
@@ -5126,12 +5139,8 @@ Base.@nospecializeinfer function _rk_plan_ranef_buckets(@nospecialize(brmi::BRMI
                 "`effect(..., :) ~ r2d2(...)` and random-effect " *
                 "`sd(...) ~ r2d2(...)` decompositions; choose one " *
                 "variance allocation for the block")
-            # A margin address is its predictor and coefficient; the
-            # allocation's margins also carry a factor column's fitted level
-            # (`level`, `_sb_ranef_margin`), which does not address it.
-            addresses = [(; m.predictor, m.coefficient) for m in bucket.margins]
-            addresses == [(; m.predictor, m.coefficient) for m in decomposition.margins] ||
-                error("$prefix: R2D2 margin order differs from the shared allocation")
+            _rk_check_r2d2_margins(bucket.margins, all_margins, decomposition.margins;
+                prefix="$prefix: `|$(bucket.id)|`")
         end
         eta = override === nothing ? bucket.lkj_eta : override.lkj_eta
         sd_priors = override === nothing ? bucket.sd_priors : override.sd_prior
