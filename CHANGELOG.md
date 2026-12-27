@@ -14,6 +14,22 @@ instead of failing at run time.
 
 ## Unreleased
 
+- **Breaking** for Stan models whose ordinal location predictor contains a
+  bare text factor. With three levels, `eta ~ 0 + period + x` now fits two
+  contrasts for `period`. The thresholds supply the intercept. The model
+  loses one coefficient, so refit it before using draws with the new design.
+
+- `popcoefnames` and `effect` priors recognize columns computed from data
+  in a model body. For example, `diet = copy(code)` gives `mo(diet)` the
+  label `:mo_diet`, and a computed integer factor keeps its own contrast
+  block. Coefficient queries, start values and power scaling use the fitted
+  columns. On text data, `effect(w, x & g)` reaches all the interaction
+  columns in `w ~ 1 + x + x & factor(g)` for both `~` and `.~`.
+  Adaptive centring can still miss a computed column, which can slow
+  sampling without changing the model.
+
+- Model descriptions omit unused equations for bounded vector priors.
+
 - `brm_description` writes the domain of an `hsgp` with the page's `digits`:
   the half-width gets that many significant digits, and the center is rounded
   to the same decimal place. The text says so where the center has other digits
