@@ -549,34 +549,44 @@ end
 
     # Every control starts at 0.05, which no refit chooses: its candidates are
     # 0, 0.1, …, 1. So a control on that grid was refitted, whatever the seed.
+    # `variance_cond_target = 1` restarts warmup, and so refits the controls, after
+    # every window that has used its evaluations. At one evaluation or more per
+    # transition, the first such window ends before a run has its 200 draws. At the
+    # default target a run whose metric already fits is never refitted: WarmupHMC
+    # does not test a control that starts off the grid (4 of 240 runs).
     # The best candidate depends on the draws, which differ between processors
-    # after the same seed: about one run in four chooses 0 for every control.
-    # That another candidate can win is therefore asked of twelve runs together.
+    # after the same seed, and can be 0 for every control. That another candidate
+    # can win is therefore asked of twelve runs together.
     runs = map(1:12) do seed
         online = adaptive_centering_problem(sb, problem, backend; block_means=false,
             centeredness=0.05)
         started = [value.c for (_, value) in WarmupHMC.reparam_sources(online)]
         result = WarmupHMC.adaptive_warmup_mcmc(
             Xoshiro(seed), online;
-            n_draws=20,
+            n_draws=200,
             n_evaluations=120,
+            variance_cond_target=1.0,
             stepsize_adaptation_limit=20,
             max_tree_depth=7,
             progress=nothing,
             monitor_ess=false,
         )
         adapted = [value.c for (_, value) in WarmupHMC.reparam_sources(online)]
-        (; started, adapted, position=result.posterior_position)
+        (; seed, started, adapted, position=result.posterior_position)
+    end
+    refitted(r) = all(c -> c in 0.0:0.1:1.0, r.adapted)
+    for r in runs
+        refitted(r) || println("HSGP_ONLINE not refitted: seed ", r.seed, ", controls ", r.adapted)
     end
     @test all(r -> r.started == fill(0.05, 5), runs)
     @test all(r -> length(r.adapted) == 5, runs)
-    @test all(r -> all(c -> c in 0.0:0.1:1.0, r.adapted), runs)
-    @test any(r -> any(!=(0.0), r.adapted), runs)
+    @test all(refitted, runs)
+    @test any(r -> refitted(r) && any(!=(0.0), r.adapted), runs)
     @test all(r -> size(r.position, 1) == length(unc_names), runs)
-    @test all(r -> size(r.position, 2) >= 20, runs)
+    @test all(r -> size(r.position, 2) >= 200, runs)
     @test all(r -> all(isfinite, r.position), runs)
     println("HSGP_ONLINE runs with a control other than 0: ",
-        count(r -> any(!=(0.0), r.adapted), runs), " of ", length(runs))
+        count(r -> refitted(r) && any(!=(0.0), r.adapted), runs), " of ", length(runs))
 end
 
 # `scale_centering = true` (snag adaptive-centeri-7c452666): WarmupHMC samples a
