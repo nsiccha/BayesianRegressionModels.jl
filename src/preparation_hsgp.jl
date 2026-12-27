@@ -42,8 +42,15 @@ _brm_hyper_slope_role(hyper, column) = Symbol(hyper, :_slope_, column)
 # An approximation setting (`k`, `c`) is a number the model reads: a literal, or
 # a scalar or per-axis vector data field (or `name = constant(expr)`) holding
 # it, so one declaration serves every setting (user principle `0ikeidi`).
-_brm_axis_option_value(value) =
-    value isa NamedColumn && parent(value) isa DataColumn ? parent(parent(value)) : value
+_brm_axis_option_value(value) = value
+function _brm_axis_option_value(value::NamedColumn)
+    # The emitter sees a data field. The fit's formula keeps the declaration
+    # with its bound outcome. Read that outcome without evaluating user code.
+    backing = parent(value)
+    backing isa DataColumn || _brm_is_constant_declaration(backing) || return value
+    held = _brm_data_name_value(value)
+    held isa Some ? something(held) : value
+end
 
 function _brm_axis_option(label::Symbol, key::Symbol, value, n_axes::Int, pred, expectation::String)
     value = _brm_axis_option_value(value)

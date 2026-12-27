@@ -1674,11 +1674,9 @@ end
 # block plan (`_sb_group_block_plan`), so a repeat on another predictor
 # resolves to that predictor's block.
 function _adaptive_grouped_hsgp_weights(brmi, logical, entry)
-    base = _sb_group_block_base(
-        only(_brm_structured_fields(_sb_term_group_block(hsgp, entry.value), hsgp)),
-        entry.value)
+    base = _sb_group_block_base(_sb_hsgp_group_field(entry.value), entry.value)
     suffixes = unique(gb.suffix for gb in
-                      _sb_group_block_plan(_sb_collect_group_block_terms(brmi))
+                      _sb_group_block_plan(_sb_collect_group_block_terms(brmi; names_only=true))
                       if gb.key === logical && gb.base === base)
     length(suffixes) == 1 || error(
         "BRM adaptive centering: grouped HSGP `$(entry.term)` on predictor " *

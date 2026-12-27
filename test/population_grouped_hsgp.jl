@@ -83,6 +83,75 @@ sb_own = SBBRMI(own_column(df); mod = @__MODULE__)
     @test isempty(only(BRM._grouped_hsgp_blocks(sb_own)).hypers)
 end
 
+# One draw exercises the two sets of basis weights and a factor's random slopes.
+const from_columns = @brm begin
+    K = constant(4)
+    site = copy(code)
+    trend ~ 0 + hsgp(t; k = K)
+    mu ~ 1 + factor(site) + (1 + factor(site) | subject) + hsgp(t; by = subject, k = K)
+    y .~ Normal.(mu .+ trend, 1.0)
+end
+const from_literals = @brm begin
+    trend ~ 0 + hsgp(t; k = 4)
+    mu ~ 1 + factor(site) + (1 + factor(site) | subject) + hsgp(t; by = subject, k = 4)
+    y .~ Normal.(mu .+ trend, 1.0)
+end
+
+function reader_pair(df)
+    fit = merge(df, (; code = repeat([1, 2], length(df.t) ÷ 2)))
+    rows = (; subject = [3, 1, 2, 4], t = [22.0, 5.0, 30.0, 49.0], code = [2, 2, 1, 1])
+    supplied(d) = merge(d, (; site = d.code))
+    cases = ((from_columns, fit, rows), (from_literals, supplied(fit), supplied(rows)))
+    map(cases) do (build, data, future)
+        model = build(data)
+        sb = SBBRMI(model; mod = @__MODULE__, total_groups = ())
+        cv = SBBRMI(model; mod = @__MODULE__, total_groups = (), cv_groups = [:subject])
+        (; sb, cv, replay = reprocess(sb, future))
+    end
+end
+
+@testset "Stan readers use the fitted basis sizes and computed factor" begin
+    bound, literal = reader_pair(df)
+    for part in (:sb, :cv, :replay)
+        descriptions = map((bound, literal)) do pair
+            d = brm_descriptor(getproperty(pair, part))
+            block = only(BRM._grouped_hsgp_blocks(d))
+            @test block.n_basis == 4
+            @test block.levels == [1, 2, 3, 4]
+            @test !block.generated
+            @test !isempty(brm_outputs(d; predictor = :mu, term = :hsgp_t_by_subject,
+                                       component = :basis_weights))
+            [(o.name, o.kind, o.component) for o in d.outputs]
+        end
+        @test descriptions[1] == descriptions[2]
+    end
+    if PRED_RUNTIME
+        # Forecast the four new rows with the same nonzero draw and RNG seed.
+        function predict_rows(pair)
+            problem = stan_instantiate(pair.replay)
+            names = BS.param_unc_names(problem.model)
+            cells = adaptive_centering_cells(pair.sb, names).cells
+            @test count(c -> c.family === :hsgp, cells) == 4 + 4 * 4
+            @test count(c -> c.family === :ranef, cells) == 2 * 4
+            draws = reshape(collect(range(0.1, 0.3; length = length(names))), 1, :)
+            moved = transport_draws(pair.sb, pair.replay, draws, names, names)
+            @test moved == draws
+            pop = population_draws(pair.sb, draws, names; groups = :subject)
+            @test count(iszero, pop) == 4 * (4 + 2)
+            predicted = brm_execute(brm_descriptor(pair.replay), :predict;
+                                    problem, draws = vec(moved), seed = 41).y_gen
+            @test length(predicted) == 4
+            @test all(isfinite, predicted)
+            (; names, cells, pop, predicted)
+        end
+        a, b = predict_rows(bound), predict_rows(literal)
+        @test a.names == b.names
+        @test a.cells == b.cells
+        @test a.pop == b.pop
+        @test a.predicted ≈ b.predicted
+    end
+end
+
 @testset "an unqualified hyper-predictor names the qualified fix" begin
     two = @brm begin
         trend ~ 0 + hsgp(t; k = 8, c = 1.5)
