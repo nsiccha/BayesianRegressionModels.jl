@@ -58,6 +58,13 @@ instead of failing at run time.
   comparison, and copies its expressions at a fraction of the cost. Which
   states open, and what they open as, is unchanged.
 
+## 0.3.185
+
+- The sparse Laplace solver in `brm_laplace_problem` can now continue when
+  the conditional mode sits at a sharp corner for part of the search. It
+  could previously return `-Inf` even when the mode was smooth at full
+  likelihood weight. The final convergence and curvature checks still apply.
+
 ## 0.3.183
 
 - `BayesianRegressionModels.emit_rk_artifact(rk; case_id)` saves the final
