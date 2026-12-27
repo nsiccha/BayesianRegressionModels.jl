@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.188
+
+- Stan prediction and adaptive centring now read the fitted basis size of
+  `hsgp(t; by=subject, k=K)` when the model declares `K = constant(4)`.
+  This also works for an ungrouped smooth. A descriptor can now read
+  `factor(site)` when the model computes `site` from data, including
+  predictors with random slopes for that factor.
+
 ## 0.3.187
 
 - **Breaking:** use [nsiccha/jax commit `d9060efac`](https://github.com/nsiccha/jax/commit/d9060efacb6acdeebb650b6a57f6eb9b34c3f1e4)
