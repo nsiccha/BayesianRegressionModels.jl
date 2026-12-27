@@ -100,12 +100,13 @@ jobs:
             open(project, "w") do io
               TOML.print(io, metadata)
             end
-            function checkout(name, source)
+            function checkout_repo(name, source)
               path = joinpath(ENV["RUNNER_TEMP"], name * ".jl")
               run(`git clone --no-checkout $(source["url"]) $path`)
               run(`git -C $path checkout --detach $(source["rev"])`)
-              joinpath(path, get(source, "subdir", ""))
+              path
             end
+            checkout(name, source) = joinpath(checkout_repo(name, source), get(source, "subdir", ""))
             pinned = [PackageSpec(path=checkout(name, release[name]))
                       for name in ["PowerScaling", "ReparametrizableDistributions",
                                    "Distributions"]]
@@ -119,15 +120,15 @@ jobs:
               push!(pinned, PackageSpec(path=checkout(name, docsources[name])))
             end
             # The core and back ends are siblings in one checkout.
-            rk = checkout("ReactiveKernels", docsources["ReactiveKernels"])
-            packages = dirname(rk)
-            for path in [rk,
-                         joinpath(packages, "ReactiveKernelsDistributionKernels"),
-                         joinpath(packages, "ReactiveKernelsJAX"),
-                         joinpath(packages, "ReactiveKernelsCpp"),
-                         checkout("ReactiveKernelsPPL", docsources["ReactiveKernelsPPL"])]
-              push!(pinned, PackageSpec(path=path))
+            core = docsources["ReactiveKernels"]
+            rk = checkout_repo("ReactiveKernels", core)
+            for name in ["ReactiveKernels", "ReactiveKernelsDistributionKernels",
+                         "ReactiveKernelsJAX", "ReactiveKernelsCpp"]
+              source = get(docsources, name, testenv[name])
+              source["rev"] == core["rev"] || error("Mismatched ReactiveKernels pin for $name")
+              push!(pinned, PackageSpec(path=joinpath(rk, source["subdir"])))
             end
+            push!(pinned, PackageSpec(path=checkout("ReactiveKernelsPPL", docsources["ReactiveKernelsPPL"])))
             Pkg.develop([
               PackageSpec(path=pwd()),
               pinned...,
