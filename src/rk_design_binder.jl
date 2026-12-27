@@ -186,7 +186,7 @@ Base.@nospecializeinfer function rk_design_binder(@nospecialize(rk::RKBRMI);
     prefix = "RK design binder"
     conditions = _rk_condition_pairs(condition_groups; prefix)
     groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix,
-        state=_rk_replayed_state(rk))
+        state=_rk_fitted_state(rk))
     training = _rk_fit_column_names(rk)
     for (group, _) in conditions
         group in training || error("$prefix: `condition_groups` names `$group`, which " *

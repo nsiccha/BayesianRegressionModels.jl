@@ -2608,10 +2608,13 @@ _BRMFrozenReplay(training, resample) = _BRMFrozenReplay(training, resample, noth
 const _BRM_FROZEN_REPLAY = :BayesianRegressionModels_frozen_replay
 
 _brm_frozen_replay() = get(task_local_storage(), _BRM_FROZEN_REPLAY, nothing)
-Base.@nospecializeinfer function _brm_with_frozen_replay(@nospecialize(f), frozen::_BRMFrozenReplay)
+# `f(args...)` in the scope of `frozen`. Pass a model in `args`: a closure over it
+# compiles again for every model, since its type spells the model's columns.
+Base.@nospecializeinfer function _brm_with_frozen_replay(@nospecialize(f), frozen::_BRMFrozenReplay,
+        @nospecialize(args...))
     previous = _brm_enter_task_local!(_BRM_FROZEN_REPLAY, frozen)
     try
-        return f()
+        return f(args...)
     finally
         _brm_leave_task_local!(_BRM_FROZEN_REPLAY, previous)
     end

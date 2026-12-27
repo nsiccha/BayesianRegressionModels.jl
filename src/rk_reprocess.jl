@@ -138,7 +138,7 @@ Base.@nospecializeinfer function _rk_reprocess(@nospecialize(rk::RKBRMI), @nospe
         rk.fitted === nothing || _rk_check_saved_responses(rk.fitted.state, new_data, prefix)
         _rk_refuse_partial_joint_resample(parent(rk),
             _rk_resample_group_set(brm_source(rk), resample_groups; prefix,
-                state=_rk_replayed_state(rk)); prefix)
+                state=_rk_fitted_state(rk)); prefix)
         axes = _brm_collection_axes(brm_source(rk))
         # Like a builder, bind the constants before handing the model to
         # RKBRMI. The source and its parent share those values.
@@ -168,7 +168,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
         @nospecialize(resample_groups), @nospecialize(covariates),
         @nospecialize(car_units), prefix, own_kernel::Bool=true, bridged::Bool=false)
     groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix,
-        state=_rk_replayed_state(rk))
+        state=_rk_fitted_state(rk))
     _rk_refuse_level_correlated_resample(parent(rk), groups; prefix)
     _rk_refuse_grouped_hsgp_resample(parent(rk), groups; prefix)
     if !isempty(_brm_collection_axes(brm_source(rk)))
@@ -873,7 +873,7 @@ Base.@nospecializeinfer function _rk_resample_group_set(@nospecialize(brmi::BRMI
             push!(selected, column)
             training === nothing &&
                 (training = _rk_training_columns(_rk_on_fitted_levels(
-                    () -> _brm_resolve_prior_addresses(brmi), state)))
+                    _brm_resolve_prior_addresses, brmi, state)))
             haskey(training, field) || delete!(selected, field)
         end
     end

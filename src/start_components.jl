@@ -37,7 +37,7 @@ end
 function _brm_on_start_source(f, scope, args...)
     replay = get(scope, :replay, nothing)
     replay === nothing ? f(scope.source, args...) :
-        _brm_with_frozen_replay(() -> f(scope.source, args...), replay)
+        _brm_with_frozen_replay(f, replay, scope.source, args...)
 end
 
 _brm_component_start_pairs(inits) = inits

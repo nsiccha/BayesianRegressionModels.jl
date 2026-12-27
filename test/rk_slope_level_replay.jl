@@ -277,6 +277,15 @@ end
     kept = RKBRMI(model(rows), state)
     @test value(reprocess(kept, rows; resample_groups=(:unit,)), :mu, u) ≈ value(fit, :mu, u)[[1]]
     @test rk_design_binder(kept; resample_groups=(:unit,)) isa Any
+    # The state of another model is named as such, before its levels are read.
+    other = @brm begin
+        mu ~ 1 + x + (1 + factor(h) | a)
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+    end
+    few = brm_fitted_state(RKBRMI(other(take(fit_rows, findall(<(4), fit_rows.h)))))
+    @test_throws "exported from another model" RKBRMI(
+        model(merge(fit_rows, (; records))), few; resample_groups=(:unit,))
 end
 
 @stestset "slope levels: a slice of the rows" begin

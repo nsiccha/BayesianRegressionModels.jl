@@ -2043,15 +2043,13 @@ end
 # lack the level it names.
 Base.@nospecializeinfer _rk_fitted_optional_priors(@nospecialize(brmi::BRMI), state,
         training=state.scalars, groups=Set{Symbol}()) =
-    _rk_on_fitted_levels(() -> _brm_resolve_optional_priors(brmi), state, training, groups)
+    _rk_on_fitted_levels(_brm_resolve_optional_priors, brmi, state, training, groups)
 
-# `f()` with the fit's levels in place of those of a replay's rows.
-_rk_on_fitted_levels(f, ::Nothing) = f()
-_rk_on_fitted_levels(f, state::BRMFittedState, training=state.scalars, groups=Set{Symbol}()) =
-    _brm_with_frozen_replay(f, _BRMFrozenReplay(training, groups, state.fits, nothing))
-
-# The state a data-free replay was made from.
-_rk_replayed_state(rk::RKBRMI) = rk.fitted === nothing ? nothing : rk.fitted.state
+# `f(brmi)` with the fit's levels in place of those of a replay's rows.
+Base.@nospecializeinfer _rk_on_fitted_levels(f, @nospecialize(brmi::BRMI), ::Nothing) = f(brmi)
+Base.@nospecializeinfer _rk_on_fitted_levels(f, @nospecialize(brmi::BRMI), state::BRMFittedState,
+        training=state.scalars, groups=Set{Symbol}()) =
+    _brm_with_frozen_replay(f, _BRMFrozenReplay(training, groups, state.fits, nothing), brmi)
 
 # The data columns of a model, as the replay data they rebind to under `state`.
 Base.@nospecializeinfer function _rk_brmi_data(@nospecialize(brmi::BRMI), state=nothing)
@@ -2084,13 +2082,16 @@ Base.@nospecializeinfer _rk_fitted_state(@nospecialize(rk::RKBRMI)) =
 # The model a backend retains, its prior addresses resolved. A data-free replay
 # holds its own rows, and they can lack a level an address names: the fit's
 # levels say what the address reaches.
-_rk_resolved_parent(parent, fitted, rows) = _brm_resolve_prior_addresses(parent)
-_rk_resolved_parent(parent, fitted::_RKFittedReplay, rows::_RKReplayRows) =
-    _brm_with_frozen_replay(() -> _brm_resolve_prior_addresses(parent), rows.frozen)
+Base.@nospecializeinfer _rk_resolved_parent(@nospecialize(parent), @nospecialize(fitted),
+        @nospecialize(rows)) = _brm_resolve_prior_addresses(parent)
+Base.@nospecializeinfer _rk_resolved_parent(@nospecialize(parent), fitted::_RKFittedReplay,
+        rows::_RKReplayRows) =
+    _brm_with_frozen_replay(_brm_resolve_prior_addresses, rows.frozen, parent)
 
 # `f(parent(rk))`, for a reader of the model's coefficient names.
-_rk_on_named_parent(f, rk::RKBRMI) = rk.fitted === nothing || rk.replay_rows === nothing ?
-    f(parent(rk)) : _brm_with_frozen_replay(() -> f(parent(rk)), rk.replay_rows.frozen)
+_rk_on_named_parent(f, @nospecialize(rk::RKBRMI)) =
+    rk.fitted === nothing || rk.replay_rows === nothing ? f(parent(rk)) :
+        _brm_with_frozen_replay(f, rk.replay_rows.frozen, parent(rk))
 
 # The fit-role inputs a resampled grouping's values are refitted from.
 _rk_resampled_fit_inputs(state::BRMFittedState, groups) =
@@ -2172,11 +2173,11 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     coordinates === :growing && !isempty(resample_groups) && throw(ArgumentError(
         "$prefix: growing windows retain the fitted group levels"))
     template = _rk_fitted_constant_fields(template, state)
-    groups = _rk_resample_group_set(template, resample_groups; prefix, state)
     # A replay of a data-free backend keeps the roles that backend was stated in.
     plan, emitted, state, replay_rows = _rk_fitted_replay_plan(template, new_data, state;
-        resample_groups=groups, prefix,
+        resample_groups, prefix,
         inactive=previous === nothing ? nothing : _rk_regression(previous.plan).inactive)
+    groups = replay_rows.frozen.resample
     # A state opened with resampled groups is a model of its own rows: a window of
     # new units, or a slice of the units. Its missing entries are its own, as its
     # levels are, and no draw of the fit applies to it.
