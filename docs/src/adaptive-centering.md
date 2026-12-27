@@ -233,8 +233,13 @@ use a smooth numerical floor; controls observed only on that floor stay
 noncentered.
 
 RK's wrapper currently covers ordinary Gaussian effects with sampled scales,
-and R2D2 and Horseshoe population coefficients as cells. RK accepts only a
-literal or data scale in `Normal(m, s)`, so it has no shared-scale cells.
+and R2D2 and Horseshoe population coefficients as cells. In a top-level
+joint R2D2 budget, the population and group effects can share a computed
+`reference_scale`. RK follows helper calls through local assignments and a
+single return. The result must reduce to supported scale operations such as
+products, quotients, square roots and literal powers of positive scales.
+Recursive helpers are unsupported. RK accepts only a literal or data scale
+in `Normal(m, s)`, so it has no shared-scale cells for that prior.
 Bounded or Student-t blocks, known level covariance and stratified group
 blocks have narrower support. Unsupported field cells pass through in
 their original frame. Check the prepared block inventory before assuming

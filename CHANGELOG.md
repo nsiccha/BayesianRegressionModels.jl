@@ -12,6 +12,14 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.188
+
+- RK adaptive centering now follows a positive scale through any acyclic
+  chain of supported helper definitions. Previously a ninth helper could
+  cost a population coefficient its cell. A top-level joint R2D2 budget
+  now uses the same computed `reference_scale` for the population and
+  group effects. Start a fresh run if the set of cells has changed.
+
 ## 0.3.187
 
 - **Breaking:** use [nsiccha/jax commit `d9060efac`](https://github.com/nsiccha/jax/commit/d9060efacb6acdeebb650b6a57f6eb9b34c3f1e4)
