@@ -87,7 +87,7 @@ const models = (;
 # Whether the binder kept the first design's lowering, so that only its own checks
 # see the values of a later design.
 keeps_lowering(binder) = !BRM._rk_design_planned(only(values(binder.classes)))
-layout(rk) = BRM._rk_layout_coordinate_names(rk)
+layout(rk) = BRM._rk_bound_coordinate_names(rk)
 point(rk) = randn(Xoshiro(3), length(layout(rk))) ./ 3
 function value(rk, want, u)
     bound = rk_bound_data(rk)
@@ -140,6 +140,93 @@ end
     @test keeps_lowering(binder)
     @test_throws "value `9` is not a training level" binder(
         merge(take(fit_rows, 1:2), (; h=[2, 9])))
+end
+
+# Resampling h gives (1 | h) new group indices. The coefficients of h in
+# (1 + factor(h) | a) still belong to the fit, including its reference level.
+@stestset "slope levels: a factor also used as a redrawn grouping" begin
+    model = @brm begin
+        mu ~ 1 + x + (1 + factor(h) | a) + (1 | h)
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+    end
+    fit = RKBRMI(model(fit_rows))
+    state = brm_fitted_state(fit)
+    groups = (:h,)
+    unseen = merge(take(fit_rows, 1:3), (; h=[1, 3, 4]))
+    refusal = "value `1` is not a training level"
+    @test_throws refusal reprocess(fit, unseen; resample_groups=groups)
+    @test_throws refusal RKBRMI(model(unseen), state; resample_groups=groups)
+    # A cached binding must check against the fit even when the first design
+    # omits the reference. Supply the fitted group effects so mu is comparable.
+    u = point(fit)
+    expected, effects = value(fit, :mu, u), value(fit, :b_h, u)
+    opened = RKBRMI(model(fit_rows), state)
+    binder = rk_design_binder(fit; resample_groups=groups)
+    @test_throws refusal binder(unseen)
+    for I in ([3, 2], [1], [3])
+        rows = take(fit_rows, I)
+        bound = binder(rows)
+        query = ReactiveKernels.prepare(fit.model.spec;
+            have=(:unconstrained, :b_h, keys(bound)...), want=(:mu,), bound)
+        result = Base.invokelatest(query, u, effects[sort(I), :])
+        @test (result isa Tuple ? only(result) : result) ≈ expected[I]
+        @test keeps_lowering(binder)
+        @test_throws refusal binder(unseen)
+        live = reprocess(fit, rows; resample_groups=groups)
+        free = RKBRMI(model(rows), state; resample_groups=groups)
+        v = point(live)
+        @test length(v) == length(u) - 3 + length(I)
+        @test layout(live) == layout(free)
+        for replay in (live, free, reprocess(opened, rows; resample_groups=groups))
+            saved = brm_fitted_state(replay)
+            @test saved.coordinates == layout(live)
+            @test saved.fits[(:levels, :h)] == sort(rows.h)
+            @test saved.fits[(:predictor_levels, :h)] == [2, 3, 4]
+            restored = RKBRMI(model(rows), saved)
+            @test layout(restored) == layout(live)
+            @test value(restored, :mu, v) ≈ value(live, :mu, v)
+            # A second redraw can bring back fitted levels absent on export.
+            again = RKBRMI(model(fit_rows), saved; resample_groups=groups)
+            @test value(again, :mu, u) ≈ expected
+            @test_throws refusal RKBRMI(model(unseen), saved; resample_groups=groups)
+        end
+    end
+end
+
+@stestset "slope levels: other contrasts on a redrawn grouping" begin
+    for (model, group) in (
+            @brm(begin
+                mu ~ 1 + x + (1 + factor(h; ref=3) || a) + (1 | h)
+                y .~ Normal.(mu, 1)
+            end) => :h,
+            @brm(begin
+                mu ~ 1 + x + (1 + x & h | a) + (1 | h)
+                y .~ Normal.(mu, 1)
+            end) => :h,
+            @brm(begin
+                mu ~ 1 + x + (1 + factor(t; ref="mid") | a) + (1 | t)
+                y .~ Normal.(mu, 1)
+            end) => :t,
+            @brm(begin
+                mu ~ 1 + x + (1 + c | a) + (1 | c)
+                y .~ Normal.(mu, 1)
+            end) => :c)
+        fit = RKBRMI(model(fit_rows))
+        state = brm_fitted_state(fit)
+        rows = merge(take(fit_rows, [3]), (; c=CA.categorical(["top"])))
+        bad = merge(rows, (; h=[1], t=["new"], c=CA.categorical(["new"])))
+        refusal = r"value `(1|new)` is not a training level"
+        @test_throws refusal reprocess(fit, bad; resample_groups=(group,))
+        @test_throws refusal RKBRMI(model(bad), state; resample_groups=(group,))
+        live = reprocess(fit, rows; resample_groups=(group,))
+        free = RKBRMI(model(rows), state; resample_groups=(group,))
+        @test layout(live) == layout(free)
+        v = point(live)
+        @test value(free, :mu, v) ≈ value(live, :mu, v)
+        saved = brm_fitted_state(free)
+        @test value(RKBRMI(model(rows), saved), :mu, v) ≈ value(live, :mu, v)
+    end
 end
 
 @stestset "slope levels: start values of a replay" begin
@@ -300,7 +387,7 @@ end
     end
 end
 
-# States through 0.3.183 hold the declared levels of a categorical column, and not
+# Older states hold the declared levels of a categorical column, and not
 # which of them the fit observed.
 @stestset "slope levels: a state without the observed ones" begin
     fit = RKBRMI(models.categorical(fit_rows))

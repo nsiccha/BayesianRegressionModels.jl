@@ -9016,18 +9016,19 @@ function _sb_replayed_slope(term, column::NamedColumn)
 end
 _sb_replayed_slope_values(_term, ::Symbol, raw) = raw
 _sb_replayed_slope_values(::NamedColumn, source::Symbol, raw::AbstractVector{<:Union{Integer,AbstractString}}) =
-    _SBFittedLevels(raw, _brm_fitted_or_own(_brm_fit_levels, :levels, source, raw))
+    _SBFittedLevels(raw, _brm_predictor_levels(_brm_fit_levels, :levels, source, raw; optional=true))
 # `factor(x)` codes the values of an integer-leveled `CategoricalVector`.
 function _sb_replayed_slope_values(term::ExprColumn{typeof(factor)}, source::Symbol,
         raw::AbstractVector{<:Integer})
     column = parent(parent(_as_named_column(only(getargs(term)))))
-    _SBFittedLevels(raw, _brm_fitted_or_own(values -> _brm_fit_levels(_brm_factor_values(values)),
-        column isa CA.CategoricalVector ? :factor_levels : :levels, source, column))
+    _SBFittedLevels(raw, _brm_predictor_levels(values -> _brm_fit_levels(_brm_factor_values(values)),
+        column isa CA.CategoricalVector ? :factor_levels : :levels, source, column; optional=true))
 end
 # A bare `CategoricalVector` keeps its declared levels, in their order. The
 # program binds the column as given.
 function _sb_replayed_slope_values(::NamedColumn, source::Symbol, raw::CA.CategoricalVector)
-    levels = map(_sb_level_value, _brm_fitted_or_own(_brm_fit_levels, :levels, source, raw))
+    levels = map(_sb_level_value, _brm_predictor_levels(_brm_fit_levels, :levels, source, raw;
+        optional=true))
     _brm_apply_fitted_levels(levels, raw)
     _SBFittedLevels(raw, levels)
 end
@@ -11328,6 +11329,9 @@ _sb_collect_terms_expr!(acc, ::typeof(factor), x::ExprColumn) = begin
     _brm_check_integer_reference(levels, ref, name(inner); prefix="sbimpl")
     base = _brm_integer_factor_base(levels)
     ref == base && return push!(acc, NamedColumn(name(inner), backing))
+    # Report unseen replay values in the source codes, before swapping the reference.
+    _brm_fit_frozen(name(inner); predictor=true) &&
+        _brm_apply_fitted_levels(levels, raw; prefix="sbimpl")
     block = _brm_integer_factor_block(name(inner), ref, levels)
     push!(acc, NamedColumn(block, DataColumn(_SBReleveledFactor(
         _sb_relevel_codes(raw, ref, base), sort(_sb_relevel_codes(collect(Int, levels), ref, base)),

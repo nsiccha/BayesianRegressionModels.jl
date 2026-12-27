@@ -101,13 +101,17 @@ Base.@nospecializeinfer function brm_fitted_state(@nospecialize(rk::RKBRMI))
     names, reads = _rk_fitted_value_names(rk; prefix="brm_fitted_state")
     emitted = _rk_retained_program(rk)
     fit_inputs = Set{Symbol}(keys(_rk_plan_fit_inputs(rk.plan)))
+    # A replay can share the fit's executable graph even when its redrawn
+    # groups have a different size. Export the coordinates of this binding.
+    coordinates = rk.model_plan === rk.plan ? _rk_layout_coordinate_names(rk) :
+        _rk_bound_coordinate_names(rk)
     BRMFittedState(_BRM_FITTED_STATE_FORMAT, _rk_frozen_values(rk, names),
         sort!(collect(fit_inputs)), reads,
         Dict{Symbol,Symbol}(_rk_plan_fit_inputs(rk.plan)),
         merge!(_rk_recorded_fits(rk), _rk_recorded_missing_rows(rk)),
         _rk_fitted_constants(rk), _rk_fitted_scalars(rk),
         _brm_declaration_text(brm_source(rk)),
-        _rk_replay_statements(emitted, rk.plan), _rk_layout_coordinate_names(rk),
+        _rk_replay_statements(emitted, rk.plan), coordinates,
         _rk_fitted_column_types(rk),
         sort!(collect(_rk_observed_names(rk.plan))),
         rk.fitted === nothing ? () : rk.fitted.state.held_out)
@@ -235,21 +239,25 @@ Base.@nospecializeinfer function _rk_recorded_fits(@nospecialize(rk::RKBRMI))
     for value in values(rk.plan.columns)
         _rk_omitted_column(value) && (record[(:omitted_response, value.name)] = eltype(value))
     end
-    # Re-exporting a data-free replay preserves its original fitted geometry
-    # and priors, without evaluating constants on missing training inputs.
-    # Only its resampled groups have acquired current level sets.
+    # A replay can retain a template with different rows. Only its redrawn
+    # groups have acquired new levels. Record those from the current rows,
+    # keeping predictor fits and priors from training or the saved state.
+    rows = rk.replay_rows
+    redrawn = rows !== nothing && !isempty(rows.frozen.resample)
     if rk.fitted !== nothing
         template = brm_source(rk)
-        _rk_fitted_replay_plan(template, _rk_brmi_data(template, rk.fitted.state), rk.fitted.state;
+        data = _rk_brmi_data(redrawn ? rows.brmi : template, rk.fitted.state)
+        _rk_fitted_replay_plan(template, data, rk.fitted.state;
             resample_groups=rk.fitted.resample,
             record, prefix="brm_fitted_state", inactive=_rk_regression(rk.plan).inactive)
         return record
     end
-    training = _rk_frozen_training(parent(rk))
-    constants = _rk_fitted_constants(rk)
-    _brm_with_frozen_replay(_RKFrozenPlanning(parent(rk),
-        constants, nothing, _rk_regression(rk.plan).inactive),
-        _BRMFrozenReplay(training, Set{Symbol}(), nothing, record))
+    frozen = redrawn ? rows.frozen : _BRMFrozenReplay(_rk_frozen_training(parent(rk)), Set{Symbol}())
+    model = redrawn ? rows.brmi : parent(rk)
+    constants = redrawn ? rows.constants : _rk_fitted_constants(rk)
+    _brm_with_frozen_replay(_RKFrozenPlanning(model, constants, nothing,
+        _rk_regression(rk.plan).inactive),
+        _BRMFrozenReplay(frozen.training, frozen.resample, nothing, record))
     record
 end
 

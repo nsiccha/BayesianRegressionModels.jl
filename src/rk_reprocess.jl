@@ -60,7 +60,8 @@ through [`rk_bound_plan`](@ref).
   `new_data` (`RKBRMI` of the rebound model); its coordinates need not match
   `rk`'s.
 - `resample_groups=[:g]`: group `g` takes its levels from `new_data` (new
-  subjects); everything else stays frozen. The replay is a model of its own
+  subjects). A factor slope on that column, such as `(1 + factor(g) | a)`,
+  still requires levels from the fit. The replay is a model of its own
   rows: its coordinates hold the new levels' standardized draws in place of the
   fit's (a `(… | g)` block's, and a grouped `hsgp(x; by = g)` term's basis
   weights and per-level hyper effects), so a draw of the fit does not apply to

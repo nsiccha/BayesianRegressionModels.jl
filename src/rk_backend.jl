@@ -3260,7 +3260,7 @@ function _rk_interaction_side_atoms(side, target::Symbol, origin::String,
                 "$prefix: predictor `$target` $origin does not take the " *
                 "`CategoricalVector` `$source`; pass its integer codes as a " *
                 "plain vector")
-            levels = collect(_brm_fitted_levels(source, raw))
+            levels = collect(_brm_predictor_levels(source, raw))
             atoms = _rk_interaction_dummies(source, raw, levels;
                 first_level=_brm_codes_every_level(coding, side) ? 1 : 2,
                 checked=_rk_compared_levels(context))
@@ -4509,10 +4509,11 @@ function _rk_ranef_dummies!(margins::Vector{_RKRanefMargin}, target::Symbol,
         # coefficients; those columns contribute nothing observable).
         # `factor(x)` over text codes the levels it observed.
         column = get(data, source, raw)
-        observed = column isa CA.CategoricalVector ? _brm_fitted_or_own(
-            _rk_observed_levels, :observed_levels, source, column) :
+        observed = column isa CA.CategoricalVector ? _brm_predictor_levels(
+            _rk_observed_levels, :observed_levels, source, column; optional=true) :
             map(_sb_level_value, fitted)
-        [p for p in first_level:length(fitted) if _sb_level_value(fitted[p]) in observed]
+        present = Set(observed)
+        [p for p in first_level:length(fitted) if _sb_level_value(fitted[p]) in present]
     else
         collect(first_level:length(fitted))
     end
