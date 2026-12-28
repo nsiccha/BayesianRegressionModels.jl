@@ -4226,18 +4226,27 @@ _sb_display_names(x) = _sb_display_name(x)
 _sb_display_names(x::Expr) = Expr(x.head, _sb_display_names.(x.args)...)
 
 # How text read back in the model's module `mod` names the function `f`: the
-# name, or an import's alias, under which `mod` holds it, otherwise its path from
-# `Main`, which supplies a family `mod` lacks. Each is checked to give `f`
-# itself, since `mod` may use the function's own name for another one. `nothing`
-# when none does.
+# name, or an import's alias, under which `mod` holds it, otherwise a path from
+# a module `mod` can name, `f`'s own or `Main`, which supplies a family `mod`
+# lacks. Each is checked in `mod` to give `f` itself, since `mod` may use the
+# function's own name, or `Main`, for something else. `nothing` when none does.
 function _sb_display_reference(f::Function, mod::Module)
-    holds(name) = isdefined(mod, name) && getfield(mod, name) === f
-    holds(nameof(f)) && return nameof(f)
+    holds(owner, name, value) = isdefined(owner, name) && getfield(owner, name) === value
+    own, home = nameof(f), parentmodule(f)
+    holds(mod, own, f) && return own
+    # `names` leaves out an alias made with `using X: f as g`; the name `mod`
+    # has for `X` still reaches that function.
+    named = holds(home, own, f)
+    through = named && holds(mod, nameof(home), home) ? nameof(home) : nothing
     for alias in names(mod; all=true, imported=true)
-        startswith(String(alias), "#") || !holds(alias) || return alias
+        startswith(String(alias), "#") && continue
+        holds(mod, alias, f) && return alias
+        named && isnothing(through) && holds(mod, alias, home) && (through = alias)
     end
-    path = (fullname(parentmodule(f))..., nameof(f))
-    owner, reference = Main, :Main
+    isnothing(through) || return Expr(:., through, QuoteNode(own))
+    reference = holds(mod, :Main, Main) ? :Main :
+        holds(mod, :Core, Core) && holds(Core, :Main, Main) ? :(Core.Main) : return nothing
+    path, owner = (fullname(home)..., own), Main
     for name in (first(path) === :Main ? Base.tail(path) : path)
         owner isa Module && isdefined(owner, name) || return nothing
         owner, reference = getfield(owner, name), Expr(:., reference, QuoteNode(name))
@@ -4249,7 +4258,8 @@ end
 # (`_sb_caller_simplex_family`) prints it interpolated, `x ~ ($family)(…)`: read
 # back in the model's module, the merge takes the family itself again, where a
 # bare name would be looked up in this module. A family no reference reaches
-# prints as the path Julia shows, which a `@slic` body refuses.
+# prints as Julia shows it: by its module path, which a `@slic` body refuses, or
+# by a bare name `Main` holds, where StanBlocks finds the family again.
 function _sb_display_override(stmt, mod::Module)
     shown = _sb_display_names(stmt)
     Meta.isexpr(shown, :call, 3) && shown.args[1] === :~ &&

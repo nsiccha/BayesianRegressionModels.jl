@@ -25,9 +25,9 @@ instead of failing at run time.
   one of StanBlocks' Julia functions, such as `stan_code`. A missing family is
   now reported when the model is built, with the module that was searched.
 - The printed `SBBRMI` writes such a prior as `($family)(...)`, which reads back
-  in the model's module as the same family. It uses the name or the import alias
-  that module has for the family, otherwise the path from `Main`. A family that
-  none of them reaches prints as a plain path, which is refused when read back.
+  in the model's module as the same family when that module can reach it: by a
+  name or an import alias of its own, or by a path from the family's module or
+  from `Main`. Any other family prints without the `$`.
 
 ## 0.3.191
 

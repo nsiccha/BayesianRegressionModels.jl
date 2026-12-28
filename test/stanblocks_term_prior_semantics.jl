@@ -302,29 +302,39 @@ end
     end
 end
 
-# The printed statement alone. `Base.tail` stands for a family that only `Main`
-# reaches: no name of the consumer holds it, and `Main.Base.tail` does.
+# The printed statement alone, read back in modules that name the family differently.
 @testset "a printed simplex family reads back as the same function" begin
     extension = Base.get_extension(BRM, :BayesianRegressionModelsStanBlocksExt)
     owner = Module(:BRMPriorOwner)
     Core.eval(owner, :(custom(_...) = nothing))
-    consumer(import_alias) = begin
+    consumer(statements...) = begin
         m = Module(:BRMPriorConsumer)
-        Core.eval(m, :(const PriorOwner = $owner))
         Core.eval(m, :(custom(_...) = nothing))
-        import_alias && Core.eval(m, :(import .PriorOwner: custom as caller_alias))
+        foreach(statement -> Core.eval(m, statement), statements)
         m
     end
     printed(family, m) = string(Expr(:quote, extension._sb_display_override(
         Expr(:call, :~, :simplex_incr, Expr(:call, family, 1, 2, 4)), m)))
     read_family(family, m) = first(Core.eval(m, Meta.parse(printed(family, m))).args[3].args)
-    aliased, unaliased = consumer(true), consumer(false)
-    @test occursin("(\$caller_alias)(1, 2, 4)", printed(owner.custom, aliased))
-    @test read_family(owner.custom, aliased) === owner.custom
-    @test read_family(aliased.custom, aliased) === aliased.custom
-    @test occursin("(\$(Main.Base.tail))(1, 2, 4)", printed(Base.tail, aliased))
-    @test read_family(Base.tail, aliased) === Base.tail
-    # Without a name for it, the other module's family is not printed as the
+    named_owner = :(const PriorOwner = $owner)
+    imported = consumer(named_owner, :(import .PriorOwner: custom as caller_alias))
+    @test occursin("(\$caller_alias)(1, 2, 4)", printed(owner.custom, imported))
+    @test read_family(owner.custom, imported) === owner.custom
+    @test read_family(imported.custom, imported) === imported.custom
+    # `names` leaves this alias out, and the owner's name reaches the family.
+    used = consumer(named_owner, :(using .PriorOwner: custom as caller_alias))
+    @test occursin("(\$(PriorOwner.custom))(1, 2, 4)", printed(owner.custom, used))
+    @test read_family(owner.custom, used) === owner.custom
+    # `Base.tail` stands for a family only `Main` reaches: these modules do not
+    # see `Base`. The second one's own `Main` has another function at that path.
+    for (root, statements) in (("Main", ()), ("Core.Main",
+            (:(baremodule Main; baremodule Base; function tail end; end; end),)))
+        m = Module(:BRMPriorReader, false)
+        foreach(statement -> Core.eval(m, statement), statements)
+        @test occursin("(\$($root.Base.tail))(1, 2, 4)", printed(Base.tail, m))
+        @test read_family(Base.tail, m) === Base.tail
+    end
+    # Nothing here names the other module's family, so it is not printed as the
     # consumer's own `custom`.
-    @test !occursin("\$", printed(owner.custom, unaliased))
+    @test !occursin("\$", printed(owner.custom, consumer()))
 end
