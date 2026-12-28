@@ -797,6 +797,7 @@ function check_level_frame(builder, backend; centered_groups=())
         p = instantiate(sb)
         sb, p, BS.param_unc_names(p.model), (;)
     end
+    # No grouping here gets a separate mean, so both take their defaults.
     frame = adaptive_centering_frame(model, names; options...)
     @test plain(frame)
     @test all(s -> s.c == 1 && s.phi == 0, frame.chains)
@@ -810,7 +811,7 @@ function check_level_frame(builder, backend; centered_groups=())
     rng = Xoshiro(49)
     for centeredness in (nothing, :midpoint, 0.0, range(0.1, 0.9; length=n))
         desc = adaptive_centering_frame(model, names; options..., centeredness)
-        wrapped = adaptive_centering_problem(model, problem, AD; block_means=false,
+        wrapped = adaptive_centering_problem(model, problem, AD;
             options..., unc_names=names, centeredness)
         rows = adaptive_centering_controls(wrapped, model; unc_names=names)
         @test [(r.index, r.name, r.c) for r in rows] ==
@@ -881,7 +882,7 @@ end
         if backend === :rk
             for options in ((;), (; fields=true, cdar_coordinates=:innovations))
                 legacy = adaptive_centering_cells(model; options...)
-                nolevel = adaptive_centering_frame(model; options...)
+                nolevel = adaptive_centering_frame(model; block_means=false, options...)
                 @test nolevel.fixed === nothing && isempty(nolevel.chains)
                 @test nolevel.stages == (:pairs,)
                 @test nolevel.blocks == legacy.blocks

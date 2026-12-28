@@ -36,9 +36,17 @@ const BUILDERS = (
         blocks = adaptive_centering_blocks(model, names)
         walks = BRM._adaptive_cell_walks(model, names)
         frame = BRM._adaptive_cdar_fixed_frame(model, names, paths, blocks; walks)
-        desc = backend === :sb ? adaptive_centering_frame(model, names) :
-            adaptive_centering_frame(model; fields=true)
-        @test only(desc.fixed.paths).effects == only(paths).effects
+        describe(; kw...) = backend === :sb ?
+            adaptive_centering_frame(model, names; kw...) :
+            adaptive_centering_frame(model; fields=true, kw...)
+        desc = describe()
+        # The grouping of `sigma` in the third model gets a separate mean. The walks'
+        # map is then inside the means' map, and is the one without separate means.
+        has_means = case == 3
+        @test haskey(desc.fixed, :means) == has_means
+        fixed = has_means ? desc.fixed.inner : desc.fixed
+        @test fixed == describe(; block_means=false).fixed
+        @test only(fixed.paths).effects == only(paths).effects
         @test length(desc.chains) == 6
         @test desc.stages == (case == 1 ? (:chains, :fixed) :
             case == 2 ? (:pairs, :chains, :fixed) : (:chains, :pairs, :fixed))

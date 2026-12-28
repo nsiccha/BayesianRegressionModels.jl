@@ -824,21 +824,22 @@ end
 """
     adaptive_centering_frame(rk::RKBRMI, unc_names=<the RK layout names>;
         fields=false, hsgp=true, hsgp_levels=false, population=true,
-        cdar_coordinates=:level, centeredness=nothing, block_means=false)
+        cdar_coordinates=:level, centeredness=nothing, block_means=true)
     adaptive_centering_frame(model, unc_names;
         population=true, cdar_coordinates=:level, centeredness=nothing,
-        block_means=false)
+        block_means=true)
 
 Describe the starting map of [`adaptive_centering_problem`](@ref) in
 declared random-effect order. The result is a named tuple
 `(; blocks, cells, fixed, chains, stages)` of plain data including matrices.
 It requires no WarmupHMC or fitted draws. Use the same options on the wrapper.
-`block_means` is the one option whose default differs: the wrapper's is `true`,
-and here `true` describes that map (see "Grouping means" below).
+The options they share have the same defaults, so without options both give the
+same map.
 
 - `blocks` and `cells` follow [`adaptive_centering_cells`](@ref). Each cell
   also gives its starting `c`. With no active level walk, including under
-  `cdar_coordinates=:innovations`, `fixed` is `nothing` and `chains` is empty.
+  `cdar_coordinates=:innovations`, `chains` is empty, and `fixed` is `nothing`
+  unless a grouping gets a separate mean (see "Grouping means" below).
 - `chains` lists one row per state in path, group, step order. Each gives
   `family=:cdar`, `path`, `group`, `step`, coordinate `effect`, its `name` and
   starting `phi` and `c`. A vector of `centeredness` supplies the cells first,
@@ -895,7 +896,7 @@ determinant. The sum of the stage contributions adjusts the model log density.
 
 ## Grouping means
 
-With `block_means=true`, a model whose groupings get a separate mean has
+With `block_means=true` (the default), a model whose groupings get a separate mean has
 `fixed = (; kind=:block_means, means, inner)`. `inner` is the walks' map above, or
 `nothing`; apply it first, then `means`. For each entry of `means`, `effects[l, i]`
 is the coordinate of term `l` at `levels[i]`, head first, `n` levels in all:
@@ -914,16 +915,17 @@ or `level=(:contrast, level)`, and their locations are those of these coordinate
 With `block_means=true` every random-effect `location` also has `sums`, rows
 `(; cell, weight)`: add `weight * e_a` for each listed cell `a`, with `e_a` its effect
 as in `containers`. Cells inside a split grouping's head level have them.
+Pass `block_means=false` here and to the wrapper for one cell per level instead.
 """
 function adaptive_centering_frame(rk::RKBRMI, unc_names=_rk_layout_coordinate_names(rk);
         fields=false, hsgp=true, hsgp_levels=false, population=true,
-        cdar_coordinates=:level, centeredness=nothing, block_means=false)
+        cdar_coordinates=:level, centeredness=nothing, block_means=true)
     _adaptive_centering_cells(rk, String.(unc_names); fields, hsgp, hsgp_levels,
         population, cdar_coordinates, centeredness, describe_frame=true, block_means)
 end
 
 function adaptive_centering_frame(model, unc_names; population=true,
-        cdar_coordinates=:level, centeredness=nothing, block_means=false)
+        cdar_coordinates=:level, centeredness=nothing, block_means=true)
     _adaptive_centering_cells(model, String.(unc_names); population, cdar_coordinates,
         centeredness, describe_frame=true, block_means)
 end

@@ -140,8 +140,10 @@ a fixed change of coordinates with a Jacobian determinant of one: the model, its
 priors and the returned draws stay the same. The rows of such a grouping in
 `adaptive_centering_controls` have `level = :mean` or `(:contrast, level)`. Pass
 `block_means = false` for one cell per level instead, which is also what
-`adaptive_centering_cells` lists. `adaptive_centering_frame(rk; block_means = true)`
-describes the default (an `SBBRMI` also needs its `unc_names`).
+`adaptive_centering_cells` lists. `adaptive_centering_frame(rk)` describes the
+default (an `SBBRMI` also needs its `unc_names`) and takes the same keyword.
+Before 0.3.194 it left the grouping means out unless you passed
+`block_means = true`.
 
 The sampler's positions are therefore not the model's coordinates. The returned
 draws are, but a position you pass as `init` is read in the sampler's coordinates.
