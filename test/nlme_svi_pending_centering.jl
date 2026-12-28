@@ -29,9 +29,10 @@ same_record(a, b) = all(n -> isequal(getproperty(a, n), getproperty(b, n)), (:ce
         SVIB._BRMSVICenteringVector(1, 2, [4, 5], [1, 2], 4:5)]
     kinds = NamedTuple[(; kind=:ranef), (; kind=:ranef), (; kind=:hsgp), (; kind=:vector),
         (; kind=:vector), (; kind=:gmrf, position=6)]
-    plan = SVIB._BRMSVICenteringPlan(0.5, 0.05, false, (), NamedTuple[], [unit, unit], [6, 6],
-        [kinds, kinds], NamedTuple[], Dict{Int,NTuple{3,Int}}(), Dict{Int,Tuple{Int,Int}}(),
-        SVIB._BRMSVICenteringBlock[], nothing, nothing, Float64[])
+    plan_at(start) = SVIB._BRMSVICenteringPlan(start, 0.05, false, (), NamedTuple[], [unit, unit],
+        [6, 6], [kinds, kinds], NamedTuple[], Dict{Int,NTuple{3,Int}}(),
+        Dict{Int,Tuple{Int,Int}}(), SVIB._BRMSVICenteringBlock[], nothing, nothing, Float64[])
+    plan = plan_at(0.5)
     waits(x) = SVIB._brm_svi_pending_cells(plan, 1, x)
     hsgp = SVIB._brm_svi_control_logit(0.1)
     # A block waits at c = 0 and a vector at c = 1. The HSGP weight has learned from
@@ -70,6 +71,19 @@ same_record(a, b) = all(n -> isequal(getproperty(a, n), getproperty(b, n)), (:ce
     @test beside.active == [-1]
     @test beside.x[1] ≈ [0, 0, hsgp, Inf, Inf, Inf] atol = 1e-12
     @test SVIB._brm_svi_centering_controls(plan; defer=true).active == [-1]
+
+    # A start that rounds to 0 or 1 would read as waiting, so the stored value counts.
+    for start in (big"1e-500", 1 - big"1e-30")
+        @test_throws "start must lie strictly between 0 and 1 as a Float64" LearnedCentering(; start)
+    end
+    for step in (big"1e-500", big"1e500")
+        @test_throws "step must be finite and positive as a Float64" LearnedCentering(; step)
+    end
+    for start in (nextfloat(0.0), prevfloat(1.0))
+        fresh = SVIB._brm_svi_centering_controls(plan_at(LearnedCentering(; start).start))
+        @test fresh.active == [0]
+        @test all(x -> all(isfinite, x[1:5]), fresh.x)
+    end
 end
 
 # Two units over fixed vector laws: cells 1:2 can wait, and cell 3 is tagged as an HSGP
@@ -85,10 +99,14 @@ end
     t = (; centering=plan, units=[1:3, 4:6], globals=[1])
     factors = [SVIB._BRMSVILowRankUnit([0.1, -0.2, 0.3], reshape([0.5, 0.4, -0.3], 3, 1)) for _ in 1:2]
     adam(n) = (opt = SVIB._BRMSVIAdam(n, 0.05); opt.t = 4; opt.m .= 0.1; opt.v .= 0.2; opt)
-    start(x) = (; μ=[0.0], M=[fill(0.7, 3) for _ in 1:2],
-        Λ=[SVIB._BRMSVIUnitPrecision(deepcopy(f)) for f in factors],
-        U=[SVIB._BRMSVIUnitRoot(deepcopy(f)) for f in factors], unit_opt=[adam(9), adam(9)],
-        centering=merge(SVIB._brm_svi_centering_controls(plan; carried=x), (; opt=[adam(3), adam(3)])))
+    # A unit's precision and root share one factor, as in a fit.
+    function start(x)
+        own = deepcopy(factors)
+        (; μ=[0.0], M=[fill(0.7, 3) for _ in 1:2], Λ=SVIB._BRMSVIUnitPrecision.(own),
+            U=SVIB._BRMSVIUnitRoot.(own), unit_opt=[adam(9), adam(9)],
+            centering=merge(SVIB._brm_svi_centering_controls(plan; carried=x),
+                (; opt=[adam(3), adam(3)])))
+    end
     q = start([[Inf, Inf, -1.3], [0.4, -40.0, 0.2]])
     was = deepcopy(q)
     SVIB._brm_svi_activate_centering!(q, t, 7)
@@ -101,6 +119,7 @@ end
     @test q.M[1] ≈ [C .* 0.7 .+ (0.5 .- C) .* laws.mean[1:2]; 0.7]
     @test q.Λ[1].factor.ρ ≈ factors[1].ρ .+ [log.(C); 0]
     @test q.Λ[1].factor.Β ≈ factors[1].Β .* [C; 1]
+    @test all(i -> q.U[i].factor === q.Λ[i].factor, 1:2)
     # The unit that had learned keeps its factor, controls and both Adams.
     @test q.M[2] == was.M[2] && q.centering.x[2] == was.centering.x[2]
     @test q.Λ[2].factor.ρ == factors[2].ρ && q.Λ[2].factor.Β == factors[2].Β

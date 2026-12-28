@@ -15,17 +15,22 @@ instead of failing at run time.
 ## 0.3.193
 
 - A streaming window now learns the centering of a returning unit whose first
-  fit ended before `LearnedCentering(; delay=true)` switched it on. Such a
-  unit used to keep its packed coordinates for the rest of the stream. In one
-  example its controls were still exactly 0 after a window of 1500 iterations.
-  The unit now waits for the window's own exploration to read flat, as in a
-  first fit. New units, and those that already learned, still learn from the
-  first iteration.
+  fit ended before `LearnedCentering(; delay=true)` switched it on. The unit's
+  waiting random effects and vector elements used to keep their packed
+  coordinates for the rest of the stream. In one example with BRM 0.3.190
+  their controls were still exactly 0 after a window of 1500 iterations. They
+  now wait for the window's own exploration to read flat, or for a recovery,
+  as in a first fit. New units, and controls that already learned, still
+  learn from the first iteration.
 - In such a window `diagnostics.centering.activation_window` is `nothing`
   until the switch and then names its window. It used to be 0. A stream whose
   windows all end before the switch never centers its waiting units, so give
   at least one window enough iterations. An interrupted window resumed with
   `brm_svi_resume` keeps the schedule it was saved with.
+- `LearnedCentering` checks `start` and `step` as the `Float64` values it
+  stores. A `start` such as `big"1e-500"` or `1 - big"1e-30"` was accepted,
+  rounded to 0 or 1 and gave infinite controls, and a `step` could round to 0
+  or infinity. These now throw an `ArgumentError`.
 
 ## 0.3.192
 

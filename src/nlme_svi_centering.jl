@@ -67,7 +67,8 @@ the controls' logits, taken whenever their unit is in the batch.
 
 With `delay=true` (the default) a fresh fit explores with its cells in their packed
 coordinates first, the plain factorization, until exploration's ELBO test first reads
-flat (the trend test that ends exploration; its drift gate aside). Then each cell's
+flat (the trend test that ends exploration; its drift gate aside) or a recovery
+restores an earlier factor (`restore_best`). Then each cell's
 control starts at `start`, each unit's factor is carried
 into its learned coordinates at the global factor's mean, and exploration goes on,
 its stopping test reading only the windows since. Grouped HSGP weights learn
@@ -83,11 +84,12 @@ states cannot hold, and each unit's update then reads the coefficient rows of
 its states, their parents and the parents of those. With `fields=false` (the
 default) the states keep their packed coordinates.
 
-Streaming and optimizer continuation retain the saved policy. A returning unit whose
-cells were still waiting when its fit was saved goes on waiting in the next streaming
-window, and is centred once that window's own exploration first reads flat. Units new
-to that window, and those that already learned, learn from its first iteration. A
-stream of windows that all end earlier never centres its waiting units:
+Streaming and optimizer continuation retain the saved policy. Cells that were still
+waiting when their unit's fit was saved go on waiting in the next streaming window
+that holds the unit, until that window's own exploration switches them on as a fresh
+fit's does. Units new to that window, and cells that already learned, learn from its
+first iteration. A stream of windows that all end earlier never centres its waiting
+cells:
 `diagnostics.centering.activation_window` is then `nothing`.
 """
 struct LearnedCentering
@@ -113,11 +115,14 @@ struct LearnedCentering
     fields::Bool
     function LearnedCentering(; start::Real=0.5, step::Real=0.05, delay::Bool=true,
             fields::Bool=false)
-        0 < start < 1 || throw(ArgumentError(
-            "LearnedCentering: start must lie strictly between 0 and 1, got $start"))
-        isfinite(step) && step > 0 || throw(ArgumentError(
-            "LearnedCentering: step must be finite and positive, got $step"))
-        new(Float64(start), Float64(step), false, delay, fields)
+        # The stored values are checked: a start that rounds to 0 or 1 has an infinite
+        # logit, which marks a cell still waiting (`_brm_svi_pending_cells`).
+        c, h = Float64(start), Float64(step)
+        0 < c < 1 || throw(ArgumentError("LearnedCentering: start must lie strictly " *
+            "between 0 and 1 as a Float64, got $start, stored as $c"))
+        0 < h < Inf || throw(ArgumentError("LearnedCentering: step must be finite and " *
+            "positive as a Float64, got $step, stored as $h"))
+        new(c, h, false, delay, fields)
     end
     LearnedCentering(c::LearnedCentering, constant_laws::Bool) =
         new(c.start, c.step, constant_laws, c.delay, c.fields)
