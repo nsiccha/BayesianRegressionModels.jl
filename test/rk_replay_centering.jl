@@ -277,6 +277,24 @@ end
             end
         end
     end
+
+    # A random slope over `h` keeps a cell for the level the rows lack. One more
+    # row, of that level in `a4`, moves no cell of the other groups.
+    for model in (factor_slopes, releveled)
+        rk = RKBRMI(model(fit_rows))
+        for level in 2:4
+            new = moved(take(fit_rows, findall(!=(level), fit_rows.h)))
+            wider = map((v, extra) -> vcat(v, extra), new, merge(take(new, [1]), (; h=[level], a=["a4"])))
+            expected = locations(reprocess(rk, wider))
+            for replay in (reprocess(rk, new), RKBRMI(model(new), brm_fitted_state(rk)))
+                actual = locations(replay)
+                @test keys(actual) == keys(expected) == keys(locations(rk))
+                @test all(same(actual[k], expected[k]) for k in keys(expected) if last(k) != "a4")
+            end
+        end
+        only_row = adaptive_centering_cells(reprocess(rk, take(fit_rows, [5]))).cells
+        @test length(only_row) == length(adaptive_centering_cells(rk).cells)
+    end
 end
 
 const three_groupings = @brm begin

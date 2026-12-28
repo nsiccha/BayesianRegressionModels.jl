@@ -916,6 +916,14 @@ function block_centering_models(data)
             mu ~ 1 + x + factor(h) + (1 + x | g)
             y .~ Normal.(mu, sigma)
         end),
+        # Distinct prior families give each column its own coefficient.
+        mixed=() -> RKBRMI(@brm data begin
+            sigma ~ Exponential(1.0)
+            mu ~ 1 + x + (1 | g)
+            effect(mu, Intercept) ~ Normal(0.3, 1.2)
+            effect(mu, x) ~ Laplace(-0.1, 0.7)
+            y .~ Normal.(mu, sigma)
+        end),
         split=() -> RKBRMI(@brm data begin
             sigma ~ Exponential(1.0)
             mu ~ 1 + x + factor(h) + (1 + x || g)
@@ -1294,6 +1302,7 @@ function check_block_centering(label, rk)
         end
     end
     label in (:student1,) && @test terms == [1]
+    label === :mixed && @test occursin("brm_mixed_population_effects(", before)
     label === :split && @test terms == [1, 1]
     label === :zero && @test only(values(c.cells)).location == 0.0
     if label in (:assigned, :linked, :unmatched)

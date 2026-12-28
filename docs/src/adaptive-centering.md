@@ -109,6 +109,15 @@ Their controls lack the new marker, so they too require the original BRM
 revision to resume. Alternatively, start a fresh run. Draws already in
 model coordinates remain valid.
 
+From 0.3.191, `reprocess(sb, new_data)` on an `SBBRMI` centres each group
+using its rows in `new_data`. For example, the weight of `x` in a group
+intercept now uses the mean for that group on the new rows. With frozen
+preprocessing the replay keeps fitted scales, factor levels and walk steps.
+A group with no new rows keeps its coordinates. To use this change with an
+older saved replay, repeat `reprocess` from the fit. WarmupHMC rejects older
+controls where the location or the split of grouping means changed.
+Resume those runs with the original version or start fresh.
+
 A replay of an `RKBRMI` fit, `reprocess(rk, new_data)` or
 `RKBRMI(model, state)`, has the cells of a model fitted on the replay's rows.
 Each group's weights come from its rows there, read with the fit's levels,
@@ -233,8 +242,13 @@ use a smooth numerical floor; controls observed only on that floor stay
 noncentered.
 
 RK's wrapper currently covers ordinary Gaussian effects with sampled scales,
-and R2D2 and Horseshoe population coefficients as cells. RK accepts only a
-literal or data scale in `Normal(m, s)`, so it has no shared-scale cells.
+and R2D2 and Horseshoe population coefficients as cells. In a top-level
+joint R2D2 budget, the population and group effects can share a computed
+`reference_scale`. RK follows helper calls through local assignments and a
+single return. The result must reduce to supported scale operations such as
+products, quotients, square roots and literal powers of positive scales.
+Recursive helpers are unsupported. RK accepts only a literal or data scale
+in `Normal(m, s)`, so it has no shared-scale cells for that prior.
 Bounded or Student-t blocks, known level covariance and stratified group
 blocks have narrower support. Unsupported field cells pass through in
 their original frame. Check the prepared block inventory before assuming

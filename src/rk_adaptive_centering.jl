@@ -244,6 +244,9 @@ end
 
 function _rk_adaptive_blocks!(out, rk, layout, pos)
     (; names, transforms, bounds) = layout
+    # Read the retained program once if any joint budget uses a computed
+    # reference. A direct scale only needs the layout.
+    source = Ref{Union{Nothing,_RKScaleSource}}(nothing)
     for record in _rk_adaptive_records(rk)
         if record.kind === :stratified_ranef
             append!(out, _rk_adaptive_stratified_blocks(rk, record, pos, bounds))
@@ -255,7 +258,7 @@ function _rk_adaptive_blocks!(out, rk, layout, pos)
         K, G = size(effects)
         if record.kind === :r2d2_ranef
             push!(out, _rk_adaptive_r2d2_block(rk, record, levels, effects, pos,
-                transforms, bounds, names))
+                transforms, bounds, names, source))
             continue
         end
         # A known-value block names its sampled scales only (`nothing` at a
@@ -318,13 +321,13 @@ end
 # residual group margin. Under `sd(...) ~ r2d2(...)`, margin `k`'s scale
 # is `reference * sqrt(phi[entry] * R2 / (1 - R2))` (`brm_r2d2m2_scale`, unit
 # variance), so its log is linear in log-atoms of RK coordinates:
-# `log(reference)` (a constant, a data scalar, or a sampled positive scale's
-# coordinate), `(log R2 - log(1 - R2)) / 2` (`R2` sampled on `(0, 1)`) and
+# `log(reference)` (including a derived scale shared with a population
+# coefficient), `(log R2 - log(1 - R2)) / 2` (`R2` sampled on `(0, 1)`) and
 # `log(phi[entry]) / 2` (RK's simplex, Stan's transform since ReactiveKernelsPPL
 # 0.1.377). A margin a partial ICC
 # statement leaves unaddressed samples its own scale (`free`).
 function _rk_adaptive_r2d2_block(rk, record, levels, effects, pos, transforms,
-                                 bounds, names)
+                                 bounds, names, source)
     K, G = size(effects)
     binding = _rk_adaptive_label(rk, _rk_adaptive_binding(record))
     coordinate(name, role) = only(_rk_adaptive_positions(pos, [String(name)], record, role))
@@ -354,6 +357,20 @@ function _rk_adaptive_r2d2_block(rk, record, levels, effects, pos, transforms,
             elseif reference isa Symbol &&
                     get(rk.plan.columns, reference, nothing) isa Real
                 constant += log(Float64(rk.plan.columns[reference]))
+            elseif rk isa RKBRMI && reference isa Symbol
+                if isnothing(source[])
+                    source[] = _rk_scale_context(rk, pos, transforms, bounds).source
+                end
+                program = try
+                    _adaptive_log_scale_program(reference, source[], binding)
+                catch err
+                    err isa _AdaptiveScaleRefusal || rethrow()
+                    _rk_adaptive_refuse(record, "has reference scale `$reference` " *
+                        "that reads `$(err.expr)`: $(err.why).")
+                end
+                constant = program.constant
+                linear, unit = program.linear, program.unit
+                simplex, bounded = program.simplex, program.bounded
             else
                 _rk_adaptive_refuse(record, "has the reference scale " *
                     "`$(reference)`, which is not a positive constant, a data " *
@@ -635,16 +652,7 @@ function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks;
         before, split
     end
     before, split = _rk_keeps_fitted_rows(rk) ? previous() : _rk_if_located(previous)
-    same_means = isnothing(means) || !isnothing(split) && length(own) == length(split) &&
-        all(_adaptive_same_split(a, b) for (a, b) in zip(own, split))
-    for b in blocks
-        # Every older version left the computed column out, whatever rows it read.
-        out[b].location_rule == _ADAPTIVE_COMPUTED_COLUMNS && continue
-        out[b] = _adaptive_with_rule(out[b], !isnothing(before) && same_means &&
-            _adaptive_same_location(out[b], before[b]) ? before[b].location_rule :
-                                                         _ADAPTIVE_REPLAY_ROWS)
-    end
-    out
+    _adaptive_location_rule!(out, blocks, own, before, split, _ADAPTIVE_REPLAY_ROWS)
 end
 
 # Whether `parent` holds the fitted rows. That of a saved state's replay, and that of

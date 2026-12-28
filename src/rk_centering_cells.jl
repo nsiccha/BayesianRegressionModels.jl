@@ -1110,51 +1110,77 @@ function _rk_centering_cross_terms!(defs, cx, p, key)
     end
 end
 
+function _rk_centering_project(level, design, joint, X, n_levels,
+        single=:brm_level_projection, multiple=:brm_level_joint_projection)
+    joint === nothing ? Expr(:call, single, level, design, X, n_levels) :
+        Expr(:call, multiple, level, design, joint.m, X, n_levels)
+end
+
 # Term `t`'s location at every level, as a program expression: its predictor's
 # population summands projected on each level's design (the weights are data-only
 # definitions), or its one matched coefficient. `nothing` for a term centred on 0.
-function _rk_centering_location_column!(define!, p, t, n_levels)
+function _rk_centering_location_column!(define!::F, p, t, n_levels) where {F}
     t.population === nothing && return t.matched === nothing ? nothing :
         Expr(:call, :.+, Expr(:call, :zeros, n_levels), t.matched)
+    _rk_centering_projected_column!(define!, p, t, n_levels)
+end
+
+# Ordinary and member locations use the same per-level fit. Their factor
+# coefficients have different layouts, and only the member needs a plate.
+function _rk_centering_projected_column!(define!, p, t, n_levels)
+    member = p.plate !== nothing
     level = t.read.level
     ones_column = Expr(:call, :ones, Expr(:call, :length, level))
     design_column(c) = c === nothing ? ones_column : _rk_centering_multiplier_expr(c)
-    design = design_column(t.read.column)
     # Several random-effect columns on the predictor: their joint design,
     # the term's weights its column `m` of the joint fit.
-    joint = t.joint === nothing ? nothing : define!("centering_design",
-        Expr(:call, :hcat, map(design_column, t.joint.columns)...),
-        "The random-effect design of `$(p.b.group)` on the predictor term $(t.k) of " *
-        "`$(p.latent)` enters (data-only): one column per random-effect term there.")
+    design = if t.joint === nothing
+        design_column(t.read.column)
+    else
+        kind = member ? "per-member random-effect" : "random-effect"
+        terms = member ? "term" : "term there"
+        define!("centering_design",
+            Expr(:call, :hcat, map(design_column, t.joint.columns)...),
+            "The $kind design of `$(p.b.group)` on the predictor term $(t.k) of " *
+            "`$(p.latent)` enters (data-only): one column per random-effect $terms.")
+    end
+    prefix = member ? "Per-member least-squares" : "Least-squares"
     summands = Any[]
     for (i, c) in enumerate(t.population.components)
         population_design = _rk_centering_design_expr(c, level)
         described = c.design === nothing ? "the constant intercept column" :
             c.columns === nothing ? "`$(c.design)`'s columns" :
             "`$(c.design)`'s data columns (a model value's column is zero)"
-        weights = define!("centering_weights", _rk_centering_fix_weights_expr(t, i,
-            joint === nothing ?
-            Expr(:call, :brm_level_projection, level, design, population_design, n_levels) :
-            Expr(:call, :brm_level_joint_projection, level, joint, t.joint.m,
-                 population_design, n_levels)),
-            "Least-squares weights of $described on each level's design " *
+        fit = _rk_centering_project(level, design, t.joint, population_design, n_levels)
+        weights = define!("centering_weights", _rk_centering_fix_weights_expr(t, i, fit),
+            "$prefix weights of $described on each level's design " *
             "(data-only), the weights of `$(p.latent)`'s cell locations.")
         append!(summands, _rk_centering_component_summands(c, weights))
     end
     for f in t.population.factors
-        index = define!("centering_share_index",
-            Expr(:call, :brm_level_share_index, level, f.codes, n_levels),
-            "The codes of `$(f.declaration)` each level's rows hold (data-only).")
-        weights = define!("centering_share_weights", joint === nothing ?
-            Expr(:call, :brm_level_share_weights, level, design, f.codes, n_levels) :
-            Expr(:call, :brm_level_joint_share_weights, level, joint, t.joint.m,
-                 f.codes, n_levels),
-            "Least-squares weights of those codes on each level's design (data-only).")
-        # `V[index]` gathers the codes' coefficients in the index table's
-        # layout (a rank-2 gather; `jax_source` translates it from RK 0.1.463).
-        push!(summands, Expr(:call, :vec, Expr(:call, :sum,
-            Expr(:parameters, Expr(:kw, :dims, 2)),
-            Expr(:call, :.*, weights, Expr(:ref, f.vector, index)))))
+        if member
+            # Members can have different numbers of codes per level.
+            # `jax_source` needs a common width for a plate's gather indices.
+            indicators = define!("centering_indicators", Expr(:call, :brm_code_indicators,
+                    f.codes, f.offset, _rk_centering_block_length(p.sub, f.declaration)),
+                "Per-member indicator columns of `$(f.declaration)` (data-only).")
+            weights = define!("centering_factor_weights",
+                _rk_centering_project(level, design, t.joint, indicators, n_levels),
+                "Per-member least-squares weights of those columns on each level's design (data-only).")
+            push!(summands, Expr(:call, :*, weights, f.declaration))
+        else
+            index = define!("centering_share_index",
+                Expr(:call, :brm_level_share_index, level, f.codes, n_levels),
+                "The codes of `$(f.declaration)` each level's rows hold (data-only).")
+            weights = define!("centering_share_weights",
+                _rk_centering_project(level, design, t.joint, f.codes, n_levels,
+                    :brm_level_share_weights, :brm_level_joint_share_weights),
+                "Least-squares weights of those codes on each level's design (data-only).")
+            # Gather the codes' coefficients in the index table's layout.
+            push!(summands, Expr(:call, :vec, Expr(:call, :sum,
+                Expr(:parameters, Expr(:kw, :dims, 2)),
+                Expr(:call, :.*, weights, Expr(:ref, f.vector, index)))))
+        end
     end
     length(summands) == 1 ? only(summands) : Expr(:call, :.+, summands...)
 end
@@ -2088,49 +2114,12 @@ function _rk_centering_member_ranef_definitions!(cx::_RKCenteringContext, p, key
     end
     columns = Any[]
     for t in p.terms
-        if t.population === nothing
-            push!(columns, t.matched === nothing ? nothing :
-                Expr(:call, :.+, level_zeros!(), t.matched))
-            continue
+        column = if t.population === nothing
+            t.matched === nothing ? nothing : Expr(:call, :.+, level_zeros!(), t.matched)
+        else
+            _rk_centering_projected_column!(define!, p, t, n_levels)
         end
-        level = t.read.level
-        ones_column = Expr(:call, :ones, Expr(:call, :length, level))
-        design_column(c) = c === nothing ? ones_column : _rk_centering_multiplier_expr(c)
-        design = design_column(t.read.column)
-        joint = t.joint === nothing ? nothing : define!("centering_design",
-            Expr(:call, :hcat, map(design_column, t.joint.columns)...),
-            "The per-member random-effect design of `$(p.b.group)` on the predictor " *
-            "term $(t.k) of `$(p.latent)` enters (data-only): one column per random-effect term.")
-        summands = Any[]
-        for (i, c) in enumerate(t.population.components)
-            population_design = _rk_centering_design_expr(c, level)
-            described = c.design === nothing ? "the constant intercept column" :
-                c.columns === nothing ? "`$(c.design)`'s columns" :
-                "`$(c.design)`'s data columns (a model value's column is zero)"
-            weights = define!("centering_weights", _rk_centering_fix_weights_expr(t, i,
-                joint === nothing ?
-                Expr(:call, :brm_level_projection, level, design, population_design, n_levels) :
-                Expr(:call, :brm_level_joint_projection, level, joint, t.joint.m,
-                     population_design, n_levels)),
-                "Per-member least-squares weights of $described on each level's design " *
-                "(data-only), the weights of `$(p.latent)`'s cell locations.")
-            append!(summands, _rk_centering_component_summands(c, weights))
-        end
-        # Records can hold different numbers of codes per level, and `jax_source`
-        # does not gather by an index table whose width differs by member. The
-        # weights of every coefficient, times the coefficients, need no table.
-        for f in t.population.factors
-            indicators = define!("centering_indicators", Expr(:call, :brm_code_indicators,
-                    f.codes, f.offset, _rk_centering_block_length(sub, f.declaration)),
-                "Per-member indicator columns of `$(f.declaration)` (data-only).")
-            weights = define!("centering_factor_weights", joint === nothing ?
-                Expr(:call, :brm_level_projection, level, design, indicators, n_levels) :
-                Expr(:call, :brm_level_joint_projection, level, joint, t.joint.m,
-                     indicators, n_levels),
-                "Per-member least-squares weights of those columns on each level's design (data-only).")
-            push!(summands, Expr(:call, :*, weights, f.declaration))
-        end
-        push!(columns, length(summands) == 1 ? only(summands) : Expr(:call, :.+, summands...))
+        push!(columns, column)
     end
     all(isnothing, columns) && return defs, 0.0, log_scale
     value = K == 1 ? Expr(:call, :.+, level_mat_zeros!(), only(columns)) :

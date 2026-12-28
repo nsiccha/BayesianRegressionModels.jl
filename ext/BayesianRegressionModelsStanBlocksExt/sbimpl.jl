@@ -4938,8 +4938,9 @@ function _sb_reprocess(sb::SBBRMI, new_df, freeze_constants::Bool, resample_grou
     # The cell recipes above use raw labels/coordinates to regenerate their
     # numeric inputs. StanBlocks types every data key, including unused ones.
     _sb_prune_prepared_inputs!(new_data, new_preproc, sb.model.model.args)
+    bound = _sb_replay_preproc(new_preproc, sb, new_df, freeze_constants, forecast_columns)
     new_model = _sb_slic(sb.model.model, new_data, sb.model)
-    replay = SBBRMI(sb.parent, new_model, new_data, new_preproc, forecast, sb.bindings,
+    replay = SBBRMI(sb.parent, new_model, new_data, bound, forecast, sb.bindings,
                     sb.source)
     # Rebinding rows of a conditional replay preserves its generated intercepts
     # and the population redraws with which they were originally emitted.

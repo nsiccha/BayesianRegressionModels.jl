@@ -468,7 +468,7 @@ statements whose address the model lacks, then lower grouping-column
 random-effect addresses onto generated `|ID|` blocks. Backends keep the result
 as their `parent`.
 """
-_brm_resolve_prior_addresses(brmi::BRMI) =
+Base.@nospecializeinfer _brm_resolve_prior_addresses(@nospecialize(brmi::BRMI)) =
     _brm_resolve_grouping_addresses(_brm_resolve_optional_priors(_brm_resolve_products(brmi)))
 
 # Whether an address `[class, g, ...]` reaches an ID-less block grouped by `g`,
