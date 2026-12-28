@@ -135,9 +135,21 @@ include(joinpath(@__DIR__, "nlme_svi_ridge_fixture.jl"))
 # The trimmed ELBO of each fit's factor on one shared set of base draws (brm-use
 # nlme.md, "What `q` is").
 function svi_ridge_elbos(rk, fits; ndraws=400, rng=Xoshiro(7))
-    p = rk_logdensity_problem(rk; ad_backend=NLME_AD)
     ds = [f.diagnostics for f in fits]
+    for (k, d) in enumerate(ds)
+        d.coupling === nothing && error("ridge fit $k needs linear coupling")
+        d.coupling.rank == 0 || error("ridge fit $k needs a rank-zero global factor")
+        any(u -> !isempty(u.rows) && !isempty(u.columns), d.coupling.units) ||
+            error("ridge fit $k has no unit coupled to a global")
+        d.centering === nothing || error("ridge fit $k needs centering turned off")
+        isempty(d.sparse_globals.coordinates) || error("ridge fit $k has sparse replacements")
+        all(unit -> unit.family === :dense, d.unit_families) ||
+            error("ridge fit $k needs dense unit roots")
+    end
+    p = rk_logdensity_problem(rk; ad_backend=NLME_AD)
     q1 = first(ds).q
+    # Coupling shifts the conditional mean. The joint draw is block triangular,
+    # so the shift contributes nothing to the log determinant.
     entropy(q) = sum(q.ρ) - sum(sum(log, diag(U)) for U in q.U; init=0.0)
     xs = [copy(first(fits).draws[:, 1]) for _ in fits]
     vals = [Float64[] for _ in fits]
@@ -147,7 +159,12 @@ function svi_ridge_elbos(rk, fits; ndraws=400, rng=Xoshiro(7))
         for (k, d) in enumerate(ds)
             xs[k][d.globals] .= d.q.μ .+ exp.(d.q.ρ) .* ε
             for (i, blk) in enumerate(d.units)
-                xs[k][blk] .= d.q.M[i] .+ LowerTriangular(Matrix(d.q.U[i]))' \ εu[i]
+                # M is the conditional mean at the global mean. Use the same
+                # standard normals that generated this draw of the globals.
+                u = d.coupling.units[i]
+                z = d.q.M[i] .+ LowerTriangular(Matrix(d.q.U[i]))' \ εu[i]
+                z[u.rows] .+= u.V * ε[u.columns]
+                xs[k][blk] .= z
             end
             push!(vals[k], LogDensityProblems.logdensity(p, xs[k]) + entropy(d.q))
         end
@@ -175,14 +192,14 @@ const SVI_RIDGE_OPT = (; subject_group=:unit, batch_size=4, ndraws=200,
     @test a.diagnostics.elbo[1:sb.exploring] == b.diagnostics.elbo[1:sb.exploring]
     @test sa.exploring >= 2sb.exploring && sa.exploring % W == 0
     # The two-window stop leaves the step mean and spread far from where a
-    # 400-window exploration puts them; the trend stop does not. Measured over
-    # 5 seeds each at 8 and 16 units: exp(m) 0.90-0.98 against 1.17-1.19, and
-    # the trend stop's factor within 0.5 nats of the long run's, 14.6-36.2 above
-    # the two-window stop's.
+    # 400-window exploration puts them. Compare the trend stop with that long
+    # run and with the two-window stop on the same base draws.
     gm(f) = median(exp.(rk_restore_draws(rk, f.draws).gain_mean))
     @test gm(b) < 1.0
     @test abs(gm(a) - gm(long)) < 0.01
     ea, eb, el = svi_ridge_elbos(rk, (a, b, long))
+    @info("Trimmed ridge ELBOs", trend=ea, two_window=eb, long=el,
+        trend_minus_two=ea - eb, trend_minus_long=ea - el)
     @test ea - eb > 10
     @test abs(ea - el) < 1
 end
