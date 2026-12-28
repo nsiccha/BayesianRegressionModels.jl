@@ -1100,7 +1100,9 @@ The files in this directory are standalone scripts, not a `Pkg.test` suite.
 `smc_window_identity.jl` checks carried-posterior identity across dictionary
 rebuilding, array padding, shared values, copying and serialization, plus
 window update/tuning, checkpoint replay and mutation rejection through the
-public APIs. `smc_window.jl` additionally checks replay in a fresh process.
+public APIs. It also checks that a Laplace checkpoint's identity leaves out the
+levels a random slope over a categorical column observed, which versions before
+0.3.191 did not record. `smc_window.jl` additionally checks replay in a fresh process.
 `plate_derived_inputs.jl` checks computed arrays read directly by plate cells:
 transformed hierarchical predictors, chained assignments, gathers and
 concatenations, including a derived array as the plate range. Independent
