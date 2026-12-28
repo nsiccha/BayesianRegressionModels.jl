@@ -243,10 +243,11 @@ end
     @test string(copied) == text
 
     # `upper` of a delay law is its observation cutoff, not a prior's bound.
-    delays = @brm (; delay=[1.0, 2.0, 4.0], obs_time=[10.0, 9.0, 8.0]) begin
+    delays = @brm (; delay=[1.0, 2.0, 4.0]) begin
         mu ~ Normal(1, 0.5)
-        delay .~ double_interval_censored.(LogNormal.(mu, 0.5); upper=obs_time, interval=1.0)
+        delay .~ double_interval_censored.(LogNormal.(mu, 0.5); upper=10.0, interval=1.0)
     end
+    @test occursin("upper=10.0", string(delays))
     @test !occursin("restricted", string(delays))
 end
 

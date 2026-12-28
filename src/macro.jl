@@ -5427,7 +5427,7 @@ end
 # or a component, may take `lower` or `upper` as an argument of its own.
 _brm_prints_restricted(@nospecialize(_lhs), @nospecialize(_rhs)) = false
 _brm_prints_restricted(@nospecialize(lhs), @nospecialize(rhs::ExprColumn)) =
-    getf(rhs) isa Type{<:Distribution} && _brm_declares_bounds(rhs) &&
+    _brm_julia_is_family(getf(rhs)) && _brm_declares_bounds(rhs) &&
     !(lhs isa ExprColumn && getf(lhs) === mi)
 function _brm_law_as_restricted(@nospecialize(law::ExprColumn))
     bound = in((:lower, :upper))
