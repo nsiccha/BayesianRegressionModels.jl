@@ -437,7 +437,10 @@ end
 end
 
 # Four cells that hold 2, 0, 1 and 1 entries have as many entries as cells. Only what
-# the cells compute says whether an entry is a cell.
+# the cells compute says whether an entry is a cell. `@brm` refuses such cells as an
+# argument of a law; an assignment like `loc = pred .+ x` reads them laid end to end.
+# ReactiveKernels does not compute such a `loc` for one unit alone, so only the view
+# is checked for these cells, against the densities that move with each unit's draw.
 two_entries(x) = [x, x]
 @stestset "the entries of a plate's cells are not counted as cells" begin
     d = (; region=1:4, x=[0.3, -0.2, 0.5, 0.1], y=[0.2, -0.4, 0.1, 0.6],
@@ -448,47 +451,67 @@ two_entries(x) = [x, x]
         v, BRM._brm_nlme_row_subjects(rk, BRM._brm_nlme_row_units(v), (:region,), ())
     end
     entry(v) = only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)])
+    function moved(rk, n)
+        names, query = BRM._rk_layout_coordinate_names(rk), BRM._rk_pointwise_query(rk)
+        densities(u) = copy(collect(BRM._rk_pointwise_values(query, u).y))
+        u = [0.1 + 0.01k for k in eachindex(names)]
+        base, unit = densities(u), zeros(Int, n)
+        for g in 1:4
+            shifted = copy(u)
+            shifted[only(findall(contains("region.z.$g.") ∘ string, names))] += 0.3
+            unit[findall(densities(shifted) .!= base)] .= g
+        end
+        unit
+    end
     vectors = lowered(@brm d begin
         sigma ~ Exponential(1)
         eta ~ 1 + x + (1 | region)
         @plate for i in eachindex(eta)
             pred[i] = eta[i] .* t[i]
         end
-        mi(a) .~ Normal.(pred, 1.0)
-        y .~ Normal.(pred .+ a, sigma)
+        loc = pred .+ x
+        mi(a) .~ Normal.(loc, 1.0)
+        y .~ Normal.(loc .+ a, sigma)
+    end)
+    @test_throws "model code follows Julia" lowered(@brm d begin
+        sigma ~ Exponential(1)
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(eta)
+            pred[i] = eta[i] .* t[i]
+        end
+        y .~ Normal.(pred, sigma)
     end)
     v, owned = traced(vectors)
     @test entry(v) == 1
-    @test owned.observations[:y] == [1, 1, 3, 4]
+    @test owned.observations[:y] == moved(vectors, 4) == [1, 1, 3, 4]
     numbers = lowered(@brm d begin
         sigma ~ Exponential(1)
         eta ~ 1 + x + (1 | region)
         @plate for i in eachindex(eta)
             pred[i] = eta[i] * (1 + sum(t[i]))
         end
-        mi(a) .~ Normal.(pred, 1.0)
-        y .~ Normal.(pred .+ a, sigma)
+        loc = pred .+ x
+        mi(a) .~ Normal.(loc, 1.0)
+        y .~ Normal.(loc .+ a, sigma)
     end)
     v, owned = traced(numbers)
     @test entry(v) == 2
-    @test owned.observations[:y] == 1:4
-    # The pointwise densities read the units' draws that these owners say.
-    for (rk, expected) in ((vectors, [1, 1, 3, 4]), (numbers, 1:4))
-        m = brm_nlme_model(rk; ad_backend=NLME_AD, subject_group=:region)
-        @test only(last(o) for o in m.attribution if first(o) === :y) == expected
-        check_unit_problems(m, Xoshiro(53))
-    end
+    @test owned.observations[:y] == moved(numbers, 4) == 1:4
+    m = brm_nlme_model(numbers; ad_backend=NLME_AD, subject_group=:region)
+    @test only(last(o) for o in m.attribution if first(o) === :y) == 1:4
+    check_unit_problems(m, Xoshiro(53))
     # The code of a cell that calls a function giving a vector does not show how many
-    # entries it has: the units of `y` are measured.
-    unknown = lowered(@brm (; d..., y=[0.2, -0.4, 0.1, 0.6, 0.3, -0.1, 0.5, 0.0]) begin
+    # entries it has: the units of `y` are left to be measured.
+    longer = (; d..., y=[0.2, -0.4, 0.1, 0.6, 0.3, -0.1, 0.5, 0.0], w=0.1 .* (1:8))
+    unknown = lowered(@brm longer begin
         sigma ~ Exponential(1)
         eta ~ 1 + x + (1 | region)
         @plate for i in eachindex(eta)
             pred[i] = two_entries(eta[i])
         end
-        y .~ Normal.(pred, sigma)
+        loc = pred .+ w
+        y .~ Normal.(loc, sigma)
     end)
     @test traced(unknown)[2].observations[:y] === missing
-    m = brm_nlme_model(unknown; ad_backend=NLME_AD, subject_group=:region)
-    @test only(last(o) for o in m.attribution if first(o) === :y) == repeat(1:4, inner=2)
+    @test moved(unknown, 8) == repeat(1:4, inner=2)
 end

@@ -21,8 +21,10 @@ instead of failing at run time.
   refused the model ("effect coordinates owned by another subject"), and
   `brm_nlme_view` gave the missing entries of a `mi(a)` law to the wrong units
   without a message. This happened when the data had as many rows as another
-  table of the model (`pred .+ dev[device]`), or when the cells or the law
-  picked rows in another order.
+  table of the model (`pred .+ dev[device]`), when the cells or the law picked
+  rows in another order, or when cells of several values had as many values as
+  there are rows (`loc = pred .+ x` with cells of 2, 0, 1 and 1 values; only
+  `brm_nlme_view` takes such a model, `brm_nlme_model` still refuses it).
   Check the units of missing entries in earlier results (`view.subject`) where
   the model may read rows in another order than the data's: in 0.3.193 and
   before they can be wrong.
