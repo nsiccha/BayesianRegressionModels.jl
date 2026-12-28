@@ -238,3 +238,22 @@ end
     @test stanc_ok(one)
     @test StanBlocks.stan_code(one) == StanBlocks.stan_code(resampled_two)
 end
+
+@testset "a factor slope and a redrawn grouping on the same column" begin
+    builder = @brm begin
+        mu ~ 1 + x + (1 + factor(h) | a) + (1 | h)
+        sigma ~ Exponential(1)
+        y .~ Normal.(mu, sigma)
+    end
+    train = (; h=repeat([2, 3, 4], 8), a=repeat(["s1", "s2", "s3", "s4"], inner=6),
+               x=[sin(1.3i) for i in 1:24], y=[0.4sin(2.1i) for i in 1:24])
+    fit = SBBRMI(builder(train); mod=@__MODULE__, total_groups=())
+    full = map(v -> v[1:3], train)
+    bad = merge(full, (; h=[1, 3, 4]))
+    @test_throws "value `1` is not a training level" reprocess(fit, bad; resample_groups=(:h,))
+    short = reprocess(fit, map(v -> v[[3, 2]], train); resample_groups=(:h,))
+    reference = reprocess(fit, full; resample_groups=(:h,))
+    @test StanBlocks.stan_code(short) == StanBlocks.stan_code(reference)
+    @test short.data[:h_dummy_2] == reference.data[:h_dummy_2][[3, 2]] == [0, 1]
+    @test short.data[:h_dummy_3] == reference.data[:h_dummy_3][[3, 2]] == [1, 0]
+end

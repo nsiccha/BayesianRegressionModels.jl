@@ -185,7 +185,7 @@ rk-group-1 = [
 rk-group-2 = [
     "rk_grouped_bounded_response.jl", "rk_grouped_observation_arguments.jl",
     "rk_hsgp_domains.jl", "rk_hsgp_options.jl", "rk_hsgp_rows.jl", "rk_membership_rows.jl",
-    "rk_modeled_hsgp_axes.jl", "rk_multigroup_replay.jl",
+    "rk_modeled_hsgp_axes.jl", "rk_multigroup_replay.jl", "rk_slope_level_replay.jl",
 ]
 rk-kernel = [
     "rk_kernel_observation_families.jl", "rk_kernel_values.jl",

@@ -185,7 +185,8 @@ Base.@nospecializeinfer function rk_design_binder(@nospecialize(rk::RKBRMI);
     _rk_check_keywords(kwargs)
     prefix = "RK design binder"
     conditions = _rk_condition_pairs(condition_groups; prefix)
-    groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix)
+    groups = _rk_resample_group_set(brm_source(rk), resample_groups; prefix,
+        state=_rk_fitted_state(rk))
     training = _rk_fit_column_names(rk)
     for (group, _) in conditions
         group in training || error("$prefix: `condition_groups` names `$group`, which " *
@@ -799,6 +800,33 @@ function _rk_plan_component_labels(plan::_RKValuePlan)
     end
     labels
 end
+
+# Every categorical column the program compares with levels, and those levels
+# (`_RKStructuralPlan.compared_levels`), a component call's by the column the caller
+# passes. `nothing` stands for a column the design does not hold: one the call or
+# the component computes, or a record member's.
+_rk_plan_compared_levels(plan) = Pair{Union{Nothing,Symbol},AbstractVector}[
+    source => levels for (source, levels) in _rk_regression(plan).compared_levels]
+function _rk_plan_compared_levels(plan::_RKValuePlan)
+    compared = _rk_plan_compared_levels(plan.regression)
+    for assignment in _brm_statements(plan.assignments)
+        if assignment isa _RKPreparedSubmodelAssignment
+            call = assignment.component
+            call === nothing && continue
+            for (source, levels) in _rk_plan_compared_levels(call.plan)
+                push!(compared, get(call.inputs, source, nothing) => levels)
+            end
+        elseif assignment isa _RKPreparedKernelAssignment
+            for statement in assignment.body
+                _rk_is_cell_component(statement) || continue
+                _rk_prepared_cell_component(statement).compares &&
+                    push!(compared, nothing => Any[])
+            end
+        end
+    end
+    compared
+end
+
 function _rk_fit_inputs(derived)
     inputs = Dict{Symbol,Symbol}()
     for spec in derived
@@ -1023,6 +1051,14 @@ Base.@nospecializeinfer function _rk_design_checks(binder::RKDesignBinder, plan,
             add(design -> _brm_car_row_idx(nodes,
                 _brm_car_labels(_brm_df_column(design, source), "area")), (source,))
         end
+    end
+    for (source, levels) in _rk_plan_compared_levels(plan)
+        if !has(source)
+            push!(derived, Symbol(something(source, :component), "#compared_levels"))
+            continue
+        end
+        add(design -> _brm_apply_fitted_levels(levels,
+            _brm_df_column(design, source); prefix="RK reprocess"), (source,))
     end
     for kernel in _rk_plan_kernels(plan)
         _rk_design_cell_check!(add, kernel, has)

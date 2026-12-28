@@ -599,8 +599,8 @@ saved controls a replay accepts.
 body computes from data, on both backends, against within-group fits computed
 in the test: groupings, covariates, factors, a text interaction, a constant
 from the data, an R2D2 scale, a walk and a `cdar` level. It covers `RKBRMI`
-replays and record members, which saved controls a model accepts, and how often
-an assignment is evaluated. It compiles no Stan model.
+and `SBBRMI` replays, record members, which saved controls a model accepts,
+and how often an assignment is evaluated. It compiles no Stan model.
 
 `rk_adaptive_centering.jl` checks `adaptive_centering_problem(rk, problem,
 backend)` on RKBRMI random effects: the blocks name the RK layout's draws, scales
@@ -3794,6 +3794,18 @@ or its saved state, keeps the fit's column variances: its prior density and its
 predictions are the fit's on fewer rows, on one row, on constant columns and
 without a fitted level. It also covers redrawn groups, a budget over a
 transformed column, and a saved state from before the variances were kept.
+
+`rk_slope_level_replay.jl` checks that a frozen replay of a random slope over a
+factor needs no row of every fitted level. On rows without a level, and on one
+row of each level, its coordinates, prior density and predictions are the fit's,
+from the fit and from its saved state. It covers correlated and independent
+slopes, one effect per level, a changed reference, priors that name a level,
+integer, text and categorical columns, `x & h`, a component call, and redrawn
+groups of record members. A level the fit never saw is refused, also by
+`rk_design_binder` on a later design and where the fit saw one level alone. Start
+values address a replay's blocks as the fit's. When a slope's factor also
+groups a redrawn block, the tests compare predictions at the fitted group
+effects and reopen states exported before and after the redraw.
 
 `rk_coordinate_transport.jl` checks the public complete semantic RK/Stan
 coordinate map: scalar and population coefficients, categorical reference and
