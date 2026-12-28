@@ -581,6 +581,92 @@ total_or_cell(v) = length(v) > 9 ? v : sum(v)
         ([:y => [1, 2, 3, 1]], [:y])
 end
 
+# With cells of 1, 2, 1 and 0 entries, cell 3 is unit 3's and entry 3 of the joined cells
+# unit 2's. Behind another name or in a component an index may read either.
+@brm function third_of(v)
+    out = v[3]
+    return out
+end
+@brm function third_total(v)
+    @plate for i in eachindex(v)
+        s[i] = sum(v[i])
+    end
+    return s[3]
+end
+@brm function unit_cells(e, t)
+    @plate for i in eachindex(e)
+        s[i] = e[i] .* t[i]
+    end
+    return s
+end
+@brm function renamed_cells(e, t)
+    @plate for i in eachindex(e)
+        s[i] = e[i] .* t[i]
+    end
+    out = s
+    return out
+end
+@brm function same_cells(v)
+    return v
+end
+@stestset "an index into a plate's cells has one unit only where the read is known" begin
+    d = (; region=1:4, x=[0.3, -0.2, 0.5, 0.1], y=[0.2, -0.4, 0.1, 0.6],
+        t=[[1.0], [1.0, 2.0], [1.0], Float64[]], a=[0.4, 0.8, missing, -0.3])
+    cells = :(@plate for i in eachindex(eta)
+        pred[i] = eta[i] .* t[i]
+    end)
+    numbers = :(@plate for i in eachindex(eta)
+        num[i] = eta[i] * (1 + sum(t[i]))
+    end)
+    gap = (:(mi(a) .~ Normal.(loc, 1.0)), :(y .~ Normal.(loc .+ a, sigma)))
+    ordinary = (:(y .~ Normal.(loc, sigma)),)
+    lowered(lines, law) = RKBRMI(Base.invokelatest(brm(Expr(:block,
+            :(sigma ~ Exponential(1)), :(eta ~ 1 + x + (1 | region)), lines..., law...);
+            mod=@__MODULE__), d); completions=:noncentered)
+    view(rk) = brm_nlme_view(rk; subject_group=:region)
+    entry(v) = only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)])
+    function attribution(rk)
+        v = view(rk)
+        point = [0.1 + 0.01k for k in eachindex(v.coordinates)]
+        BRM._brm_nlme_attribution(rk, v, BRM._rk_pointwise_query(rk), point)
+    end
+    joined, alias = :(flat = reduce(vcat, pred)), :(q = pred)
+    at3 = :(loc = level .+ x)
+    # One unit for all rows, the measured rows of `a` included.
+    for (unit, lines) in ((3, (cells, :(loc = pred[3] .+ x))),
+            (2, (cells, joined, :(loc = flat[3] .+ x))),
+            (2, (cells, joined, :(level ~ third_of(flat)), at3)),
+            (3, (cells, :(level ~ third_total(pred)), at3)),
+            (3, (:(level ~ unit_cells(eta, t)), :(loc = level[3] .+ x))),
+            (3, (:(level ~ renamed_cells(eta, t)), :(loc = level[3] .+ x))),
+            (3, (numbers, :(q = num), :(loc = q[3] .+ x))),
+            (3, (numbers, :(level ~ third_of(num)), at3)))
+        rk = lowered(lines, gap)
+        @test entry(view(rk)) == unit
+        @test moved(rk, 4) == fill(unit, 4)
+        @test attribution(rk) == ([:a_obs => fill(unit, 3), :y => fill(unit, 4)], Symbol[])
+    end
+    for (unit, lines) in ((3, (cells, :(loc = pred[3] .+ x))),
+            (2, (cells, joined, :(loc = flat[3] .+ x))))
+        @test attribution(lowered(lines, ordinary)) == ([:y => fill(unit, 4)], Symbol[])
+    end
+    # Not known to be a cell: the missing value is refused, `y` is measured. A component's
+    # plate gets the cells of `pred`, but the entries of `q`.
+    for (units, lines) in ((fill(2, 4), (cells, alias, :(loc = q[3] .+ x))),
+            (fill(2, 4), (cells, :(level ~ third_of(pred)), at3)),
+            (fill(2, 4), (cells, alias, :(level ~ third_total(q)), at3)),
+            (fill(2, 4), (cells, :(level ~ same_cells(pred)), :(loc = level[3] .+ x))),
+            ([1, 2, 2, 3], (cells, alias, :(@plate for i in eachindex(eta)
+                loc[i] = sum(q[i])
+            end))))
+        @test_throws r"the subjects of its entries are unknown.*of `pred` by another name" view(
+            lowered(lines, gap))
+        rk = lowered(lines, ordinary)
+        @test moved(rk, 4) == units
+        @test attribution(rk) == ([:y => units], [:y])
+    end
+end
+
 # No model: the owners of `n` cells cost one vector of their entries, not one per cell.
 @stestset "the owners of a plate's entries are laid out in one vector" begin
     laid(owners, sizes) = BRM._brm_nlme_entry_owners(BRM._BRMNLMECellOwners(:pred, owners, sizes))

@@ -50,6 +50,12 @@ instead of failing at run time.
     `sum.(pred)` is traced, `sum.(q)` with `q = pred .* x` is not: write
     `total[i] = sum(pred[i] .* x[i])` in the cell. `reduce(vcat, pred)` is traced
     where the lengths of the cells are known, any other `reduce` is not.
+  - An index into the cells of a `@plate` result `pred` by another name
+    (`q = pred`, then `q[3]`, also in another `@plate`) or in a component that
+    gets `pred`. It may read the third entry of all the cells joined instead of
+    the third cell. Write `pred[3]` for the cell, or `flat = reduce(vcat, pred)`
+    and `flat[3]` for the entry. Where each cell is one number, and where a
+    component's own `@plate` reads the cells of `pred`, nothing changes.
   - A submodel that another package adds with `_rk_submodel_rhs!` and that reads
     the random effects: write it as an `@brm function`.
 
