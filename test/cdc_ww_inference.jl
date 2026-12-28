@@ -157,7 +157,7 @@ end
 # BRM's direct differenced-AR term rather than an ordinary-AR substitution.
 @testset "CDC ww-inference — @brm structural port" begin
     df = cdc_ww_brm_fixture()
-    sb = SBBRMI(cdc_ww_brm_model(df))
+    sb = SBBRMI(cdc_ww_brm_model(df); mod=@__MODULE__)
     m = sb.model
     @test transpiles(m)
     @test compiles(m)
@@ -188,7 +188,7 @@ end
 end
 
 @testset "CDC ww-inference — @brm form re-binds new data (different K / horizon)" begin
-    m = SBBRMI(cdc_ww_brm_model(cdc_ww_brm_fixture(; K = 2, nt = 56))).model
+    m = SBBRMI(cdc_ww_brm_model(cdc_ww_brm_fixture(; K = 2, nt = 56)); mod=@__MODULE__).model
     @test transpiles(m)
     @test cdc_stanc_ok(m)
 end
