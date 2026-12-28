@@ -2,6 +2,7 @@ include(joinpath(@__DIR__, "fitting_packages.jl"))
 using Test, BayesianRegressionModels, ReactiveKernels, ReactiveKernelsPPL
 using Enzyme, ADTypes, DifferentiationInterface, SequentialMonteCarlo, WarmupHMC
 using Random, Serialization
+import CategoricalArrays as CA
 include("smc_window_fixture.jl")
 const W = SMCWindowFixture
 const E = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsSMCExt)
@@ -253,6 +254,34 @@ end
         sprint(show, brm_source(plain); context=:brm_documentation => false)
     @test B._brm_stable_declaration("y ~ Normal(#3(mu), f(#3#4, #inner#12), 0.8)") ==
         "y ~ Normal(#generated(mu), f(#generated, #generated), 0.8)"
+end
+
+# From 0.3.191 a random slope over a categorical column records the levels its fit
+# observed. Checkpoints of earlier versions hold no such record and still open.
+@testset "A Laplace checkpoint's identity leaves out a slope's observed levels" begin
+    data = (; g=repeat(["a", "b", "c", "d"], inner=3),
+        c=CA.categorical(repeat(["top", "lo", "mid"], 4); levels=["top", "none", "lo", "mid"]),
+        y=[0.3, -0.2, 0.5, 0.9, 0.1, -0.4, 0.2, 0.6, -0.1, 0.4, 0.7, -0.3])
+    problem(d) = brm_laplace_problem(RKBRMI(@brm d begin
+            mu ~ 1 + (1 + c || g)
+            effect(mu, Intercept) ~ Normal(0, 1)
+            y .~ Normal.(mu, 1)
+        end); ad_backend=AutoEnzyme(; mode=Enzyme.Reverse), integrate=(:g,))
+    p = problem(data)
+    recorded = BayesianRegressionModels._rk_recorded_fits(E.laplace_backend(p))
+    @test recorded[(:observed_levels, :c)] == ["top", "lo", "mid"]
+    earlier = delete!(copy(recorded), (:observed_levels, :c))
+    frame = E.laplace_frame(p)
+    identity(fits) = E.laplace_identity(merge(frame,
+        (; preprocessing=merge(frame.preprocessing, (; fits)))))
+    @test E.laplace_identity(frame) == identity(earlier)
+    # Positive control: the record alone would change the identity.
+    @test identity(recorded) != identity(earlier)
+    checkpoint = W.roundtrip(brm_smc_checkpoint(brm_smc_fit(p; rng=Xoshiro(151),
+        particles=16, options=SMCOptions(; moves=1, max_tree_depth=3), stages=0)))
+    @test brm_smc_fit(brm_smc_resume(problem(data), checkpoint)).state.temperature == 1
+    @test_throws ArgumentError brm_smc_resume(
+        problem(merge(data, (; y=data.y .+ 0.1))), checkpoint)
 end
 
 @testset "Copied carries preserve update, tuning and checkpoint validation" begin
