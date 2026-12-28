@@ -262,3 +262,74 @@ end
     end
     @test_throws BRM.BRMNLMEViewError brm_nlme_model(RKBRMI(coupled_model(d)); ad_backend=NLME_AD)
 end
+
+# A cell's result belongs to the units whose draws its inputs have, row by row. A
+# predictor of a table that has as many rows as the data by chance says nothing on it.
+@stestset "a plate's result has the rows of its unit draws" begin
+    pos = [5, 6, 7, 8, 1, 2, 3, 4, 13, 14, 15, 16, 9, 10, 11, 12]
+    d = (; region=repeat(1:4, inner=4), x=randn(Xoshiro(2), 16), w=randn(Xoshiro(3), 16),
+        y=randn(Xoshiro(4), 16), scale=1 .+ rand(Xoshiro(5), 16), pos, device=pos,
+        a=(a = Vector{Union{Missing,Float64}}(randn(Xoshiro(7), 16)); a[[3, 7, 14]] .= missing; a),
+        back=reverse(1:16))
+    owners(m, name) = only(last(o) for o in m.attribution if first(o) === name)
+    fitted_model(model) = brm_nlme_model(RKBRMI(model; completions=:noncentered);
+        ad_backend=NLME_AD, subject_group=:region)
+    function check(model, name, expected)
+        m = fitted_model(model)
+        @test owners(m, name) == expected
+        check_unit_problems(m, Xoshiro(50))
+        m
+    end
+    check((@brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(eta)
+            pred[i] = tanh(eta[i]) * scale[i]
+        end
+        y .~ Normal.(pred .+ dev[device], sigma)
+    end), :y, d.region)
+    # Read through an index, the cells are the index's.
+    check((@brm d begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(eta)
+            pred[i] = tanh(eta[i]) * scale[i]
+        end
+        y .~ Normal.(pred[pos] .+ mu[pos], sigma)
+    end), :y, d.region[pos])
+    # The missing entries of a column whose law reads the cells are their units'.
+    m = check((@brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(eta)
+            pred[i] = tanh(eta[i]) * scale[i]
+        end
+        mi(a) .~ Normal.(pred .+ dev[device], 1.0)
+        y .~ Normal.(a, sigma)
+    end), :y, d.region)
+    entries = findall(startswith("a.") ∘ string, m.view.coordinates)
+    @test m.view.subject[entries] == d.region[[3, 7, 14]]
+    # A plate over the devices has no unit draws, so it is no reason to refuse the model.
+    check((@brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(dev)
+            shift[i] = tanh(dev[i])
+        end
+        y .~ Normal.(eta .+ shift[device], sigma)
+    end), :y, d.region)
+    # The cell picks its own row of `eta`, which is not traced: the subjects are measured.
+    check((@brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(scale)
+            pred[i] = tanh(eta[back[i]]) * scale[i]
+        end
+        y .~ Normal.(pred[pos] .+ dev[device], sigma)
+    end), :y, d.region[d.back[pos]])
+end
