@@ -329,8 +329,8 @@ end
 # ═══════════════════════════════════════════════════════════════════════════════
 function reporting_delay_model(data = reporting_delay_data())
     @brm data begin
-        mu    ~ Normal(1.0, 0.5; lower=0.0, upper=3.0)
-        sigma ~ Normal(0.5, 0.25; lower=0.1, upper=2.0)
+        mu    ~ restricted(Normal(1.0, 0.5), 0.0, 3.0)
+        sigma ~ restricted(Normal(0.5, 0.25), 0.1, 2.0)
         delay ~ censored_delay(mu, sigma, window)
     end
 end
@@ -338,7 +338,7 @@ end
 function renewal_single_model(data = renewal_single_data())
     @brm data begin
         log_I0  ~ Normal(log(50.0), 0.5)                    # log initial infections (scale of the seeded history)
-        cluster ~ Normal(0.0, 0.1; lower=0.0)               # overdispersion of the counts
+        cluster ~ restricted(Normal(0.0, 0.1); lower=0.0)   # overdispersion of the counts
         log_R   ~ 1 + rw(time)                              # log R_t: a random walk over days
         effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)    # ... its first value, log R_1
         sd(:, rw(time)) ~ Normal(0.0, 0.05)                 # ... its daily innovation scale
@@ -349,8 +349,8 @@ end
 
 function renewal_patch_model(data = renewal_patch_data())
     @brm data begin
-        gamma   ~ Normal(1.5, 0.5; lower=0.0)               # distance decay of the gravity mixing
-        cluster ~ Normal(0.0, 0.1; lower=0.0)               # overdispersion of the counts
+        gamma   ~ restricted(Normal(1.5, 0.5); lower=0.0)   # distance decay of the gravity mixing
+        cluster ~ restricted(Normal(0.0, 0.1); lower=0.0)   # overdispersion of the counts
         log_R   ~ 1 + rw(time) + cdar(week; by=patch, cor=C)   # shared walk + correlated weekly patch deviations
         effect(log_R, Intercept) ~ Normal(log(1.3), 0.1)    # the walk's first value
         sd(:, rw(time)) ~ Normal(0.0, 0.05)                 # the walk's daily innovation scale
