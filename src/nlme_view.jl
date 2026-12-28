@@ -1937,7 +1937,7 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
         haskey(cache, name) && return cache[name]
         name in active && return nothing
         push!(active, name)
-        result = if haskey(assignments, name)
+        cache[name] = if haskey(assignments, name)
             rows(assignments[name], target)
         elseif haskey(predictors, name)
             p = predictors[name]
@@ -1974,7 +1974,7 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
             nothing
         end
         delete!(active, name)
-        cache[name] = result
+        cache[name]
     end
     if result !== nothing
         bearing(ref(result)) || return nothing

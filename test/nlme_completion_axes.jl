@@ -558,13 +558,28 @@ end
     scale ~ Exponential(1)
     return scale .* v[k]
 end
+@brm function turned_input(v, j)
+    scale ~ Exponential(1)
+    return (; same = scale .* v, back = scale .* v[j])
+end
+@brm function passed_rows(v, k, j)
+    pass = v[k]
+    loc ~ scaled_rows(pass, j)
+    return loc
+end
+@brm function passed_predictor(unit, j)
+    mu ~ 1 + (1 | unit)
+    kin ~ turned_input(mu, j)
+    loc = kin.back
+    return loc
+end
 @brm function shared_rows(device)
     dev ~ 1 + (1 | device)
     return dev
 end
 @stestset "functions and components between the unit draws and a law" begin
-    d = (; region=1:4, device=[1, 1, 2, 2], k=[4, 3, 2, 1], x=[0.3, -0.2, 0.5, 0.1],
-        y=[0.2, -0.4, 0.1, 0.6], a=[0.4, missing, -0.3, 0.8])
+    d = (; region=1:4, device=[1, 1, 2, 2], k=[4, 3, 2, 1], j=[2, 1, 3, 4],
+        x=[0.3, -0.2, 0.5, 0.1], y=[0.2, -0.4, 0.1, 0.6], a=[0.4, missing, -0.3, 0.8])
     eta = :(eta ~ 1 + x + (1 | region))
     law = (:(mi(a) .~ Normal.(loc, 1.0)), :(y .~ Normal.(loc .+ a, sigma)))
     lowered(lines...) = RKBRMI(Base.invokelatest(brm(
@@ -582,7 +597,10 @@ end
             (4:-1:1, (:(loc ~ nested_rows(region, k)),)),
             (4:-1:1, (eta, :(loc ~ scaled_rows(eta, k)))),
             (4:-1:1, (eta, :(loc ~ scaled_rows(2 .* eta, k)))),
-            (1:4, (eta, :(loc ~ scaled_rows(eta[k], k)))))
+            (1:4, (eta, :(loc ~ scaled_rows(eta[k], k)))),
+            # A component's own value passed on to another one: `eta[k][j]`, `mu[j]`.
+            ([3, 4, 2, 1], (eta, :(loc ~ passed_rows(eta, k, j)))),
+            ([2, 1, 3, 4], (:(loc ~ passed_predictor(region, j)),)))
         rk = lowered(lines..., law...)
         @test entry(view(rk)) == units[2]
         @test moved(rk, 4) == units
