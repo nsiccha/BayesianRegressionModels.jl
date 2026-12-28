@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.191
+
+- **Breaking:** A lower bound of `Inf` or an upper bound of `-Inf` on a
+  `truncated` or `censored` law is now an error that names the side. `RKBRMI`
+  built several such models, and their density was `-Inf` everywhere. Write
+  `nothing` for an open side.
+
 ## 0.3.190
 
 - **Breaking:** `reprocess` on `SBBRMI` now checks which rows are censored

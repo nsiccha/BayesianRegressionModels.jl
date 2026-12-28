@@ -358,6 +358,9 @@ function _rk_family_by_observation!(defs, bindings, taken, observation,
         isempty(law.kwargs) || error(
             "RK backend: response `$name ~ family_by(…)`: write `$(law.callable)`'s " *
             "arguments positionally")
+        law.callable in (truncated, censored) && length(law.args) == 3 &&
+            _brm_refuse_empty_bounds(law.args[2], law.args[3],
+                "RK backend: response `$name ~ family_by(…)` `$(law.callable)`")
         arguments = map(enumerate(law.args)) do (j, arg)
             _rk_family_by_nested_law(arg) ? law!(arg, "$(stem)_$j") :
                 (value = port!("$(stem)_$j", arg); (value, value))

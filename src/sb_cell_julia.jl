@@ -310,6 +310,9 @@ function _sb_cell_open_bounds(head, args)
     absent(arg) = Meta.isexpr(arg, :kw, 2) && arg.args[2] in (nothing, :nothing)
     given = Any[k for arg in args if _sb_cell_keyword_argument(arg)
                 for k in (Meta.isexpr(arg, :parameters) ? arg.args : (arg,))]
+    bounds = Dict{Any,Any}(k.args[1] => k.args[2] for k in given if Meta.isexpr(k, :kw, 2))
+    _brm_refuse_empty_bounds(get(bounds, :lower, nothing), get(bounds, :upper, nothing),
+        "sbimpl: in-cell `$head`")
     any(opens, given) || return Expr(:call, head, args...)
     kept = filter(k -> !opens(k) && !absent(k), given)
     positional = filter(!_sb_cell_keyword_argument, args)

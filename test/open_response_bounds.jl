@@ -149,16 +149,42 @@ end
 end
 
 # A lower bound of `Inf` or an upper one of `-Inf` leaves no values: no open side.
+# RKBRMI built several of these laws, with a density of `-Inf` everywhere.
+const EMPTY_BELOW = "lower bound is `Inf`, which leaves no values"
+const EMPTY_ABOVE = "upper bound is `-Inf`, which leaves no values"
+rk_backend(model) = RKBRMI(model(DATA))
+
 @stestset "the other infinity is refused" begin
-    for wrapper in (:truncated, :censored)
-        for law in (:($wrapper.($LAW, Inf, nothing)), :($wrapper.($LAW, nothing, -Inf)),
-                :($wrapper.($LAW; lower=Inf)), :($wrapper.($LAW; upper=-Inf)))
-            @test_throws "sbimpl: bound" stan_program(ORB.model(:(y .~ $law)))
-            @test_throws "which leaves no values" RKBRMI(ORB.model(:(y .~ $law))(DATA))
+    by_row = :(family_by.(code, $LAW, Normal.(mu, 2.0)))
+    for wrapper in (:truncated, :censored), backend in (stan_program, rk_backend)
+        for law in (LAW, :(Gamma.(2.0, exp.(mu))), by_row)
+            response(law) = ORB.model(:(v .~ $law))
+            for (bounded, message) in (
+                    :($wrapper.($law, Inf, nothing)) => EMPTY_BELOW,
+                    :($wrapper.($law, nothing, -Inf)) => EMPTY_ABOVE,
+                    :($wrapper.($law; lower=Inf)) => EMPTY_BELOW,
+                    :($wrapper.($law; lower=0.1, upper=-Inf)) => EMPTY_ABOVE)
+                @test_throws message backend(response(bounded))
+            end
         end
-        gamma = :($wrapper.(Gamma.(2.0, exp.(mu)), Inf, nothing))
-        @test_throws "response v lower bound" RKBRMI(ORB.model(:(v .~ $gamma))(DATA))
-        @test_throws Exception stan_program(ORB.cell(
-            :(y[i] ~ $wrapper(Normal(mu[i], 1.0); lower=Inf))))
+        # The name of the response is in the message.
+        @test_throws "`v`" backend(ORB.model(:(v .~ $wrapper.($LAW, Inf, nothing))))
+        # Weights do not hide the bound.
+        @test_throws EMPTY_BELOW backend(ORB.model(
+            :(v .~ weighted.($wrapper.($LAW, Inf, nothing), fweights(k)))))
+        # A bound of one law of a `family_by`, which Stan does not take.
+        backend === rk_backend && for (first_law, message) in (:($wrapper.($LAW, Inf, nothing)) => EMPTY_BELOW,
+                :($wrapper.($LAW, nothing, -Inf)) => EMPTY_ABOVE)
+            @test_throws message backend(ORB.model(
+                :(v .~ family_by.(code, $first_law, Normal.(mu, 2.0)))))
+        end
+        # In a cell, by position and by keyword.
+        law = :(Normal(mu[i], 1.0))
+        for (bounded, message) in (:($wrapper($law; lower=Inf)) => EMPTY_BELOW,
+                :($wrapper($law, Inf, nothing)) => EMPTY_BELOW,
+                :($wrapper($law; upper=-Inf)) => EMPTY_ABOVE,
+                :($wrapper($law, 0.1, -Inf)) => EMPTY_ABOVE)
+            @test_throws message backend(ORB.cell(:(y[i] ~ $bounded)))
+        end
     end
 end

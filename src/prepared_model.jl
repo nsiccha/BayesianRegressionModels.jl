@@ -204,7 +204,8 @@ Base.@nospecializeinfer function _brm_prepare_model(@nospecialize(brmi::BRMI);
                 _brm_observation_weight_plan(rhs, observation_name, response;
                     prefix="BRM preparation")
             base = isnothing(weight) ? rhs : weight.distribution
-            modifier = _brm_response_modifier_plan(base; prefix="BRM preparation")
+            modifier = _brm_response_modifier_plan(base;
+                prefix="BRM preparation: response `$observation_name`")
             push!(observations, _BRMPreparedObservation(
                 observation_name, lhs, prepared, response, modifier, weight))
             continue
@@ -387,6 +388,11 @@ function _brm_prepare_expr(@nospecialize(x), axes::AbstractDict{Symbol,Symbol})
 end
 
 _brm_prepare_expr(x; axes=Dict{Symbol,Symbol}()) = _brm_prepare_expr(x, axes)
+
+# A prepared law holds `Inf` as a reference and `-Inf` as a call on it.
+_brm_open_endpoint(value::_BRMPreparedRef, endpoint) = value.name === :Inf && endpoint == Inf
+_brm_open_endpoint(value::_BRMPreparedExpr{F}, endpoint) where {F<:Union{typeof(+),typeof(-)}} =
+    length(value.args) == 1 && _brm_open_endpoint(only(value.args), value.callable(endpoint))
 
 # Through 0.3.0 RKBRMI wrote a list with an entry computed from a data column as
 # `vcat.(a, b)`. For numbers that is the list `[a, b]`, so a fit saved then is
