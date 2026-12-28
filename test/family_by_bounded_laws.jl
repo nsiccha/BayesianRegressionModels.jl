@@ -295,9 +295,12 @@ end
     count_law(bound) = :(family_by.(code,
         truncated.(Poisson.(exp.(mu)), $bound, nothing), Poisson.(exp.(mu))))
     y = [1, 2, 3, 4]
+    # Only row 2 is no integer, and no code below selects law 1 there.
+    mixed = Real[1, 0.5, 1, 1]
+    @test [v isa Integer for v in mixed] == [true, false, true, true]
     for code in (2, fill(2, 4), [2, 2, 2, 1])
         @test stan(count_law(:low); low=fill(1, 4), code, y) isa String
-        for (bound, low) in ((0.5, fill(1, 4)), (:low, fill(0.5, 4)), (:low, [1.0, 0.5, 1.0, 1.0]))
+        for (bound, low) in ((0.5, fill(1, 4)), (:low, fill(0.5, 4)), (:low, mixed))
             @test_throws "discrete lower bounds must be integers" stan(count_law(bound); low, code, y)
         end
         @test_throws ArgumentError stan(count_law(:low); low=fill(1, 3), code, y)
