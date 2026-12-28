@@ -293,6 +293,7 @@ function _sb_cell_family(x, scope; lhs=nothing)
         return _sb_cell_distribution_call(callable, positional, NamedTuple(keywords))
     elseif head isa Symbol && _sb_cell_combinator(head)
         family = findfirst(!_sb_cell_keyword_argument, x.args[2:end])
+        family === nothing || _sb_check_cell_family_by_outer_bound(head, x.args[1 + family], scope)
         family === nothing || (args[family] = _sb_cell_family(x.args[1 + family], scope; lhs))
         head in (:censored, :truncated) && return _sb_cell_open_bounds(head, args)
     end
@@ -337,6 +338,7 @@ function _sb_cell_family_by(x, scope, lhs)
     descriptions = Any[]
     actuals = Any[Expr(:call, brm_family_by_int_at, lhs, _sb_cell_value(code, scope))]
     for (k, law) in enumerate(laws)
+        law, evidence, bounds = _sb_cell_family_by_bounds(law, scope, k)
         constructor = Meta.isexpr(law, :call) ?
             _sb_cell_family_binding(scope, first(law.args)) : nothing
         constructor === LocationScale || constructor isa Type && constructor <: Distribution ||
@@ -354,8 +356,12 @@ function _sb_cell_family_by(x, scope, lhs)
                   "not a family call with positional arguments")
         name, args = first(call.args), call.args[2:end]
         int_positions = _sb_mixture_int_positions(constructor)
+        last(shape) === Distributions.Discrete && (int_positions = (int_positions...,
+            (length(args)+1:length(args)+length(bounds))...))
         push!(descriptions, (; family=_sb_vector_prior_selector(name, parentmodule(constructor)),
-                               n_args=length(args), int_positions))
+                               n_args=length(args), int_positions,
+                               (evidence === nothing ? (;) : (; evidence))...))
+        append!(args, bounds)
         for (j, arg) in enumerate(args)
             integer = j in int_positions
             integer || !(arg isa Integer) || (arg = Float64(arg))
@@ -368,6 +374,40 @@ function _sb_cell_family_by(x, scope, lhs)
         "(all continuous or all discrete)")
     Expr(:call, _sb_family_by_family(Tuple(descriptions), only(supports) === Distributions.Discrete),
         actuals...)
+end
+
+# A `truncated` or `censored` law of an in-cell `family_by`: its base law, which
+# sides are bounded, and the bounds as cell values. Any other law is itself.
+function _sb_cell_family_by_bounds(law, scope, k)
+    callable = Meta.isexpr(law, :call) ? _sb_cell_binding(scope, first(law.args)) : nothing
+    callable in (truncated, censored) || return law, nothing, Any[]
+    kind = callable === truncated ? :truncated : :censored
+    prefix = "sbimpl: law $k `$law` of an in-cell `family_by`"
+    call = _brm_cell_bound_arguments(callable, law)
+    given = Any[b for arg in call.args[2:end] if _sb_cell_keyword_argument(arg)
+                for b in (Meta.isexpr(arg, :parameters) ? arg.args : (arg,))]
+    positional = filter(!_sb_cell_keyword_argument, call.args[2:end])
+    length(positional) == 1 && Meta.isexpr(only(positional), :call) &&
+        all(b -> Meta.isexpr(b, :kw, 2) && b.args[1] in (:lower, :upper), given) || error(
+        "$prefix takes one distribution call and its `lower` and `upper` bounds")
+    sides = Dict{Symbol,Any}(b.args[1] => b.args[2] for b in given if b.args[2] !== :nothing)
+    lower, upper = get(sides, :lower, nothing), get(sides, :upper, nothing)
+    lower === nothing && upper === nothing && error("$prefix needs a non-nothing bound")
+    _brm_refuse_empty_bounds(lower, upper, "$prefix:")
+    lower, upper = _sb_open_bounds(lower, upper)
+    lower === nothing && upper === nothing && return only(positional), nothing, Any[]
+    only(positional), (; kind, lower=lower !== nothing, upper=upper !== nothing),
+        Any[_sb_cell_value(b, scope) for b in (lower, upper) if b !== nothing]
+end
+
+# The refusal of `_sb_check_family_by_outer_bound`, for a cell's law.
+function _sb_check_cell_family_by_outer_bound(wrapper, base, scope)
+    wrapper in (:truncated, :censored, :interval_censored) && Meta.isexpr(base, :call) &&
+        _sb_cell_binding(scope, first(base.args)) === family_by || return
+    for (k, law) in enumerate(base.args[3:end])
+        Meta.isexpr(law, :call) && _sb_cell_binding(scope, first(law.args)) === censored &&
+            _sb_family_by_outer_bound_error(wrapper, k)
+    end
 end
 
 # `LocationScale(location, scale, base)` observes its base law shifted and

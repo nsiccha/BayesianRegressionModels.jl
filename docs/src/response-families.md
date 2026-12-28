@@ -184,6 +184,16 @@ selected law, and a `@plate` cell observes `y[i] .~ family_by.(code[i], ...)`
 the same way. Unlike a mixture, every row has one known law. RK supplies the
 density, gradient and pointwise likelihood; Stan also supplies predictive draws.
 
+One law can have bounds of its own. Only the rows its code selects are bounded:
+
+```julia
+y .~ family_by.(code, truncated.(Normal.(mu, s), 0, nothing), Normal.(mu, s))
+```
+
+`truncated` and `censored` work this way on both backends, also in a `@plate`
+cell. On Stan, a bound around the whole `family_by` cannot be combined with a
+`censored` law inside it.
+
 For the weighted Poisson and `NegativeBinomial2` model above, `brm_start(rk)`
 can use the data to initialize an RKBRMI fit even when every row selects
 `NegativeBinomial2`. The Laplace calculation needs the Enzyme repair

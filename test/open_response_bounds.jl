@@ -85,7 +85,11 @@ end
             (response, :(truncated.($by_row, -Inf, 2.0)), :(truncated.($by_row, nothing, 2.0))),
             (response, :(censored.($by_row, 0.6, Inf)), :(censored.($by_row, 0.6, nothing))),
             (parameter, :(truncated($chosen, 0.5, Inf)), :(truncated($chosen, 0.5, nothing))),
-            # A bound of one law. Stan takes none in a response's `family_by`.
+            # A bound of one law.
+            (response, :(family_by.(code, truncated.($LAW, 0.5, Inf), $LAW)),
+                :(family_by.(code, truncated.($LAW, 0.5, nothing), $LAW))),
+            (response, :(family_by.(code, censored.($LAW, -Inf, Inf), $LAW)),
+                :(family_by.(code, $LAW, $LAW))),
             (parameter, :(family_by(2, Gamma(2.0, 1.0), truncated(Normal(0, 2), 0.5, Inf))),
                 :(family_by(2, Gamma(2.0, 1.0), truncated(Normal(0, 2), 0.5, nothing)))))
         @test stan_program(build(infinite)) == stan_program(build(open))
@@ -172,8 +176,8 @@ rk_backend(model) = RKBRMI(model(DATA))
         # Weights do not hide the bound.
         @test_throws EMPTY_BELOW backend(ORB.model(
             :(v .~ weighted.($wrapper.($LAW, Inf, nothing), fweights(k)))))
-        # A bound of one law of a `family_by`, which Stan does not take.
-        backend === rk_backend && for (first_law, message) in (:($wrapper.($LAW, Inf, nothing)) => EMPTY_BELOW,
+        # A bound of one law of a `family_by`.
+        for (first_law, message) in (:($wrapper.($LAW, Inf, nothing)) => EMPTY_BELOW,
                 :($wrapper.($LAW, nothing, -Inf)) => EMPTY_ABOVE)
             @test_throws message backend(ORB.model(
                 :(v .~ family_by.(code, $first_law, Normal.(mu, 2.0)))))

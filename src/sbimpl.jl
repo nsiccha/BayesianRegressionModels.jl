@@ -14421,6 +14421,7 @@ function _sb_composed_family(wrapper, args)
     isnothing(base) && error(
         "sbimpl: `$wrapper` first argument must be a distribution call, got ",
         "$(typeof(first(args)))")
+    getf(base) === family_by && _sb_check_family_by_outer_bound(wrapper, base)
     shape = _brm_distribution_shape(base)
     isnothing(shape) && error(
         "sbimpl: `$wrapper` needs value-support metadata for `$(getf(base))`")
@@ -15151,14 +15152,17 @@ end
 # generated family (`_sb_family_by_family`) whose arguments are the code and
 # every law's arguments, row by row, as for a mixture. Its CDF companions let
 # `weighted`, `censored`, `truncated` and `interval_censored` compose over it.
+# A law may itself be `truncated` or `censored`: its bounds follow its arguments.
 function _sb_lik_family!(stmts, target, ::typeof(family_by), args, data)
     length(args) >= 2 || error(
         "sbimpl: `$target ~ family_by(code, D1, D2, …)` takes a code and its laws")
-    code, components = first(args), args[2:end]
+    code = first(args)
+    bounded = map(enumerate(args[2:end])) do (k, law)
+        _sb_family_by_response_law(target, k, law)
+    end
+    components = map(law -> law.base, bounded)
     K = length(components)
     shapes = map(enumerate(components)) do (k, comp)
-        comp isa ExprColumn || error(
-            "sbimpl: law $k of `$target ~ family_by(…)` must be a distribution call")
         isempty(getkwargs(comp)) || error(
             "sbimpl: law $k of `$target ~ family_by(…)` takes no constructor keywords")
         shape = _brm_mixture_component_shape(comp)
@@ -15192,13 +15196,25 @@ function _sb_lik_family!(stmts, target, ::typeof(family_by), args, data)
             "sbimpl: `$target ~ family_by(…)` continuous response must contain only real values")
         response isa AbstractVector{<:AbstractFloat} || (data[target] = Float64.(response))
     end
+    foreach(enumerate(bounded)) do (k, law)
+        _sb_check_family_by_response_bounds(target, k, law, value, discrete, data)
+    end
     calls = map(comp -> _sb_composed_stan_call!(stmts, target, (; distribution=comp), data),
         components)
-    descriptions = Tuple((; family=_sb_mixture_component_selector(comp, call),
-                            n_args=length(call.args),
-                            int_positions=_sb_mixture_int_positions(getf(comp)))
-        for (comp, call) in zip(components, calls))
-    family = _sb_family_by_family(descriptions, discrete)
+    calls = map(zip(calls, bounded)) do (call, law)
+        bounds = (_sb_scalar_expr(b, data) for b in (law.lower, law.upper) if b !== nothing)
+        (; call..., args=Any[call.args..., bounds...])
+    end
+    descriptions = map(zip(components, calls, bounded)) do (comp, call, law)
+        n_bounds = count(!isnothing, (law.lower, law.upper))
+        n_args = length(call.args) - n_bounds
+        integers = _sb_mixture_int_positions(getf(comp))
+        plain = (; family=_sb_mixture_component_selector(comp, call), n_args,
+            int_positions=discrete ? (integers..., (n_args+1:n_args+n_bounds)...) : integers)
+        n_bounds == 0 ? plain : (; plain..., evidence=(; law.kind,
+            lower=law.lower !== nothing, upper=law.upper !== nothing))
+    end
+    family = _sb_family_by_family(Tuple(descriptions), discrete)
     rows = Expr(:call, :num_elements, target)
     actuals = Any[Expr(:call, brm_mixture_rows_int, code, rows)]
     for (description, call) in zip(descriptions, calls), (j, arg) in enumerate(call.args)
@@ -15211,6 +15227,50 @@ function _sb_lik_family!(stmts, target, ::typeof(family_by), args, data)
     end
     push!(stmts, Expr(:call, :~, target, Expr(:call, family, actuals...)))
     nothing
+end
+
+# A law of a response's `family_by`: its base law, and the bounds of a
+# `truncated` or `censored` one without their open sides.
+function _sb_family_by_response_law(target, k, law)
+    prefix = "sbimpl: law $k of `$target ~ family_by(…)`"
+    law isa ExprColumn || error("$prefix must be a distribution call")
+    getf(law) in (truncated, censored) || return (; base=law, kind=:plain,
+        lower=nothing, upper=nothing)
+    plan = _brm_response_modifier_plan(law; prefix)
+    plan.base isa ExprColumn && !(getf(plan.base) in (truncated, censored)) || error(
+        "$prefix: `$(plan.kind)` takes one unbounded distribution call and its bounds")
+    lower, upper = _sb_open_bounds(plan.lower, plan.upper)
+    (; plan.base, plan.kind, lower, upper)
+end
+
+# A bound around a `family_by` reads each law's CDF. A censored law has point
+# masses at its limits, where `P(Y > y)` and `P(Y >= y)` differ, which the
+# continuous wrappers do not tell apart.
+function _sb_check_family_by_outer_bound(wrapper, base)
+    for (k, law) in enumerate(getargs(base)[2:end])
+        law isa ExprColumn && getf(law) === censored &&
+            _sb_family_by_outer_bound_error(wrapper, k)
+    end
+end
+_sb_family_by_outer_bound_error(wrapper, k) = error(
+    "sbimpl: `$wrapper` around a `family_by` reads the CDF of every law, and law " *
+    "$k is `censored`; give that law all of its bounds, or leave it unbounded")
+
+# The bounds of law `k` are checked as a whole response's are, on the rows its
+# code selects: only they are scored by it.
+function _sb_check_family_by_response_bounds(target, k, law, code, discrete, data)
+    law.lower === nothing && law.upper === nothing && return
+    response = data[target]
+    _sb_validate_bounds(law.kind, target, law.lower, law.upper, data; check_order=false)
+    selected = code isa AbstractVector ? findall(==(k), code) :
+        code == k ? eachindex(response) : Int[]
+    rows(bound) = bound === nothing ? nothing :
+        (value = _sb_bound_data(bound, data); value isa AbstractVector ? value[selected] : value)
+    lower, upper = rows(law.lower), rows(law.upper)
+    own = Dict{Symbol,Any}(target => response[selected])
+    _sb_validate_bounds(law.kind, target, lower, upper, own)
+    _sb_validate_composed_support(law.kind, target, lower, upper,
+        discrete ? :discrete : :continuous, own)
 end
 
 # Default: look up the Stan name from the table and emit

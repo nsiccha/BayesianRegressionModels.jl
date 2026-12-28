@@ -14,6 +14,12 @@
 # CDFs stay the base law's. Bounds every law shares as numbers are the
 # family's support (`support=`); bounds the code chooses are the parameter's
 # declaration (`restricted`).
+#
+# A law of a response may be truncated or censored (`evidence = (; kind, lower,
+# upper)`, which sides it has; its bounds are again its last arguments). Its
+# rows are scored and drawn by the StanBlocks functions a whole `truncated` or
+# `censored` response uses. The CDFs are the truncated law's; an outer bound
+# around a censored one is refused (`_sb_check_family_by_outer_bound`).
 
 # The entries whose code is `k`, for a declared vector's slice statements
 # (`_sb_emit_family_by_vector!`): transformed data, read from the code.
@@ -79,6 +85,13 @@ StanBlocks.@deffun begin
 end
 
 _sb_family_by_truncation(component) = get(component, :truncation, (false, false))
+_sb_family_by_evidence(component) = get(component, :evidence, nothing)
+
+# The StanBlocks functions of a bounded law: `lower_conditioning_lpdf(y, family,
+# lo, args...)`, `clamping_rng(family, lo, hi, args...)`, and so on.
+_sb_family_by_evidence_function(evidence, suffix) = Symbol(
+    evidence.lower && evidence.upper ? "" : evidence.lower ? "lower_" : "upper_",
+    evidence.kind === :truncated ? "conditioning_" : "clamping_", suffix)
 
 # `support`: the bounds every law shares as numbers, declared by the family
 # (StanBlocks' `support=`); empty when the declaration states them instead.
@@ -87,7 +100,11 @@ function _sb_family_by_family(components::Tuple, discrete::Bool; support::NamedT
     selectors = Tuple(component.family for component in components)
     shape = Tuple((nameof(component.family), Symbol(parentmodule(component.family)),
                    component.n_args, component.int_positions,
-                   _sb_family_by_truncation(component)) for component in components)
+                   _sb_family_by_truncation(component),
+                   # Only a bounded response law adds to the key, so every other
+                   # family keeps its name.
+                   (e = _sb_family_by_evidence(component); e === nothing ? () : (e,))...)
+                  for component in components)
     key = repr((:family_by_rows, shape, discrete, support))
     cache_key = (key, selectors)
     lock(_SB_GEN_LOCK) do
@@ -101,7 +118,9 @@ function _sb_family_by_family(components::Tuple, discrete::Bool; support::NamedT
         y_vector = discrete ? :int : :vector
         argname(k, j) = Symbol(:c, k, :_, j)
         truncation(k) = _sb_family_by_truncation(components[k])
-        n_bounds(k) = count(truncation(k))
+        evidence(k) = _sb_family_by_evidence(components[k])
+        n_bounds(k) = evidence(k) === nothing ? count(truncation(k)) :
+            evidence(k).lower + evidence(k).upper
         arg_indices(k) = 1:(components[k].n_args + n_bounds(k))
         scalar_kind(k, j) = j in components[k].int_positions ? :int : :real
         vector_kind(k, j) = j in components[k].int_positions ? :int : :vector
@@ -127,6 +146,9 @@ function _sb_family_by_family(components::Tuple, discrete::Bool; support::NamedT
         bound_args(k) = (argname(k, components[k].n_args + j) for j in 1:n_bounds(k))
         term(selector, value) = k -> Expr(:call, selector, selectors[k], value, law_args(k)...)
         function density_term(k)
+            evidence(k) === nothing || return Expr(:call,
+                _sb_family_by_evidence_function(evidence(k), suffix),
+                :y, selectors[k], bound_args(k)..., law_args(k)...)
             plain = term(:density, :y)(k)
             lower, upper = truncation(k)
             lower || upper || return plain
@@ -136,9 +158,29 @@ function _sb_family_by_family(components::Tuple, discrete::Bool; support::NamedT
                 lower ? term(:logccdf, bounds[1])(k) : term(:logcdf, bounds[1])(k)
             Expr(:call, :-, plain, mass)
         end
-        lcdf_term = term(:logcdf, :y)
-        lccdf_term = term(:logccdf, :y)
-        rng_term(k) = Expr(:call, :predictive, selectors[k], law_args(k)...)
+        # The CDF and CCDF of a truncated law, which an outer bound reads: the
+        # base law's mass on either side of `y` inside the bounds, over its mass
+        # between them. `(edge, hi]` holds an integer law's lower bound.
+        function truncated_cdf_term(k, below)
+            bounds = collect(bound_args(k))
+            law(f, xs...) = Expr(:call, f, selectors[k], xs..., law_args(k)...)
+            edge = evidence(k).lower ? (discrete ? :($(bounds[1]) - 1) : bounds[1]) : nothing
+            hi = evidence(k).upper ? last(bounds) : nothing
+            mass(a, b) = a === nothing ? law(:logcdf, b) : b === nothing ? law(:logccdf, a) :
+                law(:interval_logmass, a, b)
+            none, all = :(negative_infinity()), 0.0
+            value = :($(below ? mass(edge, :y) : mass(:y, hi)) - $(mass(edge, hi)))
+            hi === nothing || (value = Expr(:if, :(y >= $hi), below ? all : none, value))
+            edge === nothing ? value : Expr(:if, :(y <= $edge), below ? none : all, value)
+        end
+        cdf_term(f, below) = k -> evidence(k) === nothing ? term(f, :y)(k) :
+            truncated_cdf_term(k, below)
+        lcdf_term = cdf_term(:logcdf, true)
+        lccdf_term = cdf_term(:logccdf, false)
+        rng_term(k) = evidence(k) === nothing ?
+            Expr(:call, :predictive, selectors[k], law_args(k)...) :
+            Expr(:call, _sb_family_by_evidence_function(evidence(k), :rng),
+                 selectors[k], bound_args(k)..., law_args(k)...)
         # A truncated law draws its base law again until the draw is inside
         # its bounds, so every draw is the selected law's, truncation included.
         function rng_statements()

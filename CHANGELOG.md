@@ -14,6 +14,21 @@ instead of failing at run time.
 
 ## 0.3.191
 
+- `SBBRMI` accepts a `truncated` or `censored` law inside a response's
+  `family_by`, as `RKBRMI` does. Each law has its own bounds, numbers or data
+  columns, and only the rows its code selects are checked against them.
+  Predictive draws stay inside the bounds of a truncated law.
+
+  ```julia
+  y .~ family_by.(code, truncated.(Normal.(mu, s), 0, nothing), Normal.(mu, s))
+  ```
+
+  A bound around the whole `family_by` reads the truncated law's CDF. Around a
+  `censored` law `SBBRMI` refuses it. Existing Stan programs do not change.
+- In a `@plate` cell, both backends accept a `truncated` or `censored` law
+  inside `family_by`. Both refused it before.
+- `RKBRMI` accepts the bounds of one law as keywords,
+  `truncated.(D; lower=0)`.
 - **Breaking:** A lower bound of `Inf` or an upper bound of `-Inf` on a
   `truncated` or `censored` law is now an error that names the side. `RKBRMI`
   built several such models, and their density was `-Inf` everywhere. Write

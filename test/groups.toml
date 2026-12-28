@@ -568,7 +568,8 @@ formula-3 = [
 ]
 families-1 = [
     "affine_distributions.jl", "composition_family.jl", "coordinates_axis_order.jl",
-    "exported_families.jl", "family_by.jl", "family_by_start.jl", "family_surfaces.jl",
+    "exported_families.jl", "family_by.jl", "family_by_bounded_laws.jl",
+    "family_by_start.jl", "family_surfaces.jl",
     "heterogeneous_mixtures.jl", "inverse_gaussian_family.jl", "logit_link_guard.jl",
     "mixture_evidence.jl",
 ]
