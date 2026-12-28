@@ -30,7 +30,7 @@ extensions = [
     "fitting_dependency_diagnostics.jl", "stanblocks_boundary.jl", "sb_external_extensions.jl",
 ]
 cpp = [
-    "rk_cpp_cells.jl", "rk_cpp_data.jl", "rk_hsgp_rows.jl", "rk_rw_data.jl", "rk_binary_link_tails.jl",
+    "rk_cpp_cells.jl", "rk_cpp_data.jl", "rk_rw_data.jl", "rk_binary_link_tails.jl",
 ]
 js = [
     "hsgp_basis_js.jl", "hsgp_options.jl", "hsgp_at.jl",
@@ -183,7 +183,7 @@ rk-group-1 = [
 ]
 rk-group-2 = [
     "rk_grouped_bounded_response.jl", "rk_grouped_observation_arguments.jl",
-    "rk_hsgp_domains.jl", "rk_hsgp_options.jl", "rk_membership_rows.jl",
+    "rk_hsgp_domains.jl", "rk_hsgp_options.jl", "rk_hsgp_rows.jl", "rk_membership_rows.jl",
     "rk_modeled_hsgp_axes.jl", "rk_multigroup_replay.jl",
 ]
 rk-kernel = [
