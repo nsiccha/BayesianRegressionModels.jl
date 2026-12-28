@@ -24,7 +24,7 @@ end
 
 function _sb_cell_formula_instance(program, raw, scope; bindings=Dict{Symbol,Any}())
     model = program.builder(_BRMCellFormulaInputs(_BRMReplayData((;), raw), bindings))
-    overrides = _sb_prior_overrides(model)
+    overrides = _sb_prior_overrides(model; mod=scope)
     data = Dict{Symbol,Any}(_SB_PREPROC_KEY => Dict{Symbol,PreprocEntry}(),
         _SB_BINDINGS_KEY => Dict{Symbol,NamedTuple}())
     statements = Dict{Int,Vector{Any}}()

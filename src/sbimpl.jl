@@ -135,20 +135,20 @@ function _sb_vector_prior_selector(dist::Symbol, mod::Module)
     # is traced). Looking ONLY in StanBlocks made every custom family crash at
     # lowering time with `UndefVarError: <family> not defined`.
     token = _brm_stan_token(dist)
-    if token !== nothing
-        return token
-    elseif isdefined(mod, dist)
-        return getfield(mod, dist)
-    elseif mod !== Main && isdefined(Main, dist)
-        return getfield(Main, dist)
-    end
+    token === nothing ? _sb_module_family(dist, mod, "vector-prior") : token
+end
+_sb_vector_prior_selector(dist, _mod) = dist
+
+# The family a caller's `@deffun` defines as `dist`: the model module's, or `Main`'s.
+function _sb_module_family(dist::Symbol, mod::Module, what)
+    isdefined(mod, dist) && return getfield(mod, dist)
+    mod !== Main && isdefined(Main, dist) && return getfield(Main, dist)
     error(
-        "sbimpl: vector-prior family `$dist` is not defined in StanBlocks, ",
-        "the model module `$mod`, or Main. A custom scalar family registered ",
+        "sbimpl: $what family `$dist` is not defined in StanBlocks, ",
+        "the model module `$mod`, or Main. A custom family registered ",
         "with `_sb_stan_dist_name` must also define its StanBlocks ",
         "`$(dist)_lpdf` triad in the module passed as `mod` to `SBBRMI`.")
 end
-_sb_vector_prior_selector(dist, _mod) = dist
 
 # Resolve SLIC macros in fresh generated syntax without requiring the caller's
 # module to import their names. ValueFamily still traces the bodies in the
@@ -7687,11 +7687,20 @@ _sb_term_slot_config(::Val{:length_scale}, entry) = merge(
     (; spelling=_sb_term_prior_spelling(entry)))
 _sb_term_slot_config(::Val{:simplex}, entry) =
     (; spec=entry.spec, prior=entry.spec.expression)
+# The simplex prior of `mo`/`mo1` replaces a statement of a BRM-owned submodel,
+# which is traced in BRM's module. The configuration therefore carries the
+# model's module, where a caller's custom family is defined
+# (`_sb_caller_simplex_family`). It reaches every route a monotonic term takes:
+# the direct `mo1`, the population `mo` and the `mo` of a random-effects block.
+_sb_term_slot_config(slot::Val, entry, _mod::Module) = _sb_term_slot_config(slot, entry)
+_sb_term_slot_config(slot::Val{:simplex}, entry, mod::Module) =
+    (; _sb_term_slot_config(slot, entry)..., mod)
 _sb_term_slot_config(::Val{:latent}, entry) = (; prior=entry.spec.expression)
 
 function _sb_term_prior_overrides(brmi::BRMI;
         resolved=_brm_resolve_term_priors(brmi; prefix="sbimpl"),
-        hyper_plans=_sb_collect_hyper_plans(brmi))
+        hyper_plans=_sb_collect_hyper_plans(brmi),
+        mod::Module=@__MODULE__)
     # An authored hyper-predictor retargets its override to a log intercept.
     # Determine that target before preparing support: positive shared-scale
     # bounds must not leak onto the intercept, and negative Uniform endpoints
@@ -7701,13 +7710,13 @@ function _sb_term_prior_overrides(brmi::BRMI;
     Dict{Symbol,Dict{Symbol,Any}}(
         lp => Dict{Symbol,Any}(
             key => Dict{Symbol,Any}(
-                slot => _sb_term_entry_config(Val(slot), entry, (lp, key, slot) in intercepts)
+                slot => _sb_term_entry_config(Val(slot), entry, (lp, key, slot) in intercepts, mod)
                 for (slot, entry) in slots)
             for (key, slots) in terms)
         for (lp, terms) in resolved)
 end
 
-function _sb_term_entry_config(slot::Val, entry, hyper_intercept::Bool)
+function _sb_term_entry_config(slot::Val, entry, hyper_intercept::Bool, mod::Module)
     spelling = _sb_term_prior_spelling(entry)
     if _brm_is_assigned_term_value(entry.spec.expression)
         hyper_intercept && error(
@@ -7719,7 +7728,7 @@ function _sb_term_entry_config(slot::Val, entry, hyper_intercept::Bool)
         return (; known=entry.spec.expression.value, spelling, slot=_sb_slot_name(slot))
     end
     hyper_intercept ? _sb_hyper_intercept_scale_prior(entry) :
-        _sb_term_slot_config(slot, entry)
+        _sb_term_slot_config(slot, entry, mod)
 end
 
 _sb_slot_name(::Val{slot}) where {slot} = slot
@@ -8106,13 +8115,13 @@ end
 # the record `_sb_effect_prior_overrides` already produces keeps the whole
 # threading path — nine `_sb_emit!`/`_sb_sampling!` signatures deep — unchanged,
 # and lets a formula that configures ONLY a term parameter still reach
-# `_sb_linear_predictor!`.
+# `_sb_linear_predictor!`. `mod` is the module the model is traced in.
 Base.@nospecializeinfer function _sb_prior_overrides(@nospecialize(brmi::BRMI);
         term_priors=_brm_resolve_term_priors(brmi; prefix="sbimpl"),
         hyper_plans=_sb_collect_hyper_plans(brmi),
-        frozen_preproc=nothing)
+        frozen_preproc=nothing, mod::Module=@__MODULE__)
     effects = _sb_effect_prior_overrides(brmi; frozen_preproc, prepared=true)
-    terms = _sb_term_prior_overrides(brmi; resolved=term_priors, hyper_plans)
+    terms = _sb_term_prior_overrides(brmi; resolved=term_priors, hyper_plans, mod)
     isempty(terms) && return effects
     out = Dict{Symbol,Any}()
     for lp in union(keys(effects), keys(terms))

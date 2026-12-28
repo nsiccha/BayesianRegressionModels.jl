@@ -88,10 +88,27 @@ instead of failing at run time.
   windows all end before the switch never centers its waiting units, so give
   at least one window enough iterations. An interrupted window resumed with
   `brm_svi_resume` keeps the schedule it was saved with.
-- `LearnedCentering` checks `start` and `step` as the `Float64` values it
-  stores. A `start` such as `big"1e-500"` or `1 - big"1e-30"` was accepted,
-  rounded to 0 or 1 and gave infinite logits, and a `step` could round to 0
-  or infinity. These now throw an `ArgumentError`.
+- **Breaking change.** `LearnedCentering` now throws an `ArgumentError` if
+  `start` or `step` falls outside its range after conversion to `Float64`.
+  Choose a `start` that stays strictly between 0 and 1 and a `step` that stays
+  finite and positive after conversion. Previously a `start` such as
+  `big"1e-500"` or `1 - big"1e-30"` rounded to 0 or 1 and gave infinite logits.
+  A `step` could round to 0 or infinity.
+- A custom Stan family as the `simplex(lp, mo(c))` or `simplex(lp, mo1(c))`
+  prior now comes from the module given as `SBBRMI(brmi; mod)`, for the density
+  and for prior draws. It was found only in `Main`. A family defined in another
+  module stopped `stan_code` with "Could not find ... in model, builtin, ...",
+  and a family of the same name in `Main` was used in its place without a
+  message. **Check past fits** of a model built for another module while `Main`
+  held a family of that name. A StanBlocks builtin still comes first, and `Main`
+  still serves a family the module does not define. A family may have the name of
+  one of StanBlocks' Julia functions, such as `stan_code`. A missing family is
+  now reported when the model is built, with the module that was searched.
+- The printed `SBBRMI` writes such a prior as `($family)(...)`, which reads back
+  in the model's module as the same family when the printer can verify a name or
+  import alias there, or a path from the family's module or from `Main`. If it
+  cannot verify a reference, it prints the family without the `$`. In that
+  case reading the model back may fail.
 
 ## 0.3.192
 
