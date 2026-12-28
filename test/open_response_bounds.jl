@@ -173,6 +173,11 @@ rk_backend(model) = RKBRMI(model(DATA))
         end
         # The name of the response is in the message.
         @test_throws "`v`" backend(ORB.model(:(v .~ $wrapper.($LAW, Inf, nothing))))
+        # The data need not hold the response.
+        for law in (LAW, :(Gamma.(2.0, exp.(mu))))
+            @test_throws EMPTY_ABOVE backend(ORB.model(
+                :(absent .~ $wrapper.($law, nothing, -Inf))))
+        end
         # Weights do not hide the bound.
         @test_throws EMPTY_BELOW backend(ORB.model(
             :(v .~ weighted.($wrapper.($LAW, Inf, nothing), fweights(k)))))

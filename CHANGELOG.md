@@ -30,7 +30,8 @@ instead of failing at run time.
 - `RKBRMI` accepts the bounds of one law as keywords,
   `truncated.(D; lower=0)`.
 - **Breaking:** A lower bound of `Inf` or an upper bound of `-Inf` on a
-  `truncated` or `censored` law is now an error that names the side. `RKBRMI`
+  `truncated` or `censored` law is now an error that names the side, also when
+  the data do not hold the response. `RKBRMI`
   built several such models, and their density was `-Inf` everywhere. Write
   `nothing` for an open side.
 
