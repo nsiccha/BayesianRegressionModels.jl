@@ -188,7 +188,7 @@ dots there:
 
 ```julia
 @plate for i in eachindex(y)
-    m = a + b * x[i]
+    m = a .+ b .* x[i]
     y[i] ~ family_by(code[i], Normal(m, s), Laplace(m, s))
 end
 ```
@@ -196,7 +196,9 @@ end
 `RKBRMI` needs a vector of rows per cell. For a cell that observes one number,
 use `SBBRMI`, or write the response as a formula.
 
-One law can have bounds of its own. Only the rows its code selects are bounded:
+One law can have bounds of its own. Only the rows its code selects are bounded.
+A law that no row selects does not restrict the response, and the order of its
+bounds is not checked:
 
 ```julia
 y .~ family_by.(code, truncated.(Normal.(mu, s), 0, nothing), Normal.(mu, s))
@@ -206,7 +208,7 @@ y .~ family_by.(code, truncated.(Normal.(mu, s), 0, nothing), Normal.(mu, s))
 cell. On Stan, a bound around the whole `family_by` cannot be combined with a
 `censored` law inside it. `RKBRMI` cannot yet fit three of these models:
 
-- A bound column of one law holds `Inf`. The gradient is `NaN`.
+- A bound column of one law holds `Inf`. The gradient can be `NaN`.
 - `truncated` is around the `family_by` and around one of its laws. The gradient
   can be `NaN`.
 - The bounded law is `NegativeBinomial2`. The density throws an error.

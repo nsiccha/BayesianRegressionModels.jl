@@ -33,9 +33,12 @@ instead of failing at run time.
   `truncated.(D; lower=0)`.
 - **Breaking:** A literal lower bound of `Inf` or upper bound of `-Inf` on a
   `truncated` or `censored` law is now an error that names the side, for every
-  law and also when the data do not hold the response. Some of these were
-  errors before. `RKBRMI` built the others, such as a Gamma with an upper
-  `-Inf`, with a density of `-Inf` everywhere. Write `nothing` for an open side.
+  law. Some of these were errors before. `RKBRMI` built the others, such as a
+  Gamma with an upper `-Inf`, and an observed response then had a density of
+  `-Inf` everywhere. Write `nothing` for an open side.
+- **Breaking:** Such a bound is also an error when the data do not hold the
+  response. `RKBRMI` built some of these models. A missing response adds no
+  density, but no prediction can lie inside such bounds either.
 
 ## 0.3.190
 
