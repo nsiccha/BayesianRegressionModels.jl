@@ -206,7 +206,9 @@ function corner_model(a)
     end)
 end
 
-@testset "Sparse continuation past a temporary corner" begin
+@testset "Continuation past a temporary corner" begin
+    # With no integrate keyword the plate observations take the whole-model route.
+    routes = ((;), (; integrate=:g, solver=:exact), (; integrate=:g, solver=:matrixfree))
     # A small jump in the slope, a longer stay at a corner, and a smooth unit.
     a = [0.005, 0.25, 2.0]
     rk = corner_model(a)
@@ -214,15 +216,22 @@ end
     expected = logpdf(Normal(0, 10), 0.0) + logpdf(LogNormal(), 1.0) +
         sum(logpdf(Normal(), z) + logpdf(Normal(abs(z - b), 1), -1.0) +
             logpdf(Normal(z, 1), 2.0) + log(2π / 3) / 2 for (z, b) in zip(modes, a))
-    for solver in (:exact, :matrixfree)
-        p = brm_laplace_problem(rk; ad_backend=NLME_AD, integrate=:g, solver, maxiter=50)
+    for options in routes
+        p = brm_laplace_problem(rk; ad_backend=NLME_AD, options..., maxiter=50)
+        @test p isa (isempty(options) ? BRMLaplaceProblem : BRMSparseLaplaceProblem)
         value, gradient = LogDensityProblems.logdensity_and_gradient(p, zeros(2))
         @test value ≈ expected atol=1e-9
-        @test sort(p.u[p.integrated]) ≈ modes atol=1e-9
         @test all(isfinite, gradient)
         @test gradient[coordinate(p, :mu_Intercept)] ≈ sum(modes) atol=1e-8
-        @test all(in((:tol, :floor)), p.search.stop)
-        @test count(iszero, p.search.folds) == 1
+        if p isa BRMSparseLaplaceProblem
+            @test sort(p.u[p.integrated]) ≈ modes atol=1e-9
+            @test all(in((:tol, :floor)), p.search.stop)
+            @test count(iszero, p.search.folds) == 1
+        else
+            @test p.u[only.(p.model.view.subject_coordinates)] ≈ modes atol=1e-9
+            @test p.folds == 1
+            @test p.unconverged == p.nonfinite == 0
+        end
     end
 
     @testset "The mode moves along the corner" begin
@@ -243,22 +252,36 @@ end
                 x[i] ~ Normal(mu[i], 1.0)
             end
         end)
-        for solver in (:exact, :matrixfree)
-            p = brm_laplace_problem(slope; ad_backend=NLME_AD, integrate=:g, solver)
+        for options in routes
+            p = brm_laplace_problem(slope; ad_backend=NLME_AD, options...)
+            @test p isa (isempty(options) ? BRMLaplaceProblem : BRMSparseLaplaceProblem)
             point = zeros(length(p.population))
             value, gradient = LogDensityProblems.logdensity_and_gradient(p, point)
             @test isfinite(value) && all(isfinite, gradient)
-            @test only(p.search.folds) > 0
-            @test only(p.search.stop) in (:tol, :floor)
-            @test sort(p.u[p.integrated]) ≈ [-19 / 20, 29 / 20] atol=1e-9
+            if p isa BRMSparseLaplaceProblem
+                @test only(p.search.folds) > 0
+                @test only(p.search.stop) in (:tol, :floor)
+            else
+                @test p.folds == 1
+            end
+            block = p isa BRMSparseLaplaceProblem ? p.integrated :
+                only(p.model.view.subject_coordinates)
+            @test sort(p.u[block]) ≈ [-19 / 20, 29 / 20] atol=1e-9
             @test gradient[coordinate(p, :mu_Intercept)] ≈ 29 / 20 atol=1e-8
         end
     end
 
     # Here the peak stays sharp at weight one. The intermediate rule must
     # neither stop the path early nor report a final mode.
-    p = brm_laplace_problem(corner_model([0.75]); ad_backend=NLME_AD, integrate=:g,
-        maxiter=50)
+    sharp = corner_model([0.75])
+    whole = brm_laplace_problem(sharp; ad_backend=NLME_AD, maxiter=50)
+    @test whole isa BRMLaplaceProblem
+    value = @test_logs((:warn, r"did not converge .*likelihood weight 1\.0 and"),
+        match_mode=:any, LogDensityProblems.logdensity(whole, zeros(2)))
+    @test value == -Inf
+    @test whole.unconverged == 1 && whole.nonfinite == 0
+
+    p = brm_laplace_problem(sharp; ad_backend=NLME_AD, integrate=:g, maxiter=50)
     pop = BRM._brm_spl_population(p, zeros(2))
     search = BRM._brm_spl_search(1, BRM._brm_lap_stages(false))
     r = BRM._brm_spl_follow!(p, pop, zeros(1), search)

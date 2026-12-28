@@ -144,9 +144,13 @@ are different observations of the same base law.
 | Known relative precision | `y .~ weighted.(Normal.(mu, sigma), aweights(w))` | Normal SD `sigma / sqrt(w)` per row |
 | Replicated or powered density | `y .~ weighted.(Normal.(mu, sigma), fweights(w))` | Base-law prediction with the density contribution raised to the weight |
 
-The reference identifies supported base families. Response bounds may be
-data columns. `interval_censored(x; upper=lloq)` inside a predictor has a
-separate meaning: it imputes a censored covariate.
+The reference identifies supported base families. In `truncated` and
+`censored`, use `nothing` to leave a side open. A lower `-Inf` or an upper
+`Inf` has the same effect. For example, `truncated.(Normal.(mu, sigma), 0.5, Inf)`
+keeps only the lower limit of 0.5. If the bounds are data columns, each
+row can have its own open side.
+
+Inside a predictor, `interval_censored(x; upper=lloq)` imputes a censored covariate.
 
 ## Mixtures and correlated outcomes
 
@@ -183,9 +187,40 @@ expression over data; a code outside `1:K` is refused when the model is bound.
 The laws are scalar and share one value support. Each row evaluates only the
 law its code selects, so an argument another law cannot take there is never
 read. `weighted`, `truncated`, `censored` and `interval_censored` apply to the
-selected law, and a `@plate` cell observes `y[i] .~ family_by.(code[i], ...)`
-the same way. Unlike a mixture, every row has one known law. RK supplies the
+selected law. Unlike a mixture, every row has one known law. RK supplies the
 density, gradient and pointwise likelihood; Stan also supplies predictive draws.
+
+A `@plate` cell observes its vector of rows the same way. Write the laws without
+dots there:
+
+```julia
+@plate for i in eachindex(y)
+    m = a .+ b .* x[i]
+    y[i] ~ family_by(code[i], Normal(m, s), Laplace(m, s))
+end
+```
+
+`RKBRMI` needs a vector of rows per cell. For a cell that observes one number,
+use `SBBRMI`, or write the response as a formula.
+
+One law can have bounds of its own. Only the rows its code selects are bounded.
+A law that no row selects does not restrict the response, and the order of its
+bounds is not checked:
+
+```julia
+y .~ family_by.(code, truncated.(Normal.(mu, s), 0, nothing), Normal.(mu, s))
+```
+
+`truncated` and `censored` work this way on both backends, also in a `@plate`
+cell. On Stan, a bound around the whole `family_by` cannot be combined with a
+`censored` law inside it. `RKBRMI` cannot yet fit three of these models:
+
+- A bound column of one law holds `Inf`. The gradient can be `NaN`.
+- `truncated` is around the `family_by` and around one of its laws. The gradient
+  can be `NaN`.
+- The bounded law is `NegativeBinomial2`. The density throws an error.
+
+Use `SBBRMI` for them.
 
 For the weighted Poisson and `NegativeBinomial2` model above, `brm_start(rk)`
 can use the data to initialize an RKBRMI fit even when every row selects

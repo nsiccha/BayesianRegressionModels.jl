@@ -2703,8 +2703,10 @@ function generative_plan(plan::GenerativePlan, new_df;
     # The builder and the fitted terms below read one copy of the new columns.
     new_df = _brm_owned_data(new_df)
     brmi = Base.invokelatest(plan.builder,new_df)
-    sb = SBBRMI(brmi;mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=selected,
-                _frozen_preproc=isempty(fitted) ? nothing : fitted, _replay=true)
+    sb = _brm_with_stan_replay() do
+        SBBRMI(brmi;mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=selected,
+               _frozen_preproc=isempty(fitted) ? nothing : fitted, _replay=true)
+    end
     _generative_plan(_sb_keep_fitted_terms(sb,fitted,new_df),plan.builder,cv_groups)
 end
 
@@ -5904,9 +5906,7 @@ function _sb_emit_family_by_scalar!(stmts, data, target, law)
         call = (; name=rhs.args[1], args=rhs.args[2:end])
         lower = isnothing(c.lower) ? nothing : _sb_effect_prior_arg(c.lower)
         upper = isnothing(c.upper) ? nothing : _sb_effect_prior_arg(c.upper)
-        # An infinite bound is an open end, as in `Distributions.truncated`.
-        lower isa Real && lower == -Inf && (lower = nothing)
-        upper isa Real && upper == Inf && (upper = nothing)
+        lower, upper = _sb_open_bounds(lower, upper)
         truncation = c.kind === :truncated ? (!isnothing(lower), !isnothing(upper)) :
             (false, false)
         push!(descriptions, (; family=_sb_mixture_component_selector(c.base, call),
@@ -11823,6 +11823,8 @@ _sb_predictor_term!(stmts, data, ::typeof(interval_censored), t;
         (; lower=Float64(lower), lower_key, upper_key, exact_index_key,
            interval_index_key),
         (x_name, upper_name), true))
+    _sb_record_latent_rows!(data, :interval_censored, (x_name, upper_name),
+        (_sb_censoring_limits((x_name, upper_name), x_raw, upper_raw),))
 
     loc, scale = _sb_me_latent_args(term_overrides, t)
     push!(stmts, :($col_name ~ _sb_interval_censored_predictor(;
@@ -12664,7 +12666,8 @@ end
 # An `ar`/`dar` path, an exact `gp` and an `me` covariate have one latent value
 # per fitted row, in row order. So the draws of the fit belong to the values the
 # term read there, which this record keeps for `reprocess` to compare: the
-# program itself places a latent value by its row alone.
+# program itself places a latent value by its row alone. An `interval_censored`
+# covariate has one per censored row, so its record is the limit of each such row.
 # A frozen re-emission on other rows (a rebuilt plan) is held to the fit's.
 function _sb_record_latent_rows!(data, term::Symbol, sources::Tuple, columns::Tuple)
     key = Symbol(:__sb_latent_rows__, term, :_, join(sources, "_"))
@@ -12679,25 +12682,51 @@ end
 # a Gaussian process that process (its Cholesky factor is lower triangular).
 function _sb_check_latent_rows(e::PreprocEntry, columns::Tuple)
     term = e.const_.term
-    spelled = "`$term($(join(e.raw_ref, ", ")))`"
+    spelled = term === :interval_censored ?
+        "`interval_censored($(e.raw_ref[1]); upper=$(e.raw_ref[2]))`" :
+        "`$term($(join(e.raw_ref, ", ")))`"
     all(raw -> raw isa AbstractVector, columns) || error(
         "sbimpl: reprocess: the columns of $spelled must be vectors")
     all(zip(columns, e.const_.columns)) do (raw, fitted)
         n = length(raw)
         n <= length(fitted) && all(i -> isequal(raw[i], fitted[i]), 1:n)
     end && return nothing
-    path = term in (:ar, :dar)
-    error("sbimpl: reprocess: $spelled holds one latent value per fitted ",
-        path ? "time" : "row", ", in the order of the fitted rows, and the new data has other ",
-        path ? "times. Its path does not carry to them, and a forecast of it is not " *
-               "supported. Keep the fitted times" :
-               "values of $(join(string.("`", e.raw_ref, "`"), ", ")). Its latent values " *
-               "do not carry to them. Keep the fitted rows",
-        " (or the first of them, in their order), or use ",
-        "`freeze_constants=false` to rebuild the term for a new fit.")
+    reason = if term in (:ar, :dar)
+        "holds one latent value per fitted time, in the order of the fitted rows, " *
+        "and the new data has other times. Its path does not carry to them, and a " *
+        "forecast of it is not supported. Keep the fitted times"
+    elseif term === :interval_censored
+        "holds one hidden value per censored row of the fit, between the limits of " *
+        "that row, and the new data has other censored rows or limits. Draws of the " *
+        "fit cannot predict them. Keep the fitted rows"
+    else
+        "holds one latent value per fitted row, in the order of the fitted rows, and " *
+        "the new data has other values of $(join(string.("`", e.raw_ref, "`"), ", ")). " *
+        "Its latent values do not carry to them. Keep the fitted rows"
+    end
+    error("sbimpl: reprocess: $spelled $reason (or the first of them, in their order), ",
+        "or use `freeze_constants=false` to rebuild the term for a new fit.")
 end
-_sb_replay_latent_columns(e::PreprocEntry, df) =
-    map(source -> _brm_df_column(df, source), e.raw_ref)
+function _sb_replay_latent_columns(e::PreprocEntry, df)
+    columns = map(source -> _brm_df_column(df, source), e.raw_ref)
+    e.const_.term === :interval_censored || return columns
+    (_sb_censoring_limits(e.raw_ref, columns...),)
+end
+
+# A censored row holds its limit, a measured row holds nothing. Compare in
+# Float64 just as _sb_interval_censored_predictor_plan does when it sets Jinterval.
+function _sb_censoring_limits(sources, x, upper)
+    _sb_real_vec(:interval_censored, sources[1], x)
+    _sb_real_vec(:interval_censored, sources[2], upper)
+    length(x) == length(upper) || error(
+        "sbimpl: reprocess: `$(sources[1])` and `$(sources[2])` must be vectors of one length")
+    limits = Vector{Union{Nothing,Float64}}(nothing, length(x))
+    for (i, (value, bound)) in enumerate(zip(x, upper))
+        limit = Float64(bound)
+        Float64(value) == limit && (limits[i] = limit)
+    end
+    limits
+end
 
 # `ar(time; p=1)` AR(1) residual submodel. Routes to `_sb_ar1`, which owns the
 # phi / epsilon parameters and returns the per-row u[t] as a single length-N
@@ -13497,7 +13526,10 @@ function _sb_likelihood!(stmts, target::Symbol, rhs::ExprColumn, data; needs_cdf
         fused = _sb_logit_likelihood!(stmts, target, f, args, data)
         fused === nothing || return fused
     end
-    _sb_lik_family!(stmts, target, f, args, kwargs, data)
+    emitted = _sb_lik_family!(stmts, target, f, args, kwargs, data)
+    # Without a wrapper every row observes an exact value.
+    needs_cdf || _sb_check_family_by_evidence(target, rhs, data)
+    emitted
 end
 
 # The logit of a probability the model writes as the logistic of `x`, as a Stan
@@ -14400,12 +14432,18 @@ function _sb_composed_family(wrapper, args)
     (; distribution=base, kind=_sb_cdf_support_kind(last(shape)))
 end
 
+# An infinite bound on its own side is an open end, as in
+# `Distributions.truncated`: a lower `-Inf` and an upper `Inf` are `nothing`. The
+# other infinity (a lower bound of `Inf`) leaves no values and stays a bound.
+_sb_open_bounds(lower, upper) = (_brm_open_endpoint(lower, -Inf) ? nothing : lower,
+                                 _brm_open_endpoint(upper, Inf) ? nothing : upper)
+
 function _sb_wrapper_bounds(wrapper, args, kwargs::NamedTuple)
     plan = _brm_response_modifier_plan(
         wrapper, args, kwargs; prefix="sbimpl")
     isnothing(plan) && error(
         "sbimpl: internal unsupported response modifier `$wrapper`")
-    plan.lower, plan.upper
+    _sb_open_bounds(plan.lower, plan.upper)
 end
 
 _sb_bound_data(x::Real, _data) = x
@@ -14580,8 +14618,11 @@ function _sb_lik_composed!(stmts, target, wrapper, producer,
     base.kind === :continuous && _sb_real_response!(data, target)
     lower, upper = _sb_wrapper_bounds(wrapper, args, kwargs)
 
-    isnothing(lower) && isnothing(upper) && error(
-        "sbimpl: `$wrapper` needs at least one non-`nothing` bound")
+    # `truncated(D, -Inf, Inf)` and `censored(D, -Inf, Inf)` are `D`. The modifier
+    # plan has refused a law that names no bound at all.
+    isnothing(lower) && isnothing(upper) &&
+        return _sb_likelihood!(stmts, target, base.distribution, data)
+    _sb_check_family_by_outer_bound(wrapper, target, base.distribution)
 
     validation_lower, validation_upper = wrapper === :censored ?
         (_sb_censored_validation_bound(lower, target, data),
@@ -14590,6 +14631,7 @@ function _sb_lik_composed!(stmts, target, wrapper, producer,
     _sb_validate_composed_support(wrapper, target, validation_lower,
                                   validation_upper, base.kind, data)
     _sb_emit_optional_family!(stmts, target, producer, base, lower, upper, data)
+    _sb_check_family_by_evidence(target, base.distribution, data; wrapper, lower, upper)
 end
 
 _sb_lik_family!(stmts, target, ::typeof(truncated), args, kwargs::NamedTuple, data) =
@@ -14609,6 +14651,7 @@ function _sb_lik_family!(stmts, target, ::typeof(interval_censored),
         "sbimpl: `interval_censored` requires exactly the `upper` keyword; ",
         "the response column is the interval lower endpoint")
     base = _sb_composed_family(:interval_censored, args)
+    _sb_check_family_by_outer_bound(:interval_censored, target, base.distribution)
     upper = kwargs.upper
     lower = get(data, target, nothing)
     _sb_validate_bounds(:interval_censored, target, lower, upper, data;
@@ -14635,6 +14678,8 @@ function _sb_lik_family!(stmts, target, ::typeof(interval_censored),
         push!(stmts, Expr(:call, :~, target, rhs))
         return nothing
     end
+    _sb_check_family_by_evidence(target, base.distribution, data;
+        wrapper=:interval_censored, lower=nothing, upper)
     _sb_mixture_membership_evidence!(stmts, target, native, :interval_censored,
                                      nothing, upper, base.kind, data)
     _sb_lik_stan_exprs!(stmts, target, :interval_censored,
@@ -15114,14 +15159,17 @@ end
 # generated family (`_sb_family_by_family`) whose arguments are the code and
 # every law's arguments, row by row, as for a mixture. Its CDF companions let
 # `weighted`, `censored`, `truncated` and `interval_censored` compose over it.
+# A law may itself be `truncated` or `censored`: its bounds follow its arguments.
 function _sb_lik_family!(stmts, target, ::typeof(family_by), args, data)
     length(args) >= 2 || error(
         "sbimpl: `$target ~ family_by(code, D1, D2, …)` takes a code and its laws")
-    code, components = first(args), args[2:end]
+    code = first(args)
+    bounded = map(enumerate(args[2:end])) do (k, law)
+        _sb_family_by_response_law(target, k, law)
+    end
+    components = map(law -> law.base, bounded)
     K = length(components)
     shapes = map(enumerate(components)) do (k, comp)
-        comp isa ExprColumn || error(
-            "sbimpl: law $k of `$target ~ family_by(…)` must be a distribution call")
         isempty(getkwargs(comp)) || error(
             "sbimpl: law $k of `$target ~ family_by(…)` takes no constructor keywords")
         shape = _brm_mixture_component_shape(comp)
@@ -15155,13 +15203,25 @@ function _sb_lik_family!(stmts, target, ::typeof(family_by), args, data)
             "sbimpl: `$target ~ family_by(…)` continuous response must contain only real values")
         response isa AbstractVector{<:AbstractFloat} || (data[target] = Float64.(response))
     end
+    foreach(enumerate(bounded)) do (k, law)
+        _sb_check_family_by_response_bounds(target, k, law, value, discrete, data)
+    end
     calls = map(comp -> _sb_composed_stan_call!(stmts, target, (; distribution=comp), data),
         components)
-    descriptions = Tuple((; family=_sb_mixture_component_selector(comp, call),
-                            n_args=length(call.args),
-                            int_positions=_sb_mixture_int_positions(getf(comp)))
-        for (comp, call) in zip(components, calls))
-    family = _sb_family_by_family(descriptions, discrete)
+    calls = map(zip(calls, bounded)) do (call, law)
+        bounds = (_sb_scalar_expr(b, data) for b in (law.lower, law.upper) if b !== nothing)
+        (; call..., args=Any[call.args..., bounds...])
+    end
+    descriptions = map(zip(components, calls, bounded)) do (comp, call, law)
+        n_bounds = count(!isnothing, (law.lower, law.upper))
+        n_args = length(call.args) - n_bounds
+        integers = _sb_mixture_int_positions(getf(comp))
+        plain = (; family=_sb_mixture_component_selector(comp, call), n_args,
+            int_positions=discrete ? (integers..., (n_args+1:n_args+n_bounds)...) : integers)
+        n_bounds == 0 ? plain : (; plain..., evidence=(; law.kind,
+            lower=law.lower !== nothing, upper=law.upper !== nothing))
+    end
+    family = _sb_family_by_family(Tuple(descriptions), discrete)
     rows = Expr(:call, :num_elements, target)
     actuals = Any[Expr(:call, brm_mixture_rows_int, code, rows)]
     for (description, call) in zip(descriptions, calls), (j, arg) in enumerate(call.args)
@@ -15175,6 +15235,107 @@ function _sb_lik_family!(stmts, target, ::typeof(family_by), args, data)
     push!(stmts, Expr(:call, :~, target, Expr(:call, family, actuals...)))
     nothing
 end
+
+# A law of a response's `family_by`: its base law, and the bounds of a
+# `truncated` or `censored` one without their open sides.
+function _sb_family_by_response_law(target, k, law)
+    prefix = "sbimpl: law $k of `$target ~ family_by(…)`"
+    law isa ExprColumn || error("$prefix must be a distribution call")
+    getf(law) in (truncated, censored) || return (; base=law, kind=:plain,
+        lower=nothing, upper=nothing)
+    plan = _brm_response_modifier_plan(law; prefix)
+    plan.base isa ExprColumn && !(getf(plan.base) in (truncated, censored)) || error(
+        "$prefix: `$(plan.kind)` takes one unbounded distribution call and its bounds")
+    lower, upper = _sb_open_bounds(plan.lower, plan.upper)
+    (; plan.base, plan.kind, lower, upper)
+end
+
+# A bound around a `family_by` reads each law's CDF. A censored law has point
+# masses at its limits, where `P(Y > y)` and `P(Y >= y)` differ, which the
+# continuous wrappers do not tell apart.
+# A law whose sides are all open is its base law here, as everywhere.
+_sb_check_family_by_outer_bound(wrapper, target, base) = nothing
+function _sb_check_family_by_outer_bound(wrapper, target, base::ExprColumn{typeof(family_by)})
+    for (k, component) in enumerate(getargs(base)[2:end])
+        law = _sb_family_by_response_law(target, k, component)
+        law.kind === :censored && !(law.lower === law.upper === nothing) &&
+            _sb_family_by_outer_bound_error(wrapper, k)
+    end
+end
+_sb_family_by_outer_bound_error(wrapper, k) = error(
+    "sbimpl: `$wrapper` around a `family_by` reads the CDF of every law, and law " *
+    "$k is `censored`; give that law all of its bounds, or leave it unbounded")
+
+# The rows law `k` scores, and its bounds on them.
+_sb_family_by_law_rows(k, code, n) = code isa AbstractVector ? findall(==(k), code) :
+    code == k ? collect(1:n) : Int[]
+_sb_family_by_law_bound(::Nothing, rows, data) = nothing
+function _sb_family_by_law_bound(bound, rows, data)
+    value = _sb_bound_data(bound, data)
+    value isa AbstractVector ? value[rows] : value
+end
+
+# The types and lengths of law `k`'s bounds are checked as a whole response's are:
+# the program reads every row of a bound column. Their order is checked on the
+# rows of the law, so not at all for a law without rows, which is never evaluated.
+# What those rows observe is `_sb_check_family_by_evidence`'s to check.
+function _sb_check_family_by_response_bounds(target, k, law, code, discrete, data)
+    law.lower === nothing && law.upper === nothing && return
+    _sb_validate_bounds(law.kind, target, law.lower, law.upper, data; check_order=false)
+    unobserved = Dict{Symbol,Any}()
+    _sb_validate_composed_support(law.kind, target, law.lower, law.upper,
+        discrete ? :discrete : :continuous, unobserved)
+    rows = _sb_family_by_law_rows(k, code, length(data[target]))
+    isempty(rows) && return
+    lower, upper = (_sb_family_by_law_bound(b, rows, data) for b in (law.lower, law.upper))
+    _sb_validate_bounds(law.kind, target, lower, upper, unobserved)
+end
+
+# Each row of a `family_by` response must be possible under its own law's bounds.
+# A row observes an exact value, unless an outer wrapper makes it an event: at a
+# limit of `censored` the event `Y <= lower` or `Y >= upper`, and under
+# `interval_censored` the event `y < Y <= upper`. An event need only meet the
+# law's bounds: the interval (0.2, 1.1] is evidence on a law bounded below by 0.5.
+_sb_check_family_by_evidence(target, base, data; kwargs...) = nothing
+function _sb_check_family_by_evidence(target, base::ExprColumn{typeof(family_by)}, data;
+        wrapper=nothing, lower=nothing, upper=nothing)
+    y = get(data, target, nothing)
+    y isa AbstractVector || return
+    code = _brm_data_value(first(getargs(base)))
+    discrete = eltype(y) <: Integer
+    at(bound::AbstractVector, i) = bound[i]
+    at(bound, i) = bound
+    outer_lower, outer_upper = (b === nothing ? nothing : _sb_bound_data(b, data)
+        for b in (lower, upper))
+    for (k, component) in enumerate(getargs(base)[2:end])
+        law = _sb_family_by_response_law(target, k, component)
+        law.lower === nothing && law.upper === nothing && continue
+        rows = _sb_family_by_law_rows(k, code, length(y))
+        los, his = (_sb_family_by_law_bound(b, rows, data) for b in (law.lower, law.upper))
+        for (j, i) in enumerate(rows)
+            lo, hi = something(at(los, j), -Inf), something(at(his, j), Inf)
+            L, U = at(outer_lower, i), at(outer_upper, i)
+            # Whether the law has mass at or below `x`, and at or above it.
+            below(x) = discrete ? x >= lo : x > lo
+            above(x) = discrete ? x <= hi : x < hi
+            if wrapper === :interval_censored
+                below(U) && y[i] < hi || _sb_family_by_impossible_event(target, i, k, law,
+                    "the interval ($(y[i]), $U]")
+            elseif wrapper === :censored && (y[i] == L || y[i] == U)
+                y[i] == L && below(L) || y[i] == U && above(U) ||
+                    _sb_family_by_impossible_event(target, i, k, law,
+                        y[i] == L ? "a value up to $L" : "a value from $U")
+            else
+                lo <= y[i] <= hi || error("sbimpl: `$(law.kind)` law $k of " *
+                    "`$target ~ family_by(…)`: response `$target` contains values " *
+                    "outside its bounds, the first in row $i")
+            end
+        end
+    end
+end
+_sb_family_by_impossible_event(target, i, k, law, event) = error(
+    "sbimpl: row $i of `$target` observes $event, which has probability zero under its " *
+    "`$(law.kind)` law $k of `family_by`")
 
 # Default: look up the Stan name from the table and emit
 # `target ~ <stan-name>(<lowered-args>...)` via `_sb_lik_stan!`. Families

@@ -86,7 +86,7 @@ end
         sd(field, gmrf((east[p], north[p]), time[p], channel[p])) ~ Exponential(1.0)
         length_scale(field, gmrf((east[p], north[p]), time[p], channel[p]), space) = 0.4
         length_scale(field, gmrf((east[p], north[p]), time[p], channel[p]), time) ~ LogNormal(0.7, 0.6)
-        y[p] ~ Normal(field, 0.2)
+        y[p] .~ Normal.(field, 0.2)
     end)
     @test issubset((:east, :north, :time, :channel, :y), formals(selector))
     # The law is a read: a slice beside a whole-vector read keeps them apart.
@@ -94,7 +94,7 @@ end
         field ~ 0 + gmrf((east[p], north[p]), time[p]; mesh=(vertices=xy, cells=triangles))
         length_scale(field, gmrf((east[p], north[p]), time[p]), time) ~
             LogNormal(log(maximum(time)), 0.6)
-        y[p] ~ Normal(field, 0.2)
+        y[p] .~ Normal.(field, 0.2)
     end)
     params = formals(whole)
     @test issubset((:east, :north, :y), params) && :time ∉ params

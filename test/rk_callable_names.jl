@@ -19,8 +19,8 @@ reader(data) = @brm data begin
     b ~ Exponential(1)
     @plate for i in eachindex(t)
         loc[i] = cell_decay(t[i], dose[i], exp(log_k))
+        y[i] .~ Normal.(loc[i], scale_alias(loc[i], a, b))
     end
-    y .~ Normal.(loc, scale_alias(loc, a, b))
 end
 
 fixed(data) = @brm data begin

@@ -232,6 +232,8 @@ function _rk_kernel_observation_law(scope, expression, kernel)
     kind === :interval_censored && (lower === nothing && upper !== nothing || error(
         "RK backend: kernel `$kernel` `interval_censored` takes `upper=` only; the " *
         "observed value is the interval's lower endpoint"))
+    kind === :interval_censored ||
+        _brm_refuse_empty_bounds(lower, upper, "RK backend: kernel `$kernel` `$kind`")
     base, (; kind, lower, upper)
 end
 

@@ -585,10 +585,9 @@ function _brmd_bound_value(x::BRMDescriptionComponent)
     value isa Real && isinf(value) ? -value : x
 end
 # A bound is a keyword or, when `position` is an index, that positional argument.
-function _brmd_bound_math(c,key,position,fallback)
-    positional=!isnothing(position) && length(c.arguments)>=position
-    haskey(c.keywords,key) || positional || return fallback
-    value=_brmd_bound_value(haskey(c.keywords,key) ? c.keywords[key] : c.arguments[position])
+_brmd_bound(c,key,position) = _brmd_bound_value(haskey(c.keywords,key) ? c.keywords[key] :
+    !isnothing(position) && length(c.arguments)>=position ? c.arguments[position] : nothing)
+function _brmd_bound_math(c,value,fallback)
     value isa Real && isinf(value) && return value<0 ? "-\\infty" : "\\infty"
     value===nothing ? fallback : brm_description_math(c,value)
 end
@@ -599,14 +598,19 @@ end
 # take keywords only, but a `@plate` cell on either backend takes both spellings
 # (`_brm_cell_bound_arguments`). After a family token, as in
 # `censored(normal, mu, s; lower=lo)`, every argument belongs to the family.
-function _brmd_bounds_math(c)
+function _brmd_bounds(c)
     token=!isempty(c.arguments) && _brmd_callable(first(c.arguments))
     named=haskey(c.keywords,:lower) || haskey(c.keywords,:upper)
     # Without the internal keywords of a latent through a bijection.
     n=length(last(_brmd_cell_bijection(c)).arguments)
     (token ? named : named ? n==1 : n in 2:3) || return nothing
     lower,upper=named ? (nothing,nothing) : (2,3)
-    _brmd_bound_math(c,:lower,lower,"-\\infty"),_brmd_bound_math(c,:upper,upper,"\\infty")
+    (; lower=_brmd_bound(c,:lower,lower),upper=_brmd_bound(c,:upper,upper))
+end
+function _brmd_bounds_math(c)
+    bounds=_brmd_bounds(c)
+    isnothing(bounds) ? nothing : (_brmd_bound_math(c,bounds.lower,"-\\infty"),
+        _brmd_bound_math(c,bounds.upper,"\\infty"))
 end
 _brmd_builtin_call(::typeof(truncated),c) = _brmd_truncation_fragment(c)
 
@@ -637,7 +641,7 @@ function _brmd_builtin_call(::typeof(interval_censored),c)
     if base isa BRMDescriptionReference
         return BRMDescriptionFragment(prose=(_brmd_text(c,:interval_censored_predictor),),covers=(c.id,))
     end
-    upper=_brmd_bound_math(c,:upper,2,"U_j")
+    upper=_brmd_bound_math(c,_brmd_bound(c,:upper,2),"U_j")
     BRMDescriptionFragment(prose=(_brmd_text(c,:interval_censored_response),),
         equations=("\\mathcal L_j=F("*upper*")-F(L_j)\\quad\\text{"*_brmd_text(c,:math_continuous)*"}",
             "\\mathcal L_j=F("*upper*")-F(L_j-1)\\quad\\text{"*_brmd_text(c,:math_integer)*"}"),covers=(c.id,))

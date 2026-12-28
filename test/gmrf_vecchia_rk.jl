@@ -341,7 +341,7 @@ end
     @test_throws Exception RKBRMI(@brm grouped begin
         @plate for p in groups(window)
             field ~ 0 + gmrf((east[p], north[p]), time[p]; neighbors=3)
-            y[p] ~ Normal(field, 0.2)
+            y[p] .~ Normal.(field, 0.2)
         end
     end)
     # Embedded Laplace does not integrate it; the field stays out of its latent blocks.

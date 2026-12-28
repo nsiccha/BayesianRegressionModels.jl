@@ -333,6 +333,17 @@ spelling's is refused. Regenerate the fixture by running the file against
 0.2.424 with `--write-fixture`. Run
 `julia --startup-file=no --project=test test/rk_fitted_state_smooth_terms.jl`.
 
+`rk_fitted_state_undotted_laws.jl` checks that a stored fit still opens where a
+new one is refused: a law without dots over a vector in a cell, with a computed
+scale or a vector bound, and a scalar law over a list of vectors.
+`fitted_state_programs/undotted_laws_0.3.160.jls` holds complete exports of the
+four models from BRM 0.3.160. Each opens on the fit's rows and on others, with the
+density and gradient of the formula written out or the inputs of the dotted model.
+The file also replays Stan fits of these models, built as before the refusal, onto
+their own rows and onto new groups. Regenerate the fixture by running
+the file against 0.3.160 with `--write-fixture`. Run
+`julia --startup-file=no --project=test test/rk_fitted_state_undotted_laws.jl`.
+
 `rk_fitted_state_explicit_declaration.jl` checks data-free replay of 0.2.x
 fitted states on explicit Julia-syntax 0.3 declarations and emitted programs:
 directional AST matching of left-nested `+`/`*` chains, positional per-entry
@@ -2832,7 +2843,11 @@ of the population line. On both the whole-model and the sparse target:
 - the sparse target's `search` record names each component's stop and counts
   its refused full steps.
 
-A second model puts four one-compartment units far from their data, where equal
+Plate models exercise the whole-model and sparse searches at a temporary
+corner. They check a smooth unit alongside two that reach corners, a moving
+second effect, and rejection at full weight when the corner persists.
+
+Another model puts four one-compartment units far from their data, where equal
 stages of the likelihood's weight land in one mode or another from one
 population point to the next. Both targets' modes match a much finer path in a
 closed-form copy of the density, along a line and at a point where a mode ceases

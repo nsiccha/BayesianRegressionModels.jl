@@ -12,18 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.189
+## 0.3.191
 
 - `RKBRMI` scores Bernoulli and Binomial responses with a probit link
   from the linear predictor. At a predictor of 9, an observed Bernoulli
   zero now contributes about −43.63 to the log density. Previously the
   probability rounded to 1 and the contribution was `-Inf`. Saved programs
   keep the same inverse-link name.
-- In BRM 0.3.187 and 0.3.188, a cloglog model could lose the predictor
-  through `q = p[rows]` followed by `y .~ Bernoulli.(q)`. We reproduced
-  this on 0.3.187. Version 0.3.188 kept the same scoring code and dependency
-  pins. When `p` rounded to 1, a zero could rule out a parameter value
-  with finite likelihood. At a predictor of 4 the correct contribution
+- In BRM 0.3.187 through 0.3.190, a cloglog model could lose the predictor
+  through `q = p[rows]` followed by `y .~ Bernoulli.(q)`. We reproduced this
+  on 0.3.187. Versions 0.3.188 through 0.3.190 kept the same scoring code
+  and dependency pins for models that accept this specification. When `p`
+  rounded to 1, a zero could rule out a parameter value with finite
+  likelihood. At a predictor of 4 the correct contribution
   is `-exp(4)` (about −54.60) on the log scale.
   `RKBRMI` now uses the predictor for these indexed observations, as it
   already did for `Bernoulli.(p)`. Other uses of `p` keep its probability.
@@ -49,6 +50,99 @@ instead of failing at run time.
   `ReactiveKernelsFlatPPL` (0.1.20 or later) and `JSON`, then use
   `write_flatppl(rk.model, rk_bound_plan(rk), destination; program=:generative)`
   or `program=:density`. Each export needs a new destination directory.
+- `SBBRMI` accepts a `truncated` or `censored` law inside a response's
+  `family_by`, as `RKBRMI` does. Each law has its own bounds, numbers or data
+  columns, and only the rows its code selects are checked against them.
+  Predictive draws stay inside the bounds of a truncated law.
+
+  ```julia
+  y .~ family_by.(code, truncated.(Normal.(mu, s), 0, nothing), Normal.(mu, s))
+  ```
+
+  A bound around the whole `family_by` reads the truncated law's CDF, and a
+  censored or interval row need only be possible under its law. Around a
+  `censored` law `SBBRMI` refuses such a bound. Existing Stan programs do not
+  change.
+- In a `@plate` cell, both backends accept a `truncated` or `censored` law
+  inside `family_by`. Both refused it before.
+- `RKBRMI` accepts the bounds of one law as keywords,
+  `truncated.(D; lower=0)`.
+- **Breaking:** A literal lower bound of `Inf` or upper bound of `-Inf` on a
+  `truncated` or `censored` law is now an error that names the side, for every
+  law. Some of these were errors before. `RKBRMI` built the others, such as a
+  Gamma with an upper `-Inf`, and an observed response then had a density of
+  `-Inf` everywhere. Write `nothing` for an open side.
+- **Breaking:** Such a bound is also an error when the data do not hold the
+  response. `RKBRMI` built some of these models. A missing response adds no
+  density, but no prediction can lie inside such bounds either.
+
+## 0.3.190
+
+- **Breaking:** `reprocess` on `SBBRMI` now checks which rows are censored
+  and their limits for `interval_censored(x; upper=u)`. Previously a new
+  censored row could inherit another row's hidden value by position.
+  Keep the fitted rows in order, or a prefix containing a censored row.
+  Measured values above the limit may change. Fitted draws cannot predict
+  new censored rows. Use `freeze_constants=false` to prepare a new fit.
+- **Breaking:** A scalar law over a list of vectors now fails even when
+  BRM cannot infer another argument's shape. With one vector per subject
+  in `loc`, `y .~ Normal.(loc, addprop(loc, a, b))` passes a vector to
+  each `Normal`. BRM already refused `y .~ Normal.(loc, 0.5)`. The same
+  check now covers `LocationScale`. Write the law in the cell that
+  computes `loc[i]`, or use a second cell.
+
+  ```julia
+  @plate for i in eachindex(y)
+      y[i] .~ Normal.(loc[i], addprop(loc[i], a, b))
+  end
+  ```
+
+  Both `RKBRMI(model)` and `SBBRMI(model)` check new fits. Open a stored
+  RK fit with its original declaration using `RKBRMI(builder(design), state)`.
+- **Breaking:** Inside a `@plate` cell, BRM now rejects an undotted scalar
+  law over a vector even when another argument has unknown shape, a cell
+  input is missing, or a bound is also a vector. Use dots for each entry
+  and pass the bounds by position.
+
+  ```julia
+  y[i] ~ Normal(loc[i], addprop(loc[i], a, b))                # refused now
+  y[i] .~ Normal.(loc[i], addprop(loc[i], a, b))
+  y[i] ~ censored(Normal(loc[i], 0.5); lower=lloq[i])         # refused now
+  y[i] .~ censored.(Normal.(loc[i], 0.5), lloq[i], nothing)
+  y[p] ~ Normal(field, 0.2)       # refused now, with `field ~ 0 + gmrf(...)` in the cell
+  y[p] .~ Normal.(field, 0.2)
+  ```
+
+  These edits preserve the density and coordinates. Scalar observations,
+  vector-valued families, custom laws and Stan's `normal(loc[i], s)`
+  keep their existing behavior. Stored fits still open and can replay
+  onto new groups.
+- Error messages now show positional bounds for dotted cell laws and
+  identify the lists used in wrappers and computed arguments. For a flat
+  response they suggest concatenating groups with `reduce(vcat, loc)`.
+- **Wrong result repaired.** `RKBRMI` could silently drop an impossible
+  bound on a Gaussian, Poisson or Student-t response. For example, it fitted
+  `y .~ truncated.(Normal.(mu, s), Inf, nothing)` as `y .~ Normal.(mu, s)`.
+  The formula check now rejects a lower `Inf` or an upper `-Inf` in
+  `truncated` and `censored` and names the offending side. Rebuilding a
+  stored fit with such a bound also fails. Correct the bound and refit.
+- `SBBRMI` now accepts a lower `-Inf` or an upper `Inf` as an open side of
+  `truncated` and `censored`, just like `nothing`. This works by position
+  and by keyword, in a formula and in a `@plate` cell. `RKBRMI` now also
+  accepts a literal lower `-Inf` in a formula.
+- `brm_description` now states a declared parameter's truncated prior once
+  on `RKBRMI`. On both backends the prior's support includes positional
+  bounds and omits open sides such as `upper=Inf`. This also applies to
+  `effect`, `sd` and length scale priors. A `family_by` prior's description
+  no longer repeats the declaration.
+
+## 0.3.189
+
+- The whole-model solver in `brm_laplace_problem` can now pass a sharp
+  corner that disappears as the likelihood weight increases. Previously
+  one unit could stall there and make the entire point score `-Inf` even
+  when every final mode was smooth. At full weight, each unit still has
+  to pass the usual convergence and curvature checks.
 
 ## 0.3.188
 

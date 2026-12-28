@@ -21,10 +21,12 @@
 #   each entry, so the body SBBRMI emits has the call marked
 #   (`_BRMInlineBody.julia`), as a model-scope value has.
 #
-# A cell the probe cannot evaluate (a name it cannot shape, a function that
-# fails on placeholders) gets no verdict from this pass. RKBRMI then runs the
-# statements as Julia does and Julia's own error appears at the first
-# evaluation.
+# A value the probe cannot compute (a name it cannot shape, a function that
+# fails on placeholders) is not known. When a backend is built for a new fit,
+# the cell's laws are still read: an undotted one is refused if Julia has none
+# of the arrays that are known, whatever the other arguments are. Nothing else
+# gets a verdict there. RKBRMI runs the statements as Julia does, and Julia's
+# own error appears at the first evaluation.
 #
 # The lowered cell (`_brm_plate_kernel`) drops each slice index and the dots of
 # a `.~` statement, so the plate keeps its authored statements
@@ -69,9 +71,29 @@ mutable struct _BRMCellReader
     # A deprecated `kernel(...) do` cell: only its arithmetic Julia does not
     # define is reported (user decision `1cqcuta`).
     arithmetic::Bool
+    # A new fit is being built (`_brm_julia_new_fit`): a value the probe cannot
+    # compute is not known, and the cell's other laws are read. `partial`: the
+    # cell has such a value. From there on only its laws are reported.
+    strict::Bool
+    partial::Bool
 end
 
 _brm_cell_reader() = get(task_local_storage(), _BRM_CELL_READER, nothing)
+
+# Whether the reader goes on without the value the probe failed on, as that of
+# a new fit does.
+_brm_cell_unknown!(::Nothing, _err) = false
+function _brm_cell_unknown!(reader::_BRMCellReader, err)
+    reader.strict && !(err isa InterruptException) || return false
+    reader.partial = true
+end
+# The value `read()` gives, or `missing` where the reader goes on without it.
+_brm_cell_input(read, reader) = try
+    read()
+catch err
+    _brm_cell_unknown!(reader, err) || rethrow()
+    missing
+end
 
 _brm_cell_parts(x::Expr) = Any[arg for arg in x.args if !(arg isa LineNumberNode)]
 # A statement's text as written: a latent through a bijection keeps its typed
@@ -124,7 +146,7 @@ function _BRMCellReader(key::Symbol, body::_BRMInlineBody)
     reader = _BRMCellReader(key, _BRMSyntaxIssue[], IdDict{Any,Any}(), IdDict{Any,Int}(),
         Symbol[], String[], Tuple{String,Int}[], Bool[], 0, IdDict{Any,String}(),
         IdDict{Any,Nothing}(), nothing, false, IdDict{Any,Any}(), IdDict{Any,Any}(),
-        IdDict{Any,Bool}(), IdDict{Any,Any}(), !body.follows_julia)
+        IdDict{Any,Bool}(), IdDict{Any,Any}(), !body.follows_julia, false, false)
     block = body.expression.args[2]
     lowered = Meta.isexpr(block, :block) ? block.args : Any[block]
     authored = isnothing(body.plate) ? () : get(body.plate, :statements, ())
@@ -203,6 +225,7 @@ end
 
 function _brm_cell_issue!(reader::_BRMCellReader, kind::Symbol, written, replacement,
         detail::String)
+    reader.partial && kind !== :law && return nothing
     position = reader.index
     text = _brm_cell_text(written)
     issue = _BRMSyntaxIssue(kind, position == 0 ? reader.key : reader.keys[position],
@@ -491,9 +514,18 @@ function _brm_cell_draw!(reader::_BRMCellReader, scope::_BRMScope, stmt::Expr)
     value = try
         _brm_interpret(law, scope)
     catch err
-        # A law the probe cannot build says nothing about an observation's
+        err isa InterruptException && rethrow()
+        if undotted && reader.strict
+            read = _brm_cell_unread_law(reader, scope, written_law, law)
+            detail = isnothing(read) ? nothing : !isnothing(read.detail) ? read.detail :
+                read.scalar && target isa AbstractArray ?
+                _brm_cell_entries_detail(authored.args[2], target, read.name) : nothing
+            isnothing(detail) || _brm_cell_law_issue!(reader, scope, authored, written_spec,
+                read.dotted, detail)
+        end
+        # A law the probe cannot build says nothing more about an observation's
         # statement; a latent's value is what the statements below read.
-        (latent || stored || err isa InterruptException) && rethrow()
+        (latent || stored) && rethrow()
         return nothing
     finally
         reader.broadcast = nothing
@@ -502,16 +534,11 @@ function _brm_cell_draw!(reader::_BRMCellReader, scope::_BRMScope, stmt::Expr)
     if undotted
         each = value isa Distributions.UnivariateDistribution && target isa AbstractArray
         if _brm_cell_laws(value) || each
-            detail = each ? "`$(_brm_cell_text(authored.args[2]))` has $(length(target)) " *
-                "$(length(target) == 1 ? "entry" : "entries"), and one draw of " *
-                "`$(nameof(typeof(value)))` is a number" :
+            detail = each ? _brm_cell_entries_detail(authored.args[2], target,
+                    nameof(typeof(value))) :
                 something(_brm_cell_law_detail(reader, law), "the law has array arguments")
-            respelled = _brm_cell_respelled(reader, written_law, law, each)
-            written_lhs = isnothing(written_spec) ? authored.args[2] :
-                Expr(:(::), authored.args[2],
-                    Expr(:call, written_spec.bijection, written_spec.total))
-            _brm_cell_issue!(reader, :law, authored,
-                Expr(:call, :.~, written_lhs, respelled), detail)
+            _brm_cell_law_issue!(reader, scope, authored, written_spec,
+                _brm_cell_respelled(reader, written_law, law, each), detail)
         end
     end
     if latent
@@ -527,6 +554,109 @@ function _brm_cell_draw!(reader::_BRMCellReader, scope::_BRMScope, stmt::Expr)
     end
     nothing
 end
+_brm_cell_entries_detail(lhs, target, family) = "`$(_brm_cell_text(lhs))` has " *
+    "$(length(target)) $(length(target) == 1 ? "entry" : "entries"), and one draw of " *
+    "`$family` is a number"
+# The statement `authored` with the dotted law `respelled`, as its advice.
+function _brm_cell_law_issue!(reader::_BRMCellReader, scope::_BRMScope, authored,
+        written_spec, respelled, detail)
+    lhs = isnothing(written_spec) ? authored.args[2] :
+        Expr(:(::), authored.args[2], Expr(:call, written_spec.bijection, written_spec.total))
+    _brm_cell_issue!(reader, :law, authored, Expr(:call, :.~, lhs,
+        _brm_cell_positional_bounds(scope.mod, respelled)), detail)
+end
+# A dotted cell law takes its arguments by position (`_brm_cell_draw`), its
+# bounds too.
+_brm_cell_positional_bounds(_mod, law) = law
+function _brm_cell_positional_bounds(mod, law::Expr)
+    law = Expr(law.head, (_brm_cell_positional_bounds(mod, arg) for arg in law.args)...)
+    _brm_is_broadcast_call(law) || return law
+    call = Expr(:call, first(law.args), last(law.args).args...)
+    names = _brm_julia_bound_arguments(_sb_cell_binding(mod, first(call.args)))
+    base, keywords = _brm_cell_positional(call), _brm_cell_keywords(call)
+    (isempty(keywords) || length(base) != 1 || !all(in(names), first.(keywords))) && return law
+    bounds = Dict{Symbol,Any}(keywords)
+    _brm_cell_dotted_call(first(call.args), only(base), (get(bounds, name, :nothing) for name in names)...)
+end
+
+# An undotted law of a cell that the probe could not evaluate as one call, read
+# argument by argument.
+struct _BRMCellLaw
+    # Why Julia has no such law, or `nothing` where all that is known allows it.
+    detail::Union{Nothing,String}
+    # The base family as written, and whether one draw of it is a number.
+    name::String
+    scalar::Bool
+    # The law as written with its dots, and whether it holds an array or a value
+    # that is not known, so that a law around it cannot keep it as one law.
+    dotted::Any
+    varies::Bool
+end
+
+# `law` with the arguments the probe can evaluate: a helper without a Julia
+# method (`addprop` of a Stan-only session), an absent response and a keyword
+# that `censored.` would pass whole each leave the others as they are. `nothing`
+# for what is no law of a Distributions family by name: StanBlocks' token form
+# `censored(normal, mu, sigma; lower=lo)`, a caller's own family, and a family
+# without a method for so many arguments, which the backends read themselves.
+function _brm_cell_unread_law(reader::_BRMCellReader, scope::_BRMScope, written, law)
+    Meta.isexpr(law, :call) && Meta.isexpr(written, :call) || return nothing
+    f = _sb_cell_binding(scope.mod, first(law.args))
+    args, texts = _brm_cell_positional(law), _brm_cell_positional(written)
+    kwargs, kwtexts = _brm_cell_keywords(law), _brm_cell_keywords(written)
+    length(args) == length(texts) && first.(kwargs) == first.(kwtexts) || return nothing
+    if _brm_is_law_wrapper(f)
+        isempty(args) && return nothing
+        base = _brm_cell_unread_law(reader, scope, first(texts), first(args))
+        isnothing(base) && return nothing
+        values = Any[_brm_cell_read(arg, scope) for arg in [args[2:end]; last.(kwargs)]]
+        array = findfirst(value -> value isa AbstractArray, values)
+        detail = !isnothing(base.detail) ? base.detail : isnothing(array) ? nothing :
+            "one `$(_brm_cell_text(first(written.args)))` takes one number in each place after its " *
+            "law, and would get $(_brm_julia_value_text(values[array]))"
+        return _BRMCellLaw(detail, base.name, base.scalar, _brm_cell_dotted_call(
+            first(written.args), base.dotted, texts[2:end]...,
+            _brm_cell_keyword_arguments(kwtexts)...), true)
+    end
+    _brm_julia_is_family(f) && !(f <: MixtureModel) &&
+        !isempty(methods(f, NTuple{length(args),Any})) || return nothing
+    laws = Any[_brm_cell_unread_law(reader, scope, text, arg) for (text, arg) in zip(texts, args)]
+    values = Any[isnothing(inner) ? _brm_cell_read(arg, scope) : _BRMLawOperand()
+        for (inner, arg) in zip(laws, args)]
+    arrays = map(value -> value isa AbstractArray && !_brm_cell_laws(value), values)
+    inner = findfirst(law -> !isnothing(law) && !isnothing(law.detail), laws)
+    detail = !isnothing(inner) ? laws[inner].detail :
+        any(arrays) && !_brm_julia_has_law(f, arrays, values) ?
+        "Julia has no `$(_brm_cell_text(first(written.args)))` of " *
+        _brm_julia_operands_text(values) : nothing
+    ordinal = f === Ordinal ? _brm_cell_ordinal_broadcast(scope.mod, written) : nothing
+    dotted = something(ordinal, _brm_cell_dotted_call(first(written.args),
+        (isnothing(read) ? _brm_cell_respelled(reader, text, arg, false) :
+            read.varies ? read.dotted : text for (read, text, arg) in zip(laws, texts, args))...,
+        _brm_cell_keyword_arguments(kwtexts)...))
+    scalar = Distributions.variate_form(Base.typename(f).wrapper) === Distributions.Univariate
+    _BRMCellLaw(detail, _brm_cell_text(first(written.args)), scalar, dotted,
+        any(arrays) || any(value -> value isa _BRMUnreadOperand, values) ||
+            any(law -> !isnothing(law) && law.varies, laws))
+end
+# One argument's value in the cell, or the mark of one the probe cannot compute.
+_brm_cell_read(arg, scope::_BRMScope) = try
+    _brm_interpret(arg, scope)
+catch err
+    err isa InterruptException && rethrow()
+    _BRMUnreadOperand()
+end
+_brm_cell_positional(call) = filter(!_sb_cell_keyword_argument, call.args[2:end])
+_brm_cell_keywords(call) = foldl(_sb_cell_keywords!,
+    filter(_sb_cell_keyword_argument, call.args[2:end]); init=Pair{Symbol,Any}[])
+_brm_cell_keyword_arguments(keywords) = isempty(keywords) ? Any[] :
+    Any[Expr(:parameters, (Expr(:kw, name, value) for (name, value) in keywords)...)]
+function _brm_cell_dotted_call(callee, operands...)
+    keywords = filter(_sb_cell_keyword_argument, collect(Any, operands))
+    Expr(:., callee, Expr(:tuple, keywords...,
+        filter(!_sb_cell_keyword_argument, collect(Any, operands))...))
+end
+
 # Why the innermost law call of `law` that Julia has no method for was refused.
 _brm_cell_law_detail(_reader, _law) = nothing
 function _brm_cell_law_detail(reader::_BRMCellReader, law::Expr)
@@ -558,6 +688,7 @@ function _brm_julia_cells!(state::_BRMJuliaValues, entries, resolved)
         _brm_is_plate_declaration(backing) || continue
         body = first(getargs(last(getargs(backing, 2))))
         reader = _BRMCellReader(key, body)
+        reader.strict = body.follows_julia && _brm_julia_new_fit(state)
         try
             task_local_storage(_BRM_CELL_READER, reader) do
                 Base.invokelatest(_brm_plate_cell_values, backing, state.probe; limit=1)

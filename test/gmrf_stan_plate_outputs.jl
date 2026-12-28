@@ -22,7 +22,7 @@ function gmrf_output_cell_model(input)
             sd(field, gmrf((east[rows[k]], north[rows[k]]), time[rows[k]])) = 1.2
             length_scale(field, gmrf((east[rows[k]], north[rows[k]]), time[rows[k]]), space) = 0.4
             length_scale(field, gmrf((east[rows[k]], north[rows[k]]), time[rows[k]]), time) = 1.7
-            y[rows[k]] ~ Normal(field .+ sum(offsets[k]), 0.2)
+            y[rows[k]] .~ Normal.(field .+ sum(offsets[k]), 0.2)
         end
     end
 end

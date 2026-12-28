@@ -10,7 +10,7 @@ import BridgeStan as BS
             sd(field, gmrf((east[p], north[p]), time[p])) ~ Exponential(0.7)
             length_scale(field, gmrf((east[p], north[p]), time[p]), space) ~ LogNormal(0.5, 0.8)
             length_scale(field, gmrf((east[p], north[p]), time[p]), time) ~ LogNormal(0.7, 0.6)
-            y[p] ~ Normal(field, 0.2)
+            y[p] .~ Normal.(field, 0.2)
         end
         @plate for q in groups(batch)
             field ~ 0 + gmrf((east[q], north[q]), time[q];
@@ -18,7 +18,7 @@ import BridgeStan as BS
             sd(field, gmrf((east[q], north[q]), time[q])) ~ Exponential(0.7)
             length_scale(field, gmrf((east[q], north[q]), time[q]), space) ~ LogNormal(0.5, 0.8)
             length_scale(field, gmrf((east[q], north[q]), time[q]), time) ~ LogNormal(0.7, 0.6)
-            other[q] ~ Normal(field, 0.2)
+            other[q] .~ Normal.(field, 0.2)
         end
     end
     sb = SBBRMI(model; mod=@__MODULE__)
@@ -32,12 +32,21 @@ import BridgeStan as BS
     @test length(unique(o.declaration.context for o in fields)) == 2
     roles = (:field, :sd, :spatial_length, :temporal_length)
     selections = map(fits) do fit
+        predictor = only(fit.predictors)
+        @test predictor.logical === :field
+        target, binding = only((key, b) for (key, b) in fit.bindings
+            if b.role === :parameter && b.family === :gmrf)
+        @test binding.term_predictor === predictor.emitted
+        owner = fit.bindings[predictor.emitted]
+        @test owner.role === :linear_predictor
+        @test owner.logical === predictor.logical
         selection = NamedTuple{roles}(map(roles) do role
             matches = [o for o in brm_outputs(descriptor; predictor=:field,
                 component=role, kind=:parameter) if o.declaration.context == fit.context]
             @test length(matches) == 1
             output = only(matches)
-            @test output.term === only(values(fit.bindings)).term_label
+            @test (output.declaration.context, output.declaration.target) == (fit.context, target)
+            @test output.term === binding.term_label
             @test output.predictors == (:field,)
             brm_output_coordinates(output, names)
         end)

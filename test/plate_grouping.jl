@@ -97,7 +97,7 @@ bound_lesion(data) = @brm data begin
     @plate for i in eachindex(log_CL)
         growth = sum(exp.(log_kg[events[i]]))
         location[i] = growth .* exp.(-exp(log_CL[i]) .* obs_time[obs[i]])
-        y[obs[i]] ~ censored(Normal(location[i], sigma); lower=obs_limit[obs[i]])
+        y[obs[i]] .~ censored.(Normal.(location[i], sigma), obs_limit[obs[i]], nothing)
     end
 end
 
