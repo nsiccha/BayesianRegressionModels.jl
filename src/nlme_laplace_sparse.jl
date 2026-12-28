@@ -512,6 +512,12 @@ function _brm_spl_preparation_point(backend, layout)
         setdiff(population, omega))
 end
 
+# The observations by the names the plan declares. Only a model whose roles
+# list another name lays itself out here, for the point that names it.
+_brm_spl_observations(backend, integrate, declarations) =
+    _brm_slap_observations(backend, () -> _brm_spl_preparation_point(backend,
+        _brm_spl_layout(backend, integrate; declarations)))
+
 # A row's computed scale must be strictly positive and fixed throughout the
 # conditional search. Carry nonnegativity as well: a data mask can be zero in
 # a variance contribution while a positive baseline keeps the sum positive.
@@ -677,7 +683,7 @@ function _brm_sparse_laplace_problem(backend::RKBRMI, integrate; ad_backend, tol
     public_backend = backend
     selected_records = _brm_spl_records(backend, integrate; declarations)
     backend, walks = _brm_laplace_field_backend(backend, _brm_spl_record_declaration.(selected_records))
-    observations = _brm_slap_observations(backend)
+    observations = _brm_spl_observations(backend, integrate, declarations)
     refusal = _brm_slap_response_refusal(backend, observations; sparse=true)
     refusal === nothing || _brm_nlme_error("brm_laplace_problem: integrate = " *
         "$(repr(Tuple(integrate))) needs every observation to be a regression row " *

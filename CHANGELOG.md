@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.193
+## 0.3.194
 
 - `brm_laplace_problem(...; integrate=...)` again accepts a model with a
   measured `AR1Normal` series. Since 0.3.46 it stopped with "observation `z`

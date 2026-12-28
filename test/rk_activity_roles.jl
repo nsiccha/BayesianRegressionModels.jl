@@ -949,13 +949,12 @@ end
     # Two rows one time step apart per subject, so both models are the same.
     rows = (; RAR.DF.subject, RAR.DF.x, t=repeat(1:2, 4), z=RAR.DF.yb)
     # Every selected name, each as often as the selection holds it.
-    selected(rk) = (o = BRM._brm_slap_observations(rk);
+    selected(rk, point...) = (o = BRM._brm_slap_observations(rk, point...);
         sort!([(r.response for r in o.responses)..., o.other...]))
+    unread() = error("matching names need no evaluation")
     # At intercept 0.2, slope -0.1 and phi = 2 logistic(0.3) - 1.
-    function pointwise(rk)
-        at = findfirst(==(:phi), coordinate_names(rk.model.layout))
-        BRM._rk_pointwise_values(BRM._rk_pointwise_query(rk), insert!([0.2, -0.1], at, 0.3))
-    end
+    at(rk) = insert!([0.2, -0.1], findfirst(==(:phi), coordinate_names(rk.model.layout)), 0.3)
+    pointwise(rk, u) = BRM._rk_pointwise_values(BRM._rk_pointwise_query(rk), u)
     phi = 2 / (1 + exp(-0.3)) - 1
     mean = 0.2 .- 0.1 .* RAR.DF.x
     exact = map(eachindex(rows.z)) do i
@@ -968,8 +967,9 @@ end
             roles = authored_roles(rk_bound_plan(mixed))
             @test Set(roles.observed) == Set((:ya, listed))
             @test :zy in roles.generated
-            @test selected(mixed) == [:ya, :z]
-            density = pointwise(mixed)
+            point = listed === :z ? unread : () -> at(mixed)
+            @test selected(mixed, point) == [:ya, :z]
+            density = pointwise(mixed, at(mixed))
             @test Set(keys(density)) == Set((:ya, :z))
             @test reduce(vcat, density.z) ≈ exact
             # One series beside a Normal response is no Gaussian model.
@@ -977,9 +977,11 @@ end
 
             # The series alone, with every row response generated.
             alone = RKBRMI(model(rows))
-            @test selected(alone) == [:z]
-            # The row structure has no term for a series, the sparse Laplace has.
-            @test occursin("observation `z`", something(
+            @test selected(alone, point) == [:z]
+            # The row structure has no term for a series, and says so without an
+            # evaluation. The sparse Laplace has one.
+            @test selected(alone) == [listed]
+            @test occursin("observation `$listed`", something(
                 BRM._brm_slap_response_refusal(alone), "no refusal"))
             for rk in (mixed, alone)
                 @test BRM._brm_slap_response_refusal(rk; sparse=true) === nothing
@@ -989,6 +991,35 @@ end
 
     # Without a series the roles already use the plan's names.
     plain = RKBRMI(RAR.shared(Base.structdiff(RAR.DF, NamedTuple{(:yb,)})))
-    @test selected(plain) == [:ya]
+    @test selected(plain) == selected(plain, unread) == [:ya]
     @test BRM._brm_nlme_gaussian_plan(plain.plan, (:ya,))
+end
+
+# A closed form with no value where its two rates are equal, as they are at the
+# zero unconstrained point and not at their prior medians.
+activity_rate_gap(a, b) = a == b ? error("no value where the rates are equal") : inv(a - b)
+
+@stestset "a series is named at the preparation point, not at zero" begin
+    model = @brm begin
+        ka ~ Normal(0.5, 1)
+        ke ~ Normal(-2, 1)
+        mu ~ 1 + x + (1 | subject)
+        phi ~ Uniform(-1, 1)
+        ya .~ Normal.(mu .+ activity_rate_gap(ka, ke), 0.5)
+        zy .~ Normal.(mu, 0.5)
+        @plate for p in groups(subject; order=t)
+            z[p] ~ AR1Normal(mu[p], 0.5, phi; time=t[p])
+        end
+    end
+    rk = RKBRMI(model((; RAR.DF.subject, RAR.DF.x, t=repeat(1:2, 4), RAR.DF.ya, z=RAR.DF.yb)))
+    n = length(coordinate_names(rk.model.layout))
+    query = BRM._rk_pointwise_query(rk)
+    @test_throws "no value where the rates are equal" BRM._rk_pointwise_values(query, zeros(n))
+    point = BRM._brm_spl_preparation_point(rk, BRM._brm_spl_layout(rk, (:subject,)))
+    @test all(isfinite, reduce(vcat, BRM._rk_pointwise_values(query, point).z))
+    chosen = BRM._brm_spl_observations(rk, (:subject,), nothing)
+    @test isempty(chosen.responses) && sort!(collect(chosen.other)) == [:ya, :z]
+    # The row structure refuses the model without evaluating it.
+    @test sort!(collect(BRM._brm_slap_observations(rk).other)) == [:ya, Symbol("z.y")]
+    @test BRM._brm_slap_response_refusal(rk) !== nothing
 end

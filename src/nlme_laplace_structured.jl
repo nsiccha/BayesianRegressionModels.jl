@@ -297,27 +297,27 @@ _brm_slap_other_observations(plan::_RKValuePlan) = sort!(collect(union(
 # The declaration lists include generated responses, even when they share a
 # predictor with a measured one. Use the bound program's activity once for
 # both eligibility and term construction.
-function _brm_slap_observations(backend::RKBRMI)
-    observed = _brm_slap_observed(backend)
-    responses = filter(o -> o.response in observed, _rk_regression(backend.plan).responses)
-    other = intersect(observed, _brm_slap_other_observations(backend.plan))
-    (; responses, other)
-end
-
-# The observed names, spelled as the plan declares them. RKPPL's roles list a
-# response that a submodel call observes by the submodel's own local (the `z`
-# of `z[p] ~ AR1Normal(…)` is `z.y`), which the plan does not declare. The
-# pointwise query names every observation as the model does and holds no
-# generated response. Its names take one evaluation, so only a model with an
-# undeclared name asks.
-function _brm_slap_observed(backend::RKBRMI)
+#
+# RKPPL's roles list a response that a submodel call observes by the submodel's
+# own local (the `z` of `z[p] ~ AR1Normal(…)` is `z.y`), which the plan does not
+# declare. Such a response is no regression row, so without `point` it stays in
+# `other` as listed and nothing is evaluated. The sparse Laplace needs the
+# declared name. The pointwise query names every observation as the model does
+# and holds no generated response; reading its names takes one evaluation, at
+# the packed point `point()`, where the model must have a value.
+function _brm_slap_observations(backend::RKBRMI, point=nothing)
     observed = Set{Symbol}(_rk_bound_roles(backend).observed)
     plan = backend.plan
-    declared = union(Set{Symbol}(_rk_observed_names(plan)), _brm_slap_other_observations(plan),
-        (o.response for o in _rk_regression(plan).responses))
-    issubset(observed, declared) && return observed
-    point = zeros(length(_rk_layout_coordinate_names(backend)))
-    union!(observed, keys(_rk_pointwise_values(_rk_pointwise_query(backend), point)))
+    rows = _rk_regression(plan).responses
+    cells = _brm_slap_other_observations(plan)
+    undeclared = setdiff(observed, _rk_observed_names(plan), cells, (o.response for o in rows))
+    if !isempty(undeclared) && point !== nothing
+        query = _rk_pointwise_query(backend)
+        union!(observed, keys(_rk_pointwise_values(query, point())))
+        empty!(undeclared)
+    end
+    (; responses=filter(o -> o.response in observed, rows),
+        other=union!(intersect(observed, cells), undeclared))
 end
 
 # Why a model has no row structure, or `nothing` when it has one.
