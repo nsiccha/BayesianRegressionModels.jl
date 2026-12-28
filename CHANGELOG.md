@@ -109,16 +109,70 @@ instead of failing at run time.
   import alias there, or a path from the family's module or from `Main`. If it
   cannot verify a reference, it prints the family without the `$`. In that
   case reading the model back may fail.
-- `brm_laplace_problem(...; integrate=...)` again accepts a model with a
-  measured `AR1Normal` series. Since 0.3.46 it stopped with "observation `z`
-  has no term in the row-structured Laplace". ReactiveKernelsPPL's roles list
-  such a response as `z.y`, after the local its AR(1) submodel returns, and
-  BRM looked for `z`. A series written as a `@scan` in the cell was not
-  affected.
-- `brm_nlme_model` no longer takes a model with a measured `AR1Normal` series
-  beside `Normal` responses for a Gaussian one. It then asked for the series'
-  Normal parameters, which ReactiveKernelsPPL refuses ("`:observations` has no
-  named distribution parameters for `z`").
+- `brm_laplace_problem(...; integrate=...)` again accepts a measured
+  `AR1Normal` series. Since 0.3.46 it could stop with "observation `z`
+  has no term in the row-structured Laplace". ReactiveKernelsPPL 0.2.165
+  lists this observation as `z.y` in its roles and as `z` in the pointwise
+  query. BRM now checks the pointwise names when a role names a response
+  absent from the plan. A series written as a `@scan` in the cell was
+  unaffected.
+- `brm_nlme_model` now uses the observed responses in the pointwise query
+  to decide whether the model is Gaussian. With a measured `AR1Normal`
+  series beside `Normal` responses it used to ask for the series' Normal
+  parameters and stop with "`:observations` has no named distribution
+  parameters for `z`".
+- `brm_nlme_view` and `brm_nlme_model` now find the unit of each row of a
+  `@plate` result from the random effects its cells read, such as `eta[i]`
+  or `eta[k[i]]` with `k` a data column. Previously, another part of the law
+  or the order of the data could decide. Where that was wrong,
+  `brm_nlme_model` refused the model ("effect coordinates owned by another
+  subject"), and `brm_nlme_view` silently gave missing entries of a `mi(a)`
+  law to the wrong units. This could happen with equally long tables
+  (`pred .+ dev[device]`), reordered rows or a plate with as many values
+  as rows but several values in some cells. For example, with `loc = pred .+ x`
+  and cells of lengths 2, 0, 1 and 1, only `brm_nlme_view` accepts the
+  model. `brm_nlme_model` still refuses it.
+  **Check past results** from 0.3.193 and earlier. Where the model might
+  read rows in a different order, check each missing entry's unit in
+  `view.subject`.
+- **Breaking:** BRM refuses a `mi(a)` law on the grouping column's rows
+  when it cannot trace the rows of the random effects in that law. The
+  message names the value and suggests a rewrite. This affects even valid
+  models whose helpers preserve row order.
+  - A function called without a dot on a whole vector, such as
+    `loc = double(eta)`, can reorder its rows. With `loc = reverse(eta)`,
+    `brm_nlme_view` previously assigned missing entries by position to
+    the wrong units. Write `2 .* eta` or `double.(eta)` with a function of
+    numbers. For a permutation, use a data column and write `eta[k]`.
+    Pass random effects as positional arguments. Even a dotted call passes
+    keywords whole. `addprop` needs no edit.
+  - For an index computed in a cell, such as `eta[k[i] + 1]`, prepare the
+    index in the data. To pick rows of a predictor before the `@plate`,
+    write `picked = eta[k]` and use `picked[i]` inside the cell.
+  - Keep each cell to a single unit and compute one number in each cell.
+    BRM may be unable to determine the length of a cell that contains a
+    loop or draw, calls a function that may return a vector, or reads a
+    component value without random effects. This also applies to cells of
+    several values joined by `reduce(vcat, pred)`.
+  - If a component indexes `mu[k]`, pass a data column as the index.
+    Compute expressions such as `5 .- k` in the data before calling it.
+  - If another package adds a submodel with `_rk_submodel_rhs!` that
+    reads random effects, express it as an `@brm function`.
+
+  For ordinary observations with uncertain row order, `brm_nlme_model`
+  measures which unit each density reads. After the preparation point, a
+  successful measurement uses one shifted baseline and two evaluations for
+  each of ⌈log₂ n⌉ splits of the n units. All measured responses share these
+  1 + 2⌈log₂ n⌉ extra evaluations. Diagnosing a refusal can take more.
+  Measurement can fail to identify a unit or find several. Even after it
+  succeeds, the locality check can reject a model when a unit's densities
+  cannot be computed from its own rows, as with `reverse(eta)`.
+- `brm_nlme_view` and `brm_nlme_model` now trace a component's returned
+  value in its own code. With a return such as `mu[k]`, the view could
+  give missing entries of a `mi(a)` law to the wrong units and
+  `brm_nlme_model` could refuse the model.
+- A table `mi(t)` read at the same index as a `@plate` result without
+  unit random effects stays a table. BRM previously refused the model.
 
 ## 0.3.193
 

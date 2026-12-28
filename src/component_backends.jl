@@ -614,8 +614,12 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # that input as a block over the caller's column (`_brm_nlme_records`).
     inputs = Dict{Symbol,Symbol}(input => name(value)
         for (input, value) in zip(formals, arguments) if value isa NamedColumn)
+    # The other arguments (`kin ~ f(subject, 2 .* eta)`), whose unit draws that view
+    # traces into the component.
+    expressions = Dict{Symbol,Any}(formals[i] => _brm_prepare_expr(arguments[i])
+        for i in used if !(arguments[i] isa NamedColumn))
     metadata = (; definition=component, source=instance, plan, entry, renames, row_cells,
-        coordinates, inputs, formals, replay)
+        coordinates, inputs, expressions, formals, replay)
     (; kind=:component, fit_inputs=outer_fits, labels, observed, component=metadata, law)
 end
 
