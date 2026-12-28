@@ -9,7 +9,7 @@ include("gmrf_preparation.jl")
             sd(field, gmrf((east[p], north[p]), time[p])) = 1.2
             length_scale(field, gmrf((east[p], north[p]), time[p]), space) = 0.4
             length_scale(field, gmrf((east[p], north[p]), time[p]), time) ~ LogNormal(0.5, 0.7)
-            y[p] ~ Normal(field, 0.2)
+            y[p] .~ Normal.(field, 0.2)
         end
     end
     operations = (BRM._named_op(raw) for (_, raw) in BRM._brm_operation_entries(model))

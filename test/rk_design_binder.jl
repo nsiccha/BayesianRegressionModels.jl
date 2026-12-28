@@ -45,7 +45,7 @@ pk(d) = @brm d begin
     @plate for i in eachindex(log_k)
         mu = curve(t[i], dose_time[i], dose_amount[i], log_k[i], log_V[i],
             log_F[doses[i]], baseline[bases[i]])
-        y[i] ~ censored(Normal(mu, sigma); lower=lloq[i])
+        y[i] .~ censored.(Normal.(mu, sigma), lloq[i], nothing)
         conc[i] = mu
     end
 end

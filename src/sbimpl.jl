@@ -2703,8 +2703,10 @@ function generative_plan(plan::GenerativePlan, new_df;
     # The builder and the fitted terms below read one copy of the new columns.
     new_df = _brm_owned_data(new_df)
     brmi = Base.invokelatest(plan.builder,new_df)
-    sb = SBBRMI(brmi;mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=selected,
-                _frozen_preproc=isempty(fitted) ? nothing : fitted, _replay=true)
+    sb = _brm_with_stan_replay() do
+        SBBRMI(brmi;mod=plan.model.mod,cv_groups,centered_groups,held_out,total_groups=selected,
+               _frozen_preproc=isempty(fitted) ? nothing : fitted, _replay=true)
+    end
     _generative_plan(_sb_keep_fitted_terms(sb,fitted,new_df),plan.builder,cv_groups)
 end
 
@@ -5904,9 +5906,7 @@ function _sb_emit_family_by_scalar!(stmts, data, target, law)
         call = (; name=rhs.args[1], args=rhs.args[2:end])
         lower = isnothing(c.lower) ? nothing : _sb_effect_prior_arg(c.lower)
         upper = isnothing(c.upper) ? nothing : _sb_effect_prior_arg(c.upper)
-        # An infinite bound is an open end, as in `Distributions.truncated`.
-        lower isa Real && lower == -Inf && (lower = nothing)
-        upper isa Real && upper == Inf && (upper = nothing)
+        lower, upper = _sb_open_bounds(lower, upper)
         truncation = c.kind === :truncated ? (!isnothing(lower), !isnothing(upper)) :
             (false, false)
         push!(descriptions, (; family=_sb_mixture_component_selector(c.base, call),
@@ -11823,6 +11823,8 @@ _sb_predictor_term!(stmts, data, ::typeof(interval_censored), t;
         (; lower=Float64(lower), lower_key, upper_key, exact_index_key,
            interval_index_key),
         (x_name, upper_name), true))
+    _sb_record_latent_rows!(data, :interval_censored, (x_name, upper_name),
+        (_sb_censoring_limits((x_name, upper_name), x_raw, upper_raw),))
 
     loc, scale = _sb_me_latent_args(term_overrides, t)
     push!(stmts, :($col_name ~ _sb_interval_censored_predictor(;
@@ -12664,7 +12666,8 @@ end
 # An `ar`/`dar` path, an exact `gp` and an `me` covariate have one latent value
 # per fitted row, in row order. So the draws of the fit belong to the values the
 # term read there, which this record keeps for `reprocess` to compare: the
-# program itself places a latent value by its row alone.
+# program itself places a latent value by its row alone. An `interval_censored`
+# covariate has one per censored row, so its record is the limit of each such row.
 # A frozen re-emission on other rows (a rebuilt plan) is held to the fit's.
 function _sb_record_latent_rows!(data, term::Symbol, sources::Tuple, columns::Tuple)
     key = Symbol(:__sb_latent_rows__, term, :_, join(sources, "_"))
@@ -12679,25 +12682,51 @@ end
 # a Gaussian process that process (its Cholesky factor is lower triangular).
 function _sb_check_latent_rows(e::PreprocEntry, columns::Tuple)
     term = e.const_.term
-    spelled = "`$term($(join(e.raw_ref, ", ")))`"
+    spelled = term === :interval_censored ?
+        "`interval_censored($(e.raw_ref[1]); upper=$(e.raw_ref[2]))`" :
+        "`$term($(join(e.raw_ref, ", ")))`"
     all(raw -> raw isa AbstractVector, columns) || error(
         "sbimpl: reprocess: the columns of $spelled must be vectors")
     all(zip(columns, e.const_.columns)) do (raw, fitted)
         n = length(raw)
         n <= length(fitted) && all(i -> isequal(raw[i], fitted[i]), 1:n)
     end && return nothing
-    path = term in (:ar, :dar)
-    error("sbimpl: reprocess: $spelled holds one latent value per fitted ",
-        path ? "time" : "row", ", in the order of the fitted rows, and the new data has other ",
-        path ? "times. Its path does not carry to them, and a forecast of it is not " *
-               "supported. Keep the fitted times" :
-               "values of $(join(string.("`", e.raw_ref, "`"), ", ")). Its latent values " *
-               "do not carry to them. Keep the fitted rows",
-        " (or the first of them, in their order), or use ",
-        "`freeze_constants=false` to rebuild the term for a new fit.")
+    reason = if term in (:ar, :dar)
+        "holds one latent value per fitted time, in the order of the fitted rows, " *
+        "and the new data has other times. Its path does not carry to them, and a " *
+        "forecast of it is not supported. Keep the fitted times"
+    elseif term === :interval_censored
+        "holds one hidden value per censored row of the fit, between the limits of " *
+        "that row, and the new data has other censored rows or limits. Draws of the " *
+        "fit cannot predict them. Keep the fitted rows"
+    else
+        "holds one latent value per fitted row, in the order of the fitted rows, and " *
+        "the new data has other values of $(join(string.("`", e.raw_ref, "`"), ", ")). " *
+        "Its latent values do not carry to them. Keep the fitted rows"
+    end
+    error("sbimpl: reprocess: $spelled $reason (or the first of them, in their order), ",
+        "or use `freeze_constants=false` to rebuild the term for a new fit.")
 end
-_sb_replay_latent_columns(e::PreprocEntry, df) =
-    map(source -> _brm_df_column(df, source), e.raw_ref)
+function _sb_replay_latent_columns(e::PreprocEntry, df)
+    columns = map(source -> _brm_df_column(df, source), e.raw_ref)
+    e.const_.term === :interval_censored || return columns
+    (_sb_censoring_limits(e.raw_ref, columns...),)
+end
+
+# A censored row holds its limit, a measured row holds nothing. Compare in
+# Float64 just as _sb_interval_censored_predictor_plan does when it sets Jinterval.
+function _sb_censoring_limits(sources, x, upper)
+    _sb_real_vec(:interval_censored, sources[1], x)
+    _sb_real_vec(:interval_censored, sources[2], upper)
+    length(x) == length(upper) || error(
+        "sbimpl: reprocess: `$(sources[1])` and `$(sources[2])` must be vectors of one length")
+    limits = Vector{Union{Nothing,Float64}}(nothing, length(x))
+    for (i, (value, bound)) in enumerate(zip(x, upper))
+        limit = Float64(bound)
+        Float64(value) == limit && (limits[i] = limit)
+    end
+    limits
+end
 
 # `ar(time; p=1)` AR(1) residual submodel. Routes to `_sb_ar1`, which owns the
 # phi / epsilon parameters and returns the per-row u[t] as a single length-N
@@ -14400,12 +14429,18 @@ function _sb_composed_family(wrapper, args)
     (; distribution=base, kind=_sb_cdf_support_kind(last(shape)))
 end
 
+# An infinite bound on its own side is an open end, as in
+# `Distributions.truncated`: a lower `-Inf` and an upper `Inf` are `nothing`. The
+# other infinity (a lower bound of `Inf`) leaves no values and stays a bound.
+_sb_open_bounds(lower, upper) = (_brm_open_endpoint(lower, -Inf) ? nothing : lower,
+                                 _brm_open_endpoint(upper, Inf) ? nothing : upper)
+
 function _sb_wrapper_bounds(wrapper, args, kwargs::NamedTuple)
     plan = _brm_response_modifier_plan(
         wrapper, args, kwargs; prefix="sbimpl")
     isnothing(plan) && error(
         "sbimpl: internal unsupported response modifier `$wrapper`")
-    plan.lower, plan.upper
+    _sb_open_bounds(plan.lower, plan.upper)
 end
 
 _sb_bound_data(x::Real, _data) = x
@@ -14580,8 +14615,10 @@ function _sb_lik_composed!(stmts, target, wrapper, producer,
     base.kind === :continuous && _sb_real_response!(data, target)
     lower, upper = _sb_wrapper_bounds(wrapper, args, kwargs)
 
-    isnothing(lower) && isnothing(upper) && error(
-        "sbimpl: `$wrapper` needs at least one non-`nothing` bound")
+    # `truncated(D, -Inf, Inf)` and `censored(D, -Inf, Inf)` are `D`. The modifier
+    # plan has refused a law that names no bound at all.
+    isnothing(lower) && isnothing(upper) &&
+        return _sb_likelihood!(stmts, target, base.distribution, data)
 
     validation_lower, validation_upper = wrapper === :censored ?
         (_sb_censored_validation_bound(lower, target, data),

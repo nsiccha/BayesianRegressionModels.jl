@@ -436,7 +436,7 @@ from its rows, and its term hyperparameters are its own:
     field ~ 0 + gmrf((east[p], north[p]), time[p], channel[p];
         mesh=(vertices=xy, cells=triangles), cor=Omega)
     sd(field, gmrf((east[p], north[p]), time[p], channel[p])) ~ Exponential(0.7)
-    y[p] ~ Normal(field, 0.2)
+    y[p] .~ Normal.(field, 0.2)
 end
 ```
 

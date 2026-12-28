@@ -57,16 +57,57 @@ end
     @test !occursin("normal(" * latent_name * ",", code) # no error-in-variable likelihood
     @test length(findall("conc", code)) > 3
 
+    # One hidden value per censored row, between that row's limits: a frozen
+    # replay keeps the fitted censored rows and limits, or the first of them.
+    first_rows(n) = map(c -> c[1:n], ICP_DF)
+    @test reprocess(sb, ICP_DF).data == sb.data
+    leading = reprocess(sb, first_rows(4))
+    @test leading.data[upper_key] == [0.25, 0.4]
+    @test leading.data[interval_index_key] == [2, 4]
+    # A measured value belongs to no hidden one.
+    measured = reprocess(sb, merge(ICP_DF, (; conc=[0.9, 0.25, 1.1, 0.4, 2.0, 0.15])))
+    @test measured.data[exact_key] == [0.9, 1.1, 2.0]
+    @test measured.data[upper_key] == sb.data[upper_key]
+
     changed = merge(ICP_DF, (;
         conc=[0.1, 0.3, 1.4, 0.5, 2.0, 0.2],
         lloq=[0.1, 0.3, 0.4, 0.5, 0.15, 0.2],
     ))
-    replay = reprocess(sb, changed)
-    @test replay.data[exact_key] == [1.4, 2.0]
-    @test replay.data[lower_key] == [0.0, 0.0, 0.0, 0.0]
-    @test replay.data[upper_key] == [0.1, 0.3, 0.5, 0.2]
-    @test replay.data[exact_index_key] == [3, 5]
-    @test replay.data[interval_index_key] == [1, 2, 4, 6]
+    refused = ["`interval_censored(conc; upper=lloq)` holds one hidden value per censored row",
+               "cannot predict them", "freeze_constants=false"]
+    for other in (changed, map(reverse, ICP_DF),
+                  # the same censored rows, one with another limit
+                  merge(ICP_DF, (; conc=[0.7, 0.3, 1.2, 0.4, 1.8, 0.15],
+                                   lloq=[0.25, 0.3, 0.4, 0.4, 0.15, 0.15])),
+                  # one censored row was measured, all of them, or a row more
+                  merge(ICP_DF, (; conc=[0.7, 0.5, 1.2, 0.4, 1.8, 0.15])),
+                  merge(ICP_DF, (; conc=[0.7, 0.5, 1.2, 0.8, 1.8, 0.5])),
+                  map(c -> [c; c[1]], ICP_DF))
+        @test_throws refused reprocess(sb, other)
+    end
+    @test_throws refused reprocess(sb, changed; resample_groups=[:subject])
+    @test reprocess(sb, ICP_DF; resample_groups=[:subject]).data[upper_key] == sb.data[upper_key]
+
+    # Stan sees a tie in both cases. The first adds a censored row, the
+    # second preserves the fitted rows and limits.
+    conc = BigFloat.(ICP_DF.conc)
+    conc[1] = nextfloat(BigFloat(ICP_DF.lloq[1]))
+    rounded = merge(ICP_DF, (; conc))
+    @test_throws refused reprocess(sb, rounded)
+    @test reprocess(sb, rounded; freeze_constants=false).data[interval_index_key] == [1, 2, 4, 6]
+    lloq = BigFloat.(ICP_DF.lloq)
+    lloq[2] = prevfloat(lloq[2])
+    @test reprocess(sb, merge(ICP_DF, (; lloq))).data[interval_index_key] == [2, 4, 6]
+
+    refit = reprocess(sb, changed; freeze_constants=false)
+    @test refit.data[exact_key] == [1.4, 2.0]
+    @test refit.data[lower_key] == [0.0, 0.0, 0.0, 0.0]
+    @test refit.data[upper_key] == [0.1, 0.3, 0.5, 0.2]
+    @test refit.data[exact_index_key] == [3, 5]
+    @test refit.data[interval_index_key] == [1, 2, 4, 6]
+    # The rows of the new fit are the ones a later replay is held to.
+    @test reprocess(refit, changed).data[upper_key] == refit.data[upper_key]
+    @test_throws refused reprocess(refit, ICP_DF)
 end
 
 @testset "bounded latent predictor has finite density and gradient" begin

@@ -18,7 +18,7 @@ include("gmrf_plate_replay.jl")
                 sd(field, gmrf((east[p], north[p]), time[p], channel[p])) ~ Exponential(hyper)
                 length_scale(field, gmrf((east[p], north[p]), time[p], channel[p]), space) = 0.4
                 length_scale(field, gmrf((east[p], north[p]), time[p], channel[p]), time) = 1.7
-                y[p] ~ Normal(field, 0.2)
+                y[p] .~ Normal.(field, 0.2)
             end
         end
         # An outer data matrix with the same name must not turn the local

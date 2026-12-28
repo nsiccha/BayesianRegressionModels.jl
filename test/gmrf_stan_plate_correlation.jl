@@ -19,7 +19,7 @@ function gmrf_stan_plate_correlations(; shadow=false)
                 sd(field, gmrf((east[p], north[p]), time[p], channel[p])) ~ Exponential(0.7)
                 length_scale(field, gmrf((east[p], north[p]), time[p], channel[p]), space) = 0.4
                 length_scale(field, gmrf((east[p], north[p]), time[p], channel[p]), time) = 1.7
-                y[p] ~ Normal(field, 0.2)
+                y[p] .~ Normal.(field, 0.2)
             end
         end
         rows = local_correlation && shadow ? input :
