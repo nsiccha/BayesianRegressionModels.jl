@@ -2608,10 +2608,13 @@ _BRMFrozenReplay(training, resample) = _BRMFrozenReplay(training, resample, noth
 const _BRM_FROZEN_REPLAY = :BayesianRegressionModels_frozen_replay
 
 _brm_frozen_replay() = get(task_local_storage(), _BRM_FROZEN_REPLAY, nothing)
-Base.@nospecializeinfer function _brm_with_frozen_replay(@nospecialize(f), frozen::_BRMFrozenReplay)
+# `f(args...)` in the scope of `frozen`. Pass a model in `args`: a closure over it
+# compiles again for every model, since its type spells the model's columns.
+Base.@nospecializeinfer function _brm_with_frozen_replay(@nospecialize(f), frozen::_BRMFrozenReplay,
+        @nospecialize(args...))
     previous = _brm_enter_task_local!(_BRM_FROZEN_REPLAY, frozen)
     try
-        return f()
+        return f(args...)
     finally
         _brm_leave_task_local!(_BRM_FROZEN_REPLAY, previous)
     end
@@ -2687,11 +2690,11 @@ function _brm_fit_input_source(name::Symbol, values)
     _brm_fit_source(name, values)
 end
 
-# Whether the fits of data column `name` are the training data's.
-function _brm_fit_frozen(name::Symbol)
+# A grouping may take new levels even when a predictor reads the same column.
+function _brm_fit_frozen(name::Symbol; predictor=false)
     frozen = _brm_frozen_replay()
     frozen === nothing && return false
-    name in frozen.resample && return false
+    !predictor && name in frozen.resample && return false
     frozen.fits !== nothing || haskey(frozen.training, name)
 end
 
@@ -2707,6 +2710,33 @@ function _brm_fitted(fit, tag::Symbol, name::Symbol, values)
     end
 end
 _brm_fitted_levels(name::Symbol, values) = _brm_fitted(_brm_fit_levels, :levels, name, values)
+
+# A factor's coefficients stay fixed when the grouping of the same name is
+# redrawn. In an ordinary fit both can share :levels. Once they diverge, keep
+# :levels for the group and preserve the predictor's levels on every re-export.
+# :factor_levels (unwrapped values) and :observed_levels belong only to predictors.
+function _brm_predictor_levels(fit, tag::Symbol, name::Symbol, values; optional=false)
+    frozen = _brm_frozen_replay()
+    frozen === nothing && return fit(values)
+    key = (tag, name)
+    separate = (:predictor_levels, name)
+    if frozen.fits !== nothing
+        tag === :levels && haskey(frozen.fits, separate) && (key = separate)
+        # Older states can lack a slope's fit. As before, plan on the rows
+        # and let the program comparison refuse a changed set of coefficients.
+        optional && !haskey(frozen.fits, key) && return fit(values)
+    end
+    output = tag === :levels && name in frozen.resample ? separate : key
+    _brm_frozen_fit(frozen, key; output) do
+        fit(get(frozen.training, name, values))
+    end
+end
+_brm_predictor_levels(name::Symbol, values) =
+    _brm_predictor_levels(_brm_fit_levels, :levels, name, values)
+# The sorted string levels of `factor(name)`, whose first one is the default
+# reference.
+_brm_fitted_string_levels(name::Symbol, values) = _brm_predictor_levels(
+    raw -> _brm_fit_levels(_brm_factor_values(raw)), :factor_levels, name, values; optional=true)
 
 # The plain grouping columns a shared `|ID|` names, in appearance order: more
 # than one when predictors on different row sets join its levels by label.
@@ -2767,14 +2797,14 @@ function _brm_fitted_values(fit, tag::Symbol, label::Symbol, inner, values)
     end
 end
 
-function _brm_frozen_fit(compute, frozen::_BRMFrozenReplay, key)
+function _brm_frozen_fit(compute, frozen::_BRMFrozenReplay, key; output=key)
     if frozen.fits !== nothing
         # An older state holds a renamed smooth term's fit under its older id.
         stored = _rk_older_fit_key(key)
         haskey(frozen.fits, stored) || _brm_fit_not_exported(key...)
-        return _brm_record_fit(frozen, key, frozen.fits[stored])
+        return _brm_record_fit(frozen, output, frozen.fits[stored])
     end
-    _brm_record_fit(frozen, key, compute())
+    _brm_record_fit(frozen, output, compute())
 end
 function _brm_record_fit(frozen, key, fit)
     frozen.record === nothing || (frozen.record[key] = fit)
@@ -2894,7 +2924,7 @@ function _brm_categorical_term_block(term::ExprColumn{typeof(factor)})
     if ref isa AbstractString
         # Mirror of the population-columns default: an explicit `ref` naming
         # the first sorted level keeps the source block name.
-        fit = _brm_fit_levels(_brm_factor_values(parent(backing)))
+        fit = _brm_fitted_string_levels(name(inner), parent(backing))
         isempty(fit) && return name(inner)
         return ref == first(fit) ? name(inner) :
             Symbol(string(name(inner), "__ref_", ref))
@@ -2910,7 +2940,7 @@ _brm_categorical_term_block(_term) = nothing
 # `relevel`, never a position. The coding swaps `k` with the lowest code, so the
 # reference sorts first: code 1, or the smallest level of a column whose codes
 # start below 1. The block keeps `x`'s name when nothing is swapped.
-_brm_integer_factor_levels(source::Symbol, raw) = _brm_fitted(
+_brm_integer_factor_levels(source::Symbol, raw) = _brm_predictor_levels(
     values -> _brm_fit_levels(_brm_factor_values(values)),
     raw isa CA.CategoricalVector ? :factor_levels : :levels, source, raw)
 _brm_integer_factor_base(levels) = Int(min(1, first(levels)))
@@ -3020,12 +3050,12 @@ function _brm_categorical_population_columns(
             # level values still (`coded=false`).
             n_levels = length(levels)
             indices = coded ? raw : _brm_apply_fitted_levels(levels, raw)
-        elseif !_brm_fit_frozen(source)
+        elseif !_brm_fit_frozen(source; predictor=true)
             n_levels, indices = _brm_level_index(raw)
             levels = _brm_fit_levels(raw)
         else
             # A frozen replay codes the training level set.
-            levels = _brm_fitted_levels(source, raw)
+            levels = _brm_predictor_levels(source, raw)
             n_levels = length(levels)
             indices = _brm_apply_fitted_levels(levels, raw)
         end
@@ -3184,8 +3214,8 @@ function _brm_string_factor_population_columns(term, inner, raw::AbstractVector;
     any(ismissing, values) && return nothing
     kwargs = getkwargs(term)
     all(k -> k === :ref || k === :cmc, keys(kwargs)) || return nothing
-    # A frozen replay codes the training levels (`_brm_fitted`).
-    fit_levels = _brm_fitted(values -> _brm_fit_levels(_brm_factor_values(values)),
+    # A frozen replay codes the training levels.
+    fit_levels = _brm_predictor_levels(values -> _brm_fit_levels(_brm_factor_values(values)),
         :factor_levels, name(inner), raw)
     isempty(fit_levels) && return nothing
     ref_raw = get(kwargs, :ref, first(fit_levels))

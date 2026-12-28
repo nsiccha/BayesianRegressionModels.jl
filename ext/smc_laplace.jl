@@ -53,8 +53,11 @@ function laplace_preprocessing(rk)
     # data-free export: fingerprint those frozen bindings directly. A backend
     # reconstructed from a fitted state instead holds frozen summary values.
     frozen = rk.fitted === nothing ? nothing : rk.fitted.frozen
+    # The program names each observed level of a random slope that has a
+    # coefficient, and earlier checkpoints do not record the observed levels apart.
+    fits = filter(fit -> first(first(fit)) !== :observed_levels, BRM._rk_recorded_fits(rk))
     # Preserve the fingerprint of checkpoints written before RK dropped `held_out`.
-    (; inputs, frozen, fits=BRM._rk_recorded_fits(rk),
+    (; inputs, frozen, fits,
        constants=BRM._rk_fitted_constants(rk), held_out=())
 end
 

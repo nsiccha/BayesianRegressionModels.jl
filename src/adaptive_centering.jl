@@ -2938,6 +2938,7 @@ end
 const _ADAPTIVE_FACTOR_SLOPES = 1
 const _ADAPTIVE_REPLAY_ROWS = 2
 const _ADAPTIVE_COMPUTED_COLUMNS = 3
+const _ADAPTIVE_STAN_REPLAY_ROWS = 4
 _adaptive_with_rule(l::_AdaptiveRanefLocations, rule) =
     _AdaptiveRanefLocations(l.coefficient, l.factors, l.containers, l.factor_weights,
         l.factor_scales, l.walks, l.sums, rule)
@@ -2973,19 +2974,34 @@ function _adaptive_ranef_locations(model, blocks, unc_names;
     d = model isa BRMDescriptor ? model : brm_descriptor(model)
     margins = _adaptive_block_margins(d)
     index = _adaptive_group_index(d.plan, blocks)
-    rows = _adaptive_group_rows(index, blocks)
     nested = _adaptive_nested_bindings(index, margins)
-    projector = _AdaptiveProjector(_adaptive_column_name, _adaptive_formula(d), walks,
-        (predictor, label) -> _adaptive_population_coordinate(d, predictor, label,
-                                                              unc_names),
-        predictor -> _adaptive_categorical_columns(d, predictor, unc_names);
-        written=d.plan.parent, written_categorical=predictor ->
-            _adaptive_categorical_columns(d, predictor, unc_names;
-                cats=_sb_layout_cats(_sb_coefficient_layout(d.plan.parent, predictor))))
+    fitted = _adaptive_formula(d)
+    coordinate(predictor, label) = _adaptive_population_coordinate(d, predictor, label, unc_names)
     absorbing(predictor, label) = _adaptive_absorbing_coordinate(d, predictor, label,
-        projector.coordinate(predictor, label), unc_names)
-    _adaptive_scope_locations!(out, blocks, margins, rows, nested, projector, means, held,
-                                absorbing)
+        coordinate(predictor, label), unc_names)
+    function locate!(out, formula, means; replay=false)
+        rows = _adaptive_group_rows(index, blocks; omitted=replay)
+        projector = _AdaptiveProjector(_adaptive_column_name, formula, walks, coordinate,
+            predictor -> _adaptive_categorical_columns(d, predictor, unc_names);
+            written=replay ? formula : d.plan.parent, written_categorical=predictor ->
+                _adaptive_categorical_columns(d, predictor, unc_names;
+                    cats=_sb_layout_cats(_sb_coefficient_layout(d.plan.parent, predictor))))
+        _adaptive_scope_locations!(out, blocks, margins, rows, nested, projector, means,
+                                   held, absorbing)
+    end
+    d.plan.preproc isa _SBReplayPreproc || return locate!(out, fitted, means)
+    own = isnothing(means) ? nothing : empty(means)
+    _sb_on_own_rows(d, fitted) do formula
+        locate!(out, formula, own; replay=true)
+    end
+    isnothing(means) || append!(means, own)
+    # Older BRM projected the fitted columns using the emitted row codes.
+    # Compare that exact projection, including the split of grouping means.
+    before, split = _rk_if_located() do
+        old = isnothing(means) ? nothing : empty(means)
+        locate!(IdDict{Any,_AdaptiveRanefLocations}(), fitted, old), old
+    end
+    _adaptive_location_rule!(out, blocks, own, before, split, _ADAPTIVE_STAN_REPLAY_ROWS)
 end
 
 # One scope's locations (both backends), with their rules. A block whose location
@@ -3003,13 +3019,18 @@ function _adaptive_scope_locations!(out, blocks, margins, rows, nested, projecto
         old = isnothing(means) ? nothing : empty(means)
         locate!(IdDict{Any,_AdaptiveRanefLocations}(), projector.written, old), old
     end
-    same_means = isnothing(means) || !isnothing(split) && length(own) == length(split) &&
-        all(_adaptive_same_split(a, b) for (a, b) in zip(own, split))
     isnothing(means) || append!(means, own)
+    _adaptive_location_rule!(out, blocks, own, before, split, _ADAPTIVE_COMPUTED_COLUMNS)
+end
+
+function _adaptive_location_rule!(out, blocks, own, before, split, rule)
+    same_means = isnothing(own) || !isnothing(split) && length(own) == length(split) &&
+        all(_adaptive_same_split(a, b) for (a, b) in zip(own, split))
     for b in blocks
+        # A newer rule already applies, e.g. a computed column in an RK replay.
+        out[b].location_rule > rule && continue
         out[b] = _adaptive_with_rule(out[b], !isnothing(before) && same_means &&
-            _adaptive_same_location(out[b], before[b]) ? before[b].location_rule :
-                                                         _ADAPTIVE_COMPUTED_COLUMNS)
+            _adaptive_same_location(out[b], before[b]) ? before[b].location_rule : rule)
     end
     out
 end
@@ -3126,13 +3147,15 @@ end
 # The row codes of the blocks whose codes are their own levels `1:n_groups`. One
 # stratum of a stratified block is left out (its codes number every stratum's
 # levels), so it is never placed in or around another block.
-function _adaptive_group_rows(index, blocks)
+function _adaptive_group_rows(index, blocks; omitted=false)
     rows = Dict{Symbol,AbstractVector}()
     for block in blocks
         value = get(index, block.ranef.binding, nothing)
-        value isa AbstractVector{<:Integer} && !isempty(value) &&
-            extrema(value) == (1, block.ranef.n_groups) &&
-            (rows[block.ranef.binding] = value)
+        value isa AbstractVector{<:Integer} && !isempty(value) || continue
+        lo, hi = extrema(value)
+        valid = omitted && isnothing(block.ranef.by) ?
+            1 <= lo <= hi <= block.ranef.n_groups : (lo, hi) == (1, block.ranef.n_groups)
+        valid && (rows[block.ranef.binding] = value)
     end
     rows
 end

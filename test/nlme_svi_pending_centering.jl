@@ -7,7 +7,6 @@ include(joinpath(@__DIR__, "nlme_fixtures.jl"))
 include(joinpath(@__DIR__, "nlme_svi_fixture.jl"))
 include(joinpath(@__DIR__, "nlme_svi_streaming_fixture.jl"))
 include(joinpath(@__DIR__, "nlme_svi_owned_fixture.jl"))
-include(joinpath(@__DIR__, "testset_filter.jl"))
 using Test, LinearAlgebra, Random
 const SVIB = BayesianRegressionModels
 
