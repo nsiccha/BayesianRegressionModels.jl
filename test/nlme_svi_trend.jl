@@ -18,6 +18,9 @@ import LogDensityProblems
 # (`spread`) is `v`, as `_brm_svi_window` reports them.
 svi_trend_windows(c, v) = [(; mean=x, center=x, spread=v) for x in c]
 
+# These synthetic runs have no centering controls. Exploration reads every window.
+svi_trend_run(windows) = (; windows, q=(;))
+
 @stestset "the trend test reads a slow rise two windows cannot see" begin
     W, P, L = 100, 10, 41
     c = (; window=W, patience=P, min_windows=40, trend_windows=L)
@@ -30,7 +33,7 @@ svi_trend_windows(c, v) = [(; mean=x, center=x, spread=v) for x in c]
     @test BRM._brm_svi_stalled(ws[40-P], ws[40], W)
     @test BRM._brm_svi_rising(ws, 40, L)
     @test !BRM._brm_svi_exploration_stalled(ws, 40, c)
-    run = (; windows=ws)
+    run = svi_trend_run(ws)
     @test BRM._brm_svi_explored(run, c) == 0
     # Off (`trend_windows = 0`) and in controls written before the keyword, the
     # two-window test alone decides, as in BRM 0.2.263.
@@ -42,7 +45,7 @@ svi_trend_windows(c, v) = [(; mean=x, center=x, spread=v) for x in c]
     # Once the rise stops, the test lets exploration end.
     flat = vcat(centres, fill(centres[end], 100) .+ 2.5 .* randn(rng, 100))
     fw = svi_trend_windows(flat, 2.5^2 * W)
-    stop = BRM._brm_svi_explored((; windows=fw), c)
+    stop = BRM._brm_svi_explored(svi_trend_run(fw), c)
     @test 200 < stop <= 300
     @test !BRM._brm_svi_rising(fw, stop, L)
 end
@@ -57,7 +60,7 @@ end
     delays = map(1:200) do seed
         rng = Xoshiro(seed)
         ws = svi_trend_windows(-1000 .+ 2.5 .* randn(rng, 400), 2.5^2 * W)
-        BRM._brm_svi_explored((; windows=ws), c) - BRM._brm_svi_explored((; windows=ws), old)
+        BRM._brm_svi_explored(svi_trend_run(ws), c) - BRM._brm_svi_explored(svi_trend_run(ws), old)
     end
     @test all(>=(0), delays)
     @test median(delays) == 0
@@ -81,7 +84,7 @@ svi_start_climb(c) = (c = copy(c); c[1] -= 4.5e4; c[2:3] .-= 600; c)
     c = (; window=W, patience=P, min_windows=40, trend_windows=L, trend_skip=P)
     through_start = Base.structdiff(c, NamedTuple{(:trend_skip,)})
     two = merge(c, (; trend_windows=0))
-    explored(ws, c) = BRM._brm_svi_explored((; windows=ws), c)
+    explored(ws, c) = BRM._brm_svi_explored(svi_trend_run(ws), c)
     # A rise of 0.4 nats per window under window noise of sd 2.5 that ends at window
     # 200. Through the first window, the start's residual swamps the slope's error,
     # so that line cannot see the rise and exploration ended where the two-window test
