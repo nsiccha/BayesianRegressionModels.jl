@@ -264,8 +264,8 @@ function _sb_replay_component!(new_data, new_preproc, handled, key, entry, sb, d
     nothing
 end
 
-# What a replayed record member's rows are read with after planning: its own
-# levels, anchors and constants of the fit, under the member's names
+# What a replayed component call's rows are read with after planning: the call's
+# levels, anchors and constants of the fit, under the component's own names
 # (`_brm_component_replay_scope`). `nothing` outside a replay.
 function _rk_member_replay()
     frozen = _brm_frozen_replay()
@@ -447,7 +447,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
             member=cell !== nothing, collection_cell)
         plan, instance, formals, constants,
             isnothing(cell) ? nothing : _rk_member_transform_plan(plan, instance),
-            isnothing(cell) ? nothing : _rk_member_replay()
+            _rk_member_replay()
     end
     collection_cell && _rk_collection_smooth_inputs!(plan)
     cells = Dict{Symbol,Symbol}()
@@ -615,7 +615,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     inputs = Dict{Symbol,Symbol}(input => name(value)
         for (input, value) in zip(formals, arguments) if value isa NamedColumn)
     metadata = (; definition=component, source=instance, plan, entry, renames, row_cells,
-        coordinates, inputs, formals)
+        coordinates, inputs, formals, replay)
     (; kind=:component, fit_inputs=outer_fits, labels, observed, component=metadata, law)
 end
 

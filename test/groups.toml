@@ -185,7 +185,7 @@ rk-group-1 = [
 rk-group-2 = [
     "rk_grouped_bounded_response.jl", "rk_grouped_observation_arguments.jl",
     "rk_hsgp_domains.jl", "rk_hsgp_options.jl", "rk_hsgp_rows.jl", "rk_membership_rows.jl",
-    "rk_modeled_hsgp_axes.jl", "rk_multigroup_replay.jl",
+    "rk_modeled_hsgp_axes.jl", "rk_multigroup_replay.jl", "rk_slope_level_replay.jl",
 ]
 rk-kernel = [
     "rk_kernel_observation_families.jl", "rk_kernel_values.jl",
@@ -280,7 +280,8 @@ svi-fit-1 = [
 ]
 svi-fit-2 = [
     "nlme_svi_device_state.jl", "nlme_svi_footprint.jl", "nlme_svi_geometry.jl",
-    "nlme_svi_heavy_tails.jl", "nlme_svi_linear_coupling.jl", "nlme_svi_optimizer.jl",
+    "nlme_svi_heavy_tails.jl", "nlme_svi_linear_coupling.jl", "nlme_svi_missing_entries.jl",
+    "nlme_svi_optimizer.jl",
     "nlme_svi_ownership_algebra.jl", "nlme_svi_rank_step.jl", "nlme_svi_regroup_algebra.jl",
 ]
 svi-fit-3 = [

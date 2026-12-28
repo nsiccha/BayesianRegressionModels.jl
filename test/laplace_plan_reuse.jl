@@ -184,3 +184,41 @@ end
     check_plan_reuse(rk, (:area, :group); partial=true)
     check_plan_reuse(rk, (:group, :area); partial=true)
 end
+
+@stestset "a dropped term leaves the integrated coefficients their design" begin
+    # The coefficients' design entries are constant and kept by block and entry;
+    # dropping random effects renumbers both. With one dropped effect the slope read
+    # the intercept's record and lost its covariate, so its mode was zero.
+    d = (; a=repeat(["a", "b", "c"], inner=4), b=repeat(["x", "y"], 6),
+        x=[-1.0, 0.3, 0.8, -0.2, 1.1, -0.7, 0.4, 0.9, -1.3, 0.1, 0.6, -0.4],
+        y=[1, 0, 2, 1, 3, 1, 2, 0, 1, 2, 1, 0])
+    one = @brm d begin
+        log(mu) ~ 1 + x + (1 | a)
+        y .~ Poisson.(mu)
+    end
+    two = @brm d begin
+        log(mu) ~ 1 + x + (1 | a) + (1 | b)
+        y .~ Poisson.(mu)
+    end
+    for (brmi, dropped) in ((one, 1), (two, 2))
+        rk = RKBRMI(brmi)
+        plan = brm_laplace_plan(rk; ad_backend=NLME_AD, integrate=(:coefficients,), draws=12,
+            ess_floor=1.1)
+        @test [t.grouping for t in plan.terms if t.admitted] == [:coefficients, :coefficients]
+        @test count(t -> !t.admitted, plan.terms) == dropped
+        p = brm_laplace_problem(rk; ad_backend=NLME_AD, integrate=plan)
+        fresh = brm_laplace_problem(rk; ad_backend=NLME_AD,
+            integrate=BRMLaplacePlan(plan.terms, plan.ess_floor, plan.draws))
+        @test p.names == fresh.names && p.integrated == fresh.integrated
+        phi = 0.3 .* randn(Xoshiro(5), length(p.population))
+        mode(q) = BRM._brm_spl_mode!(q, phi).z
+        @test mode(p) ≈ mode(fresh) rtol=1e-8
+        @test all(!iszero, mode(p))
+        value, gradient = LogDensityProblems.logdensity_and_gradient(p, phi)
+        expected, expected_gradient = LogDensityProblems.logdensity_and_gradient(fresh, phi)
+        @test value ≈ expected rtol=1e-10
+        @test gradient ≈ expected_gradient rtol=1e-8
+        @test p.cfixed == fresh.cfixed && all(p.cfixed)
+        @test length(p.C0) == length(fresh.C0) && isapprox(p.C0, fresh.C0; rtol=1e-10)
+    end
+end

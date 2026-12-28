@@ -225,6 +225,37 @@ end
     end
 end
 
+@stestset "overlapping batches with an infeasible subject equal serial batches bit for bit" begin
+    # The search runs again without that subject, on the problem the call holds.
+    rng = Xoshiro(19)
+    m = nested_nlme(nested_poisson, nested_panel(4; counts=true))
+    n, integrated = NE.nsubjects(m), [2]
+    s = brm_nlme_start(m)
+    points = map(1:2) do p
+        θ = s.theta .+ 0.1 .* randn(rng, length(s.theta))
+        σ = s.sigma .+ 0.1 .* randn(rng, length(s.sigma))
+        H = [h .+ 0.3 .* randn(rng, length(h)) for h in s.eta]
+        _, G = NE.laplace_conditionals_and_gradients(m, integrated, 1:n, θ, σ, s.omega, H)
+        H[p][findfirst(!iszero, G[p])] = 800.0  # subject p's rate overflows
+        (θ, σ, s.omega, H)
+    end
+    calls(p) = (NE.laplace_conditionals_and_gradients(m, integrated, 1:n, points[p]...),
+        NE.laplace_conditional_moments(m, integrated, 1:n, points[p]...),
+        NE.laplace_conditionals_and_population_gradient(m, integrated, 1:n, points[p]...))
+    serial = [calls(p) for p in 1:2]
+    @test all(p -> all(r -> findall(!isfinite, first(r)) == [p], serial[p]), 1:2)
+    pool = m.laplace[integrated]
+    @test pool.count[] == 1  # the repeated search takes no second problem
+    @test isequal(overlapping_laplace_call(() -> calls(2), m, integrated), serial[2])
+    jobs = shuffle!(rng, repeat(1:2, 40))
+    results = Vector{Any}(undef, length(jobs))
+    Threads.@threads :dynamic for k in eachindex(jobs)
+        results[k] = calls(jobs[k])
+    end
+    @test all(isequal(results[k], serial[jobs[k]]) for k in eachindex(jobs))
+    @test length(pool.idle) == pool.count[]
+end
+
 # A task that yields while it holds an evaluator lets its thread start another
 # task, so holders can outnumber threads. Further tasks wait for an evaluator
 # rather than prepare one, and every task finishes. `maxthreadid` is not the

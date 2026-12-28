@@ -89,8 +89,9 @@ struct _BRMSVISites
 end
 
 # Sites for target `t` under batch size `B` and the units' sampling
-# `probabilities`, or `nothing` when no global is sparse.
-function _brm_svi_sites(t, B, probabilities)
+# `probabilities`, or `nothing` when no global is sparse. The positions `keep` are
+# sparse however many units read them.
+function _brm_svi_sites(t, B, probabilities; keep=Int[])
     D, N = length(t.globals), length(t.units)
     # Every Float64 probability is an integer multiple of the smallest one's
     # spacing. Both samplers give each unit at least 1/(2N), so even for an
@@ -109,7 +110,9 @@ function _brm_svi_sites(t, B, probabilities)
     # B * mass[p] < total, without overflowing the product. Under uniform
     # sampling this is exactly B * readers[p] < N.
     cutoff = cld(total, B)
-    globals = findall(m -> 0 < m < cutoff, mass)
+    sparse = [0 < m < cutoff for m in mass]
+    sparse[keep] .= true
+    globals = findall(sparse)
     isempty(globals) && return nothing
     expected = [B * (mass[p] / total) for p in globals]
     slot = zeros(Int, D)

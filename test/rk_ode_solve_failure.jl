@@ -12,6 +12,7 @@
 using OrdinaryDiffEqLowOrderRK, SciMLBase, SciMLSensitivity
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+using Random: Xoshiro
 
 # dy/dt = k y², whose solution from y(0) = 1 is 1 / (1 - k t): it blows up at
 # t = 1 / k, so a solve past that time fails.
@@ -130,6 +131,23 @@ end
     domain = brm_laplace_problem(RKBRMI(blowup_domain(BLOWUP_DATA)); ad_backend)
     outside = blowup_point(domain.model.view.coordinates, -2.0)[domain.population]
     @test_throws DomainError LogDensityProblems.logdensity(domain, outside)
+end
+
+@stestset "a failed ODE solve leaves out a Laplace proposal, not the call" begin
+    ad_backend = AutoEnzyme(; mode=Enzyme.Reverse)
+    p = brm_laplace_problem(RKBRMI(blowup_rk45(BLOWUP_DATA)); ad_backend)
+    closed = brm_laplace_problem(RKBRMI(blowup_closed(BLOWUP_DATA)); ad_backend)
+    # With the intercept at 1 a subject effect above log(5) - 1 blows up before t = 4,
+    # which about a quarter of a subject's proposals reach.
+    point = blowup_point(p.model.view.coordinates, 1.0)[p.population]
+    out = brm_laplace_draws(p, repeat(point, 1, 200); conditional=16, rng=Xoshiro(2))
+    @test all(isfinite, out.draws)
+    effects = out.draws[reduce(vcat, p.model.view.subject_coordinates), :]
+    @test all(<(log(5) - 1), effects[3, :])
+    @test all(e -> 1 <= e <= 16, out.diagnostics.importance_ess)
+    # Control: the same proposals of the closed form cross the blow-up.
+    free = brm_laplace_draws(closed, repeat(point, 1, 200); rng=Xoshiro(2)).draws
+    @test any(>(log(5) - 1), free[reduce(vcat, p.model.view.subject_coordinates), :])
 end
 
 @stestset "SBBRMI's compiled Stan rejects the same point" begin

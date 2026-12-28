@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.191
+## 0.3.193
 
 - A printed model writes a bounded prior as `restricted`, for example
   `sigma ~ restricted(Normal(0, 1); lower=0)`. It used to print the deprecated
@@ -22,6 +22,117 @@ instead of failing at run time.
   text of `string(model)`, a descriptor's `formula` and `brm_model_view`'s
   `source` changes. A bounded law that is not a `Distribution` type, such as a
   custom function, still prints its keywords.
+
+## 0.3.192
+
+### Embedded Laplace and staged fits
+
+- When a plan drops a random-effect term, `integrate = :auto` and
+  `brm_laplace_problem(rk; integrate = plan)` keep the design columns of
+  integrated coefficients. Dropping `(1 | a)` from `1 + x + (1 | a)` could
+  erase the slope's covariate. In a simulation with slope 0.8, the mode
+  changed from 0.0 to 0.68.
+- `brm_laplace_integration(...; conditional = K)` now weights proposals with
+  the prior scales at each draw's own design point. It used the last point's
+  scales. In a Gaussian example the ratio of observed to exact standard
+  deviation fell from 1.10–1.63 to 0.997–1.01. The standalone
+  `brm_laplace_draws` already used the right scales.
+- Laplace fits start at the prior medians from `brm_start`, including the
+  hyperparameters of `hsgp`, `car` and `cdar` terms that used to start at one.
+  An `hsgp` example reached the same mode in 92 iterations, down from 96.
+- `brm_laplace_draws(...; conditional = K)` gives zero weight to a proposal
+  with a failed ODE solve or a nonfinite density. A failed solve could stop
+  the call and a `NaN` could select the first proposal. If a unit has no
+  usable proposal, the call reports an error.
+- In `saem(...; integrated = ...)`, when a subject's sampled effects cause
+  its mode search to fail, BRM retries with those effects reset to zero.
+  If that succeeds, only the excluded subjects get `-Inf` and the others
+  keep their conditional values and gradients. The gradient of the batch
+  sum is undefined. With every family integrated there are no sampled
+  effects to reset. A failed search still gives every subject `-Inf`.
+- Interrupting stage 1 of `brm_two_stage_fit` used to start sampling units
+  at unfinished estimates. It now returns the unfinished `stage1` with a
+  warning and no draws. Passing that result explicitly as `stage1=` still
+  requests sampling at those estimates.
+
+### Streaming and combining SVI fits
+
+- A window following `sparse_globals = :collapsed` keeps the joint factor
+  of the sparse globals. A correlation of −0.87 in one example used to
+  become zero in the next window's prior and now stays at −0.87. Omit
+  `sparse_globals` (now `nothing` by default) to keep this mode. Switching
+  a joint factor to `:sites` is refused.
+- `diagnostics.coupling.units[i].marginal_sd` includes those correlations.
+  In a simulation the ratios of reported SDs to draw SDs changed from
+  0.92–1.29 to 0.97–1.03.
+- **Breaking:** a window using `:collapsed` rejects a previous
+  `LowRankGlobal` fit with loadings on sparse globals. The window used an
+  incorrect prior curvature in this case. Continue that stream with `:sites`.
+- `brm_svi_combine` matches missing `mi(x)` entries by unit and position
+  within the unit. Matching slice row numbers could swap estimates or
+  reject two slices with a gap in the same row. In a two-unit example
+  both estimates (1.77 and −1.42) now reach the combined start, where
+  neither did before. Keep whole units in each slice, with their rows in
+  the original order. Incompatible or older entries start afresh with a
+  warning. An indexed table must be the same in both data sets.
+- A returning unit keeps its random effects but starts new observations'
+  missing entries from their prior. One new entry used to start at 1.40,
+  the previous observation's estimate, and now starts at 0.0. On the
+  checkpoint's own data the estimates are retained. Earlier checkpoints
+  without this information give a warning and start the entries afresh.
+- **Breaking:** a window on different data rejects centered missing
+  `mi(x)` entries that could inherit another observation's estimate.
+  Fit the stream with `RKBRMI(brmi; completions = (:x,))` from its first
+  window. Entries of an unchanged indexed table can carry over.
+- **Breaking:** in `brm_nlme_view`, a missing entry's `subject_margins`
+  level changes from a row or group number to `(; unit, row)` or, for
+  `mi(x)::shares(total, rows)`, `(; unit, group, entry)`. SVI can now
+  distinguish several free entries in the same group.
+- `brm_nlme_view` recognizes indexed tables such as `x[device]` even when
+  their row count matches the observation count. This admits models with
+  missing table entries that BRM previously assigned to observation rows.
+- During exploration, `brm_svi_fit` skips the mean-point gradient when
+  coupling is held at zero. This reduces `unit_gradient_calls` without
+  changing estimates.
+
+## 0.3.191
+
+- RK adaptive centering now follows a positive scale through any acyclic
+  chain of supported helper definitions. Previously a ninth helper could
+  cost a population coefficient its cell. A top-level joint R2D2 budget
+  now uses the same computed `reference_scale` for the population and
+  group effects. Start a fresh run if the set of cells has changed.
+- Adaptive centring on `reprocess(sb, new_data)` now computes each group's
+  location on the new rows. The Stan backend could read the training rows
+  or leave out the projection. Recreate older replays from the fit to use
+  the new rows for centring.
+- **Breaking:** WarmupHMC rejects older controls where this changes a
+  location or the split of grouping means. Resume with the original BRM
+  version or start a fresh run. The posterior draws remain valid.
+- A frozen replay of an `RKBRMI` fit with a random slope over a factor, such as
+  `(1 + factor(h) | a)`, now takes new rows that lack a fitted level of `h`, down
+  to one row. `reprocess(rk, new_data)` and `RKBRMI(model, state)` stopped with
+  "the new data changes the fitted RK program" or "has a single observed level".
+  The replay keeps the fit's coordinates, and its predictions are those of the
+  same rows inside a larger replay. A level the fit never saw is refused, and the
+  message names it. `SBBRMI` already replayed such rows. `brm_start` on a replay
+  takes the fit's block scales, also inside a component call.
+- In `(1 + factor(h) | a) + (1 | h)`, `resample_groups=(:h,)` redraws the
+  group effects of `h` and keeps the slope's fitted levels. Previously an
+  unseen value could silently take the reference level's slope. Check past
+  predictions if the new rows contained such values. A saved replay now
+  records the new groups and the fitted contrasts separately.
+- `rk_design_binder(rk)` now refuses a level the fit never saw in the column of a
+  random factor slope, `(1 + factor(h) | a)`, or of an interaction, `x & h`, also
+  inside a component call. From the second design of a kind on, it read such a
+  level as the reference level without a message. Check the predictions of a
+  binder that may have been given such rows.
+- A saved state from an earlier version replays such rows too, except with a slope
+  over a `CategoricalVector` of text: it does not say which declared levels the
+  fit observed. It still replays rows that hold every level. For other rows,
+  export it again from the fit (`brm_fitted_state`). The draws stay valid.
+- **Breaking:** `read_rk_artifact` cannot read a file that an earlier version
+  wrote, since the plan in it has one more field. Write the artifact again.
 
 ## 0.3.190
 

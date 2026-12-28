@@ -354,6 +354,117 @@ end
     end
 end
 
+# A provider can implement the same reference scale through several kernels.
+# The depth of its definitions must not change which coefficients get cells.
+scale_eight(s) = s
+scale_nine(s) = s
+function BRM._rk_callable_source!(definitions, bindings, entry,
+        f::Union{typeof(scale_eight),typeof(scale_nine)})
+    depth = f === scale_eight ? 8 : 9
+    helper(i) = i == 1 ? entry : Symbol(entry, "_h", i)
+    for i in depth:-1:1
+        rhs = i == depth ? :(t * 1.0) : Expr(:call, helper(i + 1), :t)
+        push!(definitions, :(ReactiveKernels.@kernel $(helper(i))(t) = begin
+            return $rhs
+        end))
+    end
+    :done
+end
+
+function reference_model(f)
+    data = (; x=[-0.8, 0.2, 0.4, 0.7, 1.3, -1.0], g=[1, 1, 2, 2, 3, 3],
+            y=[0.1, 0.2, -0.5, 0.4, -0.2, 0.3])
+    reference = isnothing(f) ? :sigma : :refscale
+    assignment = isnothing(f) ? () : (:(refscale = $f(sigma)),)
+    RKBRMI(brm(data, quote
+        sigma ~ Exponential(1.0)
+        $(assignment...)
+        mu ~ 1 + x + (1 | p | g)
+        effect(mu, Intercept) ~ Normal(0.0, 2.0)
+        sd(:, p) ~ r2d2(mean_R2=0.4, prec_R2=3.0, concentration=1.2,
+                        reference_scale=$reference, include=(:population, :contrasts))
+        y .~ Normal.(mu, sigma)
+    end; mod=@__MODULE__))
+end
+
+function reference_result(f)
+    rk = reference_model(f)
+    layout = BRM._rk_adaptive_layout(rk, BRM._rk_layout_coordinate_names(rk))
+    cells = BRM._rk_adaptive_population_cells(rk, layout)
+    @test isempty(cells.unsupported)
+    @test length(cells.blocks) == 1
+    block = only(cells.blocks)
+    xs = (zeros(length(layout.names)), collect(range(-0.2, 0.3; length=length(layout.names))))
+    log_scales = [BRM._adaptive_log_scale(x, block.table, 1) for x in xs]
+    queries = map((:prior, :likelihood, :sampler)) do preset
+        q = ReactiveKernelsPPL.prepare_query(rk.model, rk_bound_plan(rk), preset)
+        [q(x) for x in xs]
+    end
+    chart = rk_centering_cells(rk; population=true)
+    @test isempty(chart.skipped)
+    @test count(d -> d.family === :pop, values(chart.design)) == 1
+    (; layout.names, inventory=cell_summary(cells, layout.names), log_scales, queries,
+       rows=adaptive_centering_cells(rk), chart.cells)
+end
+
+@stestset "RKBRMI: helper depth preserves the joint budget's cells and model" begin
+    direct = reference_result(nothing)
+    @test direct.inventory == [(:mu, :x, "pop_mu.beta_pop.2", 1.0, 0.0)]
+    for f in (scale_eight, scale_nine)
+        result = reference_result(f)
+        @test result.names == direct.names
+        @test result.inventory == direct.inventory
+        @test result.rows == direct.rows
+        @test result.cells == direct.cells
+        @test result.log_scales ≈ direct.log_scales
+        for (observed, expected) in zip(result.queries, direct.queries)
+            @test observed ≈ expected
+        end
+    end
+end
+
+@stestset "RKBRMI: shared scale expressions and refused helpers" begin
+    definitions = Dict{Symbol,Tuple{Vector{Symbol},Vector{Any}}}()
+    ctx = BRM._RKScaleContext(Dict("sigma" => 1), [:exp], [(0.0, Inf)],
+        Dict{Symbol,Any}(), Dict{Symbol,Any}(), Set{Symbol}())
+    source = BRM._RKScaleSource(ctx, definitions)
+    compile_scale(expr) = BRM._adaptive_log_scale_program(expr, source, :mu)
+    # Each helper calls the same child twice. Both the resolver and the
+    # compiler need to share it: a tree would make 2^63 leaf visits.
+    depth = 64
+    for i in depth:-1:1
+        child = Symbol(:scale, i + 1)
+        rhs = i == depth ? :(t * 2.0) : :(sqrt($child(t) * $child(t)))
+        definitions[Symbol(:scale, i)] = ([:t], Any[Expr(:return, rhs)])
+    end
+    program = compile_scale(:(scale1(sigma)))
+    @test length(BRM._rk_scale_graph(:(scale1(sigma)), source, :mu).nodes) == 2depth - 1
+    @test program.linear == [(1.0, 1)]
+    @test program.constant ≈ log(2.0)
+    # Repeated calls at different arguments are distinct. A nested call in
+    # an argument is not recursion through the body.
+    definitions[:twice] = ([:x], Any[:(return x * 2)])
+    ratio = compile_scale(:(twice(twice(sigma)) / twice(2.0)))
+    @test ratio.linear == [(1.0, 1)]
+    @test ratio.constant ≈ 0.0 atol=1e-14
+
+    definitions[:a] = ([:x], Any[:(return b(2 * x))])
+    definitions[:b] = ([:x], Any[:(return a(x))])
+    @test_throws "recursive" compile_scale(:(a(sigma)))
+    definitions[:b] = ([:x], Any[:(return x), :(return x)])
+    @test_throws "one return" compile_scale(:(a(sigma)))
+    @test_throws "arguments" compile_scale(:(twice(sigma, 1)))
+    @test_throws "not supported" compile_scale(:(exp(twice(sigma))))
+    @test_throws "not supported" compile_scale(:(exp(sigma) / exp(sigma)))
+
+    # Aliases can lead to helpers and back to the same assignment.
+    ctx.assignments[:s] = :(twice(r))
+    ctx.assignments[:r] = :s
+    @test_throws "cyclic" compile_scale(:s)
+    ctx.assignments[:r] = :sigma
+    @test compile_scale(:s).constant ≈ log(2.0)
+end
+
 @stestset "RKBRMI: the same cells and scales as SBBRMI" begin
     rng = Xoshiro(5)
     for name in (:r2d2_horseshoe, :whole, :joint)

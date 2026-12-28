@@ -47,7 +47,8 @@ end
         global_scale=1.0, unit_scale=1.0)
     @test brm._brm_svi_entropy(q) == 0.0
     prior = brm._BRMSVIStreamingPrior(brm._brm_svi_global_factor(q),
-        brm._brm_svi_global_geometry(q), (; q.M, q.Λ, q.U), trues(1), nothing)
+        brm._brm_svi_global_geometry(q), (; q.M, q.Λ, q.U), trues(1), nothing,
+        Union{Nothing,Vector{Float64}}[nothing], Union{Nothing,NamedTuple}[nothing], nothing)
     gg, gz = Float64[], Float64[]
     @test brm._brm_svi_unit_prior!(gg, gz, prior, t, 1, Float64[], Float64[]) == 0.0
     @test brm._brm_svi_unit_step!(q, 1, gz, Float64[], Float64[], 0.1) === q

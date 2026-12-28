@@ -5,7 +5,7 @@
 # RUN: julia --project=test test/gmrf_laplace_start.jl
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 include("gmrf_rk_cell_models.jl")
-using Optim
+using Optim, Random
 import LogDensityProblems as LDP
 
 const START_AD = DI.AutoEnzyme(; mode=Enzyme.Reverse)
@@ -106,4 +106,35 @@ end
     # Positive control: the diagnostic does move with its population point.
     @test default.median != at_unit.median
     @info "gmrf count field importance ESS" default at_unit
+end
+
+@testset "the Laplace start reads every term's hyperparameter medians" begin
+    # The sparse Laplace start left what is no declared law of the declaration at zero:
+    # here a smooth term's scale and lengths, and an areal term's scale.
+    rng = Random.Xoshiro(4)
+    x = collect(range(-1.0, 1.0; length=40))
+    region = repeat(1:5, 8)
+    y = sin.(2 .* x) .+ 0.2 .* randn(rng, 40)
+    smooth = RKBRMI(@brm (; x, g=region, y) begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + hsgp(x; k=6, c=1.5) + (1 | g)
+        length_scale(mu, hsgp(x)) ~ LogNormal(-0.5, 0.3)
+        sd(mu, hsgp(x)) ~ LogNormal(0.4, 0.3)
+        sd(mu, g) ~ LogNormal(-1.0, 0.5)
+        y .~ Normal.(mu, sigma)
+    end)
+    areal = RKBRMI(@brm (; region, from=1:4, to=2:5, y) begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + car(region; edges=(from, to), type=:icar)
+        sd(mu, car(region)) ~ LogNormal(-0.8, 0.3)
+        y .~ Normal.(mu, sigma)
+    end)
+    for rk in (smooth, areal)
+        target = brm_laplace_problem(rk; ad_backend=START_AD,
+            integrate=rk === smooth ? (:g,) : (:region,))
+        medians = BRM._brm_laplace_prior_median(target)
+        @test medians == full_start_medians(rk, target)
+        @test isfinite(LDP.logdensity(target, medians))
+        @test count(!iszero, medians) >= 2
+    end
 end

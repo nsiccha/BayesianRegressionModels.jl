@@ -169,3 +169,50 @@ end
     @test all(continued.draws[continued.problem.population, k] == continued.point for k in 1:20)
     @test first.ladder[3].skipped && size(first.draws, 2) == 2
 end
+
+@stestset "one infeasible subject leaves the batch, not the others" begin
+    rng = Xoshiro(8)
+    m = nested_nlme(nested_poisson, nested_panel(4; counts=true, rng))
+    n = NE.nsubjects(m)
+    θ, σ = 0.2 .* randn(rng, length(m.theta)), 0.2 .* randn(rng, length(m.sigma))
+    ω = zeros(NE.nomega(NE.nlme_layout(m)))
+    H = [0.3 .* randn(rng, length(c)) for c in m.view.subject_coordinates]
+    integrated = [2]                       # the units; each subject's effect is sampled
+    ℓ, G = NE.laplace_conditionals_and_gradients(m, integrated, 1:n, θ, σ, ω, H)
+    @test all(isfinite, ℓ)
+    @test_throws DimensionMismatch NE.laplace_conditionals_and_gradients(m, integrated,
+        1:n, θ, σ, ω, H[1:end-1])
+    sampled = findfirst(!iszero, G[2])
+    for others in (1:n, [3, 2, 1])
+        # Subject 2's rate overflows at this effect.
+        bad = deepcopy(H[others]); at = findfirst(==(2), others)
+        bad[at][sampled] = 800.0
+        rest = [k for k in eachindex(others) if k != at]
+        ℓ2, G2 = NE.laplace_conditionals_and_gradients(m, integrated, others, θ, σ, ω, bad)
+        @test ℓ2[at] == -Inf && all(iszero, G2[at])
+        @test ℓ2[rest] ≈ ℓ[others[rest]] rtol=1e-12
+        @test all(k -> isapprox(G2[k], G[others[k]]; rtol=1e-9), rest)
+        ℓm, M, C = NE.laplace_conditional_moments(m, integrated, others, θ, σ, ω, bad)
+        _, M0, C0 = NE.laplace_conditional_moments(m, integrated, 1:n, θ, σ, ω, H)
+        @test isequal(ℓm, ℓ2) && M[at] == bad[at] && isempty(C[at])
+        @test all(k -> isapprox(M[k], M0[others[k]]; rtol=1e-9) &&
+            isapprox(C[k], C0[others[k]]; rtol=1e-9), rest)
+        # The population gradient is of the batch's sum, which has no value here.
+        ℓp, gθ, _, _ = NE.laplace_conditionals_and_population_gradient(m, integrated,
+            others, θ, σ, ω, bad)
+        @test isequal(ℓp, ℓ2) && all(isnan, gθ)
+    end
+    # Where the whole batch fails, all of it is -Inf.
+    @test NE.laplace_conditionals_and_gradients(m, integrated, [2], θ, σ, ω,
+        [setindex!(copy(H[2]), 800.0, sampled)])[1] == [-Inf]
+
+    # With all effects integrated, there is no sampled effect to reset. At
+    # this intercept the Poisson rate overflows even at the prior mode.
+    all_families = collect(eachindex(m.view.families))
+    marginal(θ) = NE.laplace_conditionals_and_population_gradient(m, all_families,
+        1:n, θ, σ, ω, H)
+    bad_values, bad_θ, _, bad_ω = marginal(fill(800.0, length(θ)))
+    @test all(==(-Inf), bad_values)
+    @test all(isnan, bad_θ) && all(isnan, bad_ω)
+    @test all(isfinite, first(marginal(θ)))
+end
