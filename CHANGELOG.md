@@ -29,18 +29,34 @@ instead of failing at run time.
   the model may read rows in another order than the data's: in 0.3.193 and
   before they can be wrong.
 - **Breaking:** a `mi(a)` law on the rows of the grouping column is refused
-  where the rows of the random effects it reads cannot be traced, for example
-  with an index computed in the cell (`eta[k[i] + 1]`), or with cells of
-  several values joined by `reduce(vcat, pred)`. This also refuses laws that
-  were right because their data happened to be in order: a cell that joins
-  rows of several units, a cell whose number of values its code does not show
-  (it has a loop or a draw, or reads a submodel's value or a function that may
-  give a vector), and an index into the result of a function, into a submodel
-  with random effects of the units, or into a predictor on rows of its own that
-  reads them. Pick the rows before the `@plate` (`picked = eta[k]`, then
-  `picked[i]`), compute one number in each cell, or use a linear predictor on
-  the rows of the grouping column. The message names the value. An observation
-  whose law reads such rows is not refused: its units are measured.
+  where BRM cannot trace the rows of the random effects it reads. The message
+  names the value and a rewrite. Some valid models, with their data in order,
+  need one of these edits:
+  - A function called without a dot on a whole vector, `loc = double(eta)`, may
+    give its rows in another order, also when it reads them in a keyword.
+    Before, `brm_nlme_view` took them as in order: with `loc = reverse(eta)` the
+    missing entries went to the wrong units without a message. Write `2 .* eta`,
+    or `double.(eta)` with `double` a function of numbers, and pick rows with a
+    data column, `eta[k]`. `addprop` needs no edit.
+  - An index computed in the cell, `eta[k[i] + 1]`, or an index into a predictor
+    on rows of its own: pick the rows before the `@plate` (`picked = eta[k]`,
+    then `picked[i]`).
+  - A cell that joins rows of several units, or whose number of values its code
+    does not show (it has a loop or a draw, calls a function that may give a
+    vector, or reads a component's value without random effects), and cells of
+    several values joined by `reduce(vcat, pred)`: compute one number in each
+    cell.
+  - A submodel that another package adds with `_rk_submodel_rhs!` and that reads
+    the random effects: write it as an `@brm function`.
+
+  An observation whose law reads such rows does not get this refusal.
+  `brm_nlme_model` measures the unit of each density instead, with
+  1 + 2⌈log₂ n⌉ evaluations of the densities for n units. It refuses the model
+  where a density reads the random effects of several units, or where a unit's
+  densities cannot be computed from its own rows, as with `reverse(eta)`.
+- `brm_nlme_view` and `brm_nlme_model` trace the value a component returns in
+  the component's own code. One that returns `mu[k]` gave the missing entries of
+  a `mi(a)` law to the wrong units, and `brm_nlme_model` refused the model.
 - A table `mi(t)` read at the same index as a `@plate` result without random
   effects of the units stays a table. The model was refused before.
 

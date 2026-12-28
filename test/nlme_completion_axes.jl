@@ -436,6 +436,21 @@ end
     @test traced(rk).observations[:y] == d.region
 end
 
+# The unit of `region` whose draws move each of the `n` densities of `y`.
+function moved(rk, n)
+    view, query = brm_nlme_view(rk; subject_group=:region), BRM._rk_pointwise_query(rk)
+    densities(u) = copy(collect(BRM._rk_pointwise_values(query, u).y))
+    u = [0.1 + 0.01k for k in eachindex(view.coordinates)]
+    base, unit = densities(u), zeros(Int, n)
+    for (g, block) in enumerate(view.subject_coordinates), j in block
+        startswith(string(view.coordinates[j]), "a.") && continue
+        shifted = copy(u)
+        shifted[j] += 0.3
+        unit[findall(densities(shifted) .!= base)] .= g
+    end
+    unit
+end
+
 # Four cells that hold 2, 0, 1 and 1 entries have as many entries as cells. Only what
 # the cells compute says whether an entry is a cell. `@brm` refuses such cells as an
 # argument of a law; an assignment like `loc = pred .+ x` reads them laid end to end.
@@ -451,18 +466,6 @@ two_entries(x) = [x, x]
         v, BRM._brm_nlme_row_subjects(rk, BRM._brm_nlme_row_units(v), (:region,), ())
     end
     entry(v) = only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)])
-    function moved(rk, n)
-        names, query = BRM._rk_layout_coordinate_names(rk), BRM._rk_pointwise_query(rk)
-        densities(u) = copy(collect(BRM._rk_pointwise_values(query, u).y))
-        u = [0.1 + 0.01k for k in eachindex(names)]
-        base, unit = densities(u), zeros(Int, n)
-        for g in 1:4
-            shifted = copy(u)
-            shifted[only(findall(contains("region.z.$g.") ∘ string, names))] += 0.3
-            unit[findall(densities(shifted) .!= base)] .= g
-        end
-        unit
-    end
     vectors = lowered(@brm d begin
         sigma ~ Exponential(1)
         eta ~ 1 + x + (1 | region)
@@ -533,4 +536,69 @@ end
         @test bytes(owners, sizes) <= 2 * sizeof(owners) + 1024
         @test bytes(owners, 1) <= 1024
     end
+end
+
+# A function of a whole vector may give its rows in another order, and nothing about its
+# result shows it. A component's returned value is traced in the component's own code.
+backward(v) = reverse(v)
+flip(x::Number) = x
+flip(v::AbstractVector) = reverse(v)
+double(x::Number) = 2x
+shifted_by(x; by=0.0) = x .+ by
+@brm function unit_rows(unit, k)
+    mu ~ 1 + (1 | unit)
+    return (; mu, back = mu[k])
+end
+@brm function nested_rows(who, k)
+    kin ~ unit_rows(who, k)
+    loc = kin.back
+    return loc
+end
+@brm function scaled_rows(v, k)
+    scale ~ Exponential(1)
+    return scale .* v[k]
+end
+@brm function shared_rows(device)
+    dev ~ 1 + (1 | device)
+    return dev
+end
+@stestset "functions and components between the unit draws and a law" begin
+    d = (; region=1:4, device=[1, 1, 2, 2], k=[4, 3, 2, 1], x=[0.3, -0.2, 0.5, 0.1],
+        y=[0.2, -0.4, 0.1, 0.6], a=[0.4, missing, -0.3, 0.8])
+    eta = :(eta ~ 1 + x + (1 | region))
+    law = (:(mi(a) .~ Normal.(loc, 1.0)), :(y .~ Normal.(loc .+ a, sigma)))
+    lowered(lines...) = RKBRMI(Base.invokelatest(brm(
+            Expr(:block, :(sigma ~ Exponential(1)), lines...); mod=@__MODULE__), d);
+        completions=:noncentered)
+    view(rk; options...) = brm_nlme_view(rk; subject_group=:region, options...)
+    entry(v) = only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)])
+    cells = :(@plate for i in eachindex(back)
+        loc[i] = 2 * back[i]
+    end)
+    for (units, lines) in ((1:4, (eta, :(loc = 2 .* eta))), (1:4, (eta, :(loc = double.(eta)))),
+            (4:-1:1, (eta, :(loc = eta[k]))),
+            (1:4, (:(kin ~ unit_rows(region, k)), :(loc = kin.mu))),
+            (4:-1:1, (:(kin ~ unit_rows(region, k)), :(loc = kin.back))),
+            (4:-1:1, (:(loc ~ nested_rows(region, k)),)),
+            (4:-1:1, (eta, :(loc ~ scaled_rows(eta, k)))),
+            (4:-1:1, (eta, :(loc ~ scaled_rows(2 .* eta, k)))),
+            (1:4, (eta, :(loc ~ scaled_rows(eta[k], k)))))
+        rk = lowered(lines..., law...)
+        @test entry(view(rk)) == units[2]
+        @test moved(rk, 4) == units
+    end
+    for (reason, lines) in (("passed whole to `backward`", (eta, :(loc = backward(eta)))),
+            ("passed whole to `flip`", (eta, :(back = flip(eta)), cells)),
+            ("in its keyword `by`", (eta, :(loc = shifted_by(x; by=eta)))))
+        @test_throws reason view(lowered(lines..., law...))
+    end
+    # Draws that all units share have no unit: the grouping column's rows decide.
+    shared = lowered(eta, :(dev ~ shared_rows(device)), :(loc = eta[k] .+ dev), law...)
+    @test entry(view(shared; shared_groups=(:device,))) == 3
+    # An observation is not refused: its units are measured.
+    rk = lowered(eta, :(loc = backward(eta)), :(y .~ Normal.(loc, sigma)))
+    v = view(rk)
+    point = [0.1 + 0.01k for k in eachindex(v.coordinates)]
+    @test BRM._brm_nlme_attribution(rk, v, BRM._rk_pointwise_query(rk), point) ==
+        ([:y => [4, 3, 2, 1]], [:y])
 end
