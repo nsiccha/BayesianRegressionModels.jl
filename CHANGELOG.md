@@ -19,9 +19,9 @@ instead of failing at run time.
   zero now contributes about −43.63 to the log density. Previously the
   probability rounded to 1 and the contribution was `-Inf`. Saved programs
   keep the same inverse-link name.
-- In BRM 0.3.187 through 0.3.191, a cloglog model could lose the predictor
+- In BRM 0.3.187 through 0.3.192, a cloglog model could lose the predictor
   through `q = p[rows]` followed by `y .~ Bernoulli.(q)`. We reproduced this
-  on 0.3.187. Versions 0.3.188 through 0.3.191 kept the same scoring code
+  on 0.3.187. Versions 0.3.188 through 0.3.192 kept the same scoring code
   and dependency pins for models that accept this specification. When `p`
   rounded to 1, a zero could rule out a parameter value with finite
   likelihood. At a predictor of 4 the correct contribution
@@ -88,7 +88,7 @@ instead of failing at run time.
   windows all end before the switch never centers its waiting units, so give
   at least one window enough iterations. An interrupted window resumed with
   `brm_svi_resume` keeps the schedule it was saved with.
-- **Breaking change.** `LearnedCentering` now throws an `ArgumentError` if
+- **Breaking:** `LearnedCentering` now throws an `ArgumentError` if
   `start` or `step` falls outside its range after conversion to `Float64`.
   Choose a `start` that stays strictly between 0 and 1 and a `step` that stays
   finite and positive after conversion. Previously a `start` such as
