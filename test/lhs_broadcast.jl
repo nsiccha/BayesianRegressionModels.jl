@@ -33,7 +33,15 @@ end
     @test length(outcomes(broadcast_outcomes)) == 2
     @test [o.response for o in outcomes(broadcast_outcomes)] == [:y1, :y2]
     @test [o.family for o in outcomes(broadcast_outcomes)] == [Normal, Normal]
-    @test outcomes(broadcast_outcomes) == outcomes(repeated_outcomes)
+    # Each expression refers to its own model's predictor and input columns.
+    for model in (broadcast_outcomes, repeated_outcomes)
+        reports = outcomes(model)
+        mu = model.operations.mu
+        args = [(; role=:linear_predictor, link_fn=identity, link_lp=:mu, expr=mu),
+                (; role=:constant, value=1)]
+        @test reports == [(; response, family=Normal, args) for response in (:y1, :y2)]
+        @test all(o -> o.args[1].expr === mu, reports)
+    end
 end
 
 @testset "broadcast over linear predictors equals repeated rows" begin
