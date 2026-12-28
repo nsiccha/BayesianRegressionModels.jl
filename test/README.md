@@ -4929,6 +4929,11 @@ large, and raising `max_cell_width` permits genuinely dense local blocks.
   Slices match an entry by its unit and place, a table's entries by the table. In a
   window on other data unit draws start fresh, and centered or shared entries are
   refused; checkpoints of an earlier version in both uses.
+- `julia --project=test test/nlme_svi_pending_centering.jl`: units whose checkpoint
+  was saved before learned centering switched on. Which controls wait, a window
+  without iterations, new and learned units before the switch, the switch and the
+  learning after it, units that return after an absence or a window without any of
+  them, and exact resume before and after the switch. First-order gradients only.
 - `julia --project=test --threads=2 test/nlme_svi_weighted_resume.jl`: exact
   trajectories for uniform/work batches and dense/structured local factors,
   lazy polishing, thread-count changes and a fresh-process checkpoint resume.

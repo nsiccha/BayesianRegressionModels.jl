@@ -2377,6 +2377,8 @@ The minibatch controls and per-subject factors below describe `laplace=nothing`.
   in their packed coordinates and centres them once exploration's ELBO test first reads flat,
   then explores on; `diagnostics.centering.activation_window` names that window
   (`0` for `delay=false` or a fit with nothing to defer, `nothing` if it never came).
+  A streaming window whose returning units still waited defers those units alone
+  until its own test, and reports the same.
   `diagnostics.centering` reports the cells and
   eligibility exclusions, authored `@plate` cell latents among them (the plan
   reads no location or scale for them). Pass `centering=nothing` for packed
