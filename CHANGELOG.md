@@ -21,10 +21,13 @@ instead of failing at run time.
   and a family of the same name in `Main` was used in its place without a
   message. **Check past fits** of a model built for another module while `Main`
   held a family of that name. A StanBlocks builtin still comes first, and `Main`
-  still serves a family the module does not define. A missing family is now
-  reported when the model is built, with the module that was searched.
+  still serves a family the module does not define. A family may have the name of
+  one of StanBlocks' Julia functions, such as `stan_code`. A missing family is
+  now reported when the model is built, with the module that was searched.
 - The printed `SBBRMI` writes such a prior as `($family)(...)`, which reads back
-  in the module that defines the family.
+  in the model's module as the same family. It uses the name or the import alias
+  that module has for the family, otherwise the path from `Main`. A family that
+  none of them reaches prints as a plain path, which is refused when read back.
 
 ## 0.3.191
 

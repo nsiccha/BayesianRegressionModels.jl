@@ -4268,7 +4268,8 @@ ambiguous term-prior addresses and that the most specific address resolves.
 BridgeStan and prior-only RNG draws, alongside unchanged Dirichlet spellings.
 Two consumer modules define a simplex family of one name. The file checks that
 each model uses its own module's density and draws, for `mo1`, `mo` and a
-grouped `mo`, and that a StanBlocks builtin keeps precedence.
+grouped `mo`, that a StanBlocks builtin keeps precedence while the name of a
+StanBlocks Julia function does not, and that the printed model reads back.
 `adaptive_centering_public_api.jl` exercises ordinary scalar, shared-ID `K=1`,
 and correlated `K=3` blocks through the public wrapper at both compiled endpoints.
 It checks scalar/per-cell controls, independent BridgeStan scale/correlation

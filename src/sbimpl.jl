@@ -128,27 +128,27 @@ function _sb_vector_prior_parts(priors; positive::Bool=true)
     calls, actuals, shape, argkinds
 end
 
-function _sb_vector_prior_selector(dist::Symbol, mod::Module; what="vector-prior")
+function _sb_vector_prior_selector(dist::Symbol, mod::Module)
     # A Symbol head names a family TOKEN. StanBlocks builtins keep precedence;
     # a consumer-registered `@deffun` family resolves in the model module (the
     # same builtin -> mod -> Main chain `forward!` uses when the emitted model
     # is traced). Looking ONLY in StanBlocks made every custom family crash at
     # lowering time with `UndefVarError: <family> not defined`.
     token = _brm_stan_token(dist)
-    if token !== nothing
-        return token
-    elseif isdefined(mod, dist)
-        return getfield(mod, dist)
-    elseif mod !== Main && isdefined(Main, dist)
-        return getfield(Main, dist)
-    end
+    token === nothing ? _sb_module_family(dist, mod, "vector-prior") : token
+end
+_sb_vector_prior_selector(dist, _mod) = dist
+
+# The family a caller's `@deffun` defines as `dist`: the model module's, or `Main`'s.
+function _sb_module_family(dist::Symbol, mod::Module, what)
+    isdefined(mod, dist) && return getfield(mod, dist)
+    mod !== Main && isdefined(Main, dist) && return getfield(Main, dist)
     error(
         "sbimpl: $what family `$dist` is not defined in StanBlocks, ",
         "the model module `$mod`, or Main. A custom family registered ",
         "with `_sb_stan_dist_name` must also define its StanBlocks ",
         "`$(dist)_lpdf` triad in the module passed as `mod` to `SBBRMI`.")
 end
-_sb_vector_prior_selector(dist, _mod; what="vector-prior") = dist
 
 # Resolve SLIC macros in fresh generated syntax without requiring the caller's
 # module to import their names. ValueFamily still traces the bodies in the

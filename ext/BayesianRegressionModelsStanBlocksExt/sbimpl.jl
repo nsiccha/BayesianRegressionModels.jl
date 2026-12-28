@@ -4225,19 +4225,42 @@ end
 _sb_display_names(x) = _sb_display_name(x)
 _sb_display_names(x::Expr) = Expr(x.head, _sb_display_names.(x.args)...)
 
-# A configured statement whose prior is a family of the model's module
+# How text read back in the model's module `mod` names the function `f`: the
+# name, or an import's alias, under which `mod` holds it, otherwise its path from
+# `Main`, which supplies a family `mod` lacks. Each is checked to give `f`
+# itself, since `mod` may use the function's own name for another one. `nothing`
+# when none does.
+function _sb_display_reference(f::Function, mod::Module)
+    holds(name) = isdefined(mod, name) && getfield(mod, name) === f
+    holds(nameof(f)) && return nameof(f)
+    for alias in names(mod; all=true, imported=true)
+        startswith(String(alias), "#") || !holds(alias) || return alias
+    end
+    path = (fullname(parentmodule(f))..., nameof(f))
+    owner, reference = Main, :Main
+    for name in (first(path) === :Main ? Base.tail(path) : path)
+        owner isa Module && isdefined(owner, name) || return nothing
+        owner, reference = getfield(owner, name), Expr(:., reference, QuoteNode(name))
+    end
+    owner === f ? reference : nothing
+end
+
+# A configured statement whose prior is a caller's family
 # (`_sb_caller_simplex_family`) prints it interpolated, `x ~ ($family)(…)`: read
-# back in that module, the merge takes the family itself again, where a bare
-# name would be looked up in this module.
-function _sb_display_override(stmt)
+# back in the model's module, the merge takes the family itself again, where a
+# bare name would be looked up in this module. A family no reference reaches
+# prints as the path Julia shows, which a `@slic` body refuses.
+function _sb_display_override(stmt, mod::Module)
     shown = _sb_display_names(stmt)
     Meta.isexpr(shown, :call, 3) && shown.args[1] === :~ &&
         Meta.isexpr(shown.args[3], :call) || return shown
     family = first(shown.args[3].args)
     family isa Function &&
         !(parentmodule(family) in (@__MODULE__, BayesianRegressionModels)) || return shown
+    reference = _sb_display_reference(family, mod)
+    isnothing(reference) && return shown
     Expr(:call, :~, shown.args[2],
-        Expr(:call, Expr(:$, nameof(family)), shown.args[3].args[2:end]...))
+        Expr(:call, Expr(:$, reference), shown.args[3].args[2:end]...))
 end
 
 function _sb_display_parts(sb::SBBRMI)
@@ -4269,7 +4292,8 @@ function _sb_display_parts(sb::SBBRMI)
             GlobalRef(BayesianRegressionModels, :_sb_single_margin_ranef), base))
         constructor = isempty(config.overrides) ? base :
             Expr(:call, GlobalRef(Base, :merge), base,
-                 Expr(:quote, Expr(:block, _sb_display_override.(config.overrides)...)))
+                 Expr(:quote, Expr(:block,
+                     (_sb_display_override(stmt, sb.model.mod) for stmt in config.overrides)...)))
         push!(definitions, Expr(:(=), alias, constructor))
         push!(configurations, (config, alias))
         alias
@@ -5355,12 +5379,20 @@ end
 # its draws both come from the module that defines it, also when `Main` or
 # another model's module has a family of the same name. A StanBlocks builtin and
 # a family of this module keep their names.
+#
+# A builtin is a name the `builtin` module itself owns, as StanBlocks resolves
+# it. `_brm_stan_token` is wider: it also knows StanBlocks' Julia functions, and
+# a caller may give a family the name of one (`stan_code`, `stanc_check`). This
+# module imports such names too, so for a model built without `mod` only the
+# families it defines count, and then `Main`'s.
+_sb_is_slic_builtin(name::Symbol) = (builtin = StanBlocks.stan.builtin;
+    isdefined(builtin, name) && Base.which(builtin, name) === builtin)
 function _sb_caller_simplex_family(call, mod::Module)
     family = Meta.isexpr(call, :call) ? first(call.args) : nothing
-    family isa Symbol && _brm_stan_token(family) === nothing || return call
-    family in _sb_own_names() && !isdefined(mod, family) && return call
-    Expr(:call, _sb_vector_prior_selector(family, mod; what="simplex-prior"),
-        call.args[2:end]...)
+    family isa Symbol && !_sb_is_slic_builtin(family) || return call
+    caller = mod === (@__MODULE__) ? Main : mod
+    family in _sb_own_names() && !(caller === mod && isdefined(mod, family)) && return call
+    Expr(:call, _sb_module_family(family, caller, "simplex-prior"), call.args[2:end]...)
 end
 
 function _sb_mo_prior_plan(term_overrides, t, levels, data, name, raw_ref)
