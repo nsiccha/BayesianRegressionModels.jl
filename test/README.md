@@ -2835,7 +2835,11 @@ of the population line. On both the whole-model and the sparse target:
 - the sparse target's `search` record names each component's stop and counts
   its refused full steps.
 
-A second model puts four one-compartment units far from their data, where equal
+Plate models exercise the whole-model and sparse searches at a temporary
+corner. They check a smooth unit alongside two that reach corners, a moving
+second effect, and rejection at full weight when the corner persists.
+
+Another model puts four one-compartment units far from their data, where equal
 stages of the likelihood's weight land in one mode or another from one
 population point to the next. Both targets' modes match a much finer path in a
 closed-form copy of the density, along a line and at a point where a mode ceases

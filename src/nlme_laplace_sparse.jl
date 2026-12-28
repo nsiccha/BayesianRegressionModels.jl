@@ -2213,15 +2213,9 @@ function _brm_spl_at_floor(p::BRMSparseLaplaceProblem, pop, z, δ, g, h, λ; wei
     _brm_lap_at_floor.(ρ, λ)
 end
 
-# At a corner the gradient on either smooth piece can point straight across
-# to the other piece. Both directions then lower the density, even very close
-# to z. Check that the loss on each side is resolved and roughly proportional
-# to distance at two scales. A smooth peak gives a quadratic loss instead.
-# This tests a direction only: z can seed another damped search below weight
-# one, but cannot supply a mode or curvature for the Laplace approximation.
 function _brm_spl_corners!(corner, p, pop, z, δ, fc, weight)
     trial = similar(z)
-    function loss!(out, t)
+    _brm_lap_corners!(corner, fc) do out, t
         for i in eachindex(z)
             trial[i] = corner[p.component[i]] ? z[i] + t * δ[i] : z[i]
         end
@@ -2229,21 +2223,6 @@ function _brm_spl_corners!(corner, p, pop, z, δ, fc, weight)
             derivatives=false, uA=pop.uA, weight)
         out .= fc .- out
     end
-    near = similar(fc); far = similar(fc)
-    for t in (1 / 64, -1 / 64)
-        loss!(near, t / 16)
-        for c in eachindex(corner)
-            corner[c] &= isfinite(near[c]) && near[c] > 32 * eps(fc[c])
-        end
-        any(corner) || break
-        loss!(far, t)
-        for c in eachindex(corner)
-            # A linear loss grows 16-fold (allow 25% error), a quadratic 256-fold.
-            corner[c] &= isfinite(far[c]) && 12 * near[c] <= far[c] <= 20 * near[c]
-        end
-        any(corner) || break
-    end
-    corner
 end
 
 # Every component's mode at weight one, from z (in place), along its path from the
@@ -2322,9 +2301,8 @@ function _brm_spl_follow!(p::BRMSparseLaplaceProblem, pop, z, search)
         # Only probe a damped intermediate search, on arrival or when its
         # unshifted steps stop contracting. Probe all such components together.
         for c in 1:nc
-            corner[c] = !plain[c] && weight[c] < 1 && shift[c] == 0 &&
-                λ[c] > _brm_lap_tol(paths[c], p.tol) &&
-                (taken[c] == 0 || λ[c] >= previous[c] / 4)
+            corner[c] = _brm_lap_corner_candidate(paths[c], λ[c], previous[c], taken[c],
+                p.tol) && shift[c] == 0
         end
         any(corner) && _brm_spl_corners!(corner, p, pop, z, δ, fc, weight)
         copyto!(resting, done)
@@ -2495,11 +2473,8 @@ end
 # the same Newton steps and mode in 96 s instead of 181 s.
 const _BRM_SPL_BLOCK_ROUNDS = 16
 
-# A small decrement on one side of a corner can still give a large loss
-# across it. Taking that step unconditionally can send the damped search
-# back and forth forever. Keep the rounding shortcut for ordinary steps.
 _brm_spl_gains(ft, f, t, λ, slope, plain, weight, c) =
-    (λ <= 1e-8 && (plain === nothing || plain[c] || _brm_spl_weight(weight, c) == 1)) ||
+    _brm_lap_skip_gain(λ, plain !== nothing && !plain[c], _brm_spl_weight(weight, c)) ||
     _brm_lap_gains(ft, f, t, λ, slope)
 
 # One step along the Newton direction δ for the moving components, in place

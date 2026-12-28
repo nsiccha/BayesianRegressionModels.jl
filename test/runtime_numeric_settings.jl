@@ -51,6 +51,11 @@ tensor_model(k) = brm(:(begin
     mu ~ 0 + hsgp(t, s; k=$k, iso=false)
     y .~ Normal.(mu, sigma)
 end); mod=@__MODULE__)
+box_model(domain) = brm(:(begin
+    sigma ~ Exponential(1)
+    mu ~ 0 + hsgp(t, s; k=(3, 4), domain=$domain)
+    y .~ Normal.(mu, sigma)
+end); mod=@__MODULE__)
 lkj_model(K, eta) = brm(:(begin
     sigma ~ Exponential(1)
     mu ~ 1 + x + (1 + x | p | subject)
@@ -308,6 +313,8 @@ periodic_cell_model(k, period) = brm(:(begin
 end); mod=@__MODULE__)
 end
 const RSM = RuntimeSettingsModels
+# A two-axis `domain` that names a data field for each bound.
+const BOX = :((t_lo, t_hi), (s_lo, s_hi))
 
 function field_data(; seed=21)
     rng = MersenneTwister(seed)
@@ -322,6 +329,7 @@ const LDATA = (; subject=[1, 1, 2, 2, 3, 3], x=[-1.0, 0.5, 0.2, 1.1, -0.4, 0.9],
 const HDATA = let rng = MersenneTwister(3), t = collect(range(0.0, 5.0; length=24))
     (; t, s=cos.(t), y=sin.(t) .+ 0.1 .* randn(rng, length(t)))
 end
+const BOX_DATA = merge(HDATA, (; t_lo=-1.0, t_hi=6.0, s_lo=-1.5, s_hi=2.0))
 const MGDATA = merge(HDATA, (; g=mod1.(eachindex(HDATA.t), 4),
     sx=[0.1, 0.5, 0.9, 1.3], sy=[0.2, 0.1, 0.6, 0.9],
     Omega=[1.0 0.3 0.1 0.0; 0.3 1.0 0.2 0.1; 0.1 0.2 1.0 0.3; 0.0 0.1 0.3 1.0]))
@@ -362,6 +370,8 @@ end
         ([3, 4], [5, 2]); data=k -> merge(HDATA, (; kk=k)))
     check_one_program("hsgp fixed domain", d -> RSM.domain_model(7, d),
         ((-1.0, 6.0), (-2.0, 8.0)))
+    check_one_program("hsgp two-axis domain fields", _ -> RSM.box_model(BOX),
+        (6.0, 8.0); data=t_hi -> merge(BOX_DATA, (; t_hi)))
 end
 
 @stestset "a data-field setting is its literal twin" begin
@@ -373,6 +383,8 @@ end
                 RSM.hsgp_model(7, 1.8)(HDATA)),
             (RSM.tensor_model(:kk)(merge(HDATA, (; kk=[3, 4]))),
                 RSM.tensor_model((3, 4))(HDATA)),
+            (RSM.box_model(BOX)(BOX_DATA),
+                RSM.box_model(((-1.0, 6.0), (-1.5, 2.0)))(HDATA)),
             (RSM.lkj_model(:K, :eta)(merge(LDATA, (; K=2, eta=1.7))),
                 RSM.lkj_model(2, 1.7)(LDATA)))
         @test stan_program(field) == stan_program(literal)
@@ -457,6 +469,12 @@ end
     @test same.model.layout.total == rk.model.layout.total
     fresh = reprocess(rk, merge(train, (; kk=9)); freeze_constants=false)
     @test fresh.model.layout.total == rk.model.layout.total + 3
+    # A bound inside a two-axis `domain` is a setting too, on both backends.
+    box = RSM.box_model(BOX)(BOX_DATA)
+    for fit in (RKBRMI(box), SBBRMI(box; mod=RSM))
+        @test_throws "replay keeps the fitted hsgp" reprocess(fit, merge(BOX_DATA, (; s_hi=3.0)))
+        @test reprocess(fit, BOX_DATA) isa Union{RKBRMI,SBBRMI}
+    end
     field = RSM.footprint(:nb)
     fit = RKBRMI(field(merge(D, (; nb=3))))
     @test_throws "frozen replay keeps the fitted gmrf" reprocess(fit, merge(D, (; nb=5)))

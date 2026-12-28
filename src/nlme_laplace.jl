@@ -79,8 +79,10 @@ the likelihood's weight rises from 0 to 1, in steps of at most 1/10 that each
 unit shortens for itself wherever plain Newton steps would leave its mode. (A
 sparse component or structured unit whose density is known to be log-concave has
 one mode and needs no path: it is searched at weight 1 with a backtracking line
-search.) Each search ends when the unit's Newton decrement gᵀ(−H)⁻¹g is at
-most `tol`, or stops shrinking at rounding level. The log determinant moves
+search.) Below weight 1 the whole-model and sparse searches can use a
+sharp corner as the starting point for the next weight. At weight 1 each
+unit still has to converge. Its Newton decrement gᵀ(−H)⁻¹g must fall to
+`tol` or reach the rounding floor. The log determinant moves
 with the modes to first order; the standardized draws' N(0, I) prior makes
 −H ≥ I for log-concave likelihoods, so the default `tol` keeps the modes to
 about 1e-12. The gradient comes from the implicit-function theorem with
@@ -392,6 +394,10 @@ const _BRM_LAP_VALUE_ROUNDING = 1e-12
     ft >= f - _BRM_LAP_VALUE_ROUNDING * abs(f) && slope >= (2 * _BRM_LAP_ARMIJO - 1) * λ
 end
 
+# A small decrement on one side of a corner can still give a large loss
+# across it. Keep the rounding shortcut except in damped intermediate searches.
+_brm_lap_skip_gain(λ, damped, weight) = λ <= 1e-8 && (!damped || weight == 1)
+
 # The path from the prior's mode. A unit's mode is followed while the weight of
 # its likelihood rises from 0 to 1: numerical continuation in the weight, with
 # each unit's own step (units never share one). Between the stages of
@@ -516,6 +522,55 @@ _brm_lap_reach(q::_BRMLapPath, len) =
 _brm_lap_tol(q::_BRMLapPath, tol) = q.target == 1 ? tol : max(tol, _BRM_LAP_STAGE_TOL,
     q.damped ? 0.0 : _BRM_LAP_PATH_TOL * (q.target - q.weight)^2)
 
+# In a damped intermediate search, probe only on arrival or when unmodified
+# steps stop contracting. A shifted or reflected direction is ineligible.
+_brm_lap_corner_candidate(q, λ, previous, taken, tol) =
+    q.damped && q.target < 1 && λ > _brm_lap_tol(q, tol) &&
+    (taken == 0 || λ >= previous / 4)
+
+# At a corner the gradient on either smooth piece can point straight across
+# to the other piece. Both directions then lower the density, even very close
+# to the current point. Check that the loss on each side is resolved and roughly
+# proportional to distance at two scales. A smooth peak gives a quadratic loss.
+# This tests a direction only: the point can seed another damped search below
+# weight one, but cannot supply a mode or curvature for the Laplace approximation.
+function _brm_lap_corners!(loss!, corner, fc)
+    near = similar(fc); far = similar(fc)
+    for t in (1 / 64, -1 / 64)
+        loss!(near, t / 16)
+        for c in eachindex(corner)
+            corner[c] &= isfinite(near[c]) && near[c] > 32 * eps(fc[c])
+        end
+        any(corner) || break
+        loss!(far, t)
+        for c in eachindex(corner)
+            # A linear loss grows 16-fold (allow 25% error), a quadratic 256-fold.
+            corner[c] &= isfinite(far[c]) && 12 * near[c] <= far[c] <= 20 * near[c]
+        end
+        any(corner) || break
+    end
+    corner
+end
+
+# One whole-model evaluation per distance, with each candidate at its own
+# weight. Reset dropped candidates to their current point before the next probe.
+function _brm_laplace_corners!(corner, m, weights, u, current, steps)
+    blocks = m.view.subject_coordinates
+    value(i, units, point) = _brm_laplace_blend(weights[i], units[i], view(point, blocks[i]))
+    fc = [value(i, current.units, u) for i in eachindex(blocks)]
+    probe_u = similar(u)
+    _brm_lap_corners!(corner, fc) do out, t
+        copyto!(probe_u, u)
+        for (i, block) in enumerate(blocks)
+            corner[i] && (probe_u[block] .+= t .* steps[i])
+        end
+        probe = _brm_laplace_evaluate(m, probe_u)
+        for i in eachindex(blocks)
+            out[i] = fc[i] - value(i, probe.units, probe_u)
+        end
+    end
+end
+
 # Which of the candidate units are at their rounding floor (above), by one
 # evaluation at every candidate's probe point. `weights` holds each unit's weight.
 function _brm_laplace_at_floor(m, weights, u, current, hessians, steps, decrements, candidate)
@@ -577,6 +632,7 @@ function _brm_laplace_search!(p::BRMLaplaceProblem, φ::AbstractVector)
     modes = [u[block] for block in blocks]
     previous = fill(Inf, length(blocks))
     taken = zeros(Int, length(blocks))      # Newton steps at each unit's target
+    corner = falses(length(blocks))
     total = 0
     history = Vector{Float64}[]
     # The blocks are the model density's own Hessian, which a unit's weight
@@ -619,6 +675,11 @@ function _brm_laplace_search!(p::BRMLaplaceProblem, φ::AbstractVector)
                 _brm_lap_tol(paths[i], p.tol)) for i in units]
         any(candidate) && (held .|= _brm_laplace_at_floor(m, weights, u, current, hessians,
             steps, decrements, candidate))
+        for i in units
+            corner[i] = exact[i] && _brm_lap_corner_candidate(paths[i], decrements[i],
+                previous[i], taken[i], p.tol)
+        end
+        any(corner) && _brm_laplace_corners!(corner, m, weights, u, current, steps)
         trial_u = copy(u)
         scale = zeros(length(blocks))       # each stepping unit's step length
         # Back to the last mode held, with a shorter step in the weight.
@@ -628,9 +689,9 @@ function _brm_laplace_search!(p::BRMLaplaceProblem, φ::AbstractVector)
             moving[i] || continue
             if lost[i]
                 lose!(i)
-            elseif held[i]
+            elseif held[i] || corner[i]
                 modes[i] .= view(u, blocks[i])
-                paths[i] = _brm_lap_held(paths[i])
+                paths[i] = _brm_lap_held(paths[i]; corner=corner[i])
                 previous[i] = Inf
                 taken[i] = 0
             else
@@ -645,17 +706,17 @@ function _brm_laplace_search!(p::BRMLaplaceProblem, φ::AbstractVector)
         # Where only weights changed, the density and its Hessian blocks stand.
         trial_u == u && continue
         # Units are conditionally independent, so one evaluation scores every
-        # unit's trial. A unit whose decrement is already small is in Newton's
-        # quadratic region, where its density gain (half the decrement) can lie
-        # below the density's rounding error; its full step is taken unchecked. A
-        # larger decrement's gain is judged by `_brm_lap_gains`, which reads the
-        # slope where the density cannot show it. A unit on its path whose full
-        # step is refused has lost its mode; a damped one backtracks.
+        # unit's trial. Near a smooth mode the gain can lie below the density's
+        # rounding error. Take small steps unchecked except in damped searches
+        # below weight one, where even a small step can overshoot a corner.
+        # Otherwise `_brm_lap_gains` reads the slope where the density cannot
+        # show the gain. A refused full step loses the mode on a plain path.
+        # A damped search backtracks.
         trial = _brm_laplace_evaluate(m, trial_u)
         for _ in 1:60
             rejected = [i for i in units if scale[i] > 0 && !(isfinite(trial.units[i]) &&
                 _brm_laplace_finite(view(trial.gradient, blocks[i])) &&
-                (decrements[i] <= 1e-8 ||
+                (_brm_lap_skip_gain(decrements[i], paths[i].damped, weights[i]) ||
                  _brm_lap_gains(
                     _brm_laplace_blend(weights[i], trial.units[i], view(trial_u, blocks[i])),
                     _brm_laplace_blend(weights[i], current.units[i], view(u, blocks[i])),
