@@ -916,3 +916,110 @@ end
         @test prepare_generated(bound, (:z,))((; a=0.5), Xoshiro(12)).z == expected
     end
 end
+
+# RKPPL's roles list the response of an `AR1Normal` cell by the local its
+# submodel returns (`z.y`), a response the cell's own `@scan` observes by its
+# name. The plan and the pointwise query say `z` for both. `zy` shares the
+# predictor and the first letter, and is generated when its column is omitted.
+@stestset "a measured series is an observation however its cell states it" begin
+    ar1 = @brm begin
+        mu ~ 1 + x
+        phi ~ Uniform(-1, 1)
+        ya .~ Normal.(mu, 0.5)
+        zy .~ Normal.(mu, 0.5)
+        @plate for p in groups(subject; order=t)
+            z[p] ~ AR1Normal(mu[p], 0.5, phi; time=t[p])
+        end
+    end
+    scan = @brm begin
+        mu ~ 1 + x
+        phi ~ Uniform(-1, 1)
+        ya .~ Normal.(mu, 0.5)
+        zy .~ Normal.(mu, 0.5)
+        @plate for p in groups(subject; order=t)
+            m = mu[p]
+            @scan begin
+                z[p][1] ~ Normal(m[1], 0.5 / sqrt(1 - phi^2))
+                for k in 2:length(m)
+                    z[p][k] ~ Normal(m[k] + phi * (z[p][k - 1] - m[k - 1]), 0.5)
+                end
+            end
+        end
+    end
+    # Two rows one time step apart per subject, so both models are the same.
+    rows = (; RAR.DF.subject, RAR.DF.x, t=repeat(1:2, 4), z=RAR.DF.yb)
+    # Every selected name, each as often as the selection holds it.
+    selected(rk, point...) = (o = BRM._brm_slap_observations(rk, point...);
+        sort!([(r.response for r in o.responses)..., o.other...]))
+    unread() = error("matching names need no evaluation")
+    # At intercept 0.2, slope -0.1 and phi = 2 logistic(0.3) - 1.
+    at(rk) = insert!([0.2, -0.1], findfirst(==(:phi), coordinate_names(rk.model.layout)), 0.3)
+    pointwise(rk, u) = BRM._rk_pointwise_values(BRM._rk_pointwise_query(rk), u)
+    phi = 2 / (1 + exp(-0.3)) - 1
+    mean = 0.2 .- 0.1 .* RAR.DF.x
+    exact = map(eachindex(rows.z)) do i
+        isodd(i) ? logpdf(Normal(mean[i], 0.5 / sqrt(1 - phi^2)), rows.z[i]) :
+            logpdf(Normal(mean[i] + phi * (rows.z[i - 1] - mean[i - 1]), 0.5), rows.z[i])
+    end
+    for (label, model, listed) in (("AR1Normal", ar1, Symbol("z.y")), ("@scan", scan, :z))
+        @testset "$label" begin
+            mixed = RKBRMI(model((; rows..., RAR.DF.ya)))
+            roles = authored_roles(rk_bound_plan(mixed))
+            @test Set(roles.observed) == Set((:ya, listed))
+            @test :zy in roles.generated
+            point = listed === :z ? unread : () -> at(mixed)
+            @test selected(mixed, point) == [:ya, :z]
+            density = pointwise(mixed, at(mixed))
+            @test Set(keys(density)) == Set((:ya, :z))
+            @test reduce(vcat, density.z) ≈ exact
+            # One series beside a Normal response is no Gaussian model.
+            @test !BRM._brm_nlme_gaussian_plan(mixed.plan, keys(density))
+
+            # The series alone, with every row response generated.
+            alone = RKBRMI(model(rows))
+            @test selected(alone, point) == [:z]
+            # The row structure has no term for a series, and says so without an
+            # evaluation. The sparse Laplace has one.
+            @test selected(alone) == [listed]
+            @test occursin("observation `$listed`", something(
+                BRM._brm_slap_response_refusal(alone), "no refusal"))
+            for rk in (mixed, alone)
+                @test BRM._brm_slap_response_refusal(rk; sparse=true) === nothing
+            end
+        end
+    end
+
+    # Without a series the roles already use the plan's names.
+    plain = RKBRMI(RAR.shared(Base.structdiff(RAR.DF, NamedTuple{(:yb,)})))
+    @test selected(plain) == selected(plain, unread) == [:ya]
+    @test BRM._brm_nlme_gaussian_plan(plain.plan, (:ya,))
+end
+
+# A closed form with no value where its two rates are equal, as they are at the
+# zero unconstrained point and not at their prior medians.
+activity_rate_gap(a, b) = a == b ? error("no value where the rates are equal") : inv(a - b)
+
+@stestset "a series is named at the preparation point, not at zero" begin
+    model = @brm begin
+        ka ~ Normal(0.5, 1)
+        ke ~ Normal(-2, 1)
+        mu ~ 1 + x + (1 | subject)
+        phi ~ Uniform(-1, 1)
+        ya .~ Normal.(mu .+ activity_rate_gap(ka, ke), 0.5)
+        zy .~ Normal.(mu, 0.5)
+        @plate for p in groups(subject; order=t)
+            z[p] ~ AR1Normal(mu[p], 0.5, phi; time=t[p])
+        end
+    end
+    rk = RKBRMI(model((; RAR.DF.subject, RAR.DF.x, t=repeat(1:2, 4), RAR.DF.ya, z=RAR.DF.yb)))
+    n = length(coordinate_names(rk.model.layout))
+    query = BRM._rk_pointwise_query(rk)
+    @test_throws "no value where the rates are equal" BRM._rk_pointwise_values(query, zeros(n))
+    point = BRM._brm_spl_preparation_point(rk, BRM._brm_spl_layout(rk, (:subject,)))
+    @test all(isfinite, reduce(vcat, BRM._rk_pointwise_values(query, point).z))
+    chosen = BRM._brm_spl_observations(rk, (:subject,), nothing)
+    @test isempty(chosen.responses) && sort!(collect(chosen.other)) == [:ya, :z]
+    # The row structure refuses the model without evaluating it.
+    @test sort!(collect(BRM._brm_slap_observations(rk).other)) == [:ya, Symbol("z.y")]
+    @test BRM._brm_slap_response_refusal(rk) !== nothing
+end

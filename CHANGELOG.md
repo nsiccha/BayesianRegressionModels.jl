@@ -109,6 +109,16 @@ instead of failing at run time.
   import alias there, or a path from the family's module or from `Main`. If it
   cannot verify a reference, it prints the family without the `$`. In that
   case reading the model back may fail.
+- `brm_laplace_problem(...; integrate=...)` again accepts a model with a
+  measured `AR1Normal` series. Since 0.3.46 it stopped with "observation `z`
+  has no term in the row-structured Laplace". ReactiveKernelsPPL's roles list
+  such a response as `z.y`, after the local its AR(1) submodel returns, and
+  BRM looked for `z`. A series written as a `@scan` in the cell was not
+  affected.
+- `brm_nlme_model` no longer takes a model with a measured `AR1Normal` series
+  beside `Normal` responses for a Gaussian one. It then asked for the series'
+  Normal parameters, which ReactiveKernelsPPL refuses ("`:observations` has no
+  named distribution parameters for `z`").
 
 ## 0.3.193
 
