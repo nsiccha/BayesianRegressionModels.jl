@@ -43,9 +43,13 @@ instead of failing at run time.
     then `picked[i]`).
   - A cell that joins rows of several units, or whose number of values its code
     does not show (it has a loop or a draw, calls a function that may give a
-    vector, or reads a component's value without random effects), and cells of
-    several values joined by `reduce(vcat, pred)`: compute one number in each
-    cell.
+    vector, or reads a component's value without random effects): compute one
+    number in each cell.
+  - A dotted call that reads cells of several values, unless it reads them from
+    the `@plate`'s own result and Julia infers one number for each cell.
+    `sum.(pred)` is traced, `sum.(q)` with `q = pred .* x` is not: write
+    `total[i] = sum(pred[i] .* x[i])` in the cell. `reduce(vcat, pred)` is traced
+    where the lengths of the cells are known, any other `reduce` is not.
   - A submodel that another package adds with `_rk_submodel_rhs!` and that reads
     the random effects: write it as an `@brm function`.
 

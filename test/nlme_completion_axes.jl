@@ -519,6 +519,68 @@ two_entries(x) = [x, x]
     @test moved(unknown, 8) == repeat(1:4, inner=2)
 end
 
+# `sum.(pred)` calls `sum` once for each cell and has one row per cell, whatever the
+# cells' lengths. `reduce(vcat, pred)` has one row per entry.
+weighted_total(v; weight) = weight * sum(v)
+scaled_total(v, by, scale) = by * scale * sum(v)
+total_or_cell(v) = length(v) > 9 ? v : sum(v)
+@stestset "a dotted call over a plate has a row per cell and a joined plate one per entry" begin
+    d = (; region=1:4, x=[0.3, -0.2, 0.5, 0.1], y=[0.2, -0.4, 0.1, 0.6],
+        t=[[1.0], [1.0, 2.0], [1.0], Float64[]], a=[0.4, 0.8, missing, -0.3])
+    longer = (; d..., t=[ones(3), ones(2), ones(4), ones(1)])
+    cells = (:(eta ~ 1 + x + (1 | region)), :(@plate for i in eachindex(eta)
+        pred[i] = eta[i] .* t[i]
+    end))
+    gap = (:(mi(a) .~ Normal.(loc, 1.0)), :(y .~ Normal.(loc .+ a, sigma)))
+    ordinary = (:(y .~ Normal.(loc, sigma)),)
+    model(d, lines, law) = Base.invokelatest(brm(
+        Expr(:block, :(sigma ~ Exponential(1)), cells..., lines..., law...);
+        mod=@__MODULE__), d)
+    lowered(d, lines, law) = RKBRMI(model(d, lines, law); completions=:noncentered)
+    view(rk) = brm_nlme_view(rk; subject_group=:region)
+    entry(v) = only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)])
+    function attribution(rk)
+        v = view(rk)
+        point = [0.1 + 0.01k for k in eachindex(v.coordinates)]
+        BRM._brm_nlme_attribution(rk, v, BRM._rk_pointwise_query(rk), point)
+    end
+    # The draw of the empty cell's unit moves nothing. Entries and cells are both four.
+    per_cell, per_entry = [1, 2, 3, 0], [1, 2, 2, 3]
+    for (units, lines) in ((per_cell, (:(loc = sum.(pred)),)),
+            (per_cell, (:(loc = scaled_total.(pred, eta, sigma)),)),
+            (per_cell, (:(q = sum.(pred)), :(loc = identity.(q)))),
+            (per_entry, (:(loc = reduce(vcat, pred)),)),
+            (per_entry, (:(q = reduce(vcat, pred)), :(loc = identity.(q)))))
+        rk = lowered(d, lines, gap)
+        @test entry(view(rk)) == units[3]
+        @test moved(rk, 4) == units
+    end
+    @test attribution(lowered(d, (:(loc = sum.(pred)),), ordinary)) == ([:y => 1:4], Symbol[])
+    # RKPPL 0.2.152 lowers no dotted call with a keyword ("unsupported expression head
+    # parameters in a vector expression"), so the rows are checked on the plan only.
+    for lines in ((:(loc = weighted_total.(pred; weight=2.0)),),
+            (:(loc = weighted_total.(pred; weight=sigma)),))
+        plan = BRM._brm_rk_plan(model(d, lines, gap))
+        traced = BRM._brm_nlme_row_subjects(plan, collect(1:4), Set{Symbol}(), (:region,), ())
+        @test traced.completions[:a] == 1:4
+        @test traced.observations[:y] == 1:4
+    end
+    # Ten entries in four cells.
+    rk = lowered(longer, (:(loc = sum.(pred)),), gap)
+    @test entry(view(rk)) == 3
+    @test moved(rk, 4) == 1:4
+    @test attribution(lowered(longer, (:(loc = sum.(pred)),), ordinary)) ==
+        ([:y => 1:4], Symbol[])
+    # What is not known to give one number per cell is refused for a missing value, and
+    # measured for an observation. One that no unit's draw moves counts for the first unit.
+    for lines in ((:(loc = total_or_cell.(pred)),), (:(q = pred .* x), :(loc = sum.(q))))
+        @test_throws r"`mi\(a\)`: the subjects of its entries are unknown.*reads cells of a" view(
+            lowered(d, lines, gap))
+    end
+    @test attribution(lowered(d, (:(loc = total_or_cell.(pred)),), ordinary)) ==
+        ([:y => [1, 2, 3, 1]], [:y])
+end
+
 # No model: the owners of `n` cells cost one vector of their entries, not one per cell.
 @stestset "the owners of a plate's entries are laid out in one vector" begin
     laid(owners, sizes) = BRM._brm_nlme_entry_owners(BRM._BRMNLMECellOwners(:pred, owners, sizes))
