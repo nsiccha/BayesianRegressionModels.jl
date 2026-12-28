@@ -12,6 +12,20 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.192
+
+- A custom Stan family as the `simplex(lp, mo(c))` or `simplex(lp, mo1(c))`
+  prior now comes from the module given as `SBBRMI(brmi; mod)`, for the density
+  and for prior draws. It was found only in `Main`. A family defined in another
+  module stopped `stan_code` with "Could not find ... in model, builtin, ...",
+  and a family of the same name in `Main` was used in its place without a
+  message. **Check past fits** of a model built for another module while `Main`
+  held a family of that name. A StanBlocks builtin still comes first, and `Main`
+  still serves a family the module does not define. A missing family is now
+  reported when the model is built, with the module that was searched.
+- The printed `SBBRMI` writes such a prior as `($family)(...)`, which reads back
+  in the module that defines the family.
+
 ## 0.3.191
 
 - RK adaptive centering now follows a positive scale through any acyclic

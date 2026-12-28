@@ -4266,6 +4266,9 @@ density.
 ambiguous term-prior addresses and that the most specific address resolves.
 `stanblocks_term_prior_semantics.jl` checks custom simplex densities through
 BridgeStan and prior-only RNG draws, alongside unchanged Dirichlet spellings.
+Two consumer modules define a simplex family of one name. The file checks that
+each model uses its own module's density and draws, for `mo1`, `mo` and a
+grouped `mo`, and that a StanBlocks builtin keeps precedence.
 `adaptive_centering_public_api.jl` exercises ordinary scalar, shared-ID `K=1`,
 and correlated `K=3` blocks through the public wrapper at both compiled endpoints.
 It checks scalar/per-cell controls, independent BridgeStan scale/correlation

@@ -3773,7 +3773,7 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     # emitter skips them below.
     data[_SB_HYPER_PLANS_KEY] = _sb_collect_hyper_plans(brmi)
     effect_overrides = _sb_prior_overrides(brmi; term_priors=context.term_priors,
-        hyper_plans=data[_SB_HYPER_PLANS_KEY], frozen_preproc=_frozen_preproc)
+        hyper_plans=data[_SB_HYPER_PLANS_KEY], frozen_preproc=_frozen_preproc, mod)
     # Prepass 2: collect brms-style `|ID|` ranef buckets across all sub-formulas,
     # emit one shared ranef_correlated_draws per bucket, and build a lookup
     # `(brmi_key, (id_sym, group_key)) => (bucket_name, col_range, idx_name, suffix)`
@@ -4225,6 +4225,21 @@ end
 _sb_display_names(x) = _sb_display_name(x)
 _sb_display_names(x::Expr) = Expr(x.head, _sb_display_names.(x.args)...)
 
+# A configured statement whose prior is a family of the model's module
+# (`_sb_caller_simplex_family`) prints it interpolated, `x ~ ($family)(…)`: read
+# back in that module, the merge takes the family itself again, where a bare
+# name would be looked up in this module.
+function _sb_display_override(stmt)
+    shown = _sb_display_names(stmt)
+    Meta.isexpr(shown, :call, 3) && shown.args[1] === :~ &&
+        Meta.isexpr(shown.args[3], :call) || return shown
+    family = first(shown.args[3].args)
+    family isa Function &&
+        !(parentmodule(family) in (@__MODULE__, BayesianRegressionModels)) || return shown
+    Expr(:call, :~, shown.args[2],
+        Expr(:call, Expr(:$, nameof(family)), shown.args[3].args[2:end]...))
+end
+
 function _sb_display_parts(sb::SBBRMI)
     templates = _sb_display_templates()
     own = _sb_own_names()
@@ -4254,7 +4269,7 @@ function _sb_display_parts(sb::SBBRMI)
             GlobalRef(BayesianRegressionModels, :_sb_single_margin_ranef), base))
         constructor = isempty(config.overrides) ? base :
             Expr(:call, GlobalRef(Base, :merge), base,
-                 Expr(:quote, Expr(:block, _sb_display_names.(config.overrides)...)))
+                 Expr(:quote, Expr(:block, _sb_display_override.(config.overrides)...)))
         push!(definitions, Expr(:(=), alias, constructor))
         push!(configurations, (config, alias))
         alias
@@ -5334,6 +5349,20 @@ function _sb_term_sd_submodel(term_overrides, t; mod::Module=@__MODULE__,
     (; model=configured.model, kwargs=(; configured.inputs...))
 end
 
+# A custom simplex family is a name in the model's module `mod`, but `_sb_mo`
+# keeps this module after the merge and StanBlocks looks a name up there and
+# then in `Main`. So the statement carries the family itself: its density and
+# its draws both come from the module that defines it, also when `Main` or
+# another model's module has a family of the same name. A StanBlocks builtin and
+# a family of this module keep their names.
+function _sb_caller_simplex_family(call, mod::Module)
+    family = Meta.isexpr(call, :call) ? first(call.args) : nothing
+    family isa Symbol && _brm_stan_token(family) === nothing || return call
+    family in _sb_own_names() && !isdefined(mod, family) && return call
+    Expr(:call, _sb_vector_prior_selector(family, mod; what="simplex-prior"),
+        call.args[2:end]...)
+end
+
 function _sb_mo_prior_plan(term_overrides, t, levels, data, name, raw_ref)
     k = length(levels) - 1
     cfg = _sb_term_cfg(term_overrides, t, :simplex)
@@ -5359,7 +5388,8 @@ function _sb_mo_prior_plan(term_overrides, t, levels, data, name, raw_ref)
 
     args = map(_sb_effect_prior_arg, getargs(prior))
     kwargs = map(_sb_effect_prior_arg, getkwargs(prior))
-    rhs = _sb_stan_distribution_call(constructor, args, kwargs)
+    rhs = _sb_caller_simplex_family(
+        _sb_stan_distribution_call(constructor, args, kwargs), cfg.mod)
     refs = _sb_prior_references(prior)
     rhs = _sb_bind_prior_references(rhs, refs)
     (; model=Base.merge(_sb_mo, Expr(:call, :~, :simplex_incr, rhs)),
