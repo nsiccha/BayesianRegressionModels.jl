@@ -8,7 +8,7 @@ isdefined(BRM, :_brm_svi_gaussian_certificate) ||
 
 function gaussian_certificate_fixture(; observation=:(y[p] .~ Normal.(mu[p], 0.7)),
         population=:(effect(mu, Intercept) ~ Normal(0, 1)),
-        extra=Any[], body=Any[], linked=false, direct=false, extra_data=(;))
+        extra=Any[], body=Any[], after=Any[], linked=false, direct=false, extra_data=(;))
     data = (; arm=repeat([1,1,2]; inner=3), probe=repeat(1:3; inner=3), time=repeat([.1, .8, 1.6], 3),
         sx=[-.7,.2,1.1], sy=[.3,-.8,.6], y=collect(range(-1.,1.;length=9)), extra_data...)
     predictor = linked ? :(log(mu) ~ 1 + (1 | probe) +
@@ -22,7 +22,7 @@ function gaussian_certificate_fixture(; observation=:(y[p] .~ Normal.(mu[p], 0.7
     loop = plate.args[end]
     loop.args[2] = Expr(:block, body..., observation)
     response = direct ? :(y .~ Normal.(mu, .7)) : plate
-    source = Expr(:block, extra..., predictor, population, response)
+    source = Expr(:block, extra..., predictor, population, response, after...)
     backend = RKBRMI(BRM.brm(source; mod=@__MODULE__)(data))
     (; backend, view=brm_nlme_view(backend))
 end
@@ -99,6 +99,40 @@ end
         @test :future in authored_roles(rk_bound_plan(observed.backend)).observed
         @test_throws "NonAffinePredictor" BRM._brm_svi_gaussian_certificate(observed.backend, observed.view)
     end
+end
+
+@testset "an omitted series leaves the Gaussian block unchanged" begin
+    base = gaussian_certificate_fixture()
+    expected = BRM._brm_svi_gaussian_certificate(base.backend, base.view)
+    # The mean reads the integrated predictor, so a measured series is refused.
+    called = [:(z[p] ~ AR1Normal(mu[p], 0.5, phi))]
+    scanned = [:(m = mu[p]), :(@scan begin
+        z[p][1] ~ Normal(m[1], 0.5 / sqrt(1 - phi^2))
+        for k in 2:length(m)
+            z[p][k] ~ Normal(m[k] + phi * (z[p][k - 1] - m[k - 1]), 0.5)
+        end
+    end)]
+    beside(cell) = Expr(:macrocall, Symbol("@plate"), LineNumberNode(@__LINE__, @__FILE__),
+        Expr(:for, :(p = groups(probe)), Expr(:block, cell...)))
+    @testset "$form, in the plate of y=$shared" for (form, cell) in pairs((; called, scanned)),
+            shared in (false, true)
+        placed = shared ? (; body=cell) : (; after=[beside(cell)])
+        extra = [:(phi ~ Uniform(-1, 1))]
+        f = gaussian_certificate_fixture(; extra, placed...)
+        @test :phi in authored_roles(rk_bound_plan(f.backend)).generated
+        @test f.view.coordinates == base.view.coordinates
+        @test BRM._brm_svi_gaussian_certificate(f.backend, f.view) == expected
+        measured = gaussian_certificate_fixture(; extra, placed...,
+            extra_data=(; z=collect(range(0.5, -0.5; length=9))))
+        @test :phi in measured.view.coordinates
+        @test_throws "UncertifiedPlateBody" BRM._brm_svi_gaussian_certificate(
+            measured.backend, measured.view)
+    end
+    # A value the cell computes is no obstacle until the measured response reads it.
+    unread = gaussian_certificate_fixture(body=[:(v = exp.(mu[p]))])
+    @test BRM._brm_svi_gaussian_certificate(unread.backend, unread.view) == expected
+    read = gaussian_certificate_fixture(body=[:(v = mu[p])], observation=:(y[p] .~ Normal.(v, 0.7)))
+    @test_throws "UncertifiedPlateBody" BRM._brm_svi_gaussian_certificate(read.backend, read.view)
 end
 
 @testset "an unrelated stratified group contributes no fitted term" begin
