@@ -293,11 +293,28 @@ function _sb_cell_family(x, scope; lhs=nothing)
         return _sb_cell_distribution_call(callable, positional, NamedTuple(keywords))
     elseif head isa Symbol && _sb_cell_combinator(head)
         family = findfirst(!_sb_cell_keyword_argument, x.args[2:end])
-        family === nothing || _sb_check_cell_family_by_outer_bound(head, x.args[1 + family], scope)
         family === nothing || (args[family] = _sb_cell_family(x.args[1 + family], scope; lhs))
-        head in (:censored, :truncated) && return _sb_cell_open_bounds(head, args)
+        call = head in (:censored, :truncated) ? _sb_cell_open_bounds(head, args) :
+            Expr(:call, head, args...)
+        # Open outer sides are gone by now, and with them the wrapper if both were.
+        family === nothing || first(call.args) !== head ||
+            _sb_check_cell_family_by_outer_bound(head, x.args[1 + family], scope)
+        return call
     end
     Expr(:call, head, args...)
+end
+
+# The keywords of a cell's bounded law by name. Julia's parser refuses a repeated
+# keyword, but a model built from an `Expr` can hold one.
+function _sb_cell_bound_sides(given, prefix)
+    sides = Dict{Symbol,Any}()
+    for keyword in given
+        Meta.isexpr(keyword, :kw, 2) || continue
+        side, value = keyword.args
+        haskey(sides, side) && error("$prefix repeats `$side`")
+        sides[side] = value === :nothing ? nothing : value
+    end
+    sides
 end
 
 # A bounded cell law without its open sides (`_sb_open_bounds`). StanBlocks reads
@@ -311,7 +328,7 @@ function _sb_cell_open_bounds(head, args)
     absent(arg) = Meta.isexpr(arg, :kw, 2) && arg.args[2] in (nothing, :nothing)
     given = Any[k for arg in args if _sb_cell_keyword_argument(arg)
                 for k in (Meta.isexpr(arg, :parameters) ? arg.args : (arg,))]
-    bounds = Dict{Any,Any}(k.args[1] => k.args[2] for k in given if Meta.isexpr(k, :kw, 2))
+    bounds = _sb_cell_bound_sides(given, "sbimpl: in-cell `$head`")
     _brm_refuse_empty_bounds(get(bounds, :lower, nothing), get(bounds, :upper, nothing),
         "sbimpl: in-cell `$head`")
     any(opens, given) || return Expr(:call, head, args...)
@@ -390,7 +407,7 @@ function _sb_cell_family_by_bounds(law, scope, k)
     length(positional) == 1 && Meta.isexpr(only(positional), :call) &&
         all(b -> Meta.isexpr(b, :kw, 2) && b.args[1] in (:lower, :upper), given) || error(
         "$prefix takes one distribution call and its `lower` and `upper` bounds")
-    sides = Dict{Symbol,Any}(b.args[1] => b.args[2] for b in given if b.args[2] !== :nothing)
+    sides = _sb_cell_bound_sides(given, prefix)
     lower, upper = get(sides, :lower, nothing), get(sides, :upper, nothing)
     lower === nothing && upper === nothing && error("$prefix needs a non-nothing bound")
     _brm_refuse_empty_bounds(lower, upper, "$prefix:")
@@ -405,7 +422,8 @@ function _sb_check_cell_family_by_outer_bound(wrapper, base, scope)
     wrapper in (:truncated, :censored, :interval_censored) && Meta.isexpr(base, :call) &&
         _sb_cell_binding(scope, first(base.args)) === family_by || return
     for (k, law) in enumerate(base.args[3:end])
-        Meta.isexpr(law, :call) && _sb_cell_binding(scope, first(law.args)) === censored &&
+        evidence = _sb_cell_family_by_bounds(law, scope, k)[2]
+        evidence !== nothing && evidence.kind === :censored &&
             _sb_family_by_outer_bound_error(wrapper, k)
     end
 end

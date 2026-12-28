@@ -23,17 +23,19 @@ instead of failing at run time.
   y .~ family_by.(code, truncated.(Normal.(mu, s), 0, nothing), Normal.(mu, s))
   ```
 
-  A bound around the whole `family_by` reads the truncated law's CDF. Around a
-  `censored` law `SBBRMI` refuses it. Existing Stan programs do not change.
+  A bound around the whole `family_by` reads the truncated law's CDF, and a
+  censored or interval row need only be possible under its law. Around a
+  `censored` law `SBBRMI` refuses such a bound. Existing Stan programs do not
+  change.
 - In a `@plate` cell, both backends accept a `truncated` or `censored` law
   inside `family_by`. Both refused it before.
 - `RKBRMI` accepts the bounds of one law as keywords,
   `truncated.(D; lower=0)`.
-- **Breaking:** A lower bound of `Inf` or an upper bound of `-Inf` on a
-  `truncated` or `censored` law is now an error that names the side, also when
-  the data do not hold the response. `RKBRMI`
-  built several such models, and their density was `-Inf` everywhere. Write
-  `nothing` for an open side.
+- **Breaking:** A literal lower bound of `Inf` or upper bound of `-Inf` on a
+  `truncated` or `censored` law is now an error that names the side, for every
+  law and also when the data do not hold the response. Some of these were
+  errors before. `RKBRMI` built the others, such as a Gamma with an upper
+  `-Inf`, with a density of `-Inf` everywhere. Write `nothing` for an open side.
 
 ## 0.3.190
 

@@ -13526,7 +13526,10 @@ function _sb_likelihood!(stmts, target::Symbol, rhs::ExprColumn, data; needs_cdf
         fused = _sb_logit_likelihood!(stmts, target, f, args, data)
         fused === nothing || return fused
     end
-    _sb_lik_family!(stmts, target, f, args, kwargs, data)
+    emitted = _sb_lik_family!(stmts, target, f, args, kwargs, data)
+    # Without a wrapper every row observes an exact value.
+    needs_cdf || _sb_check_family_by_evidence(target, rhs, data)
+    emitted
 end
 
 # The logit of a probability the model writes as the logistic of `x`, as a Stan
@@ -14421,7 +14424,6 @@ function _sb_composed_family(wrapper, args)
     isnothing(base) && error(
         "sbimpl: `$wrapper` first argument must be a distribution call, got ",
         "$(typeof(first(args)))")
-    getf(base) === family_by && _sb_check_family_by_outer_bound(wrapper, base)
     shape = _brm_distribution_shape(base)
     isnothing(shape) && error(
         "sbimpl: `$wrapper` needs value-support metadata for `$(getf(base))`")
@@ -14620,6 +14622,7 @@ function _sb_lik_composed!(stmts, target, wrapper, producer,
     # plan has refused a law that names no bound at all.
     isnothing(lower) && isnothing(upper) &&
         return _sb_likelihood!(stmts, target, base.distribution, data)
+    _sb_check_family_by_outer_bound(wrapper, target, base.distribution)
 
     validation_lower, validation_upper = wrapper === :censored ?
         (_sb_censored_validation_bound(lower, target, data),
@@ -14628,6 +14631,7 @@ function _sb_lik_composed!(stmts, target, wrapper, producer,
     _sb_validate_composed_support(wrapper, target, validation_lower,
                                   validation_upper, base.kind, data)
     _sb_emit_optional_family!(stmts, target, producer, base, lower, upper, data)
+    _sb_check_family_by_evidence(target, base.distribution, data; wrapper, lower, upper)
 end
 
 _sb_lik_family!(stmts, target, ::typeof(truncated), args, kwargs::NamedTuple, data) =
@@ -14647,6 +14651,7 @@ function _sb_lik_family!(stmts, target, ::typeof(interval_censored),
         "sbimpl: `interval_censored` requires exactly the `upper` keyword; ",
         "the response column is the interval lower endpoint")
     base = _sb_composed_family(:interval_censored, args)
+    _sb_check_family_by_outer_bound(:interval_censored, target, base.distribution)
     upper = kwargs.upper
     lower = get(data, target, nothing)
     _sb_validate_bounds(:interval_censored, target, lower, upper, data;
@@ -14673,6 +14678,8 @@ function _sb_lik_family!(stmts, target, ::typeof(interval_censored),
         push!(stmts, Expr(:call, :~, target, rhs))
         return nothing
     end
+    _sb_check_family_by_evidence(target, base.distribution, data;
+        wrapper=:interval_censored, lower=nothing, upper)
     _sb_mixture_membership_evidence!(stmts, target, native, :interval_censored,
                                      nothing, upper, base.kind, data)
     _sb_lik_stan_exprs!(stmts, target, :interval_censored,
@@ -15246,9 +15253,12 @@ end
 # A bound around a `family_by` reads each law's CDF. A censored law has point
 # masses at its limits, where `P(Y > y)` and `P(Y >= y)` differ, which the
 # continuous wrappers do not tell apart.
-function _sb_check_family_by_outer_bound(wrapper, base)
-    for (k, law) in enumerate(getargs(base)[2:end])
-        law isa ExprColumn && getf(law) === censored &&
+# A law whose sides are all open is its base law here, as everywhere.
+_sb_check_family_by_outer_bound(wrapper, target, base) = nothing
+function _sb_check_family_by_outer_bound(wrapper, target, base::ExprColumn{typeof(family_by)})
+    for (k, component) in enumerate(getargs(base)[2:end])
+        law = _sb_family_by_response_law(target, k, component)
+        law.kind === :censored && !(law.lower === law.upper === nothing) &&
             _sb_family_by_outer_bound_error(wrapper, k)
     end
 end
@@ -15256,22 +15266,73 @@ _sb_family_by_outer_bound_error(wrapper, k) = error(
     "sbimpl: `$wrapper` around a `family_by` reads the CDF of every law, and law " *
     "$k is `censored`; give that law all of its bounds, or leave it unbounded")
 
-# The bounds of law `k` are checked as a whole response's are, on the rows its
-# code selects: only they are scored by it.
+# The rows law `k` scores, and its bounds on them.
+_sb_family_by_law_rows(k, code, n) = code isa AbstractVector ? findall(==(k), code) :
+    code == k ? collect(1:n) : Int[]
+_sb_family_by_law_bound(::Nothing, rows, data) = nothing
+function _sb_family_by_law_bound(bound, rows, data)
+    value = _sb_bound_data(bound, data)
+    value isa AbstractVector ? value[rows] : value
+end
+
+# The bounds of law `k` are checked as a whole response's are, on its rows. What
+# those rows observe is `_sb_check_family_by_evidence`'s to check.
 function _sb_check_family_by_response_bounds(target, k, law, code, discrete, data)
     law.lower === nothing && law.upper === nothing && return
-    response = data[target]
     _sb_validate_bounds(law.kind, target, law.lower, law.upper, data; check_order=false)
-    selected = code isa AbstractVector ? findall(==(k), code) :
-        code == k ? eachindex(response) : Int[]
-    rows(bound) = bound === nothing ? nothing :
-        (value = _sb_bound_data(bound, data); value isa AbstractVector ? value[selected] : value)
-    lower, upper = rows(law.lower), rows(law.upper)
-    own = Dict{Symbol,Any}(target => response[selected])
-    _sb_validate_bounds(law.kind, target, lower, upper, own)
+    rows = _sb_family_by_law_rows(k, code, length(data[target]))
+    lower, upper = (_sb_family_by_law_bound(b, rows, data) for b in (law.lower, law.upper))
+    unobserved = Dict{Symbol,Any}()
+    _sb_validate_bounds(law.kind, target, lower, upper, unobserved)
     _sb_validate_composed_support(law.kind, target, lower, upper,
-        discrete ? :discrete : :continuous, own)
+        discrete ? :discrete : :continuous, unobserved)
 end
+
+# Each row of a `family_by` response must be possible under its own law's bounds.
+# A row observes an exact value, unless an outer wrapper makes it an event: at a
+# limit of `censored` the event `Y <= lower` or `Y >= upper`, and under
+# `interval_censored` the event `y < Y <= upper`. An event need only meet the
+# law's bounds: the interval (0.2, 1.1] is evidence on a law bounded below by 0.5.
+_sb_check_family_by_evidence(target, base, data; kwargs...) = nothing
+function _sb_check_family_by_evidence(target, base::ExprColumn{typeof(family_by)}, data;
+        wrapper=nothing, lower=nothing, upper=nothing)
+    y = get(data, target, nothing)
+    y isa AbstractVector || return
+    code = _brm_data_value(first(getargs(base)))
+    discrete = eltype(y) <: Integer
+    at(bound::AbstractVector, i) = bound[i]
+    at(bound, i) = bound
+    outer_lower, outer_upper = (b === nothing ? nothing : _sb_bound_data(b, data)
+        for b in (lower, upper))
+    for (k, component) in enumerate(getargs(base)[2:end])
+        law = _sb_family_by_response_law(target, k, component)
+        law.lower === nothing && law.upper === nothing && continue
+        rows = _sb_family_by_law_rows(k, code, length(y))
+        los, his = (_sb_family_by_law_bound(b, rows, data) for b in (law.lower, law.upper))
+        for (j, i) in enumerate(rows)
+            lo, hi = something(at(los, j), -Inf), something(at(his, j), Inf)
+            L, U = at(outer_lower, i), at(outer_upper, i)
+            # Whether the law has mass at or below `x`, and at or above it.
+            below(x) = discrete ? x >= lo : x > lo
+            above(x) = discrete ? x <= hi : x < hi
+            if wrapper === :interval_censored
+                below(U) && y[i] < hi || _sb_family_by_impossible_event(target, i, k, law,
+                    "the interval ($(y[i]), $U]")
+            elseif wrapper === :censored && (y[i] == L || y[i] == U)
+                y[i] == L && below(L) || y[i] == U && above(U) ||
+                    _sb_family_by_impossible_event(target, i, k, law,
+                        y[i] == L ? "a value up to $L" : "a value from $U")
+            else
+                lo <= y[i] <= hi || error("sbimpl: `$(law.kind)` law $k of " *
+                    "`$target ~ family_by(…)`: response `$target` contains values " *
+                    "outside its bounds, the first in row $i")
+            end
+        end
+    end
+end
+_sb_family_by_impossible_event(target, i, k, law, event) = error(
+    "sbimpl: row $i of `$target` observes $event, which has probability zero under its " *
+    "`$(law.kind)` law $k of `family_by`")
 
 # Default: look up the Stan name from the table and emit
 # `target ~ <stan-name>(<lowered-args>...)` via `_sb_lik_stan!`. Families
