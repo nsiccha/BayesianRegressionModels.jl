@@ -521,3 +521,28 @@ end
     ref, _ = BRM._brm_lint_draws(cold, out.points, out.weights, 1000, Xoshiro(5), 0)
     @test out.draws ≈ ref rtol=1e-9 atol=1e-9
 end
+
+@stestset "resampled draws use their own point's prior scale" begin
+    # A declared Gaussian vector with a sampled scale: given the scale the vector is
+    # Gaussian, so the Laplace conditional is exact and every proposal weighs the same,
+    # at whichever point the problem was last evaluated.
+    rng = Xoshiro(6)
+    g = repeat(1:6; inner=3)
+    y = (0.8 .* randn(rng, 6))[g] .+ 0.5 .* randn(rng, length(g))
+    rk = RKBRMI(@brm (; g, y) begin
+        tau ~ Exponential(1)
+        z[1:6] .~ Normal.(0.0, tau)
+        y .~ Normal.(z[g], 0.5)
+    end)
+    p = brm_laplace_problem(rk; ad_backend=NLME_AD, integrate=(:z,))
+    points = [[-1.5], [0.7]]
+    states = [BRM._brm_spl_draw_state(p, BRM._brm_spl_mode!(p, φ)) for φ in points]
+    for k in 1:2
+        out = BRM._brm_spl_draws(p, 50, _ -> states[k]; rng=Xoshiro(k), conditional=8)
+        @test all(≈(8), out.diagnostics.importance_ess)
+    end
+    # The integration's draws at its retained points are those of fresh searches there.
+    out = brm_laplace_integration(p; point=[-0.4], draws=400, conditional=8, rng=Xoshiro(9))
+    ref, _ = BRM._brm_lint_draws(deepcopy(p), out.points, out.weights, 400, Xoshiro(9), 8)
+    @test out.draws ≈ ref rtol=1e-9 atol=1e-9
+end

@@ -715,7 +715,11 @@ function _brm_spl_restrict!(p::BRMSparseLaplaceProblem, declarations)
     p.blocks = [_BRMSlapBlock(b.declaration, b.group, b.K, zmap[b.z], b.omega,
         b.edges, b.sums, b.λ, b.prior, b.weights) for b in p.blocks[keep]]
     p.integrate = unique(b.group for b in p.blocks)
-    old = (; p.rptr, p.rblock, p.rlevel, p.rentry)
+    # The constant design entries (`cfixed` by block, `C0` in C's layout) keep
+    # their values under the new numbering.
+    p.cfixed = p.cfixed[keep]
+    old = (; p.rptr, p.rblock, p.rlevel, p.rentry, p.coff, p.C0)
+    p.C0 = Float64[]
     p.rptr = [1]; p.rblock = Int[]; p.rlevel = Int[]; p.rentry = Int[]; p.coff = Int[]
     p.block_reads = [Int[] for _ in p.blocks]
     nc = 0
@@ -726,6 +730,7 @@ function _brm_spl_restrict!(p::BRMSparseLaplaceProblem, declarations)
             push!(p.rblock, j); push!(p.rlevel, old.rlevel[r])
             push!(p.rentry, e); push!(p.coff, nc)
             push!(p.block_reads[j], length(p.rblock))
+            isempty(old.C0) || append!(p.C0, view(old.C0, old.coff[r] .+ (1:p.blocks[j].K)))
             nc += p.blocks[j].K
         end
         push!(p.rptr, length(p.rblock) + 1)

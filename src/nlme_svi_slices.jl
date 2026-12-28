@@ -25,7 +25,9 @@
 # margin and level label (the view's subject margins, and the same key for a
 # shared grouping's draws, labelled as its layout orders them, which a frozen
 # replay takes from its training); any other coordinate is its packed name,
-# which the frozen preprocessing below keeps fixed.
+# which the frozen preprocessing below keeps fixed. A missing entry of `mi(x)` that
+# is no unit draw has its unit and its place among the unit's rows, or, in a column
+# that is not on the units' rows, its packed name in that very column.
 # `m` is a BRMNLMEModel, or anything with its `view` and `backend`.
 function _brm_svi_coordinate_keys(m)
     view = m.view
@@ -52,7 +54,57 @@ function _brm_svi_coordinate_keys(m)
             j == 0 || (result[j] = (; block, predictor=:none, coefficient=:mixing, level))
         end
     end
+    for entries in _brm_svi_shared_entries(m)
+        column = entries.places === nothing ? _brm_svi_entry_column(m, entries.target) : nothing
+        for (k, j) in enumerate(entries.positions)
+            result[j] = column === nothing ? (; entry=entries.target, level=entries.places[k]) :
+                (; coordinate=view.coordinates[j], column)
+        end
+    end
     result
+end
+
+# A missing entry of `mi(x)`, which belongs to one observation of the data, where a
+# random effect belongs to a level that other data can have too.
+_brm_svi_completion_key(key) =
+    hasproperty(key, :block) && get(key.block, :completion, false) === true
+
+# The missing `mi(x)` entries that are no unit draws: the centered ones, and those of
+# a column that is not on the units' rows, such as a table read through an index. Per
+# column its entries' packed `positions`, and each one's `(; unit, row)` in `places`
+# (`nothing` off the units' rows).
+function _brm_svi_shared_entries(m)
+    view = m.view
+    records = filter(r -> r.kind === :missing_value, _brm_nlme_records(m.backend))
+    isempty(records) && return NamedTuple[]
+    position = Dict(name => j for (j, name) in enumerate(view.coordinates))
+    draws = Set(j for block in view.subject_coordinates for j in block)
+    owners = _brm_nlme_row_subjects(m.backend, _brm_nlme_row_units(view),
+        (view.group, keys(view.nested_groups)...), view.shared_groups).completions
+    result = NamedTuple[]
+    for record in records
+        positions = Int[]
+        while (j = get(position, Symbol(record.declaration, ".", length(positions) + 1), 0)) != 0
+            push!(positions, j)
+        end
+        (isempty(positions) || first(positions) in draws) && continue
+        owner = get(owners, record.target, nothing)
+        rows = owner === nothing ? nothing :
+            _brm_nlme_completion_missing_rows(m.backend.plan, record.target, length(owner))
+        places = rows === nothing ? nothing : _brm_nlme_entry_places(owner, view.levels)[rows]
+        push!(result, (; record.target, positions, places))
+    end
+    result
+end
+
+# The digest of the column `mi(target)` completes: its measured values, their rows,
+# the rows of its missing entries, and the groups and totals of `::shares`.
+function _brm_svi_entry_column(m, target)
+    plan = m.backend.plan
+    c = only(c for c in plan.completions if c.source === target)
+    groups = c.totals === nothing ? () : Tuple(v for v in values(c.totals) if v isa Symbol)
+    _brm_value_digest(map(name -> get(plan.columns, name, nothing),
+        (c.observed, c.observed_rows, c.missing_rows, groups...)))
 end
 
 # The groupings whose level tables may differ between a slice and the full
@@ -107,13 +159,15 @@ end
 
 # What a data-only state records about its global factor beyond the factor
 # itself: the semantic key of each global and whether this binding's data
-# reached it. A streaming carry keeps a global reached once reached.
-function _brm_svi_global_record(m, q, globals, factors; previous=nothing)
+# reached it. A streaming carry keeps a global reached once reached. The joint factor
+# of collapsed `sites` comes with it (src/nlme_svi_collapsed.jl).
+function _brm_svi_global_record(m, q, globals, factors; previous=nothing, sites=nothing)
     informed = _brm_svi_informed(m, factors)[globals]
     previous === nothing || !hasproperty(previous, :informed) ||
         (informed .|= previous.informed)
+    joint = _brm_svi_joint_factor(sites, q)
     merge(_brm_svi_global_factor(q), (; keys=_brm_svi_coordinate_keys(m)[globals],
-        informed=Vector{Bool}(informed)))
+        informed=Vector{Bool}(informed)), joint === nothing ? (;) : (; joint))
 end
 
 # ── Sources: what a slice state, or a start, says about each coordinate ─────
@@ -175,6 +229,62 @@ end
 # inverse of a diagonal-plus-low-rank unit's covariance diag(exp(2ρ)) + ΒΒᵀ.
 _brm_svi_saved_precision(u) = get(u, :family, :dense) === :diagonal_lowrank ?
     Matrix(inv(Symmetric(Diagonal(exp.(2 .* u.ρ)) + u.Β * u.Β'))) : Matrix{Float64}(u.Λ)
+
+# Whether `key` names a missing `mi(x)` entry on the units' rows, and the unit it
+# names (`label`, the unit holding it, where an earlier BRM named a row alone).
+_brm_svi_entry_key(key) = _brm_svi_completion_key(key) || hasproperty(key, :entry)
+_brm_svi_entry_unit(key, label) = key.level isa NamedTuple ? key.level.unit : label
+
+# A missing `mi(x)` entry on the units' rows is named by its place among its unit's
+# rows, which is one observation only where the slice holds the unit's rows as the
+# full model does; an entry of any other column by its name in that very column.
+# Where a slice holds another set of a unit's entries (part of the unit's rows), or
+# another column, or an earlier BRM saved it and named entries by position, those
+# entries are left out: they start as entries no slice holds.
+function _brm_svi_match_entries!(caller, sources, m, coordinate_keys)
+    full, columns = Dict{Any,Set{Any}}(), Set{Any}()
+    for key in coordinate_keys
+        _brm_svi_entry_key(key) &&
+            push!(get!(Set{Any}, full, _brm_svi_entry_unit(key, nothing)), key)
+        hasproperty(key, :column) && push!(columns, key)
+    end
+    column_of = Dict{Symbol,Symbol}(m.view.coordinates[j] => entries.target
+        for entries in _brm_svi_shared_entries(m) for j in entries.positions)
+    isempty(full) && isempty(column_of) && return sources
+    units, others = Any[], Dict{Symbol,Set{Int}}()
+    for (s, source) in enumerate(sources)
+        blocks = Any[nothing => source.keys]
+        append!(blocks, (label => unit.keys for (label, unit) in source.units))
+        held = Dict{Any,Set{Any}}()
+        for (label, keys) in blocks, key in keys
+            _brm_svi_entry_key(key) &&
+                push!(get!(Set{Any}, held, _brm_svi_entry_unit(key, label)), key)
+        end
+        wrong = Set{Any}(unit for (unit, keys) in held
+            if !isequal(keys, get(full, unit, nothing)))
+        append!(units, (unit for unit in m.view.levels if unit in wrong))
+        for (label, keys) in blocks, (k, key) in enumerate(keys)
+            left_out = if _brm_svi_entry_key(key)
+                _brm_svi_entry_unit(key, label) in wrong
+            else
+                target = get(column_of, get(key, :coordinate, nothing), nothing)
+                target !== nothing && !(key in columns) &&
+                    (push!(get!(Set{Int}, others, target), s); true)
+            end
+            left_out && (keys[k] = (; unmatched=key))
+        end
+    end
+    isempty(units) || @warn("$caller: the missing `mi(x)` entries of " *
+        "$(length(units)) units start from their prior: their slices do not hold " *
+        "the same entries as the full model (part of a unit's rows, or a slice that an " *
+        "earlier BRM version saved)", units)
+    for (target, slices) in sort!(collect(others); by=first)
+        @warn("$caller: the missing entries of `$target` do not start from slices " *
+            join(sort!(collect(slices)), ", ") * ", which hold other values of " *
+            "`$target` than the full model, or were saved by an earlier BRM version")
+    end
+    sources
+end
 
 # Where each key has a factor: `globals[key]` lists (source, position) of the
 # informed global coordinates, `units[key]` lists (source, label, position).
@@ -920,8 +1030,9 @@ function _brm_svi_combine(t, states; caller="brm_svi_combine", rng=Random.Xoshir
             state.group, state.nested, state.shared)
         _brm_svi_source(caller, state, which)
     end
-    index = _brm_svi_source_index(sources)
     coordinate_keys = _brm_svi_coordinate_keys(m)
+    _brm_svi_match_entries!(caller, sources, m, coordinate_keys)
+    index = _brm_svi_source_index(sources)
     gkeys = coordinate_keys[t.globals]
     allunique(gkeys) || error("brm_svi_combine: internal: two global coordinates share " *
         "the semantic key $(repr(gkeys[findfirst(k -> count(isequal(k), gkeys) > 1, gkeys)]))")
@@ -1411,8 +1522,13 @@ fresh fit again, or stream a new window covering the units with missing maps.
   two slices is refused: overlapping slices are not combined. Draws of a
   level-correlated block, of a family with a fixed covariance (completions,
   grouped HSGP weights) and other unit coordinates are copied as they are. A
-  slice unit's diagonal-plus-low-rank factor enters through its precision; in
-  the fit, a unit above `unit_dense_limit` takes the start's mean and marginal
+  missing `mi(x)` entry is matched by its unit and its place among the unit's
+  rows, so a slice must hold a unit's rows in the full data's order; where a
+  slice's entries of a unit are not the full model's, they start from their
+  prior, with a warning. The entries of a column that is not on the units' rows,
+  such as a table read through an index, are matched only if the slice holds the
+  same column. A slice unit's diagonal-plus-low-rank factor enters through its
+  precision; in the fit, a unit above `unit_dense_limit` takes the start's mean and marginal
   sds, its rank part starting at zero. Units that are connected components
   (`unit_partition=:connected`), whose members change between bindings, are
   refused.

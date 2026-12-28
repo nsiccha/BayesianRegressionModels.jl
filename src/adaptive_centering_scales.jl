@@ -142,7 +142,10 @@ others.
 
 The `table` form is a function of numeric arrays. ReactiveKernels translates it
 from source in `jax_source` and `cpp_source`, so a kernel can call it in place
-of its own copy of the spectra:
+of its own copy of the spectra. It has that source once ReactiveKernelsPPL is
+loaded, as it is wherever there is an [`RKBRMI`](@ref). Called in Julia, it
+computes in `Float64` also for a `Float32` point and table; convert the result
+where a kernel needs the narrower type.
 
 ```julia
 hsgp = filter(c -> c.family === :hsgp, adaptive_centering_cells(rk).cells)

@@ -111,6 +111,18 @@ end
             @test v1 ≈ v2 rtol=1e-10 atol=1e-10
             @test g1 ≈ g2 rtol=1e-8 atol=1e-8
         end
+        # Inject one overflowing coefficient in the last margin of row 2.
+        # Its baseline is finite. No other row, even of this unit, failed.
+        φ = zeros(length(sparse.population))
+        pop = BRM._brm_spl_population(sparse, φ; tangents=false)
+        @test all(isfinite, pop.A) && all(isfinite, pop.C)
+        sparse.cfixed .= true
+        sparse.C0 = copy(pop.C)
+        r = sparse.rptr[sparse.entry[2]]
+        sparse.C0[sparse.coff[r] + only(sparse.blocks).K] = Inf
+        failed = BRM._brm_spl_mode!(sparse, φ; tangents=false)
+        @test !failed.finite && failed.iterations == 0
+        @test findall(failed.failed) == [2]
     end
 end
 

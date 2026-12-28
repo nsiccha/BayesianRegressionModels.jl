@@ -149,7 +149,10 @@ units and is not negligible with few.
 
 Returns `(; draws, coordinates, units, unit_draws, stage1)`: RK packed draws as
 [`brm_nlme_draws`](@ref) assembles them, their coordinate names, the unit
-problems, each unit's draws, and the stage-1 `brm_nlme_fit` result.
+problems, each unit's draws, and the stage-1 `brm_nlme_fit` result. If the
+user interrupts stage 1 through `progress`, no unit is sampled: `draws`, `units`
+and `unit_draws` are `nothing`, and `stage1` holds SAEM's last completed
+iteration. Pass it back as `stage1=` to sample the units at those estimates.
 Implemented by the NLMEEstimation extension.
 
 ```julia

@@ -112,7 +112,12 @@ unconstrained coordinate vector (`coordinates`, in packed order).
   `part`, `:draw` or `:iid`; margin `car(area)[part]`, level the draw's or
   area's position).
 - `subject_margins[i]` — the compact coordinates' family margin and grouping
-  level labels for subject `i`.
+  level labels for subject `i`. The level of a missing entry of `mi(x)` is
+  `(; unit, row)`: subject `unit`'s label and the entry's place among that
+  subject's rows of `x`, so it names the same observation in every data set
+  that holds the subject's rows. An entry of `mi(x)::shares(total, rows)` has
+  `(; unit, group, entry)`: the group's place among the subject's groups, and
+  the free entry's place in the group.
 - `mu_references` — one `(; predictor, coefficient, link, population, subject,
   design, eta_scale)` per population coefficient that can be absorbed into a
   subject margin. `population` is the coefficient's packed position, `subject`
@@ -989,7 +994,8 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
     # The subject owning each row of the grouping column.
     row_subject = Int[subject_index[_brm_transport_level(label)]
         for label in backend.plan.columns[group]]
-    completion_subjects = _brm_nlme_row_subjects(backend, row_subject).completions
+    completion_subjects = _brm_nlme_row_subjects(backend, row_subject,
+        (group, keys(nested_groups)...), shared_groups).completions
     role = fill(:unclaimed, length(names))
     subject = zeros(Int, length(names))
     claim!(i, r) = (role[i] === :unclaimed || error(
@@ -1288,9 +1294,11 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
                 scales=Int[], factor=Int[], fixed=fill(1.0, 1, 1)))
             push!(block_margins, (; block, predictor=record.target, coefficient=:shares))
             c = 0
+            unit_groups = zeros(Int, n)
             for (g, rows) in enumerate(groups_of)
                 i = _brm_nlme_group_subject(owners, rows, record.target, g, group)
-                for _ in 1:(length(rows) - 1)
+                unit_groups[i] += 1
+                for entry in 1:(length(rows) - 1)
                     c += 1
                     p = coordinate(Symbol(record.declaration, ".", c))
                     claim!(p, :subject_effect)
@@ -1298,7 +1306,8 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
                     push!(blocks[i], p)
                     push!(subject_families[i], family)
                     push!(subject_margins[i], (; block, predictor=record.target,
-                        coefficient=:shares, level=g))
+                        coefficient=:shares,
+                        level=(; unit=levels[i], group=unit_groups[i], entry)))
                 end
             end
         elseif kind === :missing_value
@@ -1320,6 +1329,9 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
                 push!(families, (; block, record, stratum=nothing, size=1,
                     scales=Int[], factor=Int[], fixed=fill(1.0, 1, 1)))
                 push!(block_margins, (; block, predictor=record.target, coefficient=:missing))
+                # An entry is named by its unit and its place among that unit's
+                # rows: a row number names another observation in other data.
+                places = _brm_nlme_entry_places(owners, levels)
                 for (k, r) in enumerate(missing_rows)
                     c = coordinate(Symbol(record.declaration, ".", k))
                     claim!(c, :subject_effect)
@@ -1328,7 +1340,7 @@ function _brm_nlme_view(backend::RKBRMI; subject_group=nothing,
                     push!(blocks[i], c)
                     push!(subject_families[i], family)
                     push!(subject_margins[i], (; block, predictor=record.target,
-                        coefficient=:missing, level=r))
+                        coefficient=:missing, level=places[r]))
                 end
             end
         elseif kind === :submodel
@@ -1657,26 +1669,38 @@ end
 # stop the model. A completion with measured entries is in the fit through
 # them. A fitted value they read is still traced when something in the fit
 # reads it.
-_brm_nlme_row_subjects(backend::RKBRMI, subjects) = _brm_nlme_row_subjects(
-    backend.plan, subjects, _rk_unfitted_names(_rk_bound_roles(backend)))
-_brm_nlme_row_subjects(_plan, _subjects, _unfitted) =
+#
+# A completion whose law names no subjects is on the grouping column's rows when it
+# has as many, unless it is a table (`_brm_nlme_table_completions`). `groups` are the
+# grouping column and the ones nested in it, `shared` those crossed with the subjects.
+_brm_nlme_row_subjects(backend::RKBRMI, subjects, groups, shared) = _brm_nlme_row_subjects(
+    backend.plan, subjects, _rk_unfitted_names(_rk_bound_roles(backend)), groups, shared)
+_brm_nlme_row_subjects(_plan, _subjects, _unfitted, _groups, _shared) =
     (; completions=Dict{Symbol,Any}(), observations=Dict{Symbol,Any}())
-function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted)
+function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, shared)
+    reads = _brm_nlme_reader(plan, groups, shared)
+    tables = _brm_nlme_table_completions(plan, reads)
     assignments = Dict(a.name => a.expression for a in plan.assignments
         if a isa _BRMPreparedAssignment)
     predictors = Dict(p.name => p for p in plan.regression.predictors)
     completions = Dict(c.source => c for c in plan.completions)
     cache = Dict{Symbol,Any}()
     active = Set{Symbol}()
-    function combine(parts, target)
-        known = filter(!isnothing, parts)
+    agree(parts) = all(identity, broadcast((o...) -> all(==(first(o)), o), parts...))
+    function combine(values, target)
+        known = Tuple{Any,Any}[(value, owners) for value in values
+            for owners in (rows(value, target),) if owners !== nothing]
         isempty(known) && return nothing
-        broadcast(known...) do owners...
-            all(==(first(owners)), owners) || _brm_nlme_error(
+        # A value without unit draws has the grouping column's rows by its length only,
+        # as a table of as many devices does: where the parts differ, it has no say.
+        if !agree(map(last, known))
+            filter!(((value, _),) -> _brm_nlme_reads_units(plan, reads(value), tables), known)
+            isempty(known) && return nothing
+            agree(map(last, known)) || _brm_nlme_error(
                 "brm_nlme_view: the law of `$target` combines rows of different " *
                 "subjects; its rows cannot belong to one subject each")
-            first(owners)
         end
+        broadcast((owners...) -> first(owners), map(last, known)...)
     end
     function indices(value)
         value isa _BRMPreparedRef && return get(plan.columns, value.name, nothing)
@@ -1700,7 +1724,7 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted)
                     haskey(_RK_DERIVED_MATH, value.callable) ||
                     haskey(_RK_DERIVED_CMP, value.callable) ||
                     value.callable === _brm_effective_lower
-                return combine(map(arg -> rows(arg, target), value.args), target)
+                return combine(value.args, target)
             end
         end
         nothing
@@ -1714,9 +1738,11 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted)
         elseif haskey(predictors, name)
             p = predictors[name]
             length(get(plan.columns, p.row_source, ())) == length(subjects) ? subjects : nothing
+        elseif name in tables
+            nothing
         elseif haskey(completions, name)
             c = completions[name]
-            owned = combine(map(arg -> rows(arg, name), c.distribution.args), name)
+            owned = combine(c.distribution.args, name)
             n = length(plan.columns[c.observed_rows]) + length(plan.columns[c.missing_rows])
             if owned === nothing
                 n == length(subjects) ? subjects : nothing
@@ -1750,10 +1776,113 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted)
         o.name in unfitted && continue
         d = o.distribution
         d isa _BRMPreparedExpr || continue
-        owned = combine(map(arg -> rows(arg, o.name), (d.args..., o.weight)), o.name)
+        owned = combine((d.args..., o.weight), o.name)
         owned === nothing || (observed[o.name] = owned)
     end
     (; completions=completed, observations=observed)
+end
+
+# Whether a predictor's term surely has no unit draws: its coefficients are the
+# population's, or its levels are those of a grouping in `shared`. Any other term may
+# have some, and not every one names its grouping among its columns: a `cdar` walk or
+# HSGP by group belongs to the units whose names its levels have.
+function _brm_nlme_shared_term(term, shared)
+    kind = term.kind
+    kind in (:intercept, :continuous, :factor, :offset, :monotonic, :monotonic_summand,
+        :spline) && return true
+    kind === :ranef_gather && return all(in(shared), term.columns)
+    kind === :cdar && return get(term.options, :group, nothing) in shared
+    kind === :hsgp || return false
+    by = get(term.options, :group_column, nothing)
+    by === nothing ? get(term.options, :group_source, nothing) === nothing : by in shared
+end
+
+# `reads(value, seen, index)`: everything `value` reads, through assignments, predictors
+# and laws, as `(name, index)` with the index into the name's rows (`nothing` where it
+# is read row by row). `(nothing, index)` stands for draws that may be units': a column
+# of `groups`, a term of which `_brm_nlme_shared_term` is not sure, and a name that is
+# neither data nor a declared parameter, such as a kernel's result.
+function _brm_nlme_reader(plan::_RKValuePlan, groups, shared)
+    assignments = Dict(a.name => a.expression for a in plan.assignments
+        if a isa _BRMPreparedAssignment)
+    predictors = Dict(p.name => p for p in plan.regression.predictors)
+    completions = Dict(c.source => c for c in plan.completions)
+    # The measured or missing rows of a column: a part of its rows, no index of the data's.
+    parts = Set(n for c in plan.completions for n in (c.observed_rows, c.missing_rows))
+    known = Set{Symbol}(keys(plan.columns))
+    foreach(p -> push!(known, p.name), plan.regression.parameters)
+    foreach(p -> push!(known, p.name), plan.regression.vector_parameters)
+    key(index) = index isa _BRMPreparedRef ? index.name : index
+    function reads(value, seen=Set{Tuple{Union{Nothing,Symbol},Any}}(), index=nothing)
+        if value isa _BRMPreparedRef
+            name = value.name
+            (name, index) in seen && return seen
+            push!(seen, (name, index))
+            name in groups && push!(seen, (nothing, index))
+            if haskey(assignments, name)
+                reads(assignments[name], seen, index)
+            elseif haskey(predictors, name)
+                for term in predictors[name].terms
+                    _brm_nlme_shared_term(term, shared) || push!(seen, (nothing, index))
+                    foreach(column -> reads(_BRMPreparedRef(column, :observation), seen, index),
+                        term.columns)
+                end
+            elseif haskey(completions, name)
+                reads(completions[name].distribution, seen, index)
+            elseif !(name in known)
+                push!(seen, (nothing, index))
+            end
+        elseif value isa _BRMPreparedExpr
+            gather = value.callable === getindex && length(value.args) == 2 &&
+                !(last(value.args) isa _BRMPreparedRef && last(value.args).name in parts)
+            for (k, arg) in enumerate(value.args)
+                reads(arg, seen, gather && k == 1 ? key(last(value.args)) : index)
+            end
+            foreach(arg -> reads(arg, seen, index), values(value.kwargs))
+        end
+        seen
+    end
+    reads
+end
+
+# Whether something read has draws of a unit: a missing entry of a column that is no
+# table counts, as it belongs to the unit whose row it is on.
+_brm_nlme_reads_units(plan, seen, tables) = any(seen) do (name, _)
+    name === nothing || any(c -> c.source === name, plan.completions) && !(name in tables)
+end
+
+# The completions with rows of their own, such as a table of devices: the model
+# reads each one only through data indices (`x[device]`), none of which also picks a
+# value with unit draws (as `eta[owner]` and `x[owner]` do where the grouping column
+# has one row per unit), and its law reads no unit draws. Such a table can have as
+# many rows as the grouping column by chance. A completion whose reads are not seen
+# here is no table.
+function _brm_nlme_table_completions(plan::_RKValuePlan, reads)
+    isempty(plan.completions) && return Set{Symbol}()
+    seen = reads(nothing)
+    measured = Set(c.observed for c in plan.completions)
+    for o in plan.observations
+        o isa _BRMPreparedObservation && !(o.name in measured) || continue
+        reads(o.distribution, seen)
+        reads(o.weight, seen)
+    end
+    for name in Iterators.flatten(((p.name for p in plan.regression.predictors),
+            (c.source for c in plan.completions)))
+        any(((read, _),) -> read === name, seen) ||
+            reads(_BRMPreparedRef(name, :observation), seen)
+    end
+    unit_indices = Set{Any}(index for (read, index) in seen if read === nothing)
+    tables = Set{Symbol}(c.source for c in plan.completions
+        if all(((read, index),) -> read !== c.source ||
+            index !== nothing && !(index in unit_indices), seen))
+    # A law that reads a column of the units' rows has their draws: such a column is no
+    # table, nor is then one whose law reads it.
+    laws = Dict(c.source => reads(c.distribution) for c in plan.completions)
+    while true
+        n = length(tables)
+        filter!(name -> !_brm_nlme_reads_units(plan, laws[name], tables), tables)
+        length(tables) == n && return tables
+    end
 end
 
 # The grouping-axis rows of a completion's missing cells, in the order of its
@@ -1765,6 +1894,22 @@ function _brm_nlme_completion_missing_rows(plan::_RKValuePlan, target, nrows)
     c === nothing && return nothing
     # With group totals, the free entries' rows.
     collect(Int, plan.columns[c.totals === nothing ? c.missing_rows : c.totals.free_rows])
+end
+
+# The unit owning each row of the grouping column (0 for none).
+function _brm_nlme_row_units(view)
+    owners = zeros(Int, sum(length, view.rows))
+    for (i, rows) in enumerate(view.rows), r in rows
+        owners[r] = i
+    end
+    owners
+end
+
+# Each row's `(; unit, row)`: the label of the unit owning it, and its place among
+# that unit's rows. `owners` lists the owners' positions in `levels`.
+function _brm_nlme_entry_places(owners, levels)
+    seen = zeros(Int, length(levels))
+    [(; unit=levels[i], row=(seen[i] += 1)) for i in owners]
 end
 
 # The completion of `target` when its rows are the grouping column's, else
@@ -1877,13 +2022,11 @@ function _brm_nlme_attribution(backend::RKBRMI, view::BRMNLMEView, query, point)
         view, keys(_rk_pointwise_values(query, point)))
     fields = _rk_pointwise_values(query, point)
     L = sum(length, view.rows)
-    row_subject = zeros(Int, L)
-    for (i, rows) in enumerate(view.rows), r in rows
-        row_subject[r] = i
-    end
+    row_subject = _brm_nlme_row_units(view)
     any(iszero, row_subject) && error(
         "brm_nlme_model: internal: a row of `$(view.group)` belongs to no subject")
-    traced = _brm_nlme_row_subjects(backend, row_subject)
+    traced = _brm_nlme_row_subjects(backend, row_subject,
+        (view.group, keys(view.nested_groups)...), view.shared_groups)
     completion_subjects = traced.completions
     attribution = Pair{Symbol,Vector{Int}}[]
     measured = Symbol[]

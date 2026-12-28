@@ -11,6 +11,7 @@ struct BRMNLMEModel end
 include(joinpath(@__DIR__, "..", "src", "nlme_selection.jl"))
 include(joinpath(@__DIR__, "..", "src", "nlme_svi.jl"))
 include(joinpath(@__DIR__, "..", "src", "nlme_svi_sd_bound.jl"))
+include(joinpath(@__DIR__, "..", "src", "nlme_svi_field_centering.jl"))  # packed diagnostic points
 
 struct ConditionalUnit
     globals::Vector{Int}
@@ -83,7 +84,8 @@ end
             rng = Xoshiro(7)
             value = CG._brm_svi_iteration!(rng, t, q, opt, [1], 0.01, 0.1;
                 curvature, coupling_baseline=enabled, coupling_scale=0.0)
-            @test t.calls[1] == 2 + enabled
+            # A coupling that takes no step has no use for the baseline.
+            @test t.calls[1] == 2
             @test all(iszero, t.work[1].plus) && all(iszero, t.work[1].minus)
             (; value, μ=copy(q.μ), ρ=copy(q.ρ), M=copy(q.M[1]),
                U=copy(q.U[1]), m=copy(opt.m), v=copy(opt.v), next=rand(rng))
@@ -136,7 +138,8 @@ end
             same_exploration &= all(iszero, only(run.q.coupling.V)) &&
                 all(n -> getproperty(run.q, n) == getproperty(independent.q, n),
                     (:μ, :ρ, :Β, :M, :Λ, :U)) &&
-                run.rng == independent.rng && run.trace == independent.trace
+                run.rng == independent.rng && run.trace == independent.trace &&
+                run.unit_gradient_calls == independent.unit_gradient_calls
         elseif resumed === nothing
             # A detached run taken just after activation must continue the same
             # trajectory, including coupling and lazy polishing averages.
@@ -153,6 +156,12 @@ end
     @test run.q == resumed.q && run.average == resumed.average
     @test run.trace == resumed.trace && run.rng == resumed.rng
     @test run.unit_gradient_calls == resumed.unit_gradient_calls
+    # Two per visit, and the baseline in the visits after exploration. A checkpoint
+    # that counted one in every visit stays valid.
+    visits, explored = only(run.sampling.visits), count(==(:exploring), phases)
+    @test run.unit_gradient_calls == 3visits - explored
+    @test CG._brm_svi_visit_calls(run, c, false) == 2visits
+    @test CG._brm_svi_visit_calls(run, c, true) == 3visits
 
     # A checkpoint lacking the new schedule control still learns dependence
     # during exploration, regardless of the current fresh-fit default.

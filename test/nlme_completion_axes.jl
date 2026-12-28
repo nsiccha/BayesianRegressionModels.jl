@@ -126,3 +126,139 @@ end
     @test_throws "emits this model differently from this one" RKBRMI(
         model, BRM._rk_with_fitted_program(state, program))
 end
+
+# A table of as many devices as there are observations is still no column of the
+# units' rows: its entries belong to the devices, whoever reads them.
+@stestset "a table as long as the data keeps its own rows" begin
+    law_model(d) = @brm d begin
+        sigma ~ Exponential(1)
+        mi(a) .~ Normal.(0.5, 1.0)
+        eta ~ 1 + (1 | region)
+        y .~ Normal.(eta .+ a[device], sigma)
+    end
+    # The table's law and a predictor have the devices' rows too.
+    predictor_model(d) = @brm d begin
+        sigma ~ Exponential(1)
+        mu_a ~ 1 + w
+        mi(a) .~ Normal.(mu_a, 1.0)
+        dev ~ 1 + a
+        read = dev[device]
+        eta ~ 1 + read + (1 | region)
+        y .~ Normal.(eta, sigma)
+    end
+    named_model(d) = @brm d begin
+        sigma ~ Exponential(1)
+        mi(a) .~ Normal.(0.5, 1.0)
+        read = a[device]
+        eta ~ 1 + read + (1 | region)
+        y .~ Normal.(eta, sigma)
+    end
+    long = Vector{Union{Missing,Float64}}(randn(Xoshiro(2), 16))
+    long[[3, 7]] .= missing
+    d = (; region=repeat(1:4, inner=4), a=long, w=randn(Xoshiro(3), 16), y=randn(Xoshiro(4), 16),
+        device=[1, 2, 4, 5, 3, 6, 8, 9, 7, 10, 11, 12, 3, 13, 14, 15])
+    for model in (named_model, law_model, predictor_model), completions in (nothing, :noncentered)
+        x = completions === nothing ? RKBRMI(model(d)) : RKBRMI(model(d); completions)
+        view = brm_nlme_view(x)
+        entries = findall(n -> startswith(string(n), "a."), view.coordinates)
+        @test length(entries) == 2 && all(==(:shared_latent), view.role[entries])
+        # One row more in the table, which nothing reads: the same model of the data.
+        longer = RKBRMI(model((; d..., a=[d.a; 0.7], w=[d.w; 0.1]));
+            (completions === nothing ? (;) : (; completions))...)
+        @test brm_nlme_view(longer).role == view.role
+        @test brm_nlme_model(x; ad_backend=NLME_AD) isa BRMNLMEModel
+    end
+end
+
+# A covariate with one row per unit is on the units' rows, though the observations
+# read it through an index: the index that also picks their unit's effects.
+@stestset "a unit's own covariate read through an index stays the unit's" begin
+    d = (; region=1:4, a=Union{Missing,Float64}[0.2, missing, -0.4, missing],
+        owner=[2, 2, 1, 4, 3, 3, 4, 1], y=randn(Xoshiro(4), 8))
+    x = RKBRMI((@brm d begin
+        sigma ~ Exponential(1)
+        mi(a) .~ Normal.(0.5, 1.0)
+        eta ~ 1 + (1 | region)
+        y .~ Normal.(eta[owner] .+ a[owner], sigma)
+    end); completions=:noncentered)
+    view = brm_nlme_view(x; subject_group=:region)
+    entries = [findfirst(==(Symbol("a.z_mis.", k)), view.coordinates) for k in 1:2]
+    @test view.role[entries] == [:subject_effect, :subject_effect]
+    @test view.subject[entries] == [2, 4]
+    @test brm_nlme_model(x; ad_backend=NLME_AD, subject_group=:region) isa BRMNLMEModel
+end
+
+# A column read only through an index is no table when its law has unit draws. The
+# terms name their groupings in different places, and a law can read another column
+# whose missing entries are unit draws.
+@stestset "a column whose law has unit draws is no table" begin
+    hsgp_model(d) = @brm d begin
+        sigma ~ Exponential(1)
+        mu_a ~ 1 + hsgp(t; k=4, by=region)
+        mi(a) .~ Normal.(mu_a, 1.0)
+        read = a[pos]
+        y .~ Normal.(read, sigma)
+    end
+    cdar_model(d) = @brm d begin
+        sigma ~ Exponential(1)
+        mu_a ~ 1 + cdar(step; by=region)
+        mi(a) .~ Normal.(mu_a, 1.0)
+        read = a[pos]
+        y .~ Normal.(read, sigma)
+    end
+    chain_model(d) = @brm d begin
+        sigma ~ Exponential(1)
+        mi(b) .~ Normal.(0.2, 1.0)
+        mi(a) .~ Normal.(b, 1.0)
+        read = a[pos]
+        eta ~ 1 + b + (1 | region)
+        z .~ Normal.(eta, sigma)
+        y .~ Normal.(read, sigma)
+    end
+    column(seed, gaps) = (v = Vector{Union{Missing,Float64}}(randn(Xoshiro(seed), 16));
+        v[gaps] .= missing; v)
+    d = (; region=repeat(1:4, inner=4), step=repeat(1:4, 4), t=repeat([-1.0, -0.3, 0.4, 1.0], 4),
+        a=column(2, [3, 7, 14]), b=column(3, [2, 9]), y=randn(Xoshiro(4), 16),
+        z=randn(Xoshiro(5), 16),
+        pos=[5, 6, 7, 8, 1, 2, 3, 4, 13, 14, 15, 16, 9, 10, 11, 12])
+    for model in (hsgp_model, cdar_model, chain_model)
+        x = RKBRMI(model(d); completions=:noncentered)
+        m = brm_nlme_model(x; ad_backend=NLME_AD, subject_group=:region)
+        entries = findall(startswith("a.") ∘ string, m.view.coordinates)
+        @test m.view.subject[entries] == d.region[[3, 7, 14]]
+        @test only(last(o) for o in m.attribution if first(o) === :y) == d.region[d.pos]
+        check_unit_problems(m, Xoshiro(48))
+    end
+end
+
+@stestset "a predictor of a table that is as long as the data" begin
+    # `dev` has one row per device and no unit draws, so it says nothing on whose
+    # observation it is, whichever part of the law names it first.
+    device_model(d) = @brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        y .~ Normal.(eta .+ dev[device], sigma)
+    end
+    swapped_model(d) = @brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        y .~ Normal.(dev[device] .+ eta, sigma)
+    end
+    d = (; region=repeat(1:4, inner=4), x=randn(Xoshiro(2), 16), w=randn(Xoshiro(3), 16),
+        y=randn(Xoshiro(4), 16),
+        device=[1, 2, 4, 5, 3, 6, 8, 9, 7, 10, 11, 12, 3, 13, 14, 15])
+    for model in (device_model, swapped_model)
+        m = brm_nlme_model(RKBRMI(model(d)); ad_backend=NLME_AD)
+        @test only(last(o) for o in m.attribution if first(o) === :y) == d.region
+        check_unit_problems(m, Xoshiro(49))
+    end
+    # Two parts with unit draws of different regions are still refused.
+    coupled_model(d) = @brm d begin
+        sigma ~ Exponential(1)
+        eta ~ 1 + x + (1 | region)
+        y .~ Normal.(eta .+ eta[device], sigma)
+    end
+    @test_throws BRM.BRMNLMEViewError brm_nlme_model(RKBRMI(coupled_model(d)); ad_backend=NLME_AD)
+end
