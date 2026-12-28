@@ -291,8 +291,17 @@ end
     end
     @test_throws "which leaves no values" stan(:(family_by.(code,
         truncated.(Normal.(mu, 1.0), Inf, nothing), Normal.(mu, 1.0))); code=2)
-    @test_throws "discrete lower bounds must be integers" stan(:(family_by.(code,
-        truncated.(Poisson.(exp.(mu)), 0.5, nothing), Poisson.(exp.(mu)))); code=2, y=[1, 2, 3, 4])
+    # So do a wrong type and a wrong length: the program reads the whole column.
+    count_law(bound) = :(family_by.(code,
+        truncated.(Poisson.(exp.(mu)), $bound, nothing), Poisson.(exp.(mu))))
+    y = [1, 2, 3, 4]
+    for code in (2, fill(2, 4), [2, 2, 2, 1])
+        @test stan(count_law(:low); low=fill(1, 4), code, y) isa String
+        for (bound, low) in ((0.5, fill(1, 4)), (:low, fill(0.5, 4)), (:low, [1.0, 0.5, 1.0, 1.0]))
+            @test_throws "discrete lower bounds must be integers" stan(count_law(bound); low, code, y)
+        end
+        @test_throws ArgumentError stan(count_law(:low); low=fill(1, 3), code, y)
+    end
     @test_throws "law 1 of `y ~ family_by" stan(:(family_by.(code,
         truncated.(censored.(Normal.(mu, 1.0), 0.5, nothing), 0.1, nothing), Normal.(mu, 1.0))))
 end
