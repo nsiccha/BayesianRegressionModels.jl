@@ -1674,21 +1674,37 @@ end
 # has as many, unless it is a table (`_brm_nlme_table_completions`). `groups` are the
 # grouping column and the ones nested in it, `shared` those crossed with the subjects.
 #
-# A plate's result has one owner per cell where every input with unit draws has traced
-# rows and these agree. An observation's subjects are `missing` where the rows of its
-# law's unit draws are not traced and the traced parts are read at other rows: its
-# subjects are then measured.
+# A plate's result has one owner per cell where all its cells' reads of unit draws have
+# traced rows and these agree: an input read row by row or joined, and `eta[k[i]]` with
+# `k` a data column. Any other result with unit draws has unknown owners, which indexing,
+# arithmetic and functions keep, whatever the law's other parts are. An observation with
+# unknown owners is `missing` here and is measured. The law of missing values on the
+# grouping column's rows is refused, as nothing later checks which units its entries got.
 _brm_nlme_row_subjects(backend::RKBRMI, subjects, groups, shared) = _brm_nlme_row_subjects(
     backend.plan, subjects, _rk_unfitted_names(_rk_bound_roles(backend)), groups, shared)
 _brm_nlme_row_subjects(_plan, _subjects, _unfitted, _groups, _shared) =
     (; completions=Dict{Symbol,Any}(), observations=Dict{Symbol,Any}())
-# The subject of each cell of a plate's result, before it is known whether a cell holds
-# one value: `pred[i]` is a cell, `pred .+ x` reads the cells' entries laid end to end.
+# The subject of each cell of a plate's result: `pred[i]` is a cell, `pred .+ x` reads
+# the cells' entries laid end to end. `sizes` are the numbers of entries its cells may
+# have where these are not one each: the rows each cell joins, by input.
 struct _BRMNLMECellOwners
     owners::Vector{Int}
+    sizes::Vector{Vector{Int}}
 end
+# Unit draws read at rows that are not traced, and why.
+struct _BRMNLMEUnknownOwners
+    reason::String
+end
+# The owners of `n` entries.
 _brm_nlme_owners(owned, _n) = owned
-_brm_nlme_owners(owned::_BRMNLMECellOwners, n) = length(owned.owners) == n ? owned.owners : nothing
+function _brm_nlme_owners(cells::_BRMNLMECellOwners, n)
+    length(cells.owners) == n && return cells.owners
+    laid = unique([reduce(vcat, fill.(cells.owners, sizes); init=Int[])
+        for sizes in cells.sizes if sum(sizes) == n])
+    length(laid) == 1 ? only(laid) : _BRMNLMEUnknownOwners("the $(length(cells.owners)) " *
+        "cells of a `@plate` result are read as $n entries, and the rows the cells join " *
+        "do not say how many entries each cell has. Compute one value per entry in the cell")
+end
 
 function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, shared)
     plates = _brm_nlme_plate_results(plan)
@@ -1701,48 +1717,75 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
     cache = Dict{Symbol,Any}()
     active = Set{Symbol}()
     agree(parts) = all(identity, broadcast((o...) -> all(==(first(o)), o), parts...))
-    # The indices at which `value` reads what may be unit draws, and those at which it
-    # reads the names whose rows are traced.
-    drawn(value) = Set{Any}(index for (name, index) in reads(value)
-        if name === nothing || haskey(completions, name) && !(name in tables))
-    traced(value) = Set{Any}(index for (name, index) in reads(value)
-        if haskey(predictors, name) || haskey(completions, name))
+    declared = _brm_nlme_known_names(plan)
+    submodels = Dict(a.name => _brm_nlme_submodel_sources(a) for a in plan.assignments
+        if a isa _RKPreparedSubmodelAssignment)
+    ref(name) = _BRMPreparedRef(name, :observation)
+    entries(c) = length(plan.columns[c.observed_rows]) + length(plan.columns[c.missing_rows])
+    # Whether `value` has unit draws, or may have. A grouping column has none, nor have the
+    # draws a plate's cells declare, which all subjects share, and the missing entries of
+    # a table or of a column with another number of rows than the grouping column.
+    bearing(value) = any(((name, _),) -> name !== nothing && bearing_name(name), reads(value))
+    found_bearing = Dict{Symbol,Bool}()
+    bearing_name(name) = get!(found_bearing, name) do
+        if haskey(predictors, name)
+            any(term -> !_brm_nlme_shared_term(term, shared), predictors[name].terms)
+        elseif haskey(plates, name)
+            any(source -> bearing(ref(source)),
+                _brm_nlme_plate_sources(plates[name], completions))
+        elseif haskey(submodels, name)
+            any(read -> read in groups || bearing(ref(read)), submodels[name])
+        elseif haskey(completions, name)
+            !(name in tables) && entries(completions[name]) == length(subjects)
+        else
+            !(name in declared) && !haskey(assignments, name)
+        end
+    end
+    # Whether all unit draws the value `name` has are read on the grouping column's rows
+    # and in their order. The result of a function or submodel is then taken to be so too.
+    in_order(name, target) = haskey(assignments, name) ?
+            all(((read, index),) -> read === nothing || read === name || !bearing_name(read) ||
+                index === nothing && in_order(read, target), reads(ref(name))) :
+        haskey(submodels, name) ? all(read -> read in groups || !bearing(ref(read)) ||
+            in_order(read, target), submodels[name]) :
+        _brm_nlme_owners(rows(ref(name), target), length(subjects)) == subjects
+    # The names with unit draws that `value` reads, for a refusal's message.
+    named_draws(value) = join(("`$name`" for name in sort!(unique!(Symbol[name
+        for (name, _) in reads(value) if name !== nothing && bearing_name(name)]))), ", ")
+    # Inside a function of the user's, parts of different subjects are no error here.
+    opaque = Ref(false)
     function combine(values, target)
         parts = Tuple{Any,Any}[(value, rows(value, target)) for value in values]
-        # Cells are rows where the law's other parts have as many. A law of cells alone
-        # has cells too.
-        cells = [o.owners for (_, o) in parts if o isa _BRMNLMECellOwners]
-        if !isempty(cells)
-            sizes = [length(o) for (_, o) in parts if o isa AbstractVector]
-            alone = isempty(sizes)
-            n = alone ? length(first(cells)) : first(sizes)
-            parts = Tuple{Any,Any}[(value, _brm_nlme_owners(o, n)) for (value, o) in parts]
-            owned = settle(parts, target)
-            return alone && owned isa AbstractVector ? _BRMNLMECellOwners(owned) : owned
-        end
-        settle(parts, target)
+        cells = [part for (_, part) in parts if part isa _BRMNLMECellOwners]
+        isempty(cells) && return settle(parts, target)
+        # Cells are entries where the other parts have as many. Cells alone stay cells.
+        lengths = [length(part) for (_, part) in parts if part isa AbstractVector]
+        n = isempty(lengths) ? maximum(part -> length(part.owners), cells) : first(lengths)
+        laid = settle(Tuple{Any,Any}[(v, _brm_nlme_owners(part, n)) for (v, part) in parts],
+            target)
+        isempty(lengths) && laid isa AbstractVector &&
+                all(part -> length(part.owners) == n, cells) ?
+            _BRMNLMECellOwners(laid, unique!(reduce(vcat, (part.sizes for part in cells)))) :
+            laid
     end
     function settle(parts, target)
-        known = filter(((_, owners),) -> owners !== nothing && owners !== missing, parts)
-        isempty(known) && return any(((_, owners),) -> owners === missing, parts) ? missing : nothing
-        # Where only parts without unit draws are traced, the rows are those of the unit
-        # draws that are not: a traced part speaks for them if it is read at their index.
-        if length(known) < length(parts)
-            untraced = mapreduce(((value, owners),) -> owners === nothing || owners === missing ?
-                drawn(value) : Set{Any}(), union!, parts; init=Set{Any}())
-            if !isempty(untraced) && all(((value, _),) -> isempty(drawn(value)), known)
-                known = filter(((value, _),) -> issubset(traced(value), untraced), known)
-                isempty(known) && return untraced == Set{Any}([nothing]) ? nothing : missing
-            end
+        for (_, owners) in parts
+            owners isa _BRMNLMEUnknownOwners && return owners
         end
+        known = filter(((_, owners),) -> owners !== nothing, parts)
+        isempty(known) && return nothing
         # A value without unit draws has the grouping column's rows by its length only,
         # as a table of as many devices does: where the parts differ, it has no say.
         if !agree(map(last, known))
             filter!(((value, _),) -> _brm_nlme_reads_units(plan, reads(value), tables), known)
             isempty(known) && return nothing
-            agree(map(last, known)) || _brm_nlme_error(
-                "brm_nlme_view: the law of `$target` combines rows of different " *
-                "subjects; its rows cannot belong to one subject each")
+            if !agree(map(last, known))
+                opaque[] && return _BRMNLMEUnknownOwners(
+                    "a function reads $(join(named_draws.(first.(known)), ", ")) at rows " *
+                    "of different subjects. Read them at the same rows")
+                _brm_nlme_error("brm_nlme_view: the law of `$target` combines rows of " *
+                    "different subjects; its rows cannot belong to one subject each")
+            end
         end
         broadcast((owners...) -> first(owners), map(last, known)...)
     end
@@ -1760,41 +1803,102 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
         elseif value isa _BRMPreparedExpr
             if value.callable === getindex && length(value.args) == 2
                 source = rows(first(value.args), target)
-                (source === nothing || source === missing) && return source
+                source isa _BRMNLMEUnknownOwners && return source
                 index = indices(last(value.args))
-                index === nothing && return nothing
-                return (source isa _BRMNLMECellOwners ? source.owners : source)[index]
+                if source === nothing || index === nothing
+                    bearing(first(value.args)) || return nothing
+                    names = named_draws(first(value.args))
+                    return _BRMNLMEUnknownOwners(source === nothing ?
+                        "an index picks rows of a value computed from $names, which are not " *
+                        "known to be the grouping column's. Index a linear predictor on " *
+                        "those rows" :
+                        "$names is read at an index that is no data. Use a data column")
+                end
+                source isa _BRMNLMECellOwners || return source[index]
+                checkbounds(Bool, source.owners, index) || return _BRMNLMEUnknownOwners(
+                    "an index picks other rows of $(named_draws(first(value.args))) than " *
+                    "its cells. Compute one value per entry in the `@plate` cell")
+                picked = source.owners[index]
+                return picked isa Integer ? picked :
+                    _BRMNLMECellOwners(picked, [sizes[index] for sizes in source.sizes])
             elseif haskey(_RK_DERIVED_BINOPS, value.callable) ||
                     haskey(_RK_DERIVED_MATH, value.callable) ||
                     haskey(_RK_DERIVED_CMP, value.callable) ||
                     value.callable === _brm_effective_lower
                 return combine(value.args, target)
             end
+            return passed(value, target)
         end
         nothing
     end
-    function plate(result, target)
-        owners = nothing
-        for input in result.inputs
-            value = _BRMPreparedRef(input.source, :observation)
-            data = !haskey(completions, input.source) &&
-                (haskey(plan.columns, input.source) || haskey(result.columns, input.source))
-            (data || isempty(drawn(value))) && continue
-            owned = rows(value, target)
-            owned isa _BRMNLMECellOwners && input.kind === :element && (owned = owned.owners)
-            owned isa AbstractVector || return nothing
-            if input.kind === :gather
-                joined = [unique(owned[r]) for r in result.columns[input.rows]]
-                all(o -> length(o) == 1, joined) || return nothing
-                owned = map(only, joined)
-            elseif input.kind !== :element
-                return nothing
+    # The result of any other function: its rows are taken to be the grouping column's,
+    # which its arguments with unit draws must not contradict.
+    function passed(value, target)
+        before = opaque[]
+        opaque[] = true
+        try
+            for arg in Iterators.flatten((value.args, values(value.kwargs)))
+                part = _brm_nlme_owners(rows(arg, target), length(subjects))
+                part isa _BRMNLMEUnknownOwners && return part
+                part === nothing || part == subjects || !bearing(arg) ||
+                    return _BRMNLMEUnknownOwners("$(named_draws(arg)) is passed to " *
+                        "`$(value.callable)` at other rows than the grouping column's. " *
+                        "Call the function in a `@plate` cell, one entry at a time")
             end
-            owners === nothing || owners == owned || return nothing
-            owners = owned
+        finally
+            opaque[] = before
         end
-        owners === nothing || any(name -> !isempty(drawn(_BRMPreparedRef(name, :observation))),
-            result.globals) ? nothing : _BRMNLMECellOwners(owners)
+        nothing
+    end
+    # A plate's result: `nothing` without unit draws.
+    function plate_rows(name, target)
+        bearing_name(name) || return nothing
+        cell = plates[name]
+        reading(source) = "a cell of `$name` reads `$source`"
+        found = Vector{Int}[]
+        for input in cell.inputs
+            _brm_nlme_plate_data(cell, input, completions) && continue
+            bearing(ref(input.source)) || continue
+            part = rows(ref(input.source), target)
+            if input.kind === :gather
+                joined = cell.columns[input.rows]
+                part = _brm_nlme_owners(part, sum(length, joined))
+                part isa AbstractVector && (part = [unique(part[r]) for r in joined])
+                part isa AbstractVector && (part = all(o -> length(o) == 1, part) ?
+                    map(only, part) : _BRMNLMEUnknownOwners(
+                        "$(reading(input.source)) at rows of several subjects, or of none. " *
+                        "Join the rows of one subject in each cell"))
+            elseif input.kind === :element
+                part isa _BRMNLMECellOwners && (part = part.owners)
+                part === nothing && _brm_nlme_cells_may_be(cell, length(subjects)) &&
+                    in_order(input.source, target) && (part = subjects)
+            else
+                part = nothing
+            end
+            part isa _BRMNLMEUnknownOwners && return part
+            part isa AbstractVector || return _BRMNLMEUnknownOwners(
+                "$(reading(input.source)), whose rows are not known to be the grouping " *
+                "column's. Read a linear predictor on those rows")
+            push!(found, part)
+        end
+        for source in cell.globals
+            bearing(ref(source)) || continue
+            part = rows(ref(source), target)
+            part isa _BRMNLMEUnknownOwners && return part
+            part isa _BRMNLMECellOwners && all(sizes -> all(==(1), sizes), part.sizes) &&
+                (part = part.owners)
+            read_at = _brm_nlme_cell_indices(cell, source)
+            part isa AbstractVector && read_at !== nothing &&
+                    all(index -> checkbounds(Bool, part, index), read_at) ||
+                return _BRMNLMEUnknownOwners("$(reading(source)) at rows that cannot be " *
+                    "traced. Read `$source[k[i]]` with `k` a data column, or pick the " *
+                    "rows before the `@plate` (`picked = $source[k]`) and read `picked[i]`")
+            append!(found, (part[index] for index in read_at))
+        end
+        allequal(found) || return _BRMNLMEUnknownOwners(
+            "a cell of `$name` reads the random effects of different subjects. Read those " *
+            "of one subject in each cell")
+        _BRMNLMECellOwners(first(found), _brm_nlme_cell_sizes(cell, length(first(found))))
     end
     function named(name, target)
         haskey(cache, name) && return cache[name]
@@ -1806,20 +1910,19 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
             p = predictors[name]
             length(get(plan.columns, p.row_source, ())) == length(subjects) ? subjects : nothing
         elseif haskey(plates, name)
-            plate(plates[name], target)
+            plate_rows(name, target)
         elseif name in tables
             nothing
         elseif haskey(completions, name)
             c = completions[name]
-            n = length(plan.columns[c.observed_rows]) + length(plan.columns[c.missing_rows])
+            n = entries(c)
             owned = _brm_nlme_owners(combine(c.distribution.args, name), n)
-            owned === missing && _brm_nlme_error(
-                "brm_nlme_view: the law of `mi($name)` reads random effects through a " *
-                "value whose rows cannot be traced to subjects, next to values read at " *
-                "other rows, so the subjects of its entries are unknown. Read the random " *
-                "effects through a linear predictor, or a `@plate` result with one value " *
-                "per cell")
-            if owned === nothing
+            # Entries on rows of their own whose owners are unknown are no unit's.
+            if owned isa _BRMNLMEUnknownOwners
+                n == length(subjects) && _brm_nlme_error("brm_nlme_view: `mi($name)`: the " *
+                    "subjects of its entries are unknown. In its law, " * owned.reason)
+                owned
+            elseif owned === nothing
                 n == length(subjects) ? subjects : nothing
             elseif owned isa Integer
                 fill(owned, n)
@@ -1840,8 +1943,12 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
     # which subjects they belong to, as the completed values' law would.
     fitted(c) = c.source ∉ unfitted ||
         c.observed ∉ unfitted && !isempty(get(plan.columns, c.observed_rows, ()))
-    completed = Dict(c.source => named(c.source, c.source) for c in plan.completions
-        if fitted(c))
+    completed = Dict{Symbol,Any}()
+    for c in plan.completions
+        fitted(c) || continue
+        owned = named(c.source, c.source)
+        completed[c.source] = owned isa _BRMNLMEUnknownOwners ? nothing : owned
+    end
     # Consumers of a gathered completion retain that order too. In
     # particular, equal lengths do not imply equal axes: assigning a
     # permuted response by position would silently change its unit density.
@@ -1853,7 +1960,8 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
         d isa _BRMPreparedExpr || continue
         owned = combine((d.args..., o.weight), o.name)
         owned = _brm_nlme_owners(owned, _brm_nlme_entries(get(plan.columns, o.name, ())))
-        owned === nothing || (observed[o.name] = owned)
+        owned === nothing ||
+            (observed[o.name] = owned isa _BRMNLMEUnknownOwners ? missing : owned)
     end
     (; completions=completed, observations=observed)
 end
@@ -1887,19 +1995,15 @@ function _brm_nlme_reader(plan::_RKValuePlan, groups, shared,
     completions = Dict(c.source => c for c in plan.completions)
     # The measured or missing rows of a column: a part of its rows, no index of the data's.
     parts = Set(n for c in plan.completions for n in (c.observed_rows, c.missing_rows))
-    known = Set{Symbol}(keys(plan.columns))
-    foreach(p -> push!(known, p.name), plan.regression.parameters)
-    foreach(p -> push!(known, p.name), plan.regression.vector_parameters)
+    known = _brm_nlme_known_names(plan)
     key(index) = index isa _BRMPreparedRef ? index.name : index
     plate_draws = Dict{Symbol,Bool}()
     draws(name) = get!(plate_draws, name) do
-        plate = plates[name]
-        sources = Symbol[plate.globals; [input.source for input in plate.inputs
-            if haskey(completions, input.source) || !haskey(plate.columns, input.source)]]
-        any(_brm_nlme_declares_draws, plate.body) || any(sources) do source
-            any(((read, _),) -> read === nothing || haskey(completions, read),
-                reads(_BRMPreparedRef(source, :observation)))
-        end
+        any(_brm_nlme_declares_draws, plates[name].body) ||
+            any(_brm_nlme_plate_sources(plates[name], completions)) do source
+                any(((read, _),) -> read === nothing || haskey(completions, read),
+                    reads(_BRMPreparedRef(source, :observation)))
+            end
     end
     function reads(value, seen=Set{Tuple{Union{Nothing,Symbol},Any}}(), index=nothing)
         if value isa _BRMPreparedRef
@@ -1935,6 +2039,14 @@ function _brm_nlme_reader(plan::_RKValuePlan, groups, shared,
     reads
 end
 
+# The names of a plan that are data or declared parameters.
+function _brm_nlme_known_names(plan::_RKValuePlan)
+    known = Set{Symbol}(keys(plan.columns))
+    foreach(p -> push!(known, p.name), plan.regression.parameters)
+    foreach(p -> push!(known, p.name), plan.regression.vector_parameters)
+    known
+end
+
 # Each plate's collected values by name, as the plate restricted to what that value reads.
 function _brm_nlme_plate_results(plan::_RKValuePlan)
     results = Dict{Symbol,_RKPreparedKernelAssignment}()
@@ -1946,6 +2058,68 @@ function _brm_nlme_plate_results(plan::_RKValuePlan)
         end
     end
     results
+end
+
+# Whether a plate's input is a data column, and the names of the others its cells read.
+_brm_nlme_plate_data(plate, input, completions) =
+    !haskey(completions, input.source) && haskey(plate.columns, input.source)
+_brm_nlme_plate_sources(plate, completions) = Symbol[plate.globals; [input.source
+    for input in plate.inputs if !_brm_nlme_plate_data(plate, input, completions)]]
+
+# Whether a plate may have `n` cells, by its data inputs read one entry per cell.
+_brm_nlme_cells_may_be(plate, n) = all(plate.inputs) do input
+    input.kind !== :element || !haskey(plate.columns, input.source) ||
+        length(plate.columns[input.source]) == n
+end
+
+# The model values and data columns a submodel's result is computed from. A component
+# states its inputs under its own names, so by the caller's.
+function _brm_nlme_submodel_sources(submodel)
+    component = submodel.component
+    Symbol[submodel.globals; component === nothing ? Symbol[] : collect(values(component.inputs))]
+end
+
+# The numbers of entries `n` cells may have where these are not one each: the rows each
+# one joins or the length of its array, by input.
+function _brm_nlme_cell_sizes(plate, n)
+    sizes = Vector{Int}[]
+    for input in plate.inputs
+        cells = input.kind === :gather ? plate.columns[input.rows] :
+            input.kind === :element ? get(plate.columns, input.source, nothing) : nothing
+        cells isa AbstractVector && length(cells) == n &&
+            all(cell -> cell isa AbstractVector, cells) && push!(sizes, map(length, cells))
+    end
+    unique!(sizes)
+end
+
+# The row of `source` each cell reads, one vector per place that reads it, where every
+# one is `source[k[i]]` with `k` a data column of integers; `nothing` otherwise.
+function _brm_nlme_cell_indices(plate, source)
+    names = Set{Any}()
+    foreach(x -> _brm_nlme_cell_index_names!(names, x, source), (plate.body..., plate.collected))
+    written = Set{Symbol}()
+    foreach(x -> union!(written, _rk_cell_statement_writes(x)), plate.body)
+    found = Vector{Int}[]
+    for name in names
+        k = name in written ? nothing : findfirst(==(name), plate.params)
+        k === nothing && return nothing
+        input = plate.inputs[k]
+        values = input.kind === :element ? get(plate.columns, input.source, nothing) : nothing
+        values isa AbstractVector{<:Integer} || return nothing
+        push!(found, values)
+    end
+    isempty(found) ? nothing : found
+end
+# The names `source` is indexed by; `nothing` for any other read of it, also one inside
+# a construct that may bind the index's name anew.
+_brm_nlme_cell_index_names!(names, x, source) = (x === source && push!(names, nothing); names)
+function _brm_nlme_cell_index_names!(names, x::Expr, source)
+    Meta.isexpr(x, :ref, 2) && x.args[1] === source && x.args[2] isa Symbol &&
+        return push!(names, x.args[2])
+    inner = Set{Any}()
+    foreach(arg -> _brm_nlme_cell_index_names!(inner, arg, source), x.args)
+    binds = x.head in (:->, :function, :generator, :for, :while, :let, :do, :macrocall)
+    union!(names, binds && !isempty(inner) ? (nothing,) : inner)
 end
 
 # Whether a cell statement declares draws of its own.

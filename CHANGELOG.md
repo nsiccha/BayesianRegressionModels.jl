@@ -12,6 +12,33 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.194
+
+- `brm_nlme_view` and `brm_nlme_model` now find the unit of each row of a
+  `@plate` result from the rows of the random effects its cells read, such as
+  `eta[i]` or `eta[k[i]]` with `k` a data column. Before, another part of the
+  law or the order of the data decided. Where that was wrong, `brm_nlme_model`
+  refused the model ("effect coordinates owned by another subject"), and
+  `brm_nlme_view` gave the missing entries of a `mi(a)` law to the wrong units
+  without a message. This happened when the data had as many rows as another
+  table of the model (`pred .+ dev[device]`), or when the cells or the law
+  picked rows in another order.
+  Check the units of missing entries in earlier results (`view.subject`) where
+  the model may read rows in another order than the data's: in 0.3.193 and
+  before they can be wrong.
+- **Breaking:** a `mi(a)` law on the rows of the grouping column is refused
+  where the rows of the random effects it reads cannot be traced, for example
+  with an index computed in the cell (`eta[k[i] + 1]`). This also refuses laws
+  that were right because their data happened to be in order: a cell that joins
+  rows of several units, and an index into the result of a function, into a
+  submodel with random effects of the units, or into a predictor on rows of its
+  own that reads them. Pick the rows before the `@plate` (`picked = eta[k]`,
+  then `picked[i]`), or use a linear predictor on the rows of the grouping
+  column. The message names the value. An observation whose law reads such rows is
+  not refused: its units are measured.
+- A table `mi(t)` read at the same index as a `@plate` result without random
+  effects of the units stays a table. The model was refused before.
+
 ## 0.3.193
 
 - A printed model writes a bounded prior as `restricted`, for example

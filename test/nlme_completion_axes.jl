@@ -269,8 +269,7 @@ end
     pos = [5, 6, 7, 8, 1, 2, 3, 4, 13, 14, 15, 16, 9, 10, 11, 12]
     d = (; region=repeat(1:4, inner=4), x=randn(Xoshiro(2), 16), w=randn(Xoshiro(3), 16),
         y=randn(Xoshiro(4), 16), scale=1 .+ rand(Xoshiro(5), 16), pos, device=pos,
-        a=(a = Vector{Union{Missing,Float64}}(randn(Xoshiro(7), 16)); a[[3, 7, 14]] .= missing; a),
-        back=reverse(1:16))
+        a=(a = Vector{Union{Missing,Float64}}(randn(Xoshiro(7), 16)); a[[3, 7, 14]] .= missing; a))
     owners(m, name) = only(last(o) for o in m.attribution if first(o) === name)
     fitted_model(model) = brm_nlme_model(RKBRMI(model; completions=:noncentered);
         ad_backend=NLME_AD, subject_group=:region)
@@ -322,14 +321,117 @@ end
         end
         y .~ Normal.(eta .+ shift[device], sigma)
     end), :y, d.region)
-    # The cell picks its own row of `eta`, which is not traced: the subjects are measured.
-    check((@brm d begin
+end
+
+# A cell that picks its own row of the unit draws has that row's unit. Neither the order
+# of the data nor another index of the law says so, and where the row cannot be traced
+# an observation is measured and the law of missing values refused.
+@stestset "a plate's cell picks its own row of the unit draws" begin
+    pos = [5, 6, 7, 8, 1, 2, 3, 4, 13, 14, 15, 16, 9, 10, 11, 12]
+    back = reverse(1:16)
+    with_gaps(rows) = (v = Vector{Union{Missing,Float64}}(randn(Xoshiro(7), 16));
+        v[rows] .= missing; v)
+    d = (; region=repeat(1:4, inner=4), x=randn(Xoshiro(2), 16), w=randn(Xoshiro(3), 16),
+        y=randn(Xoshiro(4), 16), scale=1 .+ rand(Xoshiro(5), 16), pos, device=pos, back,
+        a=with_gaps([3, 7, 14]), t=with_gaps([1, 2]))
+    own = d.region[back]
+    lowered(model) = RKBRMI(model; completions=:noncentered)
+    view(rk) = brm_nlme_view(rk; subject_group=:region)
+    function traced(rk)
+        v = view(rk)
+        BRM._brm_nlme_row_subjects(rk, BRM._brm_nlme_row_units(v), (:region,), ())
+    end
+    subjects(v, name) = v.subject[findall(startswith("$name.") ∘ string, v.coordinates)]
+    observed(law) = traced(lowered(law(d))).observations[:y]
+    @test observed(d -> @brm d begin
         sigma ~ Exponential(1)
         dev ~ 1 + w
         eta ~ 1 + x + (1 | region)
         @plate for i in eachindex(scale)
             pred[i] = tanh(eta[back[i]]) * scale[i]
         end
-        y .~ Normal.(pred[pos] .+ dev[device], sigma)
-    end), :y, d.region[d.back[pos]])
+        y .~ Normal.(pred .+ dev[device], sigma)
+    end) == own
+    # Both parts are read at `pos`, which says nothing on the rows inside the cells.
+    @test observed(d -> @brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(scale)
+            pred[i] = tanh(eta[back[i]]) * scale[i]
+        end
+        y .~ Normal.(pred[pos] .+ dev[pos], sigma)
+    end) == own[pos]
+    @test observed(d -> @brm d begin
+        sigma ~ Exponential(1)
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(scale)
+            pred[i] = tanh(eta[back[i]]) * scale[i]
+        end
+        y .~ Normal.(pred[pos], sigma)
+    end) == own[pos]
+    # The missing entries belong to the units of the rows the cells pick.
+    rk = lowered(@brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(scale)
+            pred[i] = tanh(eta[back[i]]) * scale[i]
+        end
+        mi(a) .~ Normal.(pred .+ dev[device], 1.0)
+        y .~ Normal.(a, sigma)
+    end)
+    @test subjects(view(rk), :a) == own[[3, 7, 14]] == [4, 3, 1]
+    check_unit_problems(brm_nlme_model(rk; ad_backend=NLME_AD, subject_group=:region),
+        Xoshiro(51))
+    # An index computed in the cell is not traced: `y` is measured ...
+    rk = lowered(@brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(scale)
+            pred[i] = tanh(eta[17 - pos[i]]) * scale[i]
+        end
+        y .~ Normal.(pred .+ dev[device], sigma)
+    end)
+    @test traced(rk).observations[:y] === missing
+    m = brm_nlme_model(rk; ad_backend=NLME_AD, subject_group=:region)
+    @test only(last(o) for o in m.attribution if first(o) === :y) == d.region[17 .- pos]
+    check_unit_problems(m, Xoshiro(52))
+    # ... and a law of missing values is refused, also next to a traced part.
+    untraced(law) = view(lowered(law(d)))
+    @test_throws r"`mi\(a\)`: the subjects of its entries are unknown.*`pred` reads `eta`" untraced(
+        d -> @brm d begin
+            sigma ~ Exponential(1)
+            eta ~ 1 + x + (1 | region)
+            @plate for i in eachindex(scale)
+                pred[i] = tanh(eta[17 - pos[i]]) * scale[i]
+            end
+            mi(a) .~ Normal.(pred .+ eta, 1.0)
+            y .~ Normal.(a, sigma)
+        end)
+    # What the message says to write instead.
+    @test subjects(untraced(d -> @brm d begin
+        sigma ~ Exponential(1)
+        eta ~ 1 + x + (1 | region)
+        picked = eta[back]
+        @plate for i in eachindex(scale)
+            pred[i] = tanh(picked[i]) * scale[i]
+        end
+        mi(a) .~ Normal.(pred, 1.0)
+        y .~ Normal.(a, sigma)
+    end), :a) == [4, 3, 1]
+    # A table of devices stays one next to a plate over the devices without unit draws.
+    rk = lowered(@brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        mi(t) .~ Normal(0, 1)
+        @plate for i in eachindex(dev)
+            shift[i] = tanh(dev[i])
+        end
+        y .~ Normal.(eta .+ t[device] .+ shift[device], sigma)
+    end)
+    @test all(iszero, subjects(view(rk), :t))
+    @test traced(rk).observations[:y] == d.region
 end
