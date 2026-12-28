@@ -599,8 +599,8 @@ saved controls a replay accepts.
 body computes from data, on both backends, against within-group fits computed
 in the test: groupings, covariates, factors, a text interaction, a constant
 from the data, an R2D2 scale, a walk and a `cdar` level. It covers `RKBRMI`
-replays and record members, which saved controls a model accepts, and how often
-an assignment is evaluated. It compiles no Stan model.
+and `SBBRMI` replays, record members, which saved controls a model accepts,
+and how often an assignment is evaluated. It compiles no Stan model.
 
 `rk_adaptive_centering.jl` checks `adaptive_centering_problem(rk, problem,
 backend)` on RKBRMI random effects: the blocks name the RK layout's draws, scales
@@ -1599,7 +1599,10 @@ reads no unit's draws stays centred and is accepted; and a regression-plan
 response and on a reordered response with the same length as the subject
 column, and ordinary completions with repeated rows on a longer response.
 Shares, free entries, observed entries and downstream responses follow the
-gathered subjects; groups spanning subjects are refused. Lower-bounded free entries
+gathered subjects; groups spanning subjects are refused. A table with as many rows
+as there are observations keeps its own rows, and a covariate with one row per unit
+stays the unit's, though both are read through an index. So does a column whose law
+has unit draws, such as an HSGP or `cdar` walk by group. Lower-bounded free entries
 are unit draws with their exact density remainder. Lockstep and unit
 densities and native gradients are compared with the full RK model.
 Run it in the test environment. `mi_lower_totals.jl` also covers the bounded
@@ -3827,6 +3830,18 @@ predictions are the fit's on fewer rows, on one row, on constant columns and
 without a fitted level. It also covers redrawn groups, a budget over a
 transformed column, and a saved state from before the variances were kept.
 
+`rk_slope_level_replay.jl` checks that a frozen replay of a random slope over a
+factor needs no row of every fitted level. On rows without a level, and on one
+row of each level, its coordinates, prior density and predictions are the fit's,
+from the fit and from its saved state. It covers correlated and independent
+slopes, one effect per level, a changed reference, priors that name a level,
+integer, text and categorical columns, `x & h`, a component call, and redrawn
+groups of record members. A level the fit never saw is refused, also by
+`rk_design_binder` on a later design and where the fit saw one level alone. Start
+values address a replay's blocks as the fit's. When a slope's factor also
+groups a redrawn block, the tests compare predictions at the fitted group
+effects and reopen states exported before and after the redraw.
+
 `rk_coordinate_transport.jl` checks the public complete semantic RK/Stan
 coordinate map: scalar and population coefficients, categorical reference and
 cell-mean coding, grouping levels, random-effect scales and standardized draws,
@@ -4952,6 +4967,17 @@ large, and raising `max_cell_width` permits genuinely dense local blocks.
   automatic work sampling, optimizer continuation and structured streaming carry.
   A prepared model reuses its SVI target only under the same separator policy and
   budgets, a resume finds it again, and snapshots name the inference units.
+- `julia --project=test test/nlme_svi_missing_entries.jl`: missing `mi(x)` entries in
+  `brm_svi_combine` and in later windows. Unit factors are set by hand and no
+  iteration runs, so each entry's start shows which observation it came from.
+  Slices match an entry by its unit and place, a table's entries by the table. In a
+  window on other data unit draws start fresh, and centered or shared entries are
+  refused; checkpoints of an earlier version in both uses.
+- `julia --project=test test/nlme_svi_pending_centering.jl`: units whose checkpoint
+  was saved before learned centering switched on. Which controls wait, a window
+  without iterations, new and learned units before the switch, the switch and the
+  learning after it, units that return after an absence or a window without any of
+  them, and exact resume before and after the switch. First-order gradients only.
 - `julia --project=test --threads=2 test/nlme_svi_weighted_resume.jl`: exact
   trajectories for uniform/work batches and dense/structured local factors,
   lazy polishing, thread-count changes and a fresh-process checkpoint resume.

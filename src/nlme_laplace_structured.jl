@@ -1027,10 +1027,8 @@ function brm_laplace_draws(p::BRMStructuredLaplaceProblem, P::AbstractMatrix;
             proposals = state.u[block] .+ U \ ε
             logw = [_brm_slap_unit_density(p, state.A, state.M, i, view(proposals, :, j)) +
                 sum(abs2, view(ε, :, j)) / 2 for j in 1:conditional]
-            wts = exp.(logw .- maximum(logw))
-            importance_ess[i, k] = sum(wts)^2 / sum(abs2, wts)
-            pick = searchsortedfirst(cumsum(wts), rand(rng) * sum(wts))
-            draws[block, k] .= view(proposals, :, min(pick, conditional))
+            pick, importance_ess[i, k] = _brm_importance_pick(logw, rng)
+            draws[block, k] .= view(proposals, :, pick)
         end
     end
     diagnostics = conditional > 0 ? (; newton_steps, importance_ess) : (; newton_steps)

@@ -97,7 +97,7 @@ function _brm_svi_marginal_logsd(Λ::_BRMSVIUnitPrecision)
     f = Λ.factor
     [_svi_marginal_logsd(f.ρ[j], view(f.Β, j, :)) for j in eachindex(f.ρ)]
 end
-function _brm_svi_record_unit!(h, q, i)
+function _brm_svi_record_unit!(h, q, i, sites=nothing)
     slot = _brm_svi_iterate_slot!(h)
     slot === nothing && return
     d = length(q.M[i])
@@ -110,8 +110,10 @@ function _brm_svi_record_unit!(h, q, i)
     coupling = _brm_svi_coupling(q)
     if coupling !== nothing
         V = coupling.V[i]
+        widening = _brm_svi_correlated_widening(sites, coupling, i)
         for (k, j) in enumerate(coupling.rows[i])
-            slot[d+j] = _svi_marginal_logsd(slot[d+j], view(V, k, :))
+            slot[d+j] = widening === nothing ? _svi_marginal_logsd(slot[d+j], view(V, k, :)) :
+                _svi_marginal_logsd(slot[d+j], sqrt(widening[k]))
         end
         # Stable marginal widths can conceal a moving global-unit dependence.
         # Keep the represented coupling coefficients too, on this unit's clock.
@@ -123,7 +125,7 @@ function _brm_svi_record_iterates!(run, indices, c)
     _brm_svi_stationarity_enabled(c) || return
     h = _brm_svi_stationarity_state(run)
     _brm_svi_record_global!(h.globals, run.q)
-    foreach(i -> _brm_svi_record_unit!(h.units[i], run.q, i), indices)
+    foreach(i -> _brm_svi_record_unit!(h.units[i], run.q, i, run.sites), indices)
 end
 
 # Whether a row of recorded iterates moves by more than rounding error. Split-Rhat

@@ -61,8 +61,6 @@ function _adaptive_log_symbol!(acc, sym::Symbol, w, ctx::_RKScaleContext, owner,
     i == 0 || return _rk_scale_atom!(acc, i, w, ctx, owner, sym)
     v = _rk_scale_value(ctx, sym)
     v isa Real && return _adaptive_log_form!(acc, v, w, ctx, owner, depth)
-    haskey(ctx.assignments, sym) &&
-        return _adaptive_log_form!(acc, ctx.assignments[sym], w, ctx, owner, depth + 1)
     _adaptive_r2d2_refuse(owner, sym,
         "`$sym` is neither a bound data scalar, a program assignment, nor a sampled scalar")
 end
@@ -110,9 +108,8 @@ end
 function _rk_population_definitions(emitted)
     out = Dict{Symbol,Tuple{Vector{Symbol},Vector{Any}}}()
     for d in emitted.defs
-        d = _brm_undoc(d)
-        Meta.isexpr(d, :macrocall) && (d = last(d.args))
-        Meta.isexpr(d, :(=), 2) && Meta.isexpr(d.args[1], :call) || continue
+        d = _rk_definition_body(d)
+        Meta.isexpr(d, (:(=), :function), 2) && Meta.isexpr(d.args[1], :call) || continue
         signature = d.args[1]
         signature.args[1] isa Symbol && all(a -> a isa Symbol, signature.args[2:end]) ||
             continue
@@ -159,29 +156,98 @@ end
 _rk_substitute(x, map) = x isa Symbol ? get(map, x, x) :
     x isa Expr ? Expr(x.head, Any[_rk_substitute(a, map) for a in x.args]...) : x
 
-# `expr` with each call of a program definition whose body is local assignments
-# and one `return` (`brm_r2d2m2_scale`'s, say) replaced by that body's value
-# over the call's arguments, so a scale computed through one compiles.
-function _rk_inline_definitions(expr, definitions, depth=0)
-    expr isa Expr || return expr
-    args = Any[_rk_inline_definitions(a, definitions, depth) for a in expr.args]
-    expr = Expr(expr.head, args...)
-    Meta.isexpr(expr, :call) && expr.args[1] isa Symbol &&
-        haskey(definitions, expr.args[1]) && depth < 8 || return expr
-    parameters, statements = definitions[expr.args[1]]
-    length(expr.args) - 1 == length(parameters) || return expr
-    map = Dict{Symbol,Any}(zip(parameters, expr.args[2:end]))
-    for (i, s) in enumerate(statements)
-        if Meta.isexpr(s, :(=), 2) && s.args[1] isa Symbol && i < length(statements)
-            map[s.args[1]] = _rk_substitute(s.args[2], map)
-        elseif Meta.isexpr(s, :return, 1) && i == length(statements)
-            return _rk_inline_definitions(_rk_substitute(s.args[1], map), definitions,
-                                          depth + 1)
-        else
-            return expr
+struct _RKScaleSource
+    ctx::_RKScaleContext
+    definitions::Dict{Symbol,Tuple{Vector{Symbol},Vector{Any}}}
+end
+
+# Intern each operation by its resolved operands. A child in a key is a node
+# (identity comparison), never a copy of the child's expression tree. Keep the
+# original spelling for diagnostics, even for an exponentially shared expression.
+mutable struct _RKScaleNode
+    source::Expr
+    expression::Expr
+    weight::Union{Nothing,Float64}
+end
+Base.show(io::IO, node::_RKScaleNode) = Base.show_unquoted(io, node.source)
+
+# Read only the dependencies of this scale. A call gets its own local bindings,
+# but two calls with the same arguments share their result. Check recursion by
+# callee, not by arguments: a recursive call can change them on every step.
+function _rk_scale_graph(scale, source, owner)
+    (; ctx, definitions) = source
+    nodes = _RKScaleNode[]
+    cache = Dict{Any,Any}()
+    active = Set{Symbol}()
+    function resolve(x, locals)
+        if x isa Symbol
+            haskey(locals, x) && return locals[x]
+            haskey(ctx.assignments, x) || return x
+            (haskey(ctx.pos, String(x)) || haskey(ctx.values, x)) && return x
+            x in ctx.ambiguous && _adaptive_r2d2_refuse(owner, x, "it is assigned more than once")
+            haskey(cache, x) && return cache[x]
+            x in active && _adaptive_r2d2_refuse(owner, x, "its assignment is cyclic")
+            push!(active, x)
+            value = resolve(ctx.assignments[x], (;))
+            delete!(active, x)
+            return cache[x] = value
         end
+        x isa Expr || return x
+        call = Meta.isexpr(x, :call)
+        call && isempty(x.args) && _adaptive_r2d2_refuse(owner, x, "the call has no callee")
+        args = Any[call && i == 1 ? a : resolve(a, locals) for (i, a) in pairs(x.args)]
+        key = Expr(x.head, args...)
+        haskey(cache, key) && return cache[key]
+        if call && first(args) isa Symbol && haskey(definitions, first(args))
+            name = first(args)
+            parameters, body = definitions[name]
+            length(parameters) == length(args) - 1 && allunique(parameters) ||
+                _adaptive_r2d2_refuse(owner, x, "the arguments do not match helper `$name`")
+            name in active && _adaptive_r2d2_refuse(owner, x, "helper `$name` is recursive")
+            push!(active, name)
+            bindings = Dict{Symbol,Any}(zip(parameters, args[2:end]))
+            for (i, s) in pairs(body)
+                if i < length(body) && Meta.isexpr(s, :(=), 2) && s.args[1] isa Symbol
+                    bindings[first(s.args)] = resolve(last(s.args), bindings)
+                elseif i == length(body) && Meta.isexpr(s, :return, 1)
+                    value = resolve(only(s.args), bindings)
+                    delete!(active, name)
+                    return cache[key] = value
+                else
+                    break
+                end
+            end
+            _adaptive_r2d2_refuse(owner, x,
+                "helper `$name` must have only local assignments followed by one return")
+        end
+        node = _RKScaleNode(x, key, nothing)
+        push!(nodes, node)
+        cache[key] = node
     end
-    expr
+    root = resolve(scale, (;))
+    (; root, nodes)
+end
+
+# The log compiler distributes a weight to each operand. Resolve a shared
+# operand once, after all its users have contributed. A net weight of zero
+# still needs validation, unlike a local that the result never reads.
+function _adaptive_log_form!(acc, node::_RKScaleNode, w, ctx::_RKScaleContext, owner, depth)
+    node.weight = something(node.weight, 0.0) + w
+    acc
+end
+
+function _adaptive_log_form!(acc, scale, w, source::_RKScaleSource, owner, depth)
+    ctx = source.ctx
+    if scale isa Real || (scale isa Symbol && !haskey(ctx.assignments, scale))
+        return _adaptive_log_form!(acc, scale, w, ctx, owner, depth)
+    end
+    graph = _rk_scale_graph(scale, source, owner)
+    _adaptive_log_form!(acc, graph.root, w, ctx, owner, depth)
+    for node in Iterators.reverse(graph.nodes)
+        isnothing(node.weight) && continue
+        _adaptive_log_form!(acc, node.expression, node.weight, ctx, owner, depth)
+    end
+    acc
 end
 
 # Coefficient `j` of `n`'s entry of an RK prior argument: a scalar for every
@@ -203,27 +269,7 @@ function _rk_population_entry(ctx::_RKScaleContext, value, j, n)
     value
 end
 
-"""
-    _rk_adaptive_population_cells(rk::RKBRMI, layout) -> (; blocks, unsupported, constants)
-
-The population-coefficient cells of an `RKBRMI` over `layout` (an
-`_RKAdaptiveLayout`), the RK counterpart of
-[`_adaptive_population_cells`](@ref) with the same block form and the same
-rules: a coefficient whose prior scale compiles to a constant gets no cell and
-is listed in `constants` with its `coordinate`, `location` and `log_scale`, and
-one whose prior does not compile is listed in `unsupported` with its
-`coordinate` and keeps its emitted frame. RK's plan terms say where each coefficient is drawn: in its
-predictor's population component (an intercept or numeric column), as a factor
-block `<lp>_<term>[...] .~ Normal.(loc, scale)` (one coefficient per level
-column), as its own `<lp>_<term> ~ Normal(loc, scale)`, or in a Horseshoe block
-`<lp>_<term> ~ brm_horseshoe(...)`. Coefficients of a design several predictors
-share are drawn as one joint block only under literal priors, which give no
-cell.
-"""
-function _rk_adaptive_population_cells(rk::RKBRMI, layout)
-    blocks = R2D2AdaptiveCenteringBlock[]
-    unsupported = NamedTuple[]
-    constants = NamedTuple[]
+function _rk_scale_context(rk::RKBRMI, pos, transforms, bounds)
     plan = _rk_regression(rk.plan)
     emitted = _rk_retained_program(rk)
     assignments = Dict{Symbol,Any}()
@@ -249,11 +295,34 @@ function _rk_adaptive_population_cells(rk::RKBRMI, layout)
         haskey(values, k) || (values[k] = v)
     end
     definitions = _rk_population_definitions(emitted)
-    for (k, v) in assignments
-        assignments[k] = _rk_inline_definitions(v, definitions)
-    end
-    ctx = _RKScaleContext(layout.pos, layout.transforms, layout.bounds, assignments,
-                          values, ambiguous)
+    ctx = _RKScaleContext(pos, transforms, bounds, assignments, values, ambiguous)
+    (; plan, source=_RKScaleSource(ctx, definitions), calls, broadcasts)
+end
+
+"""
+    _rk_adaptive_population_cells(rk::RKBRMI, layout) -> (; blocks, unsupported, constants)
+
+The population-coefficient cells of an `RKBRMI` over `layout` (an
+`_RKAdaptiveLayout`), the RK counterpart of
+[`_adaptive_population_cells`](@ref) with the same block form and the same
+rules: a coefficient whose prior scale compiles to a constant gets no cell and
+is listed in `constants` with its `coordinate`, `location` and `log_scale`, and
+one whose prior does not compile is listed in `unsupported` with its
+`coordinate` and keeps its emitted frame. RK's plan terms say where each coefficient is drawn: in its
+predictor's population component (an intercept or numeric column), as a factor
+block `<lp>_<term>[...] .~ Normal.(loc, scale)` (one coefficient per level
+column), as its own `<lp>_<term> ~ Normal(loc, scale)`, or in a Horseshoe block
+`<lp>_<term> ~ brm_horseshoe(...)`. Coefficients of a design several predictors
+share are drawn as one joint block only under literal priors, which give no
+cell.
+"""
+function _rk_adaptive_population_cells(rk::RKBRMI, layout)
+    blocks = R2D2AdaptiveCenteringBlock[]
+    unsupported = NamedTuple[]
+    constants = NamedTuple[]
+    (; plan, source, calls, broadcasts) =
+        _rk_scale_context(rk, layout.pos, layout.transforms, layout.bounds)
+    (; ctx, definitions) = source
     scalar(name) = (i = get(layout.pos, String(name), 0);
                     i != 0 && layout.transforms[i] === :identity ? i : 0)
     for predictor in _brm_statements(plan.predictors)
@@ -278,11 +347,10 @@ function _rk_adaptive_population_cells(rk::RKBRMI, layout)
                 for (j, term) in enumerate(component)
                     coordinate = scalar("$carrier.$j")
                     coordinate == 0 && continue
-                    _rk_population_cell!(blocks, unsupported, constants, ctx, logical,
+                    _rk_population_cell!(blocks, unsupported, constants, source, logical,
                         term.addressee, carrier, coordinate,
                         _rk_population_entry(ctx, loc_arg, j, n),
-                        _rk_inline_definitions(_rk_population_entry(ctx, scale_arg, j, n),
-                                               definitions), scale_arg)
+                        _rk_population_entry(ctx, scale_arg, j, n), scale_arg)
                 end
             end
         end
@@ -298,21 +366,20 @@ function _rk_adaptive_population_cells(rk::RKBRMI, layout)
                     continue
                 loc_arg, scale_arg = law.args[2].args
                 for (j, label) in enumerate(labels)
-                    _rk_population_cell!(blocks, unsupported, constants, ctx, logical,
+                    _rk_population_cell!(blocks, unsupported, constants, source, logical,
                         label, name,
                         scalar("$name.$j"), _rk_population_entry(ctx, loc_arg, j, n),
-                        _rk_inline_definitions(_rk_population_entry(ctx, scale_arg, j, n),
-                                               definitions), scale_arg)
+                        _rk_population_entry(ctx, scale_arg, j, n), scale_arg)
                 end
             elseif haskey(calls, name)
                 law = calls[name]
                 if law.args[1] === :Normal && length(law.args) == 3
                     coordinate = scalar(name)
                     coordinate == 0 || _rk_population_cell!(blocks, unsupported,
-                        constants, ctx, logical, term.addressee, name, coordinate, law.args[2],
-                        _rk_inline_definitions(law.args[3], definitions), law.args[3])
+                        constants, source, logical, term.addressee, name, coordinate,
+                        law.args[2], law.args[3])
                 elseif haskey(definitions, law.args[1])
-                    _rk_horseshoe_cell!(blocks, unsupported, ctx,
+                    _rk_horseshoe_cell!(blocks, unsupported, source,
                         definitions[law.args[1]], law, logical, term.addressee, name,
                         scalar)
                 end
@@ -324,7 +391,7 @@ end
 
 # The cell of a Horseshoe coefficient `name ~ f(args...)`: its standardized draw
 # `name.raw`, compiled non-centred, over the scale `name.lambda * <factors>`.
-function _rk_horseshoe_cell!(blocks, unsupported, ctx, (parameters, statements), call,
+function _rk_horseshoe_cell!(blocks, unsupported, source, (parameters, statements), call,
                              logical, label, name, scalar)
     factors = _rk_population_horseshoe_factors(parameters, statements)
     isnothing(factors) && return nothing
@@ -335,7 +402,7 @@ function _rk_horseshoe_cell!(blocks, unsupported, ctx, (parameters, statements),
     substitution[:lambda] = Symbol(name, ".lambda")
     scale = Expr(:call, :*, (_rk_substitute(f, substitution) for f in factors)...)
     program = try
-        _adaptive_log_scale_program(scale, ctx, Symbol(logical, :., label))
+        _adaptive_log_scale_program(scale, source, Symbol(logical, :., label))
     catch err
         err isa _AdaptiveScaleRefusal || rethrow()
         push!(unsupported, (; predictor=logical, coefficient=label, coordinate=raw,
@@ -347,19 +414,19 @@ function _rk_horseshoe_cell!(blocks, unsupported, ctx, (parameters, statements),
     nothing
 end
 
-function _rk_population_cell!(blocks, unsupported, constants, ctx, logical, label,
-                              carrier, coordinate, loc, scale, scale_arg)
+function _rk_population_cell!(blocks, unsupported, constants, source, logical, label,
+                              carrier, coordinate, loc, scale, scale_arg=scale)
     refuse(reason) = (push!(unsupported, (; predictor=logical, coefficient=label,
                                           coordinate, reason)); nothing)
     scale isa _AdaptivePopulationSkip && return refuse(
         "its prior scale `$scale_arg` is not one expression per coefficient")
     program = try
-        _adaptive_log_scale_program(scale, ctx, Symbol(logical, :., label))
+        _adaptive_log_scale_program(scale, source, Symbol(logical, :., label))
     catch err
         err isa _AdaptiveScaleRefusal || rethrow()
         return refuse(_adaptive_scale_refusal_reason(err))
     end
-    loc = loc isa Symbol ? _rk_scale_value(ctx, loc) : loc
+    loc = loc isa Symbol ? _rk_scale_value(source.ctx, loc) : loc
     constant = loc isa Real && isfinite(loc)
     if isempty(_adaptive_scale_coordinates(program))
         # No cell: a control would only rescale the draw.

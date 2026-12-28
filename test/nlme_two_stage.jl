@@ -162,3 +162,27 @@ end
     @test all(isfinite(LogDensityProblems.logdensity(full, fit.draws[:, k]))
               for k in 1:size(fit.draws, 2))
 end
+
+# A stage-1 input whose SAEM fit is already there.
+struct FittedStage1
+    fit::Any
+end
+BRM.brm_nlme_fit(x::FittedStage1, ::typeof(NE.saem); kwargs...) = x.fit
+
+@stestset "an interrupted stage 1 samples no unit" begin
+    m = nlme(RKBRMI(nlme_plate_pk(NLME_PLATE_DATA)))
+    start = brm_nlme_start(m)
+    estimates(interrupted) = (; model=m, result=(; interrupted, start.theta, start.sigma,
+        start.omega))
+    stopped = estimates(true)
+    fit = @test_logs (:warn, r"stage 1 was interrupted") match_mode=:any brm_two_stage_fit(
+        unit -> error("a unit was sampled"), FittedStage1(stopped))
+    @test fit.stage1 === stopped
+    @test fit.draws === nothing && fit.units === nothing && fit.unit_draws === nothing
+    @test fit.coordinates == m.view.coordinates
+    # A finished one goes on, and so does the interrupted one when it is passed back.
+    sampler(unit) = zeros(LogDensityProblems.dimension(unit), 3)
+    finished = brm_two_stage_fit(sampler, FittedStage1(estimates(false)); threads=1)
+    @test size(finished.draws, 2) == 3
+    @test brm_two_stage_fit(sampler, m; stage1=stopped, threads=1).draws == finished.draws
+end
