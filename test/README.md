@@ -3039,11 +3039,13 @@ value/gradient parity and shared-cache refresh across changed points.
 Both partition fixtures use ordinary Enzyme Reverse
 with the repaired dogfood revision pinned by `setup_env.jl`.
 
-`nlme_laplace_capability.jl` checks an optional Laplace refusal using a toy
-recurrence whose selected outputs are summed. It verifies that the capability
+`nlme_laplace_capability.jl` checks an optional Laplace refusal using a helper
+without a row form inside each subject's cell. It verifies that the capability
 probe returns `false` and caches the RK locality diagnostic, ordinary protocol
 checks and a short SAEM fit succeed, explicit integration rethrows the same
-diagnostic, and unrelated errors propagate. A supported nested model remains
+diagnostic, and unrelated errors propagate. A toy recurrence whose selected
+outputs are summed is integrated: its Laplace values and population gradients
+equal the exact Normal marginal's. A supported nested model remains
 Laplace-capable. Run it in the same NLMEEstimation scratch environment.
 
 `nlme_integrated.jl` covers NLMEEstimation's integrated families on BRM
