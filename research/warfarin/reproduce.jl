@@ -239,7 +239,7 @@ include(joinpath(@__DIR__, "data.jl"))
 """Exact first-stage population PK model from the public Weber program."""
 function warfarin_pk_brmi(data = warfarin_data())
     return @brm data begin
-        sigma_pk ~ Normal(0.0, 2.0; lower=0.0)
+        sigma_pk ~ restricted(Normal(0.0, 2.0); lower=0.0)
         kappa_pk ~ Gamma(0.2, 5.0)
 
         lag_logit ~ 1 + (1 | tlag_bsv | subject)
@@ -274,7 +274,7 @@ end
 """Exact second-stage PD model, conditioned on the public PK posterior medians."""
 function warfarin_pd_brmi(data = warfarin_pd_data())
     return @brm data begin
-        sigma_pd ~ Normal(0.0, 10.0; lower=0.0)
+        sigma_pd ~ restricted(Normal(0.0, 10.0); lower=0.0)
         kappa_pd ~ Gamma(0.2, 5.0)
 
         log_r0 ~ 1 + (1 | r0_bsv | subject)

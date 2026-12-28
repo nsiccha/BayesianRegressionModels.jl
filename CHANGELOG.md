@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.193
+
+- A printed model writes a bounded prior as `restricted`, for example
+  `sigma ~ restricted(Normal(0, 1); lower=0)`. It used to print the deprecated
+  `sigma ~ Normal(0, 1; lower=0)`, also for a model written with `restricted`,
+  so copying the text gave a deprecation warning. The law, the emitted
+  programs and the declaration that fitted states store are unchanged. The
+  text of `string(model)`, a descriptor's `formula` and `brm_model_view`'s
+  `source` changes. A bounded law that is not a `Distribution` type, such as a
+  custom function, still prints its keywords.
+
 ## 0.3.192
 
 ### Embedded Laplace and staged fits
