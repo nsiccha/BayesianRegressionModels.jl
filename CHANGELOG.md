@@ -30,8 +30,9 @@ instead of failing at run time.
   before they can be wrong.
 - **Breaking:** a `mi(a)` law on the rows of the grouping column is refused
   where the rows of the random effects it reads cannot be traced, for example
-  with an index computed in the cell (`eta[k[i] + 1]`). This also refuses laws
-  that were right because their data happened to be in order: a cell that joins
+  with an index computed in the cell (`eta[k[i] + 1]`), or with cells of
+  several values joined by `reduce(vcat, pred)`. This also refuses laws that
+  were right because their data happened to be in order: a cell that joins
   rows of several units, a cell whose number of values its code does not show
   (it has a loop or a draw, or reads a submodel's value or a function that may
   give a vector), and an index into the result of a function, into a submodel

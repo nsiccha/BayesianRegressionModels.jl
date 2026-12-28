@@ -515,3 +515,22 @@ two_entries(x) = [x, x]
     @test traced(unknown)[2].observations[:y] === missing
     @test moved(unknown, 8) == repeat(1:4, inner=2)
 end
+
+# No model: the owners of `n` cells cost one vector of their entries, not one per cell.
+@stestset "the owners of a plate's entries are laid out in one vector" begin
+    laid(owners, sizes) = BRM._brm_nlme_entry_owners(BRM._BRMNLMECellOwners(:pred, owners, sizes))
+    bytes(owners, sizes) = @allocated laid(owners, sizes)
+    for (owners, sizes) in (([4, 2, 2, 7], [2, 0, 1, 1]), ([4, 2, 7], [0, 3, 0]),
+            ([4, 2], [0, 0]), (Int[], Int[]))
+        @test laid(owners, sizes) == Int[o for (o, n) in zip(owners, sizes) for _ in 1:n]
+    end
+    for owners in ([3, 1, 2], Int[])
+        @test laid(owners, 1) === owners
+    end
+    for n in (512, 2048)
+        owners, sizes = collect(1:n), repeat([2, 0, 1, 1], n ÷ 4)
+        bytes(owners, sizes), bytes(owners, 1)
+        @test bytes(owners, sizes) <= 2 * sizeof(owners) + 1024
+        @test bytes(owners, 1) <= 1024
+    end
+end

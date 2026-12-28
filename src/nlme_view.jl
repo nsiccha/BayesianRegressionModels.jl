@@ -1686,7 +1686,8 @@ _brm_nlme_row_subjects(_plan, _subjects, _unfitted, _groups, _shared) =
     (; completions=Dict{Symbol,Any}(), observations=Dict{Symbol,Any}())
 # The subject of each cell of a plate's result: `pred[k]` picks cells, `pred .+ x` reads
 # their entries laid end to end. `sizes` are the proven numbers of entries of the cells
-# (`_brm_nlme_cell_sizes`). As many entries as cells would prove nothing.
+# (`_brm_nlme_cell_sizes`): `1` for one number in each cell, else one number of entries
+# per cell. As many entries as cells would prove nothing.
 struct _BRMNLMECellOwners
     name::Symbol
     owners::Vector{Int}
@@ -1698,12 +1699,13 @@ struct _BRMNLMEUnknownOwners
 end
 const _BRM_NLME_NUMBER_CELLS = "Compute one number in each cell, from linear predictors, " *
     "data columns and functions that give a number"
-# The owners of a value's entries.
+# The owners of a value's entries. Callers only read them: cells of one number share theirs.
 _brm_nlme_entry_owners(owned) = owned
-_brm_nlme_entry_owners(cells::_BRMNLMECellOwners) = cells.sizes === nothing ?
-    _BRMNLMEUnknownOwners("`$(cells.name)` is read entry by entry, and it is not known how " *
-        "many entries each of its cells has. $_BRM_NLME_NUMBER_CELLS") :
-    reduce(vcat, fill.(cells.owners, cells.sizes); init=Int[])
+_brm_nlme_entry_owners(cells::_BRMNLMECellOwners) =
+    cells.sizes === nothing ? _BRMNLMEUnknownOwners(
+        "`$(cells.name)` is read entry by entry, and it is not known how many entries each " *
+        "of its cells has. $_BRM_NLME_NUMBER_CELLS") :
+    cells.sizes === 1 ? cells.owners : inverse_rle(cells.owners, cells.sizes)
 
 function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, shared)
     plates = _brm_nlme_plate_results(plan)
