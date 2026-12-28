@@ -211,7 +211,8 @@ function _brm_serialize_values(io, x)
     serialize(s, x)
 end
 
-_brm_value_digest(x) = (io = IOBuffer(); serialize(io, x); bytes2hex(sha256(take!(io))))
+_brm_value_digest(x, write=serialize) = (io = IOBuffer(); write(io, x); bytes2hex(sha256(take!(io))))
+_brm_equal_value_digest(x) = _brm_value_digest(x, _brm_serialize_values)
 
 # `x` itself, or a digest of what it computes when it holds a generated function.
 function _brm_stable_value(x)

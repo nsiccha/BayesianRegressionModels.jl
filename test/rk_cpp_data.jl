@@ -588,7 +588,7 @@ end
     fields = @brm begin
         mu ~ 1 + t2(x, z; k = tensor_k) +
             hsgp(east, north, month; periodic = :month, period = cycle,
-                k = (k_east, k_north, k_month), domain = (east_range, north_range),
+                k = (k_east, k_north, k_month), domain = (east_range, (north_lo, north_hi)),
                 at = place)
         y .~ Normal.(mu, 1.0)
     end
@@ -596,12 +596,12 @@ end
         z = sin.(1:n), east = cos.(1:4), north = sin.(2 .* (1:4)), place = mod1.(1:n, 4),
         month = Float64.(mod1.(1:n, 12)), y = collect(range(0.0, 1.0; length = n)))
     fitted = RKBRMI(fields(design(12; tensor_k = [3, 4], cycle = 12.0, k_east = 2,
-        k_north = 3, k_month = 2, east_range = [-2.0, 2.0], north_range = [-2.5, 2.0])))
+        k_north = 3, k_month = 2, east_range = [-2.0, 2.0], north_lo = -2.5, north_hi = 2.0)))
     other = RKBRMI(fields(design(15; tensor_k = [4, 3], cycle = 6.0, k_east = 3,
-        k_north = 2, k_month = 3, east_range = [-3.0, 2.5], north_range = [-2.0, 3.0])))
+        k_north = 2, k_month = 3, east_range = [-3.0, 2.5], north_lo = -2.0, north_hi = 3.0)))
     prep = prepare(entry_kernel(fitted; want=:data))
     raw = entry_data(other; derived=false)
-    @test issubset((:tensor_k, :cycle, :k_east, :k_north, :k_month, :east_range, :north_range),
+    @test issubset((:tensor_k, :cycle, :k_east, :k_north, :k_month, :east_range, :north_lo, :north_hi),
         keys(raw))
     # The first-fit entry of one fit derives another data set's settings.
     _assert_prep_matches(Base.invokelatest(prep, raw), raw, other)
@@ -609,7 +609,8 @@ end
     # at least one mode per axis, and a domain its lower end first.
     @test_throws ArgumentError Base.invokelatest(prep, merge(raw, (; tensor_k = [2, 3])))
     @test_throws ArgumentError Base.invokelatest(prep, merge(raw, (; k_east = 0)))
-    @test_throws ArgumentError Base.invokelatest(prep, merge(raw, (; north_range = [3.0, -2.0])))
+    @test_throws ArgumentError Base.invokelatest(prep, merge(raw, (; east_range = [3.0, -2.0])))
+    @test_throws ArgumentError Base.invokelatest(prep, merge(raw, (; north_lo = 3.0, north_hi = -2.0)))
 end
 
 @testset "RKBRMI first-fit data entry: refusals and record name collision" begin

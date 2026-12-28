@@ -42,8 +42,15 @@ _brm_hyper_slope_role(hyper, column) = Symbol(hyper, :_slope_, column)
 # An approximation setting (`k`, `c`) is a number the model reads: a literal, or
 # a scalar or per-axis vector data field (or `name = constant(expr)`) holding
 # it, so one declaration serves every setting (user principle `0ikeidi`).
-_brm_axis_option_value(value) =
-    value isa NamedColumn && parent(value) isa DataColumn ? parent(parent(value)) : value
+_brm_axis_option_value(value) = value
+function _brm_axis_option_value(value::NamedColumn)
+    # The emitter sees a data field. The fit's formula keeps the declaration
+    # with its bound outcome. Read that outcome without evaluating user code.
+    backing = parent(value)
+    backing isa DataColumn || _brm_is_constant_declaration(backing) || return value
+    held = _brm_data_name_value(value)
+    held isa Some ? something(held) : value
+end
 
 function _brm_axis_option(label::Symbol, key::Symbol, value, n_axes::Int, pred, expectation::String)
     value = _brm_axis_option_value(value)
@@ -60,13 +67,18 @@ function _brm_axis_option(label::Symbol, key::Symbol, value, n_axes::Int, pred, 
     values
 end
 
+# The entries of a setting, those inside its tuples included: a `domain` over
+# several axes is a tuple of pairs, `((lower, upper), (lower, upper))`.
+_brm_setting_items(value) = (value,)
+_brm_setting_items(value::Tuple) = mapreduce(_brm_setting_items, (a, b) -> (a..., b...), value; init=())
+
 # A frozen replay keeps the fitted basis or support, which a setting's value
 # sized; a design holding another value of that setting's data field asks for
 # another one, which only a fresh build makes. Literal settings cannot differ.
 function _brm_check_frozen_setting(term::Symbol, key::Symbol, value)
     frozen = _brm_frozen_replay()
     frozen === nothing && return nothing
-    for item in (value isa Tuple ? value : (value,))
+    for item in _brm_setting_items(value)
         item isa NamedColumn && parent(item) isa DataColumn || continue
         field = name(item)
         (field in frozen.resample || !haskey(frozen.training, field)) && continue
@@ -84,8 +96,7 @@ end
 function _brm_setting_fields(kw, keys)
     fields = Pair{Symbol,Any}[]
     for key in keys
-        value = get(kw, key, nothing)
-        for item in (value isa Tuple ? value : (value,))
+        for item in _brm_setting_items(get(kw, key, nothing))
             item isa NamedColumn && parent(item) isa DataColumn &&
                 push!(fields, name(item) => parent(parent(item)))
         end
@@ -231,8 +242,9 @@ function _brm_hsgp_domain_fits(kw, n_axes::Int; required::Bool=false)
         "sbimpl: `hsgp(...; domain=...)` fixes the approximation boundary " *
         "directly and cannot also specify the data-derived expansion factor `c`")
 
-    raw = _brm_axis_option_value(kw[:domain])
-    raw isa Tuple && (raw = map(_brm_axis_option_value, raw))
+    # A bound may be a data field's name on every axis, one axis or several.
+    resolve(value) = value isa Tuple ? map(resolve, value) : _brm_axis_option_value(value)
+    raw = resolve(kw[:domain])
     is_pair(x) = (x isa Tuple || x isa AbstractVector) && length(x) == 2 &&
                  all(v -> v isa Real && isfinite(v), x)
     pairs = if n_axes == 1 && is_pair(raw)

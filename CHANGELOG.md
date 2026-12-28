@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.188
+## 0.3.189
 
 - **Breaking:** `reprocess` on `SBBRMI` now checks which rows are censored
   and their limits for `interval_censored(x; upper=u)`. Previously a new
@@ -71,6 +71,14 @@ instead of failing at run time.
   bounds and omits open sides such as `upper=Inf`. This also applies to
   `effect`, `sd` and length scale priors. A `family_by` prior's description
   no longer repeats the declaration.
+
+## 0.3.188
+
+- Stan prediction and adaptive centring now read the fitted basis size of
+  `hsgp(t; by=subject, k=K)` when the model declares `K = constant(4)`.
+  This also works for an ungrouped smooth. A descriptor can now read
+  `factor(site)` when the model computes `site` from data, including
+  predictors with random slopes for that factor.
 
 ## 0.3.187
 
@@ -152,6 +160,23 @@ instead of failing at run time.
 
 ## Unreleased
 
+- Fixed: `hsgp(x, z; domain = ((x_lo, x_hi), (z_lo, z_hi)))` accepts data fields as the
+  bounds, as one axis did (`domain = (lo, hi)`). It stopped with "expects one
+  `(lower, upper)` pair per axis". A frozen replay checks each bound against the fit's,
+  as it does for one axis.
+- Fixed: the members of a keyed collection (`name[record.key] ~ component(record)`) keep
+  the docstring of their component in the emitted program and in `jax_source`. The
+  densities BRM writes for a censored delay and for a `weighted` observation of a
+  family with its own density now have one too. The models and their stored fits are
+  unchanged.
+- Fixed: `brm_svi_resume` continues a checkpoint of BRM 0.3.166 or earlier whose table
+  held one array for several rows of a column, such as `x = fill(grid, n)`. Since
+  0.3.167 a model copies each row, and the checkpoint was refused with "its bound data
+  or frozen preprocessing (x)".
+- Fixed: `brm_cut_family(inputs, downstream, data, upstream, U)` could take 25 minutes
+  to compile when it was the first call of a Julia process that replays a fit. Julia
+  analysed the comparison with older spellings of a stored program again for every way
+  the spellings nest.
 - **Breaking** for Stan models whose ordinal location predictor contains a
   bare text factor. With three levels, `eta ~ 0 + period + x` now fits two
   contrasts for `period`. The thresholds supply the intercept. The model
