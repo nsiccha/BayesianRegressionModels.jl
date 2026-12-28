@@ -550,7 +550,9 @@ end
         for region in 5:8
             entries = [key.level for key in next.units[region].keys
                 if get(key, :coefficient, nothing) === :missing]
-            @test sort(entries) == filter(r -> late.region[r] == region, missing_rows(late))
+            # An entry is named by its unit and its place among the unit's rows.
+            @test sort(entries) == [(; unit=region, row)
+                for row in findall(ismissing, late.a[late.region .== region])]
         end
     end
     # A slice of the units, bound with the full model's preprocessing.
