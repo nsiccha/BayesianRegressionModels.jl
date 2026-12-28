@@ -47,17 +47,16 @@ nested(data) = @brm data begin
     end
     y .~ Normal.(loc .- reference, sigma)
 end
-# Per-subject response cells under a location-dependent scale, which keeps
-# the response on the flat route: one flatten of the bound cells, and of the
-# per-subject reference the location subtracts.
+# Per-subject response cells under a location-dependent scale and a
+# per-subject reference that the location subtracts.
 flat_scale(data) = @brm data begin
     log_k ~ Normal(0, 1)
     a ~ Exponential(1)
     b ~ Exponential(1)
     @plate for i in eachindex(t)
         loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
+        y[i] .~ Normal.(loc[i] - reference[i], addprop(loc[i], a, b))
     end
-    y .~ Normal.(loc - reference, addprop(loc, a, b))
 end
 # The same response with an argument holding one value per flattened row: it
 # keeps the flattened route.
@@ -265,8 +264,8 @@ flat_data(lengths) = (; t=[[0.4k for k in 1:n] for n in lengths],
 @stestset "a per-subject response with a row-local scale is observed from its bound cells" begin
     trained, scored = flat_data([3, 0, 4]), flat_data([2, 1, 4, 2])
     definitions, main, _ = emitted_source(PublicShapeReuse.flat_scale(trained))
-    @test occursin("loc_argument_y_1[i] = loc_value .- reference[i]", main)
-    @test occursin("loc_argument_y_2[i] = addprop(loc_value, a, b)", main)
+    @test occursin("loc_argument_y_1[i] = loc_cell - reference[i]", main)
+    @test occursin("loc_argument_y_2[i] = addprop(loc_cell, a, b)", main)
     @test occursin("y[i] .~ Normal.(loc_argument_y_1[i], loc_argument_y_2[i])", main)
     for retired in ("brm_flatten_response", "y_raw_response", "y_rows", "_reader(raw)",
             "_source_values", "_source_rows", "getindex.(Ref(")

@@ -127,10 +127,13 @@ function _brm_plate_cell_values(backing, probe::_BRMShapeProbe; limit::Int=typem
     reads = _brm_cell_value_refs!(Set{Symbol}(), block)
     for key in setdiff(reads, params)
         key in locals && continue
-        value = _brm_probe_held(_brm_probe_model_name(key, probe))
+        value = _brm_cell_input(_brm_cell_reader()) do
+            held = _brm_probe_held(_brm_probe_model_name(key, probe))
+            isnothing(held) && throw(ArgumentError(
+                "the cell reads `$key`, whose value the probe cannot shape"))
+            held
+        end
         value === _BRM_NOT_A_MODEL_NAME && continue
-        isnothing(value) && throw(ArgumentError(
-            "the cell reads `$key`, whose value the probe cannot shape"))
         shared.vars[key] = ismissing(value) ? _BRMAbsentValue() : value
     end
     index = _brm_plate_has_index(block) ? gensym(:brm_plate_index) : nothing
@@ -203,8 +206,11 @@ function _brm_probe_plate_inputs(inputs, probe::_BRMShapeProbe, first_axis)
     raggeds = [input for input in inputs if input isa ExprColumn && getf(input) === ragged]
     cells = isempty(raggeds) ? nothing :
         _brm_kernel_plate_cells(raggeds; prefix="@brm shape probe")
-    Any[first_axis && i == 1 ? _brm_probe_plate_source(input, probe) :
-        _brm_probe_plate_input(input, cells, probe) for (i, input) in enumerate(inputs)]
+    reader = _brm_cell_reader()
+    Any[_brm_cell_input(reader) do
+            first_axis && i == 1 ? _brm_probe_plate_source(input, probe) :
+                _brm_probe_plate_input(input, cells, probe)
+        end for (i, input) in enumerate(inputs)]
 end
 _brm_probe_plate_source(input, probe) = _brm_probe_held(_brm_probe_value(input, probe))
 # A response the data do not hold is a column without values in a backend or a
@@ -248,7 +254,7 @@ function _brm_probe_cell_body!(scope::_BRMScope, block)
         value = try
             _brm_probe_cell!(scope, stmt)
         catch err
-            err isa _BRMDeferredCall || rethrow()
+            err isa _BRMDeferredCall || _brm_cell_unknown!(reader, err) || rethrow()
             for name in _brm_probe_cell_locals(stmt)
                 scope.vars[name] = _BRMAbsentValue()
             end

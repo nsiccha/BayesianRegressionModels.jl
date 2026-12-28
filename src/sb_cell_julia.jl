@@ -294,8 +294,27 @@ function _sb_cell_family(x, scope; lhs=nothing)
     elseif head isa Symbol && _sb_cell_combinator(head)
         family = findfirst(!_sb_cell_keyword_argument, x.args[2:end])
         family === nothing || (args[family] = _sb_cell_family(x.args[1 + family], scope; lhs))
+        head in (:censored, :truncated) && return _sb_cell_open_bounds(head, args)
     end
     Expr(:call, head, args...)
+end
+
+# A bounded cell law without its open sides (`_sb_open_bounds`). StanBlocks reads
+# `nothing` as an open side but refuses the name `Inf`. A law whose every given
+# bound is open is its base law: the family call, or the call of a family token
+# (`truncated(normal, mu, sigma; upper=Inf)`) on its arguments.
+function _sb_cell_open_bounds(head, args)
+    opens(arg) = Meta.isexpr(arg, :kw, 2) &&
+        (arg.args[1] === :lower && _brm_open_endpoint(arg.args[2], -Inf) ||
+         arg.args[1] === :upper && _brm_open_endpoint(arg.args[2], Inf))
+    absent(arg) = Meta.isexpr(arg, :kw, 2) && arg.args[2] in (nothing, :nothing)
+    given = Any[k for arg in args if _sb_cell_keyword_argument(arg)
+                for k in (Meta.isexpr(arg, :parameters) ? arg.args : (arg,))]
+    any(opens, given) || return Expr(:call, head, args...)
+    kept = filter(k -> !opens(k) && !absent(k), given)
+    positional = filter(!_sb_cell_keyword_argument, args)
+    isempty(kept) || return Expr(:call, head, Expr(:parameters, kept...), positional...)
+    length(positional) == 1 ? only(positional) : Expr(:call, positional...)
 end
 
 # `y[i] ~ family_by(code[i], D1(…), …, DK(…))` in a cell observes the generated

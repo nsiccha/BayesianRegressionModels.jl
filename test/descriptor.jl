@@ -904,8 +904,10 @@ kernel_schedule(n; subject=collect(1:n)) = (;
     @test isempty(d.unpredictable)
 end
 
-# The equivalent top-level ragged spelling: return the kernel's ragged result,
-# then apply the family outside the cell. It owns the same flat `dv_gen`,
+# The deprecated `kernel(...) do` form with its response outside the cell. The
+# kernel returns one vector per subject, so Julia would not accept the statement
+# `dv .~ Normal.(pred, sigma)`: BRM keeps it for this form only, and a `@plate`
+# cell writes `dv[i] .~ Normal.(pred[i], sigma)`. It owns the same flat `dv_gen`,
 # aggregate `dv_likelihood`, and per-subject `segments` contract as the in-cell
 # form above.
 toplevel_ragged_builder = @brm begin

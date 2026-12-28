@@ -90,7 +90,7 @@ function build_grouped(data)
         events = groups(event_subject => subject)
         @plate for i in eachindex(theta)
             pred[i] = original_object_scan(t[i], theta[i])
-            y[events[i]] ~ Normal(pred[i], 0.8)
+            y[events[i]] .~ Normal.(pred[i], 0.8)
         end
     end
 end

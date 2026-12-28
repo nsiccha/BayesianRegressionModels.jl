@@ -209,8 +209,8 @@ function nlme_censored_join(data)
         @plate for i in eachindex(CL)
             pred[i] = dose[i] / V[i] .* exp.((-CL[i] / V[i]) .* t[obs[i]])
             marker[i] ~ normal(fill(CL[i] / 10, length(marker[i])), marker_scale)
-            conc[obs[i]] ~ censored(
-                Normal(pred[i], addprop(pred[i], sigma_add, sigma_prop)); lower=lloq[obs[i]])
+            conc[obs[i]] .~ censored.(
+                Normal.(pred[i], addprop(pred[i], sigma_add, sigma_prop)), lloq[obs[i]], nothing)
         end
     end
 end
