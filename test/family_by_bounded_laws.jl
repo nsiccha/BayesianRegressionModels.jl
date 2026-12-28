@@ -279,6 +279,20 @@ end
     @test_throws "`y`" stan(bounded; code=[1, 1, 2, 1])
     @test_throws "lower bounds must not exceed upper bounds" stan(
         :(family_by.(code, truncated.(Normal.(mu, 1.0), 2.0, 1.0), Normal.(mu, 1.0))))
+    # A law without rows is never evaluated: neither its order nor its support counts,
+    # for numbers and columns alike. A bound without values stays an error.
+    reversed = :(family_by.(code, truncated.(Normal.(mu, 1.0), 2.0, 1.0), Normal.(mu, 1.0)))
+    columns = :(family_by.(code, truncated.(Normal.(mu, 1.0), high, low), Normal.(mu, 1.0)))
+    ends = (; high=fill(2.0, 4), low=fill(1.0, 4))
+    for (law, unused) in ((reversed, 2), (reversed, fill(2, 4)), (columns, 2), (columns, fill(2, 4)))
+        @test stan(law; ends..., code=unused) isa String
+        @test_throws "lower bounds must not exceed upper bounds" stan(law; ends..., code=1)
+        @test_throws "lower bounds must not exceed upper bounds" stan(law; ends..., code=[2, 2, 2, 1])
+    end
+    @test_throws "which leaves no values" stan(:(family_by.(code,
+        truncated.(Normal.(mu, 1.0), Inf, nothing), Normal.(mu, 1.0))); code=2)
+    @test_throws "discrete lower bounds must be integers" stan(:(family_by.(code,
+        truncated.(Poisson.(exp.(mu)), 0.5, nothing), Poisson.(exp.(mu)))); code=2, y=[1, 2, 3, 4])
     @test_throws "law 1 of `y ~ family_by" stan(:(family_by.(code,
         truncated.(censored.(Normal.(mu, 1.0), 0.5, nothing), 0.1, nothing), Normal.(mu, 1.0))))
 end

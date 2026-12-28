@@ -15276,14 +15276,16 @@ function _sb_family_by_law_bound(bound, rows, data)
 end
 
 # The bounds of law `k` are checked as a whole response's are, on its rows. What
-# those rows observe is `_sb_check_family_by_evidence`'s to check.
+# those rows observe is `_sb_check_family_by_evidence`'s to check. A law without
+# rows is never evaluated, so the order of its bounds is not checked.
 function _sb_check_family_by_response_bounds(target, k, law, code, discrete, data)
     law.lower === nothing && law.upper === nothing && return
     _sb_validate_bounds(law.kind, target, law.lower, law.upper, data; check_order=false)
     rows = _sb_family_by_law_rows(k, code, length(data[target]))
     lower, upper = (_sb_family_by_law_bound(b, rows, data) for b in (law.lower, law.upper))
     unobserved = Dict{Symbol,Any}()
-    _sb_validate_bounds(law.kind, target, lower, upper, unobserved)
+    _sb_validate_bounds(law.kind, target, lower, upper, unobserved;
+        check_order=!isempty(rows))
     _sb_validate_composed_support(law.kind, target, lower, upper,
         discrete ? :discrete : :continuous, unobserved)
 end
