@@ -17,9 +17,9 @@ than merely joining the two public likelihoods.
 """
 function warfarin_joint_brmi(data = warfarin_data())
     return @brm data begin
-        sigma_pk ~ Normal(0.0, 2.0; lower=0.0)
+        sigma_pk ~ restricted(Normal(0.0, 2.0); lower=0.0)
         kappa_pk ~ Gamma(0.2, 5.0)
-        sigma_pd ~ Normal(0.0, 10.0; lower=0.0)
+        sigma_pd ~ restricted(Normal(0.0, 10.0); lower=0.0)
         kappa_pd ~ Gamma(0.2, 5.0)
 
         lag_logit ~ 1 + (1 | tlag_bsv | subject)
