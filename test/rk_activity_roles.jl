@@ -916,3 +916,79 @@ end
         @test prepare_generated(bound, (:z,))((; a=0.5), Xoshiro(12)).z == expected
     end
 end
+
+# RKPPL's roles list the response of an `AR1Normal` cell by the local its
+# submodel returns (`z.y`), a response the cell's own `@scan` observes by its
+# name. The plan and the pointwise query say `z` for both. `zy` shares the
+# predictor and the first letter, and is generated when its column is omitted.
+@stestset "a measured series is an observation however its cell states it" begin
+    ar1 = @brm begin
+        mu ~ 1 + x
+        phi ~ Uniform(-1, 1)
+        ya .~ Normal.(mu, 0.5)
+        zy .~ Normal.(mu, 0.5)
+        @plate for p in groups(subject; order=t)
+            z[p] ~ AR1Normal(mu[p], 0.5, phi; time=t[p])
+        end
+    end
+    scan = @brm begin
+        mu ~ 1 + x
+        phi ~ Uniform(-1, 1)
+        ya .~ Normal.(mu, 0.5)
+        zy .~ Normal.(mu, 0.5)
+        @plate for p in groups(subject; order=t)
+            m = mu[p]
+            @scan begin
+                z[p][1] ~ Normal(m[1], 0.5 / sqrt(1 - phi^2))
+                for k in 2:length(m)
+                    z[p][k] ~ Normal(m[k] + phi * (z[p][k - 1] - m[k - 1]), 0.5)
+                end
+            end
+        end
+    end
+    # Two rows one time step apart per subject, so both models are the same.
+    rows = (; RAR.DF.subject, RAR.DF.x, t=repeat(1:2, 4), z=RAR.DF.yb)
+    # Every selected name, each as often as the selection holds it.
+    selected(rk) = (o = BRM._brm_slap_observations(rk);
+        sort!([(r.response for r in o.responses)..., o.other...]))
+    # At intercept 0.2, slope -0.1 and phi = 2 logistic(0.3) - 1.
+    function pointwise(rk)
+        at = findfirst(==(:phi), coordinate_names(rk.model.layout))
+        BRM._rk_pointwise_values(BRM._rk_pointwise_query(rk), insert!([0.2, -0.1], at, 0.3))
+    end
+    phi = 2 / (1 + exp(-0.3)) - 1
+    mean = 0.2 .- 0.1 .* RAR.DF.x
+    exact = map(eachindex(rows.z)) do i
+        isodd(i) ? logpdf(Normal(mean[i], 0.5 / sqrt(1 - phi^2)), rows.z[i]) :
+            logpdf(Normal(mean[i] + phi * (rows.z[i - 1] - mean[i - 1]), 0.5), rows.z[i])
+    end
+    for (label, model, listed) in (("AR1Normal", ar1, Symbol("z.y")), ("@scan", scan, :z))
+        @testset "$label" begin
+            mixed = RKBRMI(model((; rows..., RAR.DF.ya)))
+            roles = authored_roles(rk_bound_plan(mixed))
+            @test Set(roles.observed) == Set((:ya, listed))
+            @test :zy in roles.generated
+            @test selected(mixed) == [:ya, :z]
+            density = pointwise(mixed)
+            @test Set(keys(density)) == Set((:ya, :z))
+            @test reduce(vcat, density.z) ≈ exact
+            # One series beside a Normal response is no Gaussian model.
+            @test !BRM._brm_nlme_gaussian_plan(mixed.plan, keys(density))
+
+            # The series alone, with every row response generated.
+            alone = RKBRMI(model(rows))
+            @test selected(alone) == [:z]
+            # The row structure has no term for a series, the sparse Laplace has.
+            @test occursin("observation `z`", something(
+                BRM._brm_slap_response_refusal(alone), "no refusal"))
+            for rk in (mixed, alone)
+                @test BRM._brm_slap_response_refusal(rk; sparse=true) === nothing
+            end
+        end
+    end
+
+    # Without a series the roles already use the plan's names.
+    plain = RKBRMI(RAR.shared(Base.structdiff(RAR.DF, NamedTuple{(:yb,)})))
+    @test selected(plain) == [:ya]
+    @test BRM._brm_nlme_gaussian_plan(plain.plan, (:ya,))
+end

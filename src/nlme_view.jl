@@ -1533,10 +1533,9 @@ _brm_nlme_identity_factor(L::AbstractArray{<:Any,3}) =
     all(s -> _brm_nlme_identity_factor(L[:, :, s]), axes(L, 3))
 
 # Whether every response the fit observes is an unmodified Normal, which is what
-# FOCE(I) linearizes. A plan also lists the responses RKPPL's roles call
-# generated; they are drawn after the fit and do not decide it.
-_brm_nlme_gaussian_plan(backend::RKBRMI) =
-    _brm_nlme_gaussian_plan(backend.plan, Set(_rk_bound_roles(backend).observed))
+# FOCE(I) linearizes. A plan also lists the responses that are drawn after the
+# fit; they do not decide it. `observed` holds the pointwise query's names,
+# which are the plan's also for a response a submodel call observes.
 function _brm_nlme_gaussian_plan(plan::_RKStructuralPlan, observed)
     responses = filter(o -> o.response in observed, plan.responses)
     !isempty(responses) && all(o -> o.family === :gaussian && o.weights === nothing &&
@@ -3040,7 +3039,8 @@ function _brm_nlme_model(backend::RKBRMI, node; ad_backend, observation_ad_backe
         # NLMEEstimation's Gaussian-observation protocol currently serves FOCE(I),
         # which does not accept RaggedNLMELayout. Keep the ragged conditional and
         # Hessian paths active without advertising an unusable observation model.
-        gaussian = !_brm_nlme_ragged(view) && _brm_nlme_gaussian_plan(backend)
+        gaussian = !_brm_nlme_ragged(view) &&
+            _brm_nlme_gaussian_plan(backend.plan, first.(attribution))
         observations_query, observations_pushforward, observed, observation_attribution =
             gaussian ? _brm_run_phase(phases.observations) do _
                 forward_backend = observation_ad_backend === nothing ?
