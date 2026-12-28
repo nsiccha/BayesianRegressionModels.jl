@@ -1684,27 +1684,26 @@ _brm_nlme_row_subjects(backend::RKBRMI, subjects, groups, shared) = _brm_nlme_ro
     backend.plan, subjects, _rk_unfitted_names(_rk_bound_roles(backend)), groups, shared)
 _brm_nlme_row_subjects(_plan, _subjects, _unfitted, _groups, _shared) =
     (; completions=Dict{Symbol,Any}(), observations=Dict{Symbol,Any}())
-# The subject of each cell of a plate's result: `pred[i]` is a cell, `pred .+ x` reads
-# the cells' entries laid end to end. `sizes` are the numbers of entries its cells may
-# have where these are not one each: the rows each cell joins, by input.
+# The subject of each cell of a plate's result: `pred[k]` picks cells, `pred .+ x` reads
+# their entries laid end to end. `sizes` are the proven numbers of entries of the cells
+# (`_brm_nlme_cell_sizes`). As many entries as cells would prove nothing.
 struct _BRMNLMECellOwners
+    name::Symbol
     owners::Vector{Int}
-    sizes::Vector{Vector{Int}}
+    sizes::Union{Nothing,Int,Vector{Int}}
 end
 # Unit draws read at rows that are not traced, and why.
 struct _BRMNLMEUnknownOwners
     reason::String
 end
-# The owners of `n` entries.
-_brm_nlme_owners(owned, _n) = owned
-function _brm_nlme_owners(cells::_BRMNLMECellOwners, n)
-    length(cells.owners) == n && return cells.owners
-    laid = unique([reduce(vcat, fill.(cells.owners, sizes); init=Int[])
-        for sizes in cells.sizes if sum(sizes) == n])
-    length(laid) == 1 ? only(laid) : _BRMNLMEUnknownOwners("the $(length(cells.owners)) " *
-        "cells of a `@plate` result are read as $n entries, and the rows the cells join " *
-        "do not say how many entries each cell has. Compute one value per entry in the cell")
-end
+const _BRM_NLME_NUMBER_CELLS = "Compute one number in each cell, from linear predictors, " *
+    "data columns and functions that give a number"
+# The owners of a value's entries.
+_brm_nlme_entry_owners(owned) = owned
+_brm_nlme_entry_owners(cells::_BRMNLMECellOwners) = cells.sizes === nothing ?
+    _BRMNLMEUnknownOwners("`$(cells.name)` is read entry by entry, and it is not known how " *
+        "many entries each of its cells has. $_BRM_NLME_NUMBER_CELLS") :
+    reduce(vcat, fill.(cells.owners, cells.sizes); init=Int[])
 
 function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, shared)
     plates = _brm_nlme_plate_results(plan)
@@ -1748,27 +1747,15 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
                 index === nothing && in_order(read, target), reads(ref(name))) :
         haskey(submodels, name) ? all(read -> read in groups || !bearing(ref(read)) ||
             in_order(read, target), submodels[name]) :
-        _brm_nlme_owners(rows(ref(name), target), length(subjects)) == subjects
+        _brm_nlme_entry_owners(rows(ref(name), target)) == subjects
     # The names with unit draws that `value` reads, for a refusal's message.
     named_draws(value) = join(("`$name`" for name in sort!(unique!(Symbol[name
         for (name, _) in reads(value) if name !== nothing && bearing_name(name)]))), ", ")
     # Inside a function of the user's, parts of different subjects are no error here.
     opaque = Ref(false)
     function combine(values, target)
-        parts = Tuple{Any,Any}[(value, rows(value, target)) for value in values]
-        cells = [part for (_, part) in parts if part isa _BRMNLMECellOwners]
-        isempty(cells) && return settle(parts, target)
-        # Cells are entries where the other parts have as many. Cells alone stay cells.
-        lengths = [length(part) for (_, part) in parts if part isa AbstractVector]
-        n = isempty(lengths) ? maximum(part -> length(part.owners), cells) : first(lengths)
-        laid = settle(Tuple{Any,Any}[(v, _brm_nlme_owners(part, n)) for (v, part) in parts],
-            target)
-        isempty(lengths) && laid isa AbstractVector &&
-                all(part -> length(part.owners) == n, cells) ?
-            _BRMNLMECellOwners(laid, unique!(reduce(vcat, (part.sizes for part in cells)))) :
-            laid
-    end
-    function settle(parts, target)
+        parts = Tuple{Any,Any}[(value, _brm_nlme_entry_owners(rows(value, target)))
+            for value in values]
         for (_, owners) in parts
             owners isa _BRMNLMEUnknownOwners && return owners
         end
@@ -1815,12 +1802,10 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
                         "$names is read at an index that is no data. Use a data column")
                 end
                 source isa _BRMNLMECellOwners || return source[index]
-                checkbounds(Bool, source.owners, index) || return _BRMNLMEUnknownOwners(
-                    "an index picks other rows of $(named_draws(first(value.args))) than " *
-                    "its cells. Compute one value per entry in the `@plate` cell")
-                picked = source.owners[index]
-                return picked isa Integer ? picked :
-                    _BRMNLMECellOwners(picked, [sizes[index] for sizes in source.sizes])
+                (index isa Integer || source.sizes !== nothing && all(==(1), source.sizes)) &&
+                    checkbounds(Bool, source.owners, index) && return source.owners[index]
+                return _BRMNLMEUnknownOwners("an index picks cells of `$(source.name)`, " *
+                    "which are not known to hold one number each. $_BRM_NLME_NUMBER_CELLS")
             elseif haskey(_RK_DERIVED_BINOPS, value.callable) ||
                     haskey(_RK_DERIVED_MATH, value.callable) ||
                     haskey(_RK_DERIVED_CMP, value.callable) ||
@@ -1838,7 +1823,7 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
         opaque[] = true
         try
             for arg in Iterators.flatten((value.args, values(value.kwargs)))
-                part = _brm_nlme_owners(rows(arg, target), length(subjects))
+                part = _brm_nlme_entry_owners(rows(arg, target))
                 part isa _BRMNLMEUnknownOwners && return part
                 part === nothing || part == subjects || !bearing(arg) ||
                     return _BRMNLMEUnknownOwners("$(named_draws(arg)) is passed to " *
@@ -1849,6 +1834,27 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
             opaque[] = before
         end
         nothing
+    end
+    # What one entry of a model value is known to be: a type of number, or `nothing`.
+    function entry_type(name::Symbol)
+        (haskey(predictors, name) || haskey(completions, name) ||
+            any(p -> p.name === name, plan.regression.vector_parameters)) && return Float64
+        haskey(plates, name) && return cell_sizes(name) === 1 ? Float64 : nothing
+        haskey(assignments, name) && return entry_type(assignments[name])
+        _brm_nlme_number_type(eltype(get(plan.columns, name, Nothing[])))
+    end
+    entry_type(value::_BRMPreparedRef) = entry_type(value.name)
+    entry_type(value::_BRMPreparedExpr) = value.callable === getindex ?
+        entry_type(first(value.args)) :
+        isempty(value.kwargs) ? _brm_nlme_call_type(value.callable, map(entry_type, value.args)) :
+        nothing
+    entry_type(value::Number) = typeof(value)
+    entry_type(_value) = nothing
+    # The proven number of entries of each cell of a plate's result, or `nothing`.
+    proven_sizes = Dict{Symbol,Union{Nothing,Int,Vector{Int}}}()
+    cell_sizes(name) = get!(proven_sizes, name) do
+        _brm_nlme_cell_sizes(plates[name], plan, entry_type,
+            source -> haskey(plates, source) ? cell_sizes(source) : nothing)
     end
     # A plate's result: `nothing` without unit draws.
     function plate_rows(name, target)
@@ -1862,7 +1868,7 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
             part = rows(ref(input.source), target)
             if input.kind === :gather
                 joined = cell.columns[input.rows]
-                part = _brm_nlme_owners(part, sum(length, joined))
+                part = _brm_nlme_entry_owners(part)
                 part isa AbstractVector && (part = [unique(part[r]) for r in joined])
                 part isa AbstractVector && (part = all(o -> length(o) == 1, part) ?
                     map(only, part) : _BRMNLMEUnknownOwners(
@@ -1885,8 +1891,8 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
             bearing(ref(source)) || continue
             part = rows(ref(source), target)
             part isa _BRMNLMEUnknownOwners && return part
-            part isa _BRMNLMECellOwners && all(sizes -> all(==(1), sizes), part.sizes) &&
-                (part = part.owners)
+            part isa _BRMNLMECellOwners && part.sizes !== nothing &&
+                all(==(1), part.sizes) && (part = part.owners)
             read_at = _brm_nlme_cell_indices(cell, source)
             part isa AbstractVector && read_at !== nothing &&
                     all(index -> checkbounds(Bool, part, index), read_at) ||
@@ -1898,7 +1904,9 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
         allequal(found) || return _BRMNLMEUnknownOwners(
             "a cell of `$name` reads the random effects of different subjects. Read those " *
             "of one subject in each cell")
-        _BRMNLMECellOwners(first(found), _brm_nlme_cell_sizes(cell, length(first(found))))
+        sizes = cell_sizes(name)
+        _BRMNLMECellOwners(name, first(found),
+            sizes isa Vector && length(sizes) != length(first(found)) ? nothing : sizes)
     end
     function named(name, target)
         haskey(cache, name) && return cache[name]
@@ -1916,7 +1924,7 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
         elseif haskey(completions, name)
             c = completions[name]
             n = entries(c)
-            owned = _brm_nlme_owners(combine(c.distribution.args, name), n)
+            owned = combine(c.distribution.args, name)
             # Entries on rows of their own whose owners are unknown are no unit's.
             if owned isa _BRMNLMEUnknownOwners
                 n == length(subjects) && _brm_nlme_error("brm_nlme_view: `mi($name)`: the " *
@@ -1959,7 +1967,6 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
         d = o.distribution
         d isa _BRMPreparedExpr || continue
         owned = combine((d.args..., o.weight), o.name)
-        owned = _brm_nlme_owners(owned, _brm_nlme_entries(get(plan.columns, o.name, ())))
         owned === nothing ||
             (observed[o.name] = owned isa _BRMNLMEUnknownOwners ? missing : owned)
     end
@@ -2079,17 +2086,108 @@ function _brm_nlme_submodel_sources(submodel)
     Symbol[submodel.globals; component === nothing ? Symbol[] : collect(values(component.inputs))]
 end
 
-# The numbers of entries `n` cells may have where these are not one each: the rows each
-# one joins or the length of its array, by input.
-function _brm_nlme_cell_sizes(plate, n)
-    sizes = Vector{Int}[]
-    for input in plate.inputs
-        cells = input.kind === :gather ? plate.columns[input.rows] :
-            input.kind === :element ? get(plate.columns, input.source, nothing) : nothing
-        cells isa AbstractVector && length(cells) == n &&
-            all(cell -> cell isa AbstractVector, cells) && push!(sizes, map(length, cells))
+# The type of number a column's entries are, or `nothing`.
+function _brm_nlme_number_type(T)
+    T = nonmissingtype(T)
+    T !== Union{} && T <: Number ? T : nothing
+end
+# The type of number `f` gives for arguments of these types as Julia infers it, else
+# `nothing`: a function of numbers may return a vector.
+_brm_nlme_call_type(f, types) = any(isnothing, types) ? nothing :
+    _brm_nlme_number_type(Base.promote_op(f, types...))
+
+# The numbers of entries of the cells of a plate's result where the cell's code and the
+# lengths of its inputs prove them: `1` for one number in each cell, a vector where each
+# cell has a vector, else `nothing`. `entry_type(name)` is the type of one entry of a
+# model value, `sizes_of(name)` the sizes of another plate's cells. What a value in the
+# cell is known to be is `(; type, sizes)`, with `sizes` as above.
+function _brm_nlme_cell_sizes(plate, plan, entry_type, sizes_of)
+    known = Dict{Symbol,Any}()
+    for (param, input) in zip(plate.params, plate.inputs)
+        column = get(plate.columns, input.source, nothing)
+        known[param] = if input.kind === :gather
+            type = column === nothing ? entry_type(input.source) :
+                column isa AbstractVector ? _brm_nlme_number_type(eltype(column)) : nothing
+            type === nothing || get(input, :matrix_rows, false) !== false ? nothing :
+                (; type, sizes=map(length, plate.columns[input.rows]))
+        elseif input.kind !== :element
+            nothing
+        elseif column === nothing
+            sizes = sizes_of(input.source)
+            type = sizes === nothing ? entry_type(input.source) : Float64
+            type === nothing ? nothing : (; type, sizes=something(sizes, 1))
+        elseif column isa AbstractVector
+            vectors = !isempty(column) && all(cell -> cell isa AbstractVector, column)
+            type = vectors ? _brm_nlme_number_type(mapreduce(eltype, typejoin, column)) :
+                _brm_nlme_number_type(eltype(column))
+            type === nothing ? nothing :
+                (; type, sizes=vectors ? map(length, column) : 1)
+        end
     end
-    unique!(sizes)
+    for statement in plate.body
+        if Meta.isexpr(statement, :(=), 2) && first(statement.args) isa Symbol
+            known[first(statement.args)] =
+                _brm_nlme_cell_value(last(statement.args), known, plate, plan, entry_type)
+        else
+            # A loop, a branch or a draw may give any name in it another value.
+            foreach(name -> known[name] = nothing,
+                _rk_source_symbols!(Set{Symbol}(), statement))
+        end
+    end
+    value = _brm_nlme_cell_value(plate.collected, known, plate, plan, entry_type)
+    value === nothing ? nothing : value.sizes
+end
+
+# What the value of `x` in a cell is known to be (see `_brm_nlme_cell_sizes`).
+_brm_nlme_cell_value(_x, _known, _plate, _plan, _entry_type) = nothing
+_brm_nlme_cell_value(x::Number, _known, _plate, _plan, _entry_type) =
+    (; type=typeof(x), sizes=1)
+function _brm_nlme_cell_value(x::Symbol, known, plate, plan, _entry_type)
+    haskey(known, x) && return known[x]
+    any(p -> p.name === x, plan.regression.parameters) && return (; type=Float64, sizes=1)
+    value = get(plan.columns, x, nothing)
+    value isa Number ? (; type=typeof(value), sizes=1) : nothing
+end
+function _brm_nlme_cell_value(x::Expr, known, plate, plan, entry_type)
+    recur(arg) = _brm_nlme_cell_value(arg, known, plate, plan, entry_type)
+    if Meta.isexpr(x, :ref, 2)
+        source, index = first(x.args), recur(last(x.args))
+        # A `Bool` index picks some of the entries.
+        (index === nothing || !(index.type <: Integer) || index.type === Bool) && return nothing
+        value = source isa Symbol && !haskey(known, source) ? entry_type(source) :
+            (read = recur(source); read === nothing || read.sizes === 1 ? nothing : read.type)
+        return value === nothing ? nothing : (; type=value, index.sizes)
+    elseif Meta.isexpr(x, :if, 3)
+        branches = map(recur, x.args[2:3])
+        return isequal(branches...) ? first(branches) : nothing
+    elseif Meta.isexpr(x, :block)
+        statements = filter(arg -> !(arg isa LineNumberNode), x.args)
+        return length(statements) == 1 ? recur(only(statements)) : nothing
+    end
+    dotted = _brm_is_broadcast_call(x)
+    dotted || Meta.isexpr(x, :call) || return nothing
+    head, args = first(x.args), dotted ? x.args[2].args : x.args[2:end]
+    if head isa Symbol && startswith(string(head), ".") && head !== :.
+        dotted, head = true, Symbol(string(head)[2:end])
+    end
+    f = head isa Symbol && !haskey(known, head) && isdefined(plate.scope, head) ?
+        getglobal(plate.scope, head) : head isa Function ? head : nothing
+    values = map(recur, args)
+    (f === nothing || any(isnothing, values)) && return nothing
+    sizes = unique(value.sizes for value in values if value.sizes !== 1)
+    if dotted || isempty(sizes)
+        type = _brm_nlme_call_type(f, map(value -> value.type, values))
+        return type === nothing || length(sizes) > 1 ? nothing :
+            (; type, sizes=isempty(sizes) ? 1 : only(sizes))
+    end
+    # A plain call of vectors: a number, or the sum or a multiple of vectors of one length.
+    result = Base.promote_op(f, (value.sizes === 1 ? value.type : Vector{value.type}
+        for value in values)...)
+    type = _brm_nlme_number_type(result)
+    type === nothing || return (; type, sizes=1)
+    f in (+, -, *, /) && length(sizes) == 1 && result !== Union{} &&
+        result <: AbstractVector{<:Number} ?
+        (; type=eltype(result), sizes=only(sizes)) : nothing
 end
 
 # The row of `source` each cell reads, one vector per place that reads it, where every
@@ -2127,9 +2225,6 @@ _brm_nlme_declares_draws(_statement) = false
 _brm_nlme_declares_draws(x::Expr) = Meta.isexpr(x, :call) && any(f -> first(x.args) === f,
     (:~, _rk_cell_latent, _rk_cell_component, _rk_cell_gmrf)) ||
     any(_brm_nlme_declares_draws, x.args)
-
-# The number of densities of a response with these values: one array per cell or flat.
-_brm_nlme_entries(values) = sum(v -> v isa AbstractArray ? length(v) : 1, values; init=0)
 
 # Whether something read has draws of a unit: a missing entry of a column that is no
 # table counts, as it belongs to the unit whose row it is on.

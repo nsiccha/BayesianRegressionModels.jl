@@ -30,12 +30,14 @@ instead of failing at run time.
   where the rows of the random effects it reads cannot be traced, for example
   with an index computed in the cell (`eta[k[i] + 1]`). This also refuses laws
   that were right because their data happened to be in order: a cell that joins
-  rows of several units, and an index into the result of a function, into a
-  submodel with random effects of the units, or into a predictor on rows of its
-  own that reads them. Pick the rows before the `@plate` (`picked = eta[k]`,
-  then `picked[i]`), or use a linear predictor on the rows of the grouping
-  column. The message names the value. An observation whose law reads such rows is
-  not refused: its units are measured.
+  rows of several units, a cell whose number of values its code does not show
+  (it has a loop or a draw, or reads a submodel's value or a function that may
+  give a vector), and an index into the result of a function, into a submodel
+  with random effects of the units, or into a predictor on rows of its own that
+  reads them. Pick the rows before the `@plate` (`picked = eta[k]`, then
+  `picked[i]`), compute one number in each cell, or use a linear predictor on
+  the rows of the grouping column. The message names the value. An observation
+  whose law reads such rows is not refused: its units are measured.
 - A table `mi(t)` read at the same index as a `@plate` result without random
   effects of the units stays a table. The model was refused before.
 
