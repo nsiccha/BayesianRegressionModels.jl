@@ -12,6 +12,15 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.195
+
+- When NLMEEstimation integrates every random-effect family, a subject
+  reaching the Laplace iteration limit no longer costs the other subjects
+  their marginal values, modes or covariance blocks. The warning identifies
+  the affected subjects. Their values are `-Inf` and the gradient of a sum
+  including them is undefined. A batch of converged subjects alone still
+  returns its gradient, even if a subject outside that batch failed.
+
 ## 0.3.194
 
 - **Breaking:** `adaptive_centering_frame` now describes the separate grouping

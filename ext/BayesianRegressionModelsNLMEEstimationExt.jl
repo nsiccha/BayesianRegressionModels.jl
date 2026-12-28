@@ -763,20 +763,24 @@ function _laplace_point(m::BRM.BRMNLMEModel, L, subjects, θ, σ, ω, H)
     u, mapping
 end
 
-# The search covers all units. Reset failed subjects' sampled effects to the
-# values used outside the batch and retry on the same pooled problem. Only the
-# last search's state is valid, and only for the subjects marked in `kept`.
+# Each pooled problem has a fixed family set. With all families integrated
+# the population point is the same for every subject subset. Cache the
+# completed paths there, then select the requested subjects on each call.
+# Otherwise retry with failed subjects' sampled effects reset to zero.
 function _laplace_state(m::BRM.BRMNLMEModel, L, subjects, θ, σ, ω, H)
     kept = trues(length(subjects))
     u, mapping = _laplace_point(m, L, subjects, θ, σ, ω, H)
     u === nothing && return nothing, mapping, kept
+    integrated = length(L.key) == length(m.view.families)
     while true
-        state = BRM._brm_spl_mode!(L.p, u[L.p.population])
+        state = BRM._brm_spl_mode!(L.p, u[L.p.population]; owners=integrated ? L.owners : nothing)
         state.finite && return state, mapping, kept
-        # With every family integrated a retry would use exactly the same point.
-        length(L.key) == length(m.view.families) && return nothing, mapping, kept
         units = Set(L.owners[t] for t in findall(state.failed))
         failed = kept .& [i in units for i in subjects]
+        if integrated
+            kept[failed] .= false
+            return any(kept) ? get(state, :partial, nothing) : nothing, mapping, kept
+        end
         any(failed) && failed != kept || return nothing, mapping, kept
         for i in subjects[failed]
             pos = m.view.subject_coordinates[i]
@@ -803,7 +807,8 @@ function _laplace_gradients(m, L, subjects, θ, σ, ω, H)
     G = H isa AbstractMatrix ? zeros(Float64, size(H)) :
         [zeros(Float64, length(h)) for h in H]
     ℓ = _laplace_values(m, L, state, subjects, kept)
-    state === nothing && return ℓ, G
+    # With no sampled effects every entry of G is zero by contract.
+    (state === nothing || length(L.key) == length(m.view.families)) && return ℓ, G
     _, g = _in_support(() -> BRM._brm_spl_value_and_gradient(L.p, state; prior=false))
     for (k, i) in enumerate(subjects)
         kept[k] || continue

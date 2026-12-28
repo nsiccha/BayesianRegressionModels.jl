@@ -22,6 +22,7 @@ using LinearAlgebra
 using Random
 using WarmupHMC
 include(joinpath(@__DIR__, "nlme_fixtures.jl"))
+include(joinpath(@__DIR__, "laplace_corner_fixture.jl"))
 # Optim is not a direct test dependency; WarmupHMC loads it through Pathfinder.
 const Optim = Base.root_module(Base.PkgId(
     Base.UUID("429524aa-4258-5aef-a3af-852621145aeb"), "Optim"))
@@ -168,6 +169,41 @@ end
     @test continued.point == continued.rungs[3].point
     @test all(continued.draws[continued.problem.population, k] == continued.point for k in 1:20)
     @test first.ladder[3].skipped && size(first.draws, 2) == 2
+end
+
+@stestset "fully integrated subjects keep their modes beside a persistent corner" begin
+    # Subject 2's maximum stays sharp at weight one. Its neighbours have
+    # smooth maxima at 5/3 and 2, both with conditional variance 1/3.
+    model(a) = brm_nlme_model(corner_model(a); ad_backend=NLME_AD, subject_group=:g)
+    m = model([2.0, 0.75, 3.0])
+    θ = zeros(length(m.theta)); σ = zeros(length(m.sigma))
+    ω = zeros(NE.nomega(NE.nlme_layout(m)))
+    H = zeros(1, 3)
+    ℓ, gθ, gσ, gω = @test_logs (:warn, r"subjects \[2\]") match_mode=:any NE.laplace_marginals_and_gradient(
+        m, 1:3, θ, σ, ω, H)
+    @test ℓ[2] == -Inf && all(isfinite, ℓ[[1, 3]])
+    @test all(isnan, vcat(gθ, gσ, gω))
+    ℓm, M, C = NE.laplace_conditional_moments(m, [1], 1:3, θ, σ, ω, H)
+    @test isequal(ℓm, ℓ)
+    @test M[1, [1, 3]] ≈ [5/3, 2]
+    @test all(i -> only(only(C[i])) ≈ 1/3, (1, 3))
+    @test isempty(C[2]) && M[1, 2] == H[1, 2]
+    @test all(iszero, H)
+    ℓg, G = NE.laplace_conditionals_and_gradients(m, [1], 1:3, θ, σ, ω, H)
+    @test isequal(ℓg, ℓ) && all(iszero, G)
+
+    # The gradient of a smooth subset is defined even though the search
+    # covers the full cohort. Compare with a model built without the corner.
+    ids = [3, 1]
+    start = H[:, ids]
+    actual = NE.laplace_marginals_and_gradient(m, ids, θ, σ, ω, start)
+    reference = NE.laplace_marginals_and_gradient(model([3.0, 2.0]), 1:2, θ, σ, ω, start)
+    @test first(actual) == ℓ[ids]
+    @test all(isapprox.(actual, reference))
+    @test first(NE.laplace_marginals_and_gradient(m, [2], θ, σ, ω, H[:, 2:2])) == [-Inf]
+    if pkgversion(NE) >= v"0.2.17" # compares the smooth subjects at their own modes
+        @test NE.check_protocol(m, θ, σ, ω; η=H)
+    end
 end
 
 @stestset "one infeasible subject leaves the batch, not the others" begin
