@@ -922,9 +922,14 @@ end
 
 # Whether a response's entries hold one value per margin: each subject's series
 # holds vectors (`y::Vector{Vector{Vector{Float64}}}`, `y[i][t]` a vector).
-_rk_margin_entries(values) = values isa AbstractVector && any(values) do series
+_rk_margin_entries(values, gathered) = values isa AbstractVector && any(values) do series
     series isa AbstractVector && any(entry -> entry isa AbstractArray, series)
 end
+# A response without values has only its element type: one row's entry where a
+# ragged join gathers the rows, one subject's series otherwise. The first
+# design that omits a response has no type to go by, and declares numbers.
+_rk_margin_entries(::_BRMAbsentResponse{T}, gathered) where {T} =
+    (gathered ? T : eltype(T)) <: AbstractArray
 
 # A cell observes the entries of `margins` one law per margin. BRM's cell
 # draws keep the law undotted (`_brm_cell_draw` strips the outer broadcast);
@@ -1835,7 +1840,7 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
     # A response observed in place whose entries are vectors is observed one
     # law per margin.
     margins = Set(entry.param for entry in kernel.scan_observed
-        if _rk_margin_entries(kernel.columns[entry.source]))
+        if _rk_margin_entries(kernel.columns[entry.source], haskey(entry, :rows)))
     # Plate-scoped cell locals keep their names unless a model name, which the
     # plate also reads or writes, already spells them.
     locals = Set{Symbol}()
