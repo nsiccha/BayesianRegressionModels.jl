@@ -12,7 +12,8 @@
 #   per level for a slope, a row's normalized shares under `mm`);
 # - a grouping's mean leaves the likelihood, which is the point of the split;
 # - draws come back in the model's coordinates, and controls recorded without
-#   the split are refused with the keyword that accepts them.
+#   the split are refused with the keyword that accepts them;
+# - without options, `adaptive_centering_frame` describes the wrapper's map.
 #
 #     julia --project=test test/adaptive_block_means.jl [testset filter...]
 include(joinpath(@__DIR__, "fitting_packages.jl"))
@@ -45,6 +46,12 @@ function toy(; n=60, seed=1)
        w1=0.5 .+ rand(rng, n), w2=0.5 .+ rand(rng, n))
 end
 
+single(df) = @brm df begin
+    mu ~ 1 + (1 | a)
+    effect(mu, Intercept) ~ Normal(0.5, 3)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
 crossed(df) = @brm df begin
     mu ~ 1 + (1 | a) + (1 | b)
     effect(mu, Intercept) ~ Normal(0.5, 3)
@@ -611,17 +618,13 @@ end
     end
 end
 
-@stestset "the plain-data frame rebuilds the map" begin
-    df = toy()
-    rk = RKBRMI(slopes(df))
-    target = rk_logdensity_problem(rk; ad_backend=AD)
-    frame = adaptive_centering_frame(rk; block_means=true)
-    @test frame.fixed.kind === :block_means && isnothing(frame.fixed.inner)
-    @test last(frame.stages) === :fixed
-    rows = adaptive_centering_controls(adaptive_centering_problem(rk, target, AD), rk)
-    @test [c.level for c in frame.cells] == [r.level for r in rows]
-    x = 0.4 .* randn(Xoshiro(6), LogDensityProblems.dimension(target))
-    z = copy(x)                         # c = 0: the cells are the identity
+# The model point of the sampler vector `x` at the initial controls, from the
+# plain data alone. Every cell keeps its compiled frame there, so only the
+# grouping means move a coordinate.
+function initial_point(x, frame)
+    @test all(c -> c.c == frame.blocks[c.block].target, frame.cells)
+    z = copy(x)
+    isnothing(frame.fixed) && return z
     for m in frame.fixed.means
         n = size(m.effects, 2)
         for row in eachrow(m.effects)
@@ -634,14 +637,45 @@ end
         K = size(m.effects, 1)
         L = K == 1 ? ones(1, 1) : (r = tanh(z[only(m.cholesky_free)]); [1 0; r sqrt(1 - r^2)])
         tau = [exp(z[only(scale.linear).coordinate]) for scale in m.log_scales]
-        z[s.coefficient] -= dot(s.weights, (Diagonal(tau) * L * z[m.effects])[s.term, :])
+        effects = m.target == 1 ? z[m.effects] : Diagonal(tau) * L * z[m.effects]
+        z[s.coefficient] -= dot(s.weights, effects[s.term, :])
     end
-    @test z ≈ last(WarmupHMC.reparametrizer(adaptive_centering_problem(rk, target, AD))(x))
-    # The default describes the wrapper without the split.
-    @test isnothing(adaptive_centering_frame(rk).fixed)
+    z
+end
+
+# Snag brm-centering-fr-58271c1d: the frame left the grouping means out by default,
+# so the two gave one sampler vector two model points, with the same number of
+# controls and the same log-Jacobian.
+@stestset "without options, the frame and the wrapper give the same coordinates" begin
+    df = toy()
+    for model in (single, crossed, slopes, nested, interaction)
+        rk = RKBRMI(model(df))
+        target = rk_logdensity_problem(rk; ad_backend=AD)
+        x = 0.4 .* randn(Xoshiro(6), LogDensityProblems.dimension(target))
+        ljac, point = WarmupHMC.reparametrizer(adaptive_centering_problem(rk, target, AD))(x)
+        @test initial_point(x, adaptive_centering_frame(rk)) ≈ point
+        # Without the means, the same log-Jacobian belongs to another point.
+        plain = adaptive_centering_frame(rk; block_means=false)
+        ljac_plain, point_plain = WarmupHMC.reparametrizer(
+            adaptive_centering_problem(rk, target, AD; block_means=false))(x)
+        @test isnothing(plain.fixed) && initial_point(x, plain) ≈ point_plain
+        @test ljac ≈ ljac_plain atol=1e-12
+        @test !(point ≈ point_plain)
+    end
+end
+
+@stestset "the plain-data frame rebuilds the map" begin
+    df = toy()
+    rk = RKBRMI(slopes(df))
+    target = rk_logdensity_problem(rk; ad_backend=AD)
+    frame = adaptive_centering_frame(rk)
+    @test frame.fixed.kind === :block_means && isnothing(frame.fixed.inner)
+    @test last(frame.stages) === :fixed
+    rows = adaptive_centering_controls(adaptive_centering_problem(rk, target, AD), rk)
+    @test [c.level for c in frame.cells] == [r.level for r in rows]
     # A level of `ab` inside the head level of `a` or `b` reads the weighted sum
     # of that grouping's contrasts, any other one containing cell per grouping.
-    inside = adaptive_centering_frame(RKBRMI(interaction(df)); block_means=true)
+    inside = adaptive_centering_frame(RKBRMI(interaction(df)))
     @test Set(c.group for c in inside.cells if c.level === :mean) == Set((:a, :b))
     for cell in inside.cells
         cell.group === :ab || continue
@@ -735,6 +769,11 @@ end
         @test split_margins(adaptive_centering_controls(adaptive, sb)) == expected
         check_exact(target, adaptive, rng)
     end
+    # The frame's default beside a compiled-centred block, whose cells start at 1.
+    x = 0.4 .* randn(Xoshiro(9), LogDensityProblems.dimension(target))
+    frame = adaptive_centering_frame(sb, BRM._brm_stan_param_unc_names(target.model))
+    @test initial_point(x, frame) ≈
+        last(WarmupHMC.reparametrizer(adaptive_centering_problem(sb, target, AD))(x))
     # A grouping inside two split ones.
     sb = SBBRMI(interaction(df); mod=@__MODULE__, total_groups=())
     target = Base.invokelatest(StanBlocks.stan_instantiate, sb.model)

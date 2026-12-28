@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.194
+
+- **Breaking:** `adaptive_centering_frame` now describes the separate grouping
+  means by default (`block_means = true`), as `adaptive_centering_problem` has
+  sampled them since 0.3.173. Called without options, the two used to give
+  different coordinates for a model such as `mu ~ 1 + (1 | g)`, with the same
+  number of controls and no error. For a model whose groupings get a separate
+  mean, `fixed` now has `kind = :block_means` and the walks' map is in
+  `fixed.inner`. On every model a random-effect `location` also has `sums`. Pass
+  `block_means = false` to both functions for the previous rows.
+  `adaptive_centering_problem` and `adaptive_centering_cells` are unchanged.
+
 ## 0.3.193
 
 - A printed model writes a bounded prior as `restricted`, for example
