@@ -13,6 +13,7 @@
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using LinearAlgebra: Symmetric
+using Random: Xoshiro
 
 const SCAN_PANEL = (;
     y=[[0.12, 0.31, 0.2], [-0.05, 0.1, 0.42], [0.3, -0.2, 0.05]],
@@ -87,7 +88,7 @@ end
 
 stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
 
-@testset "plate scan" begin
+@stestset "plate scan" begin
     brmi = latent_ar(SCAN_PANEL)
 
     @testset "source" begin
@@ -180,7 +181,7 @@ stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
 end
 
 
-@testset "plate scan on RK" begin
+@stestset "plate scan on RK" begin
     # BRM names the sum before using it as a response location. It is a
     # model-level vector, even when the seed depends on a sampled scale.
     @testset "sum of trajectories with scale in the $location" for location in (:prior, :seed)
@@ -363,11 +364,14 @@ for label in (:timed, :stepped, :scanned)
         @test reduce(vcat, pointwise(fit, u).ya) ≈ logpdf.(Normal.(mean_at(u), 0.5), rows.ya)
 
         # The innovations of the drawn series are standard normal at the drawn `phi`.
-        draws = rk_draw_values(fit, rk_generated_draws(fit, repeat(u, 1, 400); seed=11), (:phi, :z))
-        @test all(z -> length.(z) == length.(subjects), draws.z)
-        drawn = mapreduce(vcat, draws.phi, draws.z) do phi, z
-            innovations(mean_at(u), phi, reduce(vcat, z))
-        end
+        # RKPPL draws it: `rk_draw_values` answers any omitted response, a flat one
+        # too, with the stand-in for its missing column.
+        # Each call draws from a copy of its generator, so each draw gets its own.
+        draw = prepare_generated(rk_bound_plan(fit))
+        series(d) = label === :scanned ? d.z : d.z.y
+        draws = [draw(u, Xoshiro(seed)) for seed in 1:400]
+        @test all(d -> length.(series(d)) == length.(subjects), draws)
+        drawn = mapreduce(d -> innovations(mean_at(u), d.phi, reduce(vcat, series(d))), vcat, draws)
         @test length(drawn) == 400 * length(Z)
         @test abs(sum(drawn) / length(drawn)) < 5 / sqrt(length(drawn))
         @test abs(sum(abs2, drawn) / length(drawn) - 1) < 5 * sqrt(2 / length(drawn))
