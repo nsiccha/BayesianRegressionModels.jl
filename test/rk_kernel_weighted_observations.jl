@@ -136,7 +136,7 @@ function build(data, form)
             tau ~ Exponential(1)
             @plate for i in eachindex(x)
                 m = s .* x[i]
-                y[i] ~ weighted(censored(Normal(m, addprop(m, sigma, tau)); lower=lo[i]), w[i])
+                y[i] .~ weighted.(censored.(Normal.(m, addprop(m, sigma, tau)), lo[i], nothing), w[i])
                 pred[i] = x[i]
             end
         end

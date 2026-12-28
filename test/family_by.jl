@@ -343,8 +343,11 @@ end
     sbm = SBBRMI(model(data); mod=@__MODULE__)
     for (language, complete) in ((:en, "Complete model description."),
                                  (:de, "Vollständige Modellbeschreibung."))
-        page = brm_description_markdown(brm_description(sbm;
-            texts=BayesianRegressionModels.description_texts(language)))
+        described = brm_description(sbm;
+            texts=BayesianRegressionModels.description_texts(language))
+        # A declared parameter's prior does not repeat its declaration.
+        @test all(s -> first(s.id) !== :prior, described.sections)
+        page = brm_description_markdown(described)
         @test startswith(page, complete)
         @test !occursin("brm_family_by", page)
         @test occursin(raw"\mathrm{family\_by}\left(\mathrm{code}, \mathrm{LogNormal}" *

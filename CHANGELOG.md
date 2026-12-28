@@ -12,7 +12,7 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.188
+## 0.3.191
 
 - RK adaptive centering now follows a positive scale through any acyclic
   chain of supported helper definitions. Previously a ninth helper could
@@ -50,6 +50,82 @@ instead of failing at run time.
   export it again from the fit (`brm_fitted_state`). The draws stay valid.
 - **Breaking:** `read_rk_artifact` cannot read a file that an earlier version
   wrote, since the plan in it has one more field. Write the artifact again.
+
+## 0.3.190
+
+- **Breaking:** `reprocess` on `SBBRMI` now checks which rows are censored
+  and their limits for `interval_censored(x; upper=u)`. Previously a new
+  censored row could inherit another row's hidden value by position.
+  Keep the fitted rows in order, or a prefix containing a censored row.
+  Measured values above the limit may change. Fitted draws cannot predict
+  new censored rows. Use `freeze_constants=false` to prepare a new fit.
+- **Breaking:** A scalar law over a list of vectors now fails even when
+  BRM cannot infer another argument's shape. With one vector per subject
+  in `loc`, `y .~ Normal.(loc, addprop(loc, a, b))` passes a vector to
+  each `Normal`. BRM already refused `y .~ Normal.(loc, 0.5)`. The same
+  check now covers `LocationScale`. Write the law in the cell that
+  computes `loc[i]`, or use a second cell.
+
+  ```julia
+  @plate for i in eachindex(y)
+      y[i] .~ Normal.(loc[i], addprop(loc[i], a, b))
+  end
+  ```
+
+  Both `RKBRMI(model)` and `SBBRMI(model)` check new fits. Open a stored
+  RK fit with its original declaration using `RKBRMI(builder(design), state)`.
+- **Breaking:** Inside a `@plate` cell, BRM now rejects an undotted scalar
+  law over a vector even when another argument has unknown shape, a cell
+  input is missing, or a bound is also a vector. Use dots for each entry
+  and pass the bounds by position.
+
+  ```julia
+  y[i] ~ Normal(loc[i], addprop(loc[i], a, b))                # refused now
+  y[i] .~ Normal.(loc[i], addprop(loc[i], a, b))
+  y[i] ~ censored(Normal(loc[i], 0.5); lower=lloq[i])         # refused now
+  y[i] .~ censored.(Normal.(loc[i], 0.5), lloq[i], nothing)
+  y[p] ~ Normal(field, 0.2)       # refused now, with `field ~ 0 + gmrf(...)` in the cell
+  y[p] .~ Normal.(field, 0.2)
+  ```
+
+  These edits preserve the density and coordinates. Scalar observations,
+  vector-valued families, custom laws and Stan's `normal(loc[i], s)`
+  keep their existing behavior. Stored fits still open and can replay
+  onto new groups.
+- Error messages now show positional bounds for dotted cell laws and
+  identify the lists used in wrappers and computed arguments. For a flat
+  response they suggest concatenating groups with `reduce(vcat, loc)`.
+- **Wrong result repaired.** `RKBRMI` could silently drop an impossible
+  bound on a Gaussian, Poisson or Student-t response. For example, it fitted
+  `y .~ truncated.(Normal.(mu, s), Inf, nothing)` as `y .~ Normal.(mu, s)`.
+  The formula check now rejects a lower `Inf` or an upper `-Inf` in
+  `truncated` and `censored` and names the offending side. Rebuilding a
+  stored fit with such a bound also fails. Correct the bound and refit.
+- `SBBRMI` now accepts a lower `-Inf` or an upper `Inf` as an open side of
+  `truncated` and `censored`, just like `nothing`. This works by position
+  and by keyword, in a formula and in a `@plate` cell. `RKBRMI` now also
+  accepts a literal lower `-Inf` in a formula.
+- `brm_description` now states a declared parameter's truncated prior once
+  on `RKBRMI`. On both backends the prior's support includes positional
+  bounds and omits open sides such as `upper=Inf`. This also applies to
+  `effect`, `sd` and length scale priors. A `family_by` prior's description
+  no longer repeats the declaration.
+
+## 0.3.189
+
+- The whole-model solver in `brm_laplace_problem` can now pass a sharp
+  corner that disappears as the likelihood weight increases. Previously
+  one unit could stall there and make the entire point score `-Inf` even
+  when every final mode was smooth. At full weight, each unit still has
+  to pass the usual convergence and curvature checks.
+
+## 0.3.188
+
+- Stan prediction and adaptive centring now read the fitted basis size of
+  `hsgp(t; by=subject, k=K)` when the model declares `K = constant(4)`.
+  This also works for an ungrouped smooth. A descriptor can now read
+  `factor(site)` when the model computes `site` from data, including
+  predictors with random slopes for that factor.
 
 ## 0.3.187
 

@@ -141,7 +141,7 @@ const washout = @brm begin
         wash[i] = A .* W[cell[i]]
         mu[i] = b .+ wash[i]
         s_obs = sqrt.(sigma .^ 2 .+ (omega .* wash[i]) .^ 2)
-        y[i] ~ Normal(mu[i], s_obs)
+        y[i] .~ Normal.(mu[i], s_obs)
     end
 end
 const washout_constants = (; b_mu=0.1, b_sd=0.05, rho=0.5, omega=0.3)

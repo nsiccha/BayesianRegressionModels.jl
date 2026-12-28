@@ -256,17 +256,35 @@ function _brmd_member_explanations(inventory, fragments, covered)
     Dict(member => push!(get!(Vector{Tuple},groups,parts),member) for (member,parts) in explanations)
 end
 
+# The declared parameter whose law `c` is part of, in its declaration or as its
+# prior, or `nothing`.
+function _brmd_law_parameter(c)
+    (; owner, declaration) = c.provenance
+    declaration === :parameter ? owner :
+        declaration === :prior && owner isa Tuple{Symbol,Symbol} && first(owner) === :parameter ?
+        last(owner) : nothing
+end
+
+# The prior of a declared parameter is the law of its declaration. What the
+# declaration has said about it is not said again.
 function _brmd_sections(inventory, fragments, covered, texts)
     members = _brmd_member_explanations(inventory,fragments,covered)
     sections = NamedTuple[]
     notation = NamedTuple[]
     previous = nothing
+    declared = Set{Tuple}()
     for c in inventory
         fragment = get(fragments,c.id,nothing)
         isnothing(fragment) && continue
         member = get(c.provenance,:member,nothing)
         group = get(members,member,nothing)
         isnothing(group) || first(group) == member || continue
+        parameter = _brmd_law_parameter(c)
+        if !isnothing(parameter)
+            said = (member, parameter, fragment.prose, fragment.equations)
+            c.provenance.declaration === :prior || push!(declared,said)
+            c.provenance.declaration === :prior && said in declared && continue
+        end
         append!(notation,fragment.notation)
         isempty(fragment.prose) && isempty(fragment.equations) && continue
         section = (; id=c.id, prose=fragment.prose, equations=fragment.equations)

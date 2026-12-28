@@ -6,12 +6,12 @@ include("gmrf_plate_priors.jl")
         @plate for p in groups(unit)
             field ~ 0 + gmrf((east[p], north[p]), time[p];
                 mesh=(vertices=xy, cells=triangles))
-            y[p] ~ Normal(field, 0.2)
+            y[p] .~ Normal.(field, 0.2)
         end
         @plate for q in groups(batch)
             field ~ 0 + gmrf((east[q], north[q]), time[q];
                 mesh=(vertices=xy, cells=triangles))
-            other[q] ~ Normal(field, 0.3)
+            other[q] .~ Normal.(field, 0.3)
         end
     end
     sb = SBBRMI(model; mod=@__MODULE__)
@@ -24,8 +24,12 @@ include("gmrf_plate_priors.jl")
         predictor = only(fit.predictors)
         @test predictor.logical === :field
         @test predictor.link === identity
-        target, binding = only(fit.bindings)
+        target, binding = only((key, b) for (key, b) in fit.bindings
+            if b.role === :parameter && b.family === :gmrf)
         @test binding.term_predictor === predictor.emitted
+        owner = fit.bindings[predictor.emitted]
+        @test owner.role === :linear_predictor
+        @test owner.logical === predictor.logical
         @test binding.term_parameters ==
             (; sd=:sigma, spatial_length=:spatial_length, temporal_length=:temporal_length,
                field=:field)

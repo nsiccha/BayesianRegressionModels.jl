@@ -128,6 +128,28 @@ const fit_model = StanBlocks.stan_instantiate(fit.model).model
 const unc_fit = BS.param_unc_names(fit_model)
 const draws = 0.3 .* randn(Xoshiro(3), 2, length(unc_fit))
 
+@brm function constant_curve_block(entry)
+    K = constant(3)
+    base ~ 1 + (1 | parentblock(:p) | entry.subject)
+    deviation ~ 0 + hsgp(entry.time; k = K, c = 1.5, by = entry.time_subject,
+        extrapolate = :clamp)
+    return sum(base) + sum(deviation)
+end
+
+@testset "a member's fitted basis size leaves the same population coordinates" begin
+    builder = @brm begin
+        root ~ 0 + (1 | p | subject)
+        for entry in blocks
+            readings[entry.id] ~ constant_curve_block(entry)
+        end
+        primary .~ Normal.(root, 1)
+        y .~ Normal.(readings, 1)
+    end
+    bound = SBBRMI(builder(train); mod = @__MODULE__)
+    @test population_draws(bound, draws, unc_fit; groups = :time_subject) ==
+          population_draws(fit, draws, unc_fit; groups = :time_subject)
+end
+
 @testset "a redrawn member level has the member's fitted law" begin
     replay = reprocess(fit, full; resample_groups = [:subject, :time_subject])
     rp_model = StanBlocks.stan_instantiate(replay.model).model

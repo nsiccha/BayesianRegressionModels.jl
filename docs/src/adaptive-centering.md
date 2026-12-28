@@ -109,7 +109,7 @@ Their controls lack the new marker, so they too require the original BRM
 revision to resume. Alternatively, start a fresh run. Draws already in
 model coordinates remain valid.
 
-From 0.3.188, `reprocess(sb, new_data)` on an `SBBRMI` centres each group
+From 0.3.191, `reprocess(sb, new_data)` on an `SBBRMI` centres each group
 using its rows in `new_data`. For example, the weight of `x` in a group
 intercept now uses the mean for that group on the new rows. With frozen
 preprocessing the replay keeps fitted scales, factor levels and walk steps.

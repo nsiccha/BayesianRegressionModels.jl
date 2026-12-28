@@ -165,6 +165,7 @@ rk-state-1 = [
     "rk_artifact.jl", "rk_fitted_state.jl", "rk_fitted_state_collection_groups.jl",
     "rk_fitted_state_collections.jl", "rk_fitted_state_explicit_declaration.jl",
     "rk_fitted_state_grouped_hsgp.jl", "rk_fitted_state_smooth_terms.jl",
+    "rk_fitted_state_undotted_laws.jl",
     "rk_fitted_state_versions.jl", "rk_law_car_checkpoints.jl", "rk_law_cell_carries.jl",
     "rk_law_cell_checkpoints.jl", "rk_law_checkpoints.jl",
 ]
@@ -183,7 +184,7 @@ rk-group-1 = [
 ]
 rk-group-2 = [
     "rk_grouped_bounded_response.jl", "rk_grouped_observation_arguments.jl",
-    "rk_hsgp_domains.jl", "rk_hsgp_options.jl", "rk_membership_rows.jl",
+    "rk_hsgp_domains.jl", "rk_hsgp_options.jl", "rk_hsgp_rows.jl", "rk_membership_rows.jl",
     "rk_modeled_hsgp_axes.jl", "rk_multigroup_replay.jl", "rk_slope_level_replay.jl",
 ]
 rk-kernel = [
@@ -574,6 +575,7 @@ families-1 = [
 families-2 = [
     "mixture_membership.jl", "mixture_responses.jl", "mixture_weights.jl",
     "model_family_composition.jl", "normal_cdf_location_scale.jl", "omitted_custom_family.jl",
+    "open_response_bounds.jl",
     "ordinal_forecast.jl", "ordinal_links.jl", "rkbrmi_logit_probability.jl",
     "string_categorical_coordinates.jl", "total_coordinates_generated.jl",
     "zero_element_coordinates.jl",

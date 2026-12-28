@@ -24,9 +24,9 @@ masked_periodic_model = @brm begin
     y .~ Normal.(mu, 1.0)
 end
 
-function periodic_data(K, P, n)
-    x = collect(range(-0.7, 1.9; length=n))
-    (; x, y=0.2 .* sin.(x), K, P, A=0.1P, carried=isodd.(1:n))
+function periodic_data(K, P, n; rows=1:n)
+    x = collect(range(-0.7, 1.9; length=n))[rows]
+    (; x, y=0.2 .* sin.(x), K, P, A=0.1P, carried=isodd.(eachindex(x)))
 end
 
 function check_periodic_graph(builder, anchor, mask, datasets)
@@ -89,7 +89,13 @@ function check_periodic_graph(builder, anchor, mask, datasets)
     end
 end
 
-const PERIODIC_DATASETS = [periodic_data(4, 2.0, 5), periodic_data(2, 3.7, 7), periodic_data(8, 0.9, 4)]
+const PERIODIC_DATASETS = [
+    periodic_data(4, 2.0, 5),
+    # Equal inputs can have different masks. A basis query must still
+    # return one row per observation in the original order.
+    periodic_data(2, 3.7, 4; rows=[3, 1, 2, 3, 1, 4, 3]),
+    periodic_data(8, 0.9, 4),
+]
 @stestset "periodic HSGP graph plain" begin
     check_periodic_graph(periodic_model, false, false, PERIODIC_DATASETS)
 end
