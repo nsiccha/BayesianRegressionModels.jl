@@ -407,12 +407,14 @@ function grey_seal_brm_model(df = grey_seal_brm_fixture())
     density_dependence_scaled ~ restricted(Uniform(0.0, 1.0);
         upper=seal_density_scaled_upper(seal_support_capacity(phi_a_sc, phi_sc, survival_shape, n_age), max_baseline_birth_rate,
             min_baseline_birth_rate_sc, bbr_reference_logit))
-    hunting_effort_sd_sweden ~ Cauchy(0.0, 1.0; lower = 0.0); hunting_effort_sd_finland ~ Cauchy(0.0, 1.0; lower = 0.0)
+    hunting_effort_sd_sweden ~ restricted(Cauchy(0.0, 1.0); lower=0.0)
+    hunting_effort_sd_finland ~ restricted(Cauchy(0.0, 1.0); lower=0.0)
     population_init_size ~ LogNormal(11.0, 1.0)
     report_ca_mean ~ Uniform(0.0, 1.0); report_placental_mean ~ Uniform(0.0, 1.0); prob_of_ca ~ Uniform(0.0, 1.0)
-    report_placental_sd ~ Normal(0.0, 0.1; lower = 0.0); report_ca_sd ~ Normal(0.0, 0.1; lower = 0.0)
+    report_placental_sd ~ restricted(Normal(0.0, 0.1); lower=0.0)
+    report_ca_sd ~ restricted(Normal(0.0, 0.1); lower=0.0)
     aerial_mu ~ Uniform(0.0, 1.0); phi_aerial ~ LogNormal(0.0, 1.0)
-    harvest_bag_cv ~ LogNormal(0.0, 1.0; lower = 0.0)
+    harvest_bag_cv ~ restricted(LogNormal(0.0, 1.0); lower=0.0)
     # brms formulas
     # Expose the zero-herring intercept to the carrying-capacity equation.
     bbr_logit ~ 0 + offset(bbr_reference_logit) + herring_index_1 + herring_index_2

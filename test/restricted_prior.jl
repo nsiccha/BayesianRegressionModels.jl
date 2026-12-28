@@ -207,4 +207,48 @@ end
         plain((; dummy=[1.0])); mod=@__MODULE__)
 end
 
+@testset "a printed model writes bounds as restricted, its stored text does not change" begin
+    data = (; y=[0.1, -0.2, 0.4, 0.3], x=[0.5, -1.0, 0.2, 1.1], g=["a", "a", "b", "b"])
+    model = @brm begin
+        location ~ Normal(0, 1)
+        bounded ~ restricted(Normal(0.2, 0.7), location, location + 2)
+        scale ~ restricted(LocationScale(0.0, 2.5, TDist(3)); lower=0.0)
+        cut ~ truncated(Normal(0, 1), 0.0, 1.0)
+        mu ~ 1 + x + (1 | g)
+        sd(:, g) ~ restricted(Exponential(0.5); upper=2.0)
+        effect(mu, x) ~ restricted(Normal(0.75, 0.5), 0.0, 2.0)
+        y .~ Normal.(mu .+ bounded .+ cut, scale)
+    end
+    brmi = model(data)
+    text = string(brmi)
+    for line in ("bounded ~ restricted(Normal(0.2, 0.7); lower=location, upper=location + 2)",
+                 "scale ~ restricted(LocationScale(0.0, 2.5, TDist(3)); lower=0.0)",
+                 "cut ~ truncated(Normal(0, 1), 0.0, 1.0)",
+                 "sd(:, g) ~ restricted(Exponential(0.5); upper=2.0)",
+                 "effect(mu, x) ~ restricted(Normal(0.75, 0.5); lower=0.0, upper=2.0)")
+        @test line in split(text, "\n")
+    end
+    # Fitted states of earlier versions hold the declaration-bound form.
+    declaration = BRM._brm_declaration_text(brmi)
+    @test occursin("bounded ~ Normal(0.2, 0.7; lower=location, upper=location + 2)", declaration)
+    @test !occursin("restricted", declaration)
+    # The printed text is the same model again. The logger ignores `maxlog`, so
+    # a warning an earlier testset used up would show.
+    logger = Test.TestLogger(; min_level=Base.CoreLogging.Warn, respect_maxlog=false)
+    copied = Base.CoreLogging.with_logger(logger) do
+        brm(text; mod=@__MODULE__)(data)
+    end
+    @test isempty(logger.logs)
+    @test BRM._brm_declaration_text(copied) == declaration
+    @test string(copied) == text
+
+    # `upper` of a delay law is its observation cutoff, not a prior's bound.
+    delays = @brm (; delay=[1.0, 2.0, 4.0]) begin
+        mu ~ Normal(1, 0.5)
+        delay .~ double_interval_censored.(LogNormal.(mu, 0.5); upper=10.0, interval=1.0)
+    end
+    @test occursin("upper=10.0", string(delays))
+    @test !occursin("restricted", string(delays))
+end
+
 println("restricted_prior.jl: all testsets passed")

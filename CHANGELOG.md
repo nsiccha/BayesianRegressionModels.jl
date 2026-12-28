@@ -12,16 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.193
+## 0.3.194
 
 - `RKBRMI` scores Bernoulli and Binomial responses with a probit link
   from the linear predictor. At a predictor of 9, an observed Bernoulli
   zero now contributes about −43.63 to the log density. Previously the
   probability rounded to 1 and the contribution was `-Inf`. Saved programs
   keep the same inverse-link name.
-- In BRM 0.3.187 through 0.3.192, a cloglog model could lose the predictor
+- In BRM 0.3.187 through 0.3.193, a cloglog model could lose the predictor
   through `q = p[rows]` followed by `y .~ Bernoulli.(q)`. We reproduced this
-  on 0.3.187. Versions 0.3.188 through 0.3.192 kept the same scoring code
+  on 0.3.187. Versions 0.3.188 through 0.3.193 kept the same scoring code
   and dependency pins for models that accept this specification. When `p`
   rounded to 1, a zero could rule out a parameter value with finite
   likelihood. At a predictor of 4 the correct contribution
@@ -109,6 +109,17 @@ instead of failing at run time.
   import alias there, or a path from the family's module or from `Main`. If it
   cannot verify a reference, it prints the family without the `$`. In that
   case reading the model back may fail.
+
+## 0.3.193
+
+- A printed model writes a bounded prior as `restricted`, for example
+  `sigma ~ restricted(Normal(0, 1); lower=0)`. It used to print the deprecated
+  `sigma ~ Normal(0, 1; lower=0)`, also for a model written with `restricted`,
+  so copying the text gave a deprecation warning. The law, the emitted
+  programs and the declaration that fitted states store are unchanged. The
+  text of `string(model)`, a descriptor's `formula` and `brm_model_view`'s
+  `source` changes. A bounded law that is not a `Distribution` type, such as a
+  custom function, still prints its keywords.
 
 ## 0.3.192
 

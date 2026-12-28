@@ -5415,11 +5415,37 @@ _show_top(io::IO, key, op::ExprColumn{<:Union{typeof(~),typeof(assign)}}) = begi
             return
         end
     end
+    # A reader copies what a model prints, so a bounded draw prints as the
+    # spelling to write, `x ~ restricted(D; lower, upper)`. The text a declaration
+    # keeps names the stored form: fitted states of earlier versions hold it.
+    if getf(op) === (~) && !get(io, :brm_declaration, false) &&
+            _brm_prints_restricted(first(args), last(args))
+        _show_bare(io, first(args))
+        print(io, " ~ ")
+        _show_bare(io, _brm_law_as_restricted(last(args)))
+        return
+    end
     _show_bare(io, first(args))
     for arg in Base.tail(args)
         print(io, " ", getop(op), " ")
         _show_bare(io, arg)
     end
+end
+# Whether the bounds of `lhs ~ D(args...; lower, upper)` can be written with
+# `restricted` for the same operation, the inverse of `_brm_restricted_operation`,
+# which leaves a completion `mi(x) ~ ...` alone. Only a distribution's keywords are
+# certainly its bounds: another callable, such as `double_interval_censored`
+# or a component, may take `lower` or `upper` as an argument of its own.
+_brm_prints_restricted(@nospecialize(_lhs), @nospecialize(_rhs)) = false
+_brm_prints_restricted(@nospecialize(lhs), @nospecialize(rhs::ExprColumn)) =
+    _brm_julia_is_family(getf(rhs)) && _brm_declares_bounds(rhs) &&
+    !(lhs isa ExprColumn && getf(lhs) === mi)
+function _brm_law_as_restricted(@nospecialize(law::ExprColumn))
+    bound = in((:lower, :upper))
+    kwargs = pairs(getkwargs(law))
+    base = _brm_respelled(law, getargs(law)...;
+        (key => value for (key, value) in kwargs if !bound(key))...)
+    ExprColumn(restricted, base; (key => value for (key, value) in kwargs if bound(key))...)
 end
 # Print one statement side without the outermost grouping parentheses, so a
 # top-level `loc ~ (1 + x)` reads `loc ~ 1 + x` and `m = (a - b)` reads
