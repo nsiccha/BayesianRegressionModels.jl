@@ -298,3 +298,88 @@ end
         @test isequal(data, saved)
     end
 end
+
+# A response the data leave out is drawn after the fit, also when a cell
+# observes it step by step. `z` is read by nothing else, so `z` and `phi` are
+# no part of the fit, whether the cell calls `AR1Normal` or states the scan.
+module OmittedSeries
+using BayesianRegressionModels, Distributions
+const timed = @brm begin
+    mu ~ 1 + x
+    phi ~ Uniform(-1, 1)
+    ya .~ Normal.(mu, 0.5)
+    @plate for p in groups(subject; order=t)
+        z[p] ~ AR1Normal(mu[p], 0.5, phi; time=t[p])
+    end
+end
+const stepped = @brm begin
+    mu ~ 1 + x
+    phi ~ Uniform(-1, 1)
+    ya .~ Normal.(mu, 0.5)
+    @plate for p in groups(subject; order=t)
+        z[p] ~ AR1Normal(mu[p], 0.5, phi)
+    end
+end
+const scanned = @brm begin
+    mu ~ 1 + x
+    phi ~ Uniform(-1, 1)
+    ya .~ Normal.(mu, 0.5)
+    @plate for p in groups(subject; order=t)
+        m = mu[p]
+        @scan begin
+            z[p][1] ~ Normal(m[1], 0.5 / sqrt(1 - phi^2))
+            for k in 2:length(m)
+                z[p][k] ~ Normal(m[k] + phi * (z[p][k - 1] - m[k - 1]), 0.5)
+            end
+        end
+    end
+end
+# Subjects of three and two rows, one time step apart.
+const ROWS = (; subject=[1, 1, 1, 2, 2], t=[1, 2, 3, 1, 2], x=[-1.0, 0.5, -0.5, 1.0, 0.0],
+    ya=[0.3, 0.9, -0.2, 0.4, 0.1])
+const Z = [1.1, 0.7, 0.2, 0.5, -0.3]
+end
+
+for label in (:timed, :stepped, :scanned)
+    @stestset "an omitted series is drawn, one per subject ($label)" begin
+        model = getfield(OmittedSeries, label)
+        rows, Z = OmittedSeries.ROWS, OmittedSeries.Z
+        subjects = [findall(==(s), rows.subject) for s in unique(rows.subject)]
+        # Each entry less its mean given the entry before it, in units of its scale.
+        innovations(mean, phi, z) = mapreduce(vcat, subjects) do at
+            r = z[at] .- mean[at]
+            [r[1] * sqrt(1 - phi^2); r[2:end] .- phi .* r[1:end-1]] ./ 0.5
+        end
+        mean_at(u) = u[1] .+ u[2] .* rows.x
+        fit = RKBRMI(model(rows))
+        names = coordinate_names(fit.model.layout)
+        roles = authored_roles(rk_bound_plan(fit))
+        @test roles.observed == [:ya]
+        @test :phi in roles.generated
+        @test length(names) == 2 && :phi ∉ names
+        pointwise(rk, u) = BRM._rk_pointwise_values(BRM._rk_pointwise_query(rk), u)
+        u = [0.2, -0.1]
+        @test keys(pointwise(fit, u)) == (:ya,)
+        @test reduce(vcat, pointwise(fit, u).ya) ≈ logpdf.(Normal.(mean_at(u), 0.5), rows.ya)
+
+        # The innovations of the drawn series are standard normal at the drawn `phi`.
+        draws = rk_draw_values(fit, rk_generated_draws(fit, repeat(u, 1, 400); seed=11), (:phi, :z))
+        @test all(z -> length.(z) == length.(subjects), draws.z)
+        drawn = mapreduce(vcat, draws.phi, draws.z) do phi, z
+            innovations(mean_at(u), phi, reduce(vcat, z))
+        end
+        @test length(drawn) == 400 * length(Z)
+        @test abs(sum(drawn) / length(drawn)) < 5 / sqrt(length(drawn))
+        @test abs(sum(abs2, drawn) / length(drawn) - 1) < 5 * sqrt(2 / length(drawn))
+
+        # Measured, the same series is in the fit under its AR(1) density.
+        measured = RKBRMI(model(merge(rows, (; z=Z))))
+        names = coordinate_names(measured.model.layout)
+        @test length(names) == 3 && :phi in names
+        v = insert!(copy(u), findfirst(==(:phi), names), 0.3)
+        phi = uniform_value(0.3, -1, 1)
+        scales = mapreduce(at -> [0.5 / sqrt(1 - phi^2); fill(0.5, length(at) - 1)], vcat, subjects)
+        @test reduce(vcat, pointwise(measured, v).z) ≈
+            logpdf.(Normal(), innovations(mean_at(u), phi, Z)) .- log.(scales)
+    end
+end
