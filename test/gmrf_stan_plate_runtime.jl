@@ -32,12 +32,21 @@ import BridgeStan as BS
     @test length(unique(o.declaration.context for o in fields)) == 2
     roles = (:field, :sd, :spatial_length, :temporal_length)
     selections = map(fits) do fit
+        predictor = only(fit.predictors)
+        @test predictor.logical === :field
+        target, binding = only((key, b) for (key, b) in fit.bindings
+            if b.role === :parameter && b.family === :gmrf)
+        @test binding.term_predictor === predictor.emitted
+        owner = fit.bindings[predictor.emitted]
+        @test owner.role === :linear_predictor
+        @test owner.logical === predictor.logical
         selection = NamedTuple{roles}(map(roles) do role
             matches = [o for o in brm_outputs(descriptor; predictor=:field,
                 component=role, kind=:parameter) if o.declaration.context == fit.context]
             @test length(matches) == 1
             output = only(matches)
-            @test output.term === only(values(fit.bindings)).term_label
+            @test (output.declaration.context, output.declaration.target) == (fit.context, target)
+            @test output.term === binding.term_label
             @test output.predictors == (:field,)
             brm_output_coordinates(output, names)
         end)

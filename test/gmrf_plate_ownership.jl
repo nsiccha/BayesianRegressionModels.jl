@@ -24,8 +24,12 @@ include("gmrf_plate_priors.jl")
         predictor = only(fit.predictors)
         @test predictor.logical === :field
         @test predictor.link === identity
-        target, binding = only(fit.bindings)
+        target, binding = only((key, b) for (key, b) in fit.bindings
+            if b.role === :parameter && b.family === :gmrf)
         @test binding.term_predictor === predictor.emitted
+        owner = fit.bindings[predictor.emitted]
+        @test owner.role === :linear_predictor
+        @test owner.logical === predictor.logical
         @test binding.term_parameters ==
             (; sd=:sigma, spatial_length=:spatial_length, temporal_length=:temporal_length,
                field=:field)
