@@ -17,6 +17,10 @@ summary-loading = [
 laplace-start-imports = [
     "laplace_start_imports.jl",
 ]
+# Check loading Profile before ReactiveKernels imports it.
+image-programs = [
+    "image_programs.jl",
+]
 revise-ar1 = [
     "revise_ar1.jl",
 ]
@@ -621,7 +625,7 @@ models-2 = [
 models-3 = [
     "factor_reference_values.jl", "field_access.jl", "fitted_constants.jl", "forward_reads.jl",
     "generated_names.jl", "generative_plan.jl", "glm_fusion.jl", "hidden_markov.jl",
-    "historical_inventory_translate.jl", "hurdle_poisson.jl", "hypot.jl", "image_programs.jl",
+    "historical_inventory_translate.jl", "hurdle_poisson.jl", "hypot.jl",
 ]
 models-4 = [
     "indexed_transforms.jl", "lhs_broadcast.jl", "likelihood_weights.jl", "merge_models.jl",
