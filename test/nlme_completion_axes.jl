@@ -565,8 +565,15 @@ total_or_cell(v) = length(v) > 9 ? v : sum(v)
     @test attribution(lowered(longer, (:(loc = sum.(pred)),), ordinary)) ==
         ([:y => 1:4], Symbol[])
     # The value of each unit alone, from the query that computes only that unit's rows.
-    # Every unit has one row, whose cell has 3, 2, 4 or 1 entries, all equal.
-    let rk = lowered(longer, (:(loc = sum.(pred)),), ordinary), v = view(rk)
+    # Every unit has one row, whose cell has 3, 2, 4 or 1 entries, all equal. Before
+    # ReactiveKernels 0.2.434 the first law stopped with an error, and the plate used the
+    # first entry of each cell instead of the sum, without an error.
+    in_plate = (:(@plate for i in eachindex(loc)
+        y[i] ~ Normal(loc[i], sigma)
+    end),)
+    for law in (ordinary, in_plate)
+        rk = lowered(longer, (:(loc = sum.(pred)),), law)
+        v = view(rk)
         point = [0.1 + 0.07k for k in eachindex(v.coordinates)]
         at(name) = point[only(findall(==(Symbol(name)), v.coordinates))]
         sd = exp(point[only(findall(==(:subject_scale), v.role))])
