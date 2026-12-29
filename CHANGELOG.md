@@ -35,13 +35,14 @@ instead of failing at run time.
   with `loc = sum.(pred)`, where the cells of `pred` are vectors, and another
   `@plate` that observes `y[i] ~ Normal(loc[i], sigma)`. We saw it with BRM
   0.3.195, ReactiveKernels 0.2.314 and ReactiveKernelsPPL 0.2.152. The
-  pointwise values of the whole model were correct. The installed
-  ReactiveKernels decides, not the version of BRM: 0.2.434 fixed this, and
-  BRM now requires 0.2.441.
+  pointwise values of the whole model were correct. ReactiveKernels 0.2.434
+  fixed this. BRM now requires 0.2.441.
   **Check past fits** of such a model if they evaluated one unit at a time,
-  as `brm_nlme_model` does, with ReactiveKernels before 0.2.434. Refit
-  affected models. We compared the values of single units, but no gradient
-  and no fit.
+  for example with `brm_nlme_loglikelihood`, on ReactiveKernels before
+  0.2.434. Samplers in `brm_two_stage_fit` can call it when they request a
+  unit's log density. NLMEEstimation can call it for one subject or a subset
+  of subjects. Refit affected models. We compared the values of single units,
+  but no gradient and no fit.
 - **Breaking:** `RKBRMI` now requires ReactiveKernels 0.2.441,
   ReactiveKernelsPPL 0.2.170 and ReactiveKernelsDistributionKernels 0.1.54
   or later. For JAX export of correlated group effects, use
@@ -57,6 +58,12 @@ instead of failing at run time.
   and ReactiveKernelsPPL 0.2.180. The main branch includes the data split
   fix for named tuples. For checked JAX modules, `jax_requirements` selects
   the fork that handles batched loops.
+- For a `gmrf(...; multiresolution=r)` field with learned length scales,
+  we tested one unit at a time with `r = 3`. With released Enzyme 0.13.239
+  the log densities were correct, but the first request for a unit's
+  gradient threw `EnzymeRuntimeActivityError`. With the Enzyme revision
+  pinned in `test/Project.toml` (`53b9a1d3`) and its matching libEnzyme,
+  the gradients agreed with finite differences.
 - **New:** Write a bound `RKBRMI` model as a FlatPPL generative program or
   packed density. The optional extension translates neighbour-based
   space-time `gmrf` fields, exact `gp` terms, lognormal `censored_pmf` delays,
@@ -199,11 +206,12 @@ instead of failing at run time.
   Measurement can fail to identify a unit or find several. Even after it
   succeeds, the locality check can reject a model when a unit's densities
   cannot be computed from its own rows, as with `reverse(eta)`.
-- Known limit, as in 0.3.195: with such a `loc = sum.(pred)`, an assignment
-  computed in another `@plate` over `eachindex(loc)`, such as
-  `twice[i] = 2 * loc[i]`, cannot be prepared for one unit at a time. It
-  stops with "observation partition reads ... effect coordinates owned by
-  another subject". Write `twice = 2 .* loc` outside a `@plate`, or loop over
+- Known limit in 0.3.196, as in 0.3.195: an assignment such as
+  `twice[i] = 2 * loc[i]` in a `@plate` over `eachindex(loc)` cannot be
+  prepared for one unit at a time if `loc` is a dotted call over another
+  `@plate`'s result, such as `loc = sum.(pred)`. It stops with "observation
+  partition reads ... effect coordinates owned by another subject". In
+  0.3.196, write `twice = 2 .* loc` outside a `@plate`, or loop over
   `eachindex(eta)` if `eta` has the same rows. Observing
   `y[i] ~ Normal(loc[i], sigma)` over `eachindex(loc)` works.
 - `brm_nlme_view` and `brm_nlme_model` now trace a component's returned
