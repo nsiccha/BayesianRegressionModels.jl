@@ -1557,15 +1557,17 @@ function _rk_with_kernel_observations(plan, kernels, program)
         raw = program.context.data[observation.source]
         get(observation, :ordinal, nothing) === nothing ||
             (raw = _brm_ordinal_codes(observation.source, raw; prefix="RK backend"))
-        distribution = _rk_kernel_observation_distribution(observation)
+        response = observation.input.kind === :gather ?
+            _brm_gather_cells(raw, kernel.columns[observation.input.rows]) :
+            observation.nested ? _rk_cell_response_values(raw, observation.callable) : raw
+        if observation.callable === family_by
+            _rk_check_cell_family_by(kernel, observation, response, program.context.data)
+        end
         weight = observation.weight === nothing ? nothing :
             _BRMPreparedRef(observation.weight_name, :whole)
         if observation.nested
             # The response stays one array per subject. Each argument and the
             # weight is read per subject or shared, as the cell reads it.
-            response = observation.input.kind === :gather ?
-                _brm_gather_cells(raw, kernel.columns[observation.input.rows]) :
-                _rk_cell_response_values(raw, observation.callable)
             _rk_validate_cell_bounds(kernel, observation, response, program.context.data)
             _rk_kernel_coarsened(observation) &&
                 (response = _rk_coarsened_cell_below(response))
@@ -1609,6 +1611,7 @@ function _rk_with_kernel_observations(plan, kernels, program)
         _rk_prepare_kernel_observed_values!(plan.columns, taken, plan.regression.derived,
             observation.source, layout, raw;
             port=_rk_kernel_input_port((kernel,), observation.source))
+        distribution = _rk_kernel_observation_distribution(observation)
         modifier = _rk_kernel_observation_modifier(observation, distribution,
             Tuple(entry.name for entry in observation.bounds))
         push!(observations, _BRMPreparedObservation(observation.source,

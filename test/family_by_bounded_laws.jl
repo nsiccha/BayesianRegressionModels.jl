@@ -86,19 +86,18 @@ const COUNTS = (; x=X, code=[1, 2, 2, 1], k=[1, 2, 1, 3], y=[1, 0, 3, 4], z=[2, 
     end)
 end
 
-# Laws RKBRMI does not differentiate or score yet, on Stan alone. Its gradient is `NaN`
-# with `Inf` in a bound column of one law, and at the second point with a truncated law
-# in a truncated `family_by`. `NegativeBinomial2` has no CDF there.
-@stestset "laws RKBRMI does not take yet" begin
+const OPEN = (; DATA..., lo=[0.5, 3.0, 3.0, -Inf], hi=[Inf, 0.1, 0.1, 2.0])
+
+@stestset "open sides, count tails and two truncations" begin
     nb2(m, phi) = NegativeBinomial(phi, phi / (phi + m))
-    data = (; DATA..., hi=[Inf, 0.1, 0.1, 2.0], n=[1, 5, 1, 0], b=[1.4, 0.2, 0.7, 0.9])
+    data = (; OPEN..., n=[1, 5, 1, 0], b=[1.4, 0.2, 0.7, 0.9])
     model = FBL.model(
         :(w .~ family_by.(code, truncated.(Normal.(mu, 1.0), lo, hi), LogNormal.(mu, 1.0))),
         :(n .~ family_by.(code, Poisson.(exp.(mu)),
             truncated.(NegativeBinomial2.(exp.(mu), 1.5), 1, 5))),
         :(b .~ truncated.(family_by.(code, truncated.(Normal.(mu, 1.0), nothing, 1.5),
             Normal.(mu, 1.0)), 0.1, nothing)))(data)
-    check_stan(model, "family-by-bounded-stan", oracle() do i, m
+    check_both(model, "family-by-bounded-stan", oracle() do i, m
         d = data.code[i] == 1 ? truncated(Normal(m, 1), nothing, 1.5) : Normal(m, 1)
         logpdf(truncated(d, 0.1, nothing), data.b[i]) + (data.code[i] == 1 ?
             logpdf(truncated(Normal(m, 1), data.lo[i], data.hi[i]), data.w[i]) +
@@ -106,6 +105,32 @@ end
             logpdf(LogNormal(m, 1), data.w[i]) +
                 logpdf(truncated(nb2(exp(m), 1.5), 1, 5), data.n[i]))
     end)
+end
+
+@stestset "count probabilities and both NegativeBinomial2 parameters" begin
+    for (d, base) in ((NegativeBinomial2(1.0, 1.5), NegativeBinomial(1.5, 0.6)),
+                      (BetaBinomial2(7, 0.25, 4.0), BetaBinomial(7, 1.0, 3.0))),
+            f in (cdf, ccdf, logcdf, logccdf), k in (0, 2, 3.5)
+        @test f(d, k) ≈ f(base, k)
+    end
+    model = brm(quote
+        a ~ Normal(0, 1)
+        b ~ Normal(0, 1)
+        y .~ family_by.(code, truncated.(NegativeBinomial2.(exp(a), exp(b)), 0, 5),
+            censored.(NegativeBinomial2.(exp(a), exp(b)), 1, 4))
+    end; mod=FBL)
+    data = (; code=[1, 2, 2, 1], y=[0, 1, 4, 3])
+    function density(u)
+        m, phi = exp.(u)
+        d = NegativeBinomial(phi, phi / (phi + m))
+        sum(logpdf.(Normal(), u)) + sum(logpdf(data.code[i] == 1 ?
+            truncated(d, 0, 5) : censored(d, 1, 4), data.y[i]) for i in eachindex(data.y))
+    end
+    _, problem = consumer_problem(model(data))
+    foreach(u -> check_consumer_point(problem, u, density), POINTS)
+    unsupported = FBL.model(:(y .~ family_by.(code,
+        truncated.(HurdlePoisson.(exp.(mu), 0.2), 1, 5), Poisson.(exp.(mu)))))
+    @test_throws "needs a CDF" RKBRMI(unsupported(COUNTS))
 end
 
 # An outer bound reads the CDF of the truncated law, not of its base law.
@@ -213,7 +238,7 @@ end
         :(c[i] ~ family_by(code[i], censored(Normal(m, 1.0), 0.5, 1.5), Normal(m, 1.0))),
         :(n[i] ~ family_by(code[i], truncated(Poisson(exp.(m)), 1, nothing), Poisson(exp.(m)))))
     cells(v) = [v[1:3], v[4:4]]
-    flat = (; DATA..., n=COUNTS.y)
+    flat = (; OPEN..., n=COUNTS.y)
     data = map(cells, flat)
     model = brm(Expr(:block, :(a ~ Normal(0, 1)), :(b ~ Normal(0, 1)),
         Expr(:macrocall, Symbol("@plate"), LineNumberNode(0), Expr(:for, :(i = eachindex(y)),
@@ -251,6 +276,75 @@ end
             Expr(:kw, sides, 0.5)), :(Normal(mu[i], 1.0)))
         @test_throws "repeats `$sides`" program(twice)
         @test_throws "repeats `$sides`" stan_program(FBL.cell(:(y[i] ~ $twice)), DATA)
+    end
+end
+
+@stestset "one number per cell and dotted laws" begin
+    plain = FBL.cell(:(y[i] ~ family_by(code[i], Normal(mu[i], 2.0), Normal(mu[i], 1.0))))
+    dotted = FBL.cell(:(y[i] .~ family_by.(code[i], Normal.(mu[i], 2.0), Normal.(mu[i], 1.0))))
+    @test stan_program(plain, DATA) == stan_program(dotted, DATA)
+    density = oracle((i, m) -> logpdf(Normal(m, DATA.code[i] == 1 ? 2 : 1), DATA.y[i]))
+    check_both(plain(DATA), "family-by-scalar-cell", density)
+    _, problem = consumer_problem(dotted(DATA))
+    foreach(u -> check_consumer_point(problem, u, density), POINTS)
+    @test_throws "outside 1:2" RKBRMI(plain((; DATA..., code=[1, 2, 0, 1])))
+
+    # Each law call is scalar in a row. Its arguments can still be broadcasts.
+    cell(law) = brm(quote
+        a ~ Normal(0, 1)
+        b ~ Normal(0, 1)
+        @plate for i in eachindex(y)
+            m = a .+ b .* x[i]
+            $law
+        end
+    end; mod=FBL)
+    nested = cell(:(y[i] ~ family_by(code[i], truncated(Normal(m, 1.0), lo[i], hi[i]),
+        LocationScale(m, exp.(m), TDist(4.0)))))
+    broadcast = cell(:(y[i] .~ family_by.(code[i], truncated.(Normal.(m, 1.0), lo[i], hi[i]),
+        LocationScale.(m, exp.(m), TDist.(4.0)))))
+    data = map(v -> [v[1:3], v[4:4]], OPEN)
+    @test stan_program(nested, data) == stan_program(broadcast, data)
+    # Row 2 does not use law 1 until its code changes.
+    bad = (; data..., lo=[[0.5, Inf, Inf], [-Inf]])
+    @test RKBRMI(broadcast(bad)) isa RKBRMI
+    @test_throws "lower bound `lo` in cell 1, row 2" RKBRMI(
+        broadcast((; bad..., code=[[1, 1, 2], [1]])))
+    check_both(broadcast(data), "family-by-dotted-cell", oracle() do i, m
+        d = OPEN.code[i] == 1 ? truncated(Normal(m, 1), OPEN.lo[i], OPEN.hi[i]) :
+            LocationScale(m, exp(m), TDist(4.0))
+        logpdf(d, OPEN.y[i])
+    end)
+end
+
+@stestset "only a selected row needs a possible bound" begin
+    for (side, bad) in ((:lower, Inf), (:upper, -Inf))
+        bounds(value) = side === :lower ? (value, :nothing) : (:nothing, value)
+        model = FBL.model(:(y .~ family_by.(code,
+            truncated.(Poisson.(exp.(mu)), $(bounds(:limit)...)), Poisson.(exp.(mu)))))
+        cell = FBL.cell(:(y[i] ~ family_by(code[i],
+            truncated(Poisson(exp(mu[i])), $(bounds(:(limit[i]))...)), Poisson(exp(mu[i])))))
+        data = (; x=X, y=[1, 2, 3, 4], limit=fill(bad, 4))
+        @test RKBRMI(model((; data..., code=2))) isa RKBRMI
+        for build in (model, cell)
+            @test RKBRMI(build((; data..., code=fill(2, 4)))) isa RKBRMI
+            @test_throws "$side bound `limit` in row 4" RKBRMI(
+                build((; data..., code=[2, 2, 2, 1])))
+        end
+    end
+end
+
+@stestset "integer count bounds stored in Real columns" begin
+    for wrapper in (:truncated, :censored), lower in (true, false)
+        low, high = lower ? (:limit, :nothing) : (:nothing, :limit)
+        bounded = :($wrapper.(Poisson.(exp.(mu)), $low, $high))
+        for law in (bounded, :(family_by.(code, $bounded, Poisson.(exp.(mu)))))
+            model = FBL.model(:(y .~ $law))
+            n = lower ? 1 : 4
+            data = (; x=X, y=[1, 2, 3, 4], code=[2, 2, 2, 1], limit=fill(n, 4))
+            wide = (; data..., limit=Real[n, n, n, n])
+            @test stan_program(model, wide) == stan_program(model, data)
+            @test RKBRMI(model(wide)) isa RKBRMI
+        end
     end
 end
 
@@ -299,7 +393,10 @@ end
     mixed = Real[1, 0.5, 1, 1]
     @test [v isa Integer for v in mixed] == [true, false, true, true]
     for code in (2, fill(2, 4), [2, 2, 2, 1])
-        @test stan(count_law(:low); low=fill(1, 4), code, y) isa String
+        wide = Real[1, 1, 1, 1]
+        @test stan(count_law(:low); low=wide, code, y) ==
+            stan(count_law(:low); low=fill(1, 4), code, y)
+        @test RKBRMI(FBL.model(:(y .~ $(count_law(:low))))((; x=X, low=wide, code, y))) isa RKBRMI
         for (bound, low) in ((0.5, fill(1, 4)), (:low, fill(0.5, 4)), (:low, mixed))
             @test_throws "discrete lower bounds must be integers" stan(count_law(bound); low, code, y)
         end

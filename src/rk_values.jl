@@ -1466,6 +1466,10 @@ Base.@nospecializeinfer function _brm_rk_value_plan(@nospecialize(brmi::BRMI),
         # Analytic weights fold into the law, so ask before they do.
         weighted_rows = o.weight !== nothing
         o = _rk_value_observation_weight(value_columns, o, o.weight)
+        law = _rk_observation_law(o)
+        if law isa _BRMPreparedExpr && law.callable === family_by
+            _rk_check_family_by_response(o.name, law, o.response, value_columns)
+        end
         layout = isempty(kernels) ? (; values=o.response, lengths=nothing) :
             _rk_observed_layout(o.response)
         !weighted_rows || layout.lengths === nothing || error(
@@ -2028,7 +2032,7 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
         if distribution.callable === family_by
             push!(stmts, _rk_observation_statement(observation,
                 _rk_family_by_observation!(defs, bindings, taken, observation, distribution,
-                    modifier, plan.columns), taken))
+                    modifier), taken))
             continue
         end
         _rk_emit_observation_source!(defs, stmts, bindings, taken,

@@ -301,6 +301,37 @@ function _rk_nb2_phi end
 # The RK extension can supply the same density as an explicit kernel graph.
 _rk_family_by_response_source!(defs, bindings, entry, ports, laws, kind, weight) = nothing
 
+# A column can leave a different side open on each row. Use the one-sided
+# constructor on that row, so no CDF at infinity enters the reverse pass.
+# At the first count, subtracting its mass from its CDF would likewise
+# differentiate log(0). An inclusive bound there keeps the entire support.
+function _rk_family_by_truncated(d, lo, hi)
+    if d isa Distributions.DiscreteUnivariateDistribution
+        lo isa Real && lo <= minimum(d) && (lo = nothing)
+        hi isa Real && hi >= maximum(d) && (hi = nothing)
+    end
+    truncated(d, lo == -Inf ? nothing : lo, hi == Inf ? nothing : hi)
+end
+# This implements the same law. Keep the constructor's name in saved programs.
+_rk_callable_binding_name(::typeof(_rk_family_by_truncated)) = :truncated
+
+# Distributions' default discrete CDF rounds its argument to Int and calls
+# cdf again. Without a method for that integer the first score would recurse.
+function _rk_check_family_by_cdf(name, k, law)
+    while law isa _BRMPreparedExpr && law.callable in (truncated, censored)
+        law = first(law.args)
+    end
+    law isa _BRMPreparedExpr || return
+    F = law.callable
+    F isa Type && F <: Distributions.UnivariateDistribution || return
+    discrete = Distributions.DiscreteUnivariateDistribution
+    available = F <: discrete ?
+        which(cdf, (F, Int)) !== which(cdf, (discrete, Real)) :
+        hasmethod(cdf, Tuple{F,Float64})
+    available || error("RK backend: bounded law $k of `$name ~ family_by(…)` " *
+        "needs a CDF. `$F` has none.")
+end
+
 # `y ~ family_by(code, D1(…), …, DK(…))`: every row observed by the law its
 # code selects, as one observation of the response through a density the
 # program defines,
@@ -322,7 +353,7 @@ _rk_family_by_response_source!(defs, bindings, entry, ports, laws, kind, weight)
 # row's density; a `truncated`, `censored` or `interval_censored` bound wraps
 # the row's law, as for any response.
 function _rk_family_by_observation!(defs, bindings, taken, observation,
-        distribution::_BRMPreparedExpr, modifier, columns)
+        distribution::_BRMPreparedExpr, modifier)
     name = observation.name
     isempty(distribution.kwargs) && length(distribution.args) >= 2 || error(
         "RK backend: response `$name ~ family_by(code, D1, D2, …)` takes a code and its laws")
@@ -330,7 +361,6 @@ function _rk_family_by_observation!(defs, bindings, taken, observation,
     # packages add `lastindex` methods, which would drop this function's cached
     # code and its callers'.
     code, laws = first(distribution.args), Base.tail(distribution.args)
-    _rk_family_by_check_response_code(name, code, length(laws), columns)
     ports, actuals = Symbol[], Any[]
     function port!(stem, argument)
         formal = Symbol(stem)
@@ -354,7 +384,7 @@ function _rk_family_by_observation!(defs, bindings, taken, observation,
     upper = kind === nothing || modifier.upper === nothing ? nothing :
         port!(:upper, _brm_prepare_expr(modifier.upper))
     logpdf_name = bound!(Distributions.logpdf, "logpdf")
-    wrap = kind === :truncated ? bound!(Distributions.truncated, "truncated") :
+    wrap = kind === :truncated ? bound!(_rk_family_by_truncated, "truncated") :
         kind === :censored ? bound!(Distributions.censored, "censored") :
         kind === :interval_censored ? bound!(Distributions.logdiffcdf, "logdiffcdf") : nothing
     # A law's argument that is itself a law (the `TDist(nu)` of
@@ -373,13 +403,17 @@ function _rk_family_by_observation!(defs, bindings, taken, observation,
             _rk_family_by_nested_law(arg) ? law!(arg, "$(stem)_$j") :
                 (value = port!("$(stem)_$j", arg); (value, value))
         end
-        call = Expr(:call, _rk_value_callee!(bindings, law.callable, taken), first.(arguments)...)
+        constructor = law.callable === truncated ? _rk_family_by_truncated : law.callable
+        call = Expr(:call, _rk_value_callee!(bindings, constructor, taken), first.(arguments)...)
         call, (constructor=law.callable, arguments=Tuple(last.(arguments)))
     end
     graph_laws = Any[]
     terms = map(enumerate(laws)) do (k, law)
         law isa _BRMPreparedExpr || error(
             "RK backend: law $k of response `$name ~ family_by(…)` must be a distribution call")
+        if kind !== nothing || law.callable in (truncated, censored)
+            _rk_check_family_by_cdf(name, k, law)
+        end
         law_call, graph_law = law!(law, "law_$k")
         push!(graph_laws, graph_law)
         density = if kind === :interval_censored
@@ -429,6 +463,7 @@ function _rk_kernel_family_by_values(scope, values, kernel)
     leaves = Any[first(values)]
     bound(value) = value === nothing ? :open : (push!(leaves, value); nothing)
     function node(law, top)
+        law = _brm_cell_base_call(law)
         kind = top && Meta.isexpr(law, :call) ? _rk_kernel_bounded_kind(
             _rk_kernel_observation_callee(scope, law, kernel)) : nothing
         if kind in (:truncated, :censored)
@@ -453,6 +488,7 @@ end
 # A cell value written as a law call (`TDist(nu)`): its head binds a
 # distribution type. Anything else is a value the cell computes.
 function _rk_kernel_family_by_law(scope, arg)
+    arg = _brm_cell_base_call(arg)
     Meta.isexpr(arg, :call) || return false
     head = first(arg.args)
     head isa Symbol || head isa GlobalRef || Meta.isexpr(head, :.) || return false
@@ -473,9 +509,40 @@ function _rk_kernel_family_by_distribution(shape, arguments)
     _BRMPreparedExpr(family_by, (code, laws...), (;))
 end
 
-# The code of a response, where binding knows it: one integer, or one per row
-# (per row of every cell, for a response with one array per subject).
-function _rk_family_by_check_response_code(name, code, K, columns)
+# Validate before the plate emits its argument arrays. A scalar cell emits a
+# fresh name even for a direct read of code[i]. Only the input has data here.
+function _rk_check_cell_family_by(kernel, observation, response, data)
+    columns = Dict{Symbol,Any}()
+    arguments = map(observation.arguments, observation.argument_names) do arg, output
+        arg isa Real && return arg
+        arg isa Symbol || return _BRMPreparedRef(output, :whole)
+        i = findfirst(==(arg), kernel.params)
+        if i === nothing
+            # A local computed in the cell can shadow a column of the same name.
+            isempty(_rk_kernel_value_slice(kernel, arg).body) || return _BRMPreparedRef(output, :whole)
+            haskey(data, arg) && (columns[arg] = data[arg])
+            return _BRMPreparedRef(arg, :whole)
+        end
+        input = kernel.inputs[i]
+        source = input.source
+        if haskey(kernel.columns, source)
+            raw = kernel.columns[source]
+            columns[source] = input.kind === :gather ?
+                _brm_gather_cells(raw, kernel.columns[input.rows]) : raw
+        end
+        _BRMPreparedRef(source, :whole)
+    end
+    law = _rk_kernel_family_by_distribution(observation.family_by, arguments)
+    _rk_check_family_by_response(observation.source, law, response, columns)
+end
+
+# Codes select a law per row, per cell or for the whole response. A column
+# can be an endpoint of one law and contain meaningless values on other rows.
+function _rk_check_family_by_response(name, distribution, response, columns)
+    length(distribution.args) >= 2 || error(
+        "RK backend: response `$name ~ family_by(code, D1, D2, …)` takes a code and its laws")
+    code, laws = first(distribution.args), Base.tail(distribution.args)
+    K = length(laws)
     # A code computed from data is checked at its value, as a prior's is; one
     # that reads a parameter is refused, since it would not be data.
     value = code isa _BRMPreparedRef ? get(columns, code.name, nothing) :
@@ -484,16 +551,54 @@ function _rk_family_by_check_response_code(name, code, K, columns)
         "RK backend: the `family_by` code of `$name` must be integer data: a data name, " *
         "an expression over data only, or in a `@plate` cell a data column read per " *
         "cell (`code[i]`); got `$(code isa _BRMPreparedRef ? code.name : code)`")
-    response = get(columns, name, nothing)
     if value isa AbstractVector && !isempty(value) && first(value) isa AbstractVector
-        response isa AbstractVector && length(response) == length(value) &&
+        response isa _BRMAbsentResponse ||
+            response isa AbstractVector && length(response) == length(value) &&
             all(((c, y),) -> y isa AbstractVector && length(c) == length(y), zip(value, response)) ||
             error("RK backend: the `family_by` code of `$name` must have one entry per " *
                   "row of each of its cells")
-        return _brm_family_by_check_code(name, reduce(vcat, value), K,
+        _brm_family_by_check_code(name, reduce(vcat, value), K,
             sum(length, value); prefix="RK backend")
+    else
+        axis = response isa _BRMAbsentResponse ? value : something(response, value)
+        _brm_family_by_check_code(name, value, K, value isa AbstractVector ? length(axis) : nothing;
+            prefix="RK backend")
     end
-    _brm_family_by_check_code(name, value, K,
-        value isa AbstractVector ? length(something(response, value)) : nothing;
-        prefix="RK backend")
+    response isa _BRMAbsentResponse && return
+    for (k, component) in enumerate(laws)
+        component isa _BRMPreparedExpr || continue
+        law = _rk_family_by_positional_bounds(component)
+        law.callable in (truncated, censored) && length(law.args) == 3 || continue
+        _, lo, hi = law.args
+        for (side, bound, open) in ((:lower, lo, -Inf), (:upper, hi, Inf))
+            bound isa _BRMPreparedRef || continue
+            column = get(columns, bound.name, nothing)
+            column === nothing && continue
+            _rk_check_family_by_bound(name, k, value, response, bound.name, column, side, open)
+        end
+    end
+    nothing
+end
+
+_rk_family_by_at(x, i) = x isa AbstractVector ? x[i] : x
+function _rk_check_family_by_bound(name, k, codes, response, key, column, side, open)
+    prefix = "RK backend: law $k of `$name ~ family_by(…)` $side bound `$key`"
+    response isa AbstractVector || return
+    column isa AbstractVector && length(column) != length(response) &&
+        error("$prefix must have one entry per row or cell")
+    for i in eachindex(response)
+        code = _rk_family_by_at(codes, i)
+        limit = _rk_family_by_at(column, i)
+        y = response[i]
+        rows = y isa AbstractVector ? length(y) : 1
+        limit isa AbstractVector && length(limit) != rows &&
+            error("$prefix must have one entry per row in cell $i")
+        for j in 1:rows
+            _rk_family_by_at(code, j) == k || continue
+            x = _rk_family_by_at(limit, j)
+            x isa Real && (isfinite(x) || x == open) && continue
+            location = y isa AbstractVector ? "cell $i, row $j" : "row $i"
+            error("$prefix in $location is `$x`. Expected a finite value or `$open` for an open side")
+        end
+    end
 end

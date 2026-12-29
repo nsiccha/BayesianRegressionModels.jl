@@ -3501,6 +3501,12 @@ RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk
 RK_JAX_PYTHON=<jaxenv>/bin/python BRM_JAX_REQUIRE=1 julia --project=test test/rk_jax_delays.jl "daily masses"
 ```
 
+`julia --project=test test/family_by_bounded_laws.jl` checks per-law bounds
+in responses and plate cells. It compares compiled Stan and native RK
+densities and gradients with Distributions and central differences, including
+open endpoints, nested truncation and dotted cell laws. The count tests also
+check both parameters of a bounded `NegativeBinomial2` on RK.
+
 `family_by_exports.jl` checks data-selected scalar and vector priors and
 weighted Poisson/negative-binomial responses against independent densities.
 It runs JAX values and gradients, compiles and executes the C++ value entry,
