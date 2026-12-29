@@ -367,13 +367,30 @@ end
 # original column for shape/row provenance without copying or redeclaring it.
 struct _BRMComponentInput <: AbstractColumn
     value::Any
+    # A list of `@plate` cells (`cell_values.jl`) as `Some` of what the caller's
+    # probe makes of it, which is `nothing` where it cannot tell. The component
+    # has no declaration of what the cells read.
+    cells::Union{Nothing,Some}
 end
+_BRMComponentInput(value) = _BRMComponentInput(value, nothing)
+_brm_input_cells(@nospecialize(_x)) = nothing
+_brm_input_cells(x::NamedColumn) = _brm_input_cells(parent(x))
+_brm_input_cells(x::_BRMComponentInput) = x.cells
 
-function _brm_component_input(input::Symbol, value)
+function _brm_component_input(input::Symbol, value, cells=nothing)
     backing = value isa NamedColumn ? parent(value) : value
     NamedColumn(input, backing isa DataColumn ? backing :
-        value isa AbstractColumn ? _BRMComponentInput(value) : DataColumn(value))
+        value isa AbstractColumn ? _BRMComponentInput(value, cells) : DataColumn(value))
 end
+
+# What a component's call reads by `@plate` cell, found while a backend is built
+# (`_brm_component_cells`): the caller's `names` that hold such cells, and the
+# `inputs` that receive them, each with its value at the caller's placeholders.
+struct _BRMCallCells
+    names::Set{Symbol}
+    inputs::Dict{Symbol,Any}
+end
+_BRMCallCells() = _BRMCallCells(Set{Symbol}(), Dict{Symbol,Any}())
 
 # One named call on a bound model. The first backend to bind its arguments
 # evaluates the constants, even if both backends are built concurrently.
@@ -383,9 +400,21 @@ struct _BRMComponentCall
     outcomes::Dict{Symbol,Any}
     saved::Union{Nothing,Dict{Symbol,Any}}
     lock::ReentrantLock
+    cells::_BRMCallCells
 end
-_BRMComponentCall(component, saved=nothing) =
-    _BRMComponentCall(component, Dict{Symbol,Any}(), saved, ReentrantLock())
+_BRMComponentCall(component, saved=nothing; cells=_BRMCallCells()) =
+    _BRMComponentCall(component, Dict{Symbol,Any}(), saved, ReentrantLock(), cells)
+_brm_call_cells(@nospecialize(_f)) = _BRMCallCells()
+_brm_call_cells(f::_BRMComponentCall) = f.cells
+_brm_call_cells(@nospecialize(x::ExprColumn)) = _brm_call_cells(getfield(x, :f))
+# The same call, with its constants, reading `cells` by cell.
+function _brm_with_component_cells(@nospecialize(x::ExprColumn), cells::_BRMCallCells)
+    f = getfield(x, :f)
+    call = f isa _BRMComponentCall ?
+        _BRMComponentCall(f.component, f.outcomes, f.saved, f.lock, cells) :
+        _BRMComponentCall(f; cells)
+    _brm_respelled_as(x, call, getargs(x)...; getkwargs(x)...)
+end
 
 # A data-free replay may probe a nested call before entering its plan's
 # replay scope. Pass only the saved constants under that call's path.
@@ -411,7 +440,9 @@ _brm_respelled(x::ExprColumn{_BRMComponentCall}, @nospecialize(args...); kwargs.
 function _brm_component_instance(component::BRMComponent, call::ExprColumn; prepare=true)
     _brm_check_component_recursion(component)
     args = _brm_component_arguments(component, call)
-    bindings = Dict{Symbol,Any}(input => _brm_component_input(input, value)
+    cells = _brm_call_cells(call).inputs
+    bindings = Dict{Symbol,Any}(input => _brm_component_input(input, value,
+            haskey(cells, input) ? Some(cells[input]) : nothing)
         for (input, value) in zip(component.inputs, args))
     model = component.builder(_BRMCellFormulaInputs((;), bindings))
     # The component's module resolves functions; all model inputs come from

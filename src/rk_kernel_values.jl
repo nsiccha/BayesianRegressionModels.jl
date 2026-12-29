@@ -2191,13 +2191,19 @@ const _RK_OFFSET_CELLS_KERNEL = :(offset_cells(cells) = begin
     return values
 end)
 
-function _rk_offset_scalar_cells!(defs, statements, taken, plan, cells)
+function _rk_offset_scalar_cells!(defs, statements, taken, plan, cells,
+        computed=Dict{Symbol,Vector{Symbol}}())
     outputs = Set{Symbol}()
     for predictor in plan.regression.predictors, term in predictor.terms
         _rk_model_offset(term) && !_rk_scalar_model_offset(term) || continue
         union!(outputs, get(term.options.axis, :scalar_cells, ()))
     end
     isempty(outputs) && return nothing
+    # A value computed from an output's cells reads them past the output's own
+    # entries, so it carries the same check.
+    for (name, sources) in computed
+        any(in(outputs), sources) && push!(outputs, name)
+    end
     callee = _rk_shared_definition!(defs, taken, _RK_OFFSET_CELLS_KERNEL; kernel=true,
         doc=@_rk_definition_doc("""
             A plate output used as an offset: its cells, one real scalar per cell.
@@ -2233,6 +2239,34 @@ function _rk_plate_output_cells!(cells, statements, kernel::_RKPreparedKernelAss
         cells[output] = source
     end
     cells
+end
+# An assignment respelled as the broadcast over a plate output's cells
+# (`cell_values.jl`), `q = pred .* x`. Its cells are a graph value of their own,
+# as a plate output's are, and `q` holds them end to end. A second name for an
+# output has that output's cells.
+_rk_computes_cells(@nospecialize(_assignment)) = false
+_rk_computes_cells(@nospecialize(assignment::_BRMPreparedAssignment)) =
+    assignment.expression isa _BRMPreparedExpr && _brm_gives_cells(assignment.expression.callable)
+function _rk_emit_computed_cells!(defs, statements, bindings, taken,
+        @nospecialize(assignment::_BRMPreparedAssignment), cells, computed)
+    name, expression = assignment.name, assignment.expression
+    alias = expression.callable.f === identity ? only(expression.args) : nothing
+    sources = Symbol[]
+    for read in assignment.dependencies
+        haskey(cells, read) && append!(sources, get(computed, read, (read,)))
+    end
+    computed[name] = unique!(sources)
+    if alias isa _BRMPreparedRef && haskey(cells, alias.name)
+        push!(statements, Expr(:(=), name, _rk_value_expr!(bindings, alias, taken)))
+        cells[name] = cells[alias.name]
+        return nothing
+    end
+    value = _rk_value_expr!(bindings, _rk_plate_cell_reads(expression, cells), taken)
+    own = _rk_ast_fresh_name(string(name, "_cells"), taken)
+    push!(statements, Expr(:(=), own, value),
+        Expr(:(=), name, _rk_flatten_cells!(defs, taken, own)))
+    cells[name] = own
+    nothing
 end
 # `bind` receives each read rewritten to the cells and returns what stands in
 # its place: the read itself in a model-scope assignment, a graph value of its

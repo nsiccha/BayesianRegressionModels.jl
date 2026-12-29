@@ -235,6 +235,8 @@ mutable struct _BRMJuliaValues
     # Each statement written `restricted(...)`, as written, by name: this pass
     # reads its declaration-bound law (`_brm_restricted_operations`).
     restricted::Dict{Symbol,Any}
+    # The model's `@plate` outputs (`_BRMCellSources`), `nothing` without any.
+    cells::Any
 end
 
 # The probe of a finished model: every declaration by name, so that a read
@@ -433,6 +435,8 @@ _brm_julia_callable(::_BRMMatrixProduct) = *
 # asked about, and spelled in its own replacement, with that fix made.
 function _brm_julia_call(@nospecialize(x::ExprColumn), state::_BRMJuliaValues,
         @nospecialize(written::ExprColumn=x))
+    cells = _brm_julia_cell_call(x, state, written)
+    isnothing(cells) || return cells
     _brm_is_dotted(x) && return x
     marker = getf(x)
     f = _brm_julia_callable(marker)
@@ -1379,24 +1383,30 @@ spellings, and give the whole-array calls Julia's meaning. A model whose code
 is Julia's already is returned as it is. `locations` names the source line of
 each statement, `(key, file, line)`, for the message, and `restricted` each
 statement written `restricted(...)`, as written, by name. `final` says a backend
-is being built from `brmi`, so that no read is left for a later merge to bind.
+is being built from `brmi`, so that no read is left for a later merge to bind,
+and `backend` which one (`:reactive` or `:stan`): it stores the cells of a
+`@plate` output in its own way, so what reads them is respelled for it
+(`cell_values.jl`). `returned` names the values a component returns, whose
+cells its caller reads.
 """
 Base.@nospecializeinfer function _brm_julia_values(@nospecialize(brmi::BRMI); locations=(),
-        final::Bool=false, restricted::Dict{Symbol,Any}=Dict{Symbol,Any}())
+        final::Bool=false, restricted::Dict{Symbol,Any}=Dict{Symbol,Any}(),
+        backend::Symbol=:none, returned=())
     _brm_julia_values_reads(locations)
     previous = _brm_enter_task_local!(_BRM_BINDING_SYNTAX, !final)
     try
-        return _brm_check_julia_values(brmi, locations, final, restricted)
+        return _brm_check_julia_values(brmi, locations, final, restricted, backend, returned)
     finally
         _brm_leave_task_local!(_BRM_BINDING_SYNTAX, previous)
     end
 end
 Base.@nospecializeinfer function _brm_check_julia_values(@nospecialize(brmi::BRMI),
-        @nospecialize(locations), final::Bool, restricted::Dict{Symbol,Any})
+        @nospecialize(locations), final::Bool, restricted::Dict{Symbol,Any}, backend::Symbol,
+        @nospecialize(returned))
     entries = _brm_operation_entries(brmi)
     state = _BRMJuliaValues(_brm_model_shape_probe(entries), _BRMDeclarationTable{Any}(),
         _BRMSyntaxIssue[], _BRMOperandValues(), _BRMDeclarationTable{Any}(),
-        :model, nothing, false, final, restricted)
+        :model, nothing, false, final, restricted, _brm_cell_sources(entries))
     resolved = Any[]
     for (key, op) in entries
         if op isa NamedColumn && parent(op) isa ExprColumn{<:Union{typeof(assign),typeof(~)}}
@@ -1412,6 +1422,11 @@ Base.@nospecializeinfer function _brm_check_julia_values(@nospecialize(brmi::BRM
         # `:meaning` and `:unread` issues are listed in a report alone.
         refused = filter(issue -> issue.kind === :refused || issue.kind === :law, state.issues)
         isempty(refused) || throw(ArgumentError(_brm_julia_message(refused, locations)))
+    end
+    if backend !== :none && !isnothing(state.cells)
+        read = Any[key => op for ((key, _), op) in zip(entries, resolved)]
+        marked = _brm_mark_cells(read, state.cells, state.probe, backend === :stan, returned)
+        marked === read || (resolved = Any[last(entry) for entry in marked])
     end
     all(index -> resolved[index] === last(entries[index]), eachindex(resolved)) && return brmi
     BRMI(NamedTuple{Tuple(first.(entries))}(Tuple(resolved)), getfield(brmi, :documentation))

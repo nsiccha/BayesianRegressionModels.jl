@@ -10,6 +10,18 @@ function _sb_component_reads(compiled, body)
     reads
 end
 
+# The caller reads a returned value by cell, also where Stan stores the cells as
+# matrix columns.
+function _sb_return_cells!(result, component::BRMComponent, compiled)
+    held = first.(_brm_component_cell_outputs(component, compiled.parent))
+    wrap(x) = x
+    wrap(x::Symbol) = x in held ? Expr(:call, brm_plate_cells, x) : x
+    wrap(x::Expr) = Meta.isexpr(x, :kw, 2) ? Expr(:kw, first(x.args), wrap(last(x.args))) :
+        Expr(x.head, map(wrap, x.args)...)
+    map!(wrap, result.args, result.args)
+    result
+end
+
 function _sb_submodel_rhs!(statements, data, target::Symbol,
         component::BRMComponent, call)
     instance, formals = _brm_separate_component_inputs(component,
@@ -34,9 +46,7 @@ function _sb_submodel_rhs!(statements, data, target::Symbol,
         push!(inputs, key => outer)
     end
     result = _sb_component_return(component)
-    if _brm_component_cell_output(component, instance) !== nothing
-        result.args[1] = Expr(:call, brm_plate_cells, component.result)
-    end
+    _sb_return_cells!(result, component, compiled)
     body = Expr(:block, compiled.model.model.args..., result)
     submodel = _sb_slic(body, Dict{Symbol,Any}(), compiled.model)
     keywords = Expr(:parameters, (Expr(:kw, key, value) for (key, value) in inputs)...)

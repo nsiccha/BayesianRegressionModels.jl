@@ -144,7 +144,9 @@ end
 # checks its callables when it is emitted (`_rk_model_offset_expr`).
 _rk_elementwise_call(callable) = haskey(_RK_DERIVED_BINOPS, callable) ||
     haskey(_RK_DERIVED_MATH, callable) || haskey(_RK_DERIVED_CMP, callable)
-_rk_elementwise_call(::_BRMBroadcastCall) = true
+# A broadcast over plate cells applies it to each cell instead, whose entries are
+# not the rows of its other arguments.
+_rk_elementwise_call(call::_BRMBroadcastCall) = !_brm_is_cell_call(call)
 # The builder has already selected a matrix-vector contraction (including
 # its forward reads and fitted replay). Its result lies on the matrix rows,
 # not the vector's coefficient/knots axis. Row scaling keeps a matrix shape

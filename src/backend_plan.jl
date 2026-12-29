@@ -105,7 +105,7 @@ function _brm_rebind_value(@nospecialize(x::ExprColumn), df)
         # A declaration and a read may hold separate copies of the syntax.
         # Both refer to one call and must share its new binding too.
         binding = get!(df.calls, getfield(x, :f)) do
-            _BRMComponentCall(getf(x))
+            _BRMComponentCall(getf(x); cells=_brm_call_cells(x))
         end
         return _brm_respelled_as(x, binding, args...; rebound_kwargs...)
     end

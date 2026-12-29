@@ -387,7 +387,8 @@ component-3 = [
 ]
 plate-1 = [
     "plate_capture_dependencies.jl", "plate_completed_values.jl", "plate_derived_inputs.jl",
-    "plate_derived_matrix_products.jl", "plate_direct_outputs.jl", "plate_empty_axis.jl",
+    "plate_derived_matrix_products.jl", "plate_direct_outputs.jl", "plate_dotted_axes.jl",
+    "plate_empty_axis.jl",
     "plate_for.jl", "plate_gathered_predictor.jl", "plate_grouped_outputs.jl",
     "plate_grouped_response.jl", "plate_grouping.jl", "plate_index_into.jl",
 ]

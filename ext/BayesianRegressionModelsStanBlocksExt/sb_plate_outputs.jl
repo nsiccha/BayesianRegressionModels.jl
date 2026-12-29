@@ -39,6 +39,11 @@ StanBlocks.@deffun begin
     @inline brm_plate_sum(x::int[n], idx::int[m]) = sum(x[idx])
     @inline brm_plate_sum(x::matrix[k, n], idx::int[m]) = x[:, idx] * rep_vector(1.0, size(idx))
     @inline brm_plate_sum(x::RaggedVector, idx::int[m]) = sum(x[idx])
+    # `sum(out[g])` adds the entries of one cell.
+    @inline brm_plate_sum(x::vector[n], i::int) = x[i]
+    @inline brm_plate_sum(x::int[n], i::int) = x[i]
+    @inline brm_plate_sum(x::matrix[k, n], i::int) = sum(col(x, i))
+    @inline brm_plate_sum(x::RaggedVector, i::int) = sum(x[i])
     # `reduce(vcat, out)`: the cells end to end. A fixed-width output holds one
     # cell per column, so its column-major entries are the cells in order; a
     # ragged value's memory is its cells in order.
@@ -50,6 +55,10 @@ StanBlocks.@deffun begin
     @inline brm_plate_flat(x::int[n], idx::int[m]) = x[idx]
     @inline brm_plate_flat(x::matrix[k, n], idx::int[m]) = to_vector(x[:, idx])
     @inline brm_plate_flat(x::RaggedVector, idx::int[m]) = brm_plate_flat(x[idx])
+    # Arithmetic that is Julia's only when each cell holds a number: vector
+    # cells have no method, so their model does not compile.
+    @inline brm_plate_scalars(x::vector[n]) = x
+    @inline brm_plate_scalars(x::int[n]) = x
     @inline brm_plate_cell(x::vector[n], i) = x[i]
     @inline brm_plate_cell(x::int[n], i) = x[i]
     @inline brm_plate_cell(x::matrix[k, n], i::int) = col(x, i)

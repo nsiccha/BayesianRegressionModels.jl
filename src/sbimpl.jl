@@ -1751,11 +1751,22 @@ function _sb_prior_call(x::ExprColumn, args, kwargs)
 end
 
 function _sb_prior_call(call::_BRMBroadcastCall, args, kwargs)
+    _brm_is_one_of(call.f, _brm_whole_reductions()) && throw(_sb_dotted_reduction_error(call.f))
     name, operands = _sb_julia_stan_builtin(call.f, args)
     inputs = Expr(:tuple, operands...)
     isempty(kwargs) || pushfirst!(inputs.args, Expr(:parameters,
         (Expr(:kw, key, value) for (key, value) in pairs(kwargs))...))
     Expr(:., something(name, call.f), inputs)
+end
+
+# StanBlocks runs `sum.(t)` on a list of vectors as `sum(t)`, which adds the
+# vectors to each other instead of the entries of each.
+function _sb_dotted_reduction_error(@nospecialize(f))
+    call = _brm_julia_name(f)
+    ArgumentError("SBBRMI: `$call.(v)` gives one value for each entry of `v`, and the Stan code " *
+        "BRM writes applies `$call` to all of `v` together. Of a data column, write it on a " *
+        "line of its own, `s = $call.(v)`. Otherwise write it in a cell with an index, as in " *
+        "`@plate for i in eachindex(x); s[i] = $call(v[i]); end`")
 end
 
 # StanBlocks' data phase (`forward!(::SlicModel)`) types EVERY key in the data
@@ -15485,6 +15496,19 @@ end
 _record_scalar_data!(data, sym, d::DataColumn) = (data[sym] = parent(d); nothing)
 _record_scalar_data!(args...) = nothing
 function _sb_scalar_expr(x::ExprColumn{<:_BRMBroadcastCall}, data)
+    # On plate cells it is the operator on the stored value (`cell_values.jl`).
+    if _brm_is_cell_call(getf(x))
+        f = getf(x).f
+        f === identity && return _sb_scalar_expr(only(getargs(x)), data)
+        call = _sb_scalar_expr(_brm_dotted(f, getargs(x)...), data)
+        getf(x).head.scalars || return call
+        # Every operand that holds cells must hold a number in each.
+        for (i, arg) in enumerate(getargs(x))
+            _sb_plate_output(arg, data) &&
+                (call.args[i + 1] = Expr(:call, brm_plate_scalars, call.args[i + 1]))
+        end
+        return call
+    end
     complement = isempty(getkwargs(x)) ?
         _sb_logistic_complement(getf(x), getargs(x), data) : nothing
     complement === nothing || return complement

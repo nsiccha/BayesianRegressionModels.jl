@@ -12,6 +12,93 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.199
+
+- **Breaking:** a dot on a `@plate` output whose cells hold vectors runs over
+  the cells, as in Julia, inline or under a name. Through 0.3.198, RKBRMI and
+  SBBRMI could silently read the entries of all cells end to end. For example,
+  after `pred[i] = v` in a plate, the following rules apply.
+  - On RKBRMI, `pred .* x` multiplies cell `i` by `x[i]`. If another plate
+    gives one number `level[i]` per cell, `pred .* level` and `pred ./ level`
+    could previously give a wrong density when the total number of entries
+    equalled the number of cells. **Refit those models.**
+  - `pred .+ x` with one number per cell in `x` is refused when the model is
+    built, because Julia adds no number to a vector. A matching vector per cell,
+    as in the sum of two outputs, is added cell by cell.
+  - On RKBRMI, `pred .< other`, `pred .== other` and `pred .!= other`
+    compare whole cells and give one `true` or `false` for each.
+  - A `@brm` component called as `f(pred)` receives the cells, so `v[1]` in
+    `f(v)` is the first cell. RKBRMI passed the entries, so `v[1]` was a number.
+  - A component also returns cells when it computes a new value from a plate
+    output or puts it in a named field, as in `return 2 .* p`, `return p .* x`
+    or `return (; p)`.
+    RKBRMI returned the entries, and SBBRMI stopped with an error on cells of
+    equal width. A plain `return p` gave the cells already.
+
+  For a flat response, join the entries in order with `reduce(vcat, pred)`,
+  as in `reduce(vcat, pred) .+ x` or `f(reduce(vcat, pred))`. To compute
+  inside each cell, write `scaled[i] = pred[i] .* x[i]` in a plate over
+  `eachindex(x)`. For one response vector per cell, observe it there with
+  `y[i] .~ Normal.(pred[i] .- offset[i], s)`.
+
+  Scalar cells, explicit concatenation and formulas keep their meaning.
+  Graph queries still give an output's entries.
+- In an NLME model, `q = pred` preserves the cells and their units. With
+  cell lengths 1, 2, 1 and 0, `q[3]` reads unit 3's cell. The third entry of
+  `reduce(vcat, pred)` belongs to unit 2. A missing value requires a known
+  unit. BRM can trace `2 .* reduce(vcat, pred)` when the cell lengths are
+  known, but cannot trace `reduce(vcat, 2 .* pred)` in that law.
+- **Refit** earlier models that used a vector-valued plate output in any
+  of these ways.
+  - A dotted operation combined it with more than a single shared number
+    (`pred .* x`, `pred ./ x`, `pred .+ x`, `pred .< other`), or a dotted
+    function read it (`exp.(pred)`).
+  - The model scaled, negated or renamed it (`q = 2 .* pred`, `q = -pred`,
+    `q = pred`) and read a cell or a sum (`q[1]`, `sum.(q)`, `sum(q)`,
+    `offset(sum(q))`). This includes inline expressions.
+  - On RKBRMI, a component received the output in `f(pred)`, `f(2 .* pred)`
+    or `f(sum(pred))`. Both `f(pred[1])` and `f(reduce(vcat, pred))` were right.
+  - On RKBRMI, the caller read by cell a component result that was scaled,
+    negated or returned in a named field.
+
+  The line may have had another value than Julia's, so the draws may be of
+  another model. RKBRMI fitted states and checkpoints hold the program of their
+  fit. Such a fit replays only where this version emits the same program, and is
+  refused otherwise with the request to refit. A design without any cell has
+  nothing to compute, and is not told apart. Where BRM cannot tell what a cell
+  holds, a component call is refused for old fits even if the cells hold
+  numbers. Draws of an SBBRMI model carry no program, so nothing refuses them.
+- **Refit affected SBBRMI models.** Through BRM 0.3.198, Stan code could
+  silently apply a dotted reduction to all of `v` together when a component
+  returned vectors or a likelihood or prior read them directly. With the
+  pinned StanBlocks 0.2.134, `length.(v)` gave the number of vectors for
+  each one. Three vectors of lengths 2, 1 and 3 gave 3, 3 and 3.
+  For two vectors of length two, `length.(v)` was right but `sum.(v)` and
+  `mean.(v)` combined the vectors across cells and gave a wrong density.
+  Other shapes could raise an error instead. SBBRMI now refuses these calls
+  where Stan would compute them. A separate assignment `s = sum.(t)` on a
+  data column was already correct.
+- Both backends still refuse some Julia expressions by name.
+  - RKBRMI accepts `sum.(pred)` directly in a likelihood. A dotted reduction
+    of a computed or selected value, such as `sum.(pred .* x)`, needs a
+    separate assignment. So does one entry of a comparison, `second = pick[2]`
+    after `pick = pred .== other`, or one cell of a negated output that a
+    component returns, `l = r[1]`. RKBRMI refuses a data column `s` with one
+    vector per cell in `pred .+ s` or `pred .== s`. It also refuses a comparison
+    of vector cells in an `offset` or as the condition of `ifelse`.
+  - SBBRMI refuses scaling by a value that differs by cell (`pred .* x`), a function of whole
+    cells (`sum.(pred)`), a comparison of vector cells, and matrix cells under
+    `.*` or `.^`. For arithmetic and sums the message gives the spelling in a
+    cell, which both backends have. Scaling by one number, negation, and adding
+    another output or a data column with a matching vector for each cell work,
+    and so do `sum(pred[1])` and `sum(2 .* pred)`, inline too. On what a
+    component returns, `reduce(vcat, r)` is an error when the cells have equal
+    width.
+- RKBRMI may warn that `pred .* x` on vector cells is not type stable, because
+  Julia does not infer the type of a dot over a vector of vectors. The density
+  of this product agrees with Julia's. Written in a cell, the product gives no
+  such warning and ran faster where it was measured.
+
 ## 0.3.198
 
 - Both backends accept `y[i] .~ family_by.(code[i], D1.(…), D2.(…))` in

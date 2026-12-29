@@ -10,9 +10,20 @@ _sb_julia_stan_call(::typeof(_brm_concat_members), args) = Expr(:call, brm_conca
 
 # A plate output: a cell's collected one, or one of its other indexed outputs
 # the model reads (`_brm_kernel_output_reads`; its Stan name is set afterwards).
-_sb_plate_output(x, data) = _sb_kernel_producer(x) !== nothing ||
+# So is a value computed from one by cell (`cell_values.jl`): StanBlocks keeps the
+# stored shape when it scales or adds such values. A component's input is one when
+# its call passes the cells.
+_sb_plate_output(x, data) = _sb_kernel_producer(x) !== nothing || _sb_computes_cells(x) ||
+    !isnothing(_brm_input_cells(x)) ||
     x isa NamedColumn && parent(x) isa MissingColumn &&
     name(x) in get(data, _SB_KERNEL_OUTPUT_READS_KEY, ())
+
+_sb_computes_cells(@nospecialize(_x)) = false
+_sb_computes_cells(@nospecialize(x::ExprColumn)) = _brm_is_cell_call(getf(x))
+function _sb_computes_cells(x::NamedColumn)
+    backing = parent(x)
+    backing isa ExprColumn{typeof(assign)} && _sb_computes_cells(last(getargs(backing)))
+end
 
 # The Stan call for a model-scope read of a plate output, or `nothing` when
 # `x` is not one: `out[i]`, `sum(out)`, `sum(out[idx])` and `reduce(vcat, out)`.
@@ -48,6 +59,7 @@ _sb_is_vcat(x::NamedColumn) = parent(x) isa MissingColumn && name(x) === :vcat
 _sb_plate_output_cells(x, data) = _sb_plate_output(x, data) ? (x,) : nothing
 _sb_plate_output_cells(x::ExprColumn, data) = _sb_plate_output_cells(getf(x), x, data)
 _sb_plate_output_cells(_f, _x, _data) = nothing
+_sb_plate_output_cells(f::_BRMBroadcastCall, x, _data) = _brm_is_cell_call(f) ? (x,) : nothing
 function _sb_plate_output_cells(::typeof(getindex), x, data)
     args = getargs(x)
     (length(args) == 2 && isempty(getkwargs(x)) &&
