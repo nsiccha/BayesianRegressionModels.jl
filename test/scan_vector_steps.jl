@@ -20,6 +20,7 @@
 # entries, and the first entry of number entries.
 
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
+using Random: Xoshiro
 
 # Two subjects with three and two times; two margins at each time.
 const PANEL = (;
@@ -227,4 +228,58 @@ end
     @test names == ["mu"; ["y.$k" for k in 1:2 * 3 * 2]]
     @test all(isfinite, draws)
     @test allunique(draws[2:end])
+end
+
+# RKBRMI draws the omitted response too (RKPPL 0.2.171, snag
+# leave-out-a-seri-3f610057). The data show no entry of `y`, so the program
+# keeps the dots the cell was written with, and each entry takes its shape from
+# its laws: one number, or one value per margin.
+@stestset "RKBRMI: an omitted response is drawn with the entries its dotted laws give" begin
+    series(data) = @brm data begin
+        mu ~ Normal(0, 1)
+        @plate for i in eachindex(shift)
+            @scan begin
+                y[i][1] .~ Normal.(mu .+ shift[i], 1)
+                for t in 2:steps[i]
+                    y[i][t] .~ Normal.(mu .+ 0.2 .* y[i][t - 1], 1)
+                end
+            end
+        end
+        ya ~ Normal(mu, 1)
+    end
+    mu = 0.35
+    for (shift, steps) in (([0.2, 0.3], [3, 2]), (PANEL.shift, [3, 2]),
+            ([[0.2], [0.3, 0.6, -0.4]], [1, 4]))
+        omitted = RKBRMI(series((; shift, steps, ya=[0.4, 0.1])))
+        @test coordinate_names(omitted.model.layout) == [:mu]
+        plan = BRM.rk_bound_plan(omitted)
+        roles = authored_roles(plan)
+        @test roles.observed == [:ya]
+        @test roles.generated == [:y]
+        # One stream in subject, time, margin order; each step reads the entry
+        # just drawn.
+        rng = Xoshiro(1)
+        expected = map(shift, steps) do x, n
+            entries = Any[rand.(Ref(rng), Normal.(mu .+ x, 1))]
+            for t in 2:n
+                push!(entries, rand.(Ref(rng), Normal.(mu .+ 0.2 .* last(entries), 1)))
+            end
+            entries
+        end
+        @test prepare_generated(plan)([mu], Xoshiro(1)).y == expected
+    end
+    # A series written without dots is emitted as written.
+    numbers = @brm (; shift=[0.2, 0.3], T=3, ya=[0.4, 0.1]) begin
+        mu ~ Normal(0, 1)
+        @plate for i in eachindex(shift)
+            @scan begin
+                y[i][1] ~ Normal(mu + shift[i], 1)
+                for t in 2:T
+                    y[i][t] ~ Normal(mu + 0.2 * y[i][t - 1], 1)
+                end
+            end
+        end
+        ya ~ Normal(mu, 1)
+    end
+    @test !occursin(".~", rk_main(numbers))
 end
