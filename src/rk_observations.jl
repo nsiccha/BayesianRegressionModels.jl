@@ -182,6 +182,12 @@ function _rk_split_predictors(plan, roles, emitted)
 end
 
 _rk_omitted_column(column) = column isa _BRMAbsentResponse && column.omitted
+# Whether `name` is a response the data leave out. An assignment that reads one can
+# hold the same stand-in, `out = sum.(z)` that of `z`, and is no response itself.
+function _rk_omitted_response(plan, name)
+    column = get(plan.columns, name, nothing)
+    _rk_omitted_column(column) && column.name === name
+end
 
 # Compilation of preparation must not scale with the entire BRMI source type.
 # This barrier applies only to planning; emitted numerical kernels retain their

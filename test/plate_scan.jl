@@ -312,6 +312,7 @@ const timed = @brm begin
     @plate for p in groups(subject; order=t)
         z[p] ~ AR1Normal(mu[p], 0.5, phi; time=t[p])
     end
+    total = sum.(z)
 end
 const stepped = @brm begin
     mu ~ 1 + x
@@ -320,6 +321,7 @@ const stepped = @brm begin
     @plate for p in groups(subject; order=t)
         z[p] ~ AR1Normal(mu[p], 0.5, phi)
     end
+    total = sum.(z)
 end
 const scanned = @brm begin
     mu ~ 1 + x
@@ -334,6 +336,7 @@ const scanned = @brm begin
             end
         end
     end
+    total = sum.(z)
 end
 # Subjects of three and two rows, one time step apart.
 const ROWS = (; subject=[1, 1, 1, 2, 2], t=[1, 2, 3, 1, 2], x=[-1.0, 0.5, -0.5, 1.0, 0.0],
@@ -375,6 +378,30 @@ for label in (:timed, :stepped, :scanned)
         @test length(drawn) == 400 * length(Z)
         @test abs(sum(drawn) / length(drawn)) < 5 / sqrt(length(drawn))
         @test abs(sum(abs2, drawn) / length(drawn) - 1) < 5 * sqrt(2 / length(drawn))
+
+        # What reads the series shares its draw. New rows draw the series again, at
+        # the parameters the batch holds: `phi` too, though the fit does not sample it.
+        U = [0.2 0.7; -0.1 0.4]
+        batch = rk_generated_draws(fit, U; seed=5)
+        rng = Xoshiro(5)
+        seeds = [rand(rng, UInt64) for _ in axes(U, 2)]
+        own = [draw(U[:, k], Xoshiro(seeds[k])) for k in axes(U, 2)]
+        @test rk_draw_values(fit, batch, (:total,)).total == [sum.(series(d)) for d in own]
+        new = (; subject=[1, 1, 2, 2, 2, 3], t=[1, 2, 1, 2, 3, 1],
+            x=[0.1, 0.2, 0.3, -0.4, 0.5, 0.6], ya=zeros(6))
+        totals = rk_draw_values(reprocess(fit, new), batch, (:total,)).total
+        for k in axes(U, 2)
+            stream = Xoshiro(~seeds[k])
+            phi, mean = own[k].phi, U[1, k] .+ U[2, k] .* new.x
+            expected = map([1:2, 3:5, 6:6]) do at
+                z = [rand(stream, Normal(mean[at[1]], 0.5 / sqrt(1 - phi^2)))]
+                for i in at[2:end]
+                    push!(z, rand(stream, Normal(mean[i] + phi * (z[end] - mean[i - 1]), 0.5)))
+                end
+                sum(z)
+            end
+            @test totals[k] ≈ expected
+        end
 
         # Measured, the same series is in the fit under its AR(1) density.
         measured = RKBRMI(model(merge(rows, (; z=Z))))

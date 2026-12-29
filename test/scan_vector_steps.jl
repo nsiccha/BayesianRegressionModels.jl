@@ -268,6 +268,25 @@ end
         end
         @test prepare_generated(plan)([mu], Xoshiro(1)).y == expected
     end
+    # One entry of its own, outside a `@scan`: each cell holds that entry alone
+    # (RKPPL 0.2.180, snag omitted-dotted-v-4a71c883).
+    single(data) = @brm data begin
+        mu ~ Normal(0, 1)
+        @plate for i in eachindex(shift)
+            y[i][1] .~ Normal.(mu .+ shift[i], 1)
+        end
+        ya .~ Normal.(mu, 1)
+    end
+    for shift in ([0.2, 0.3], PANEL.shift, [[0.2], [0.3, 0.6, -0.4]])
+        omitted = RKBRMI(single((; shift, ya=[0.4, 0.1])))
+        plan = BRM.rk_bound_plan(omitted)
+        roles = authored_roles(plan)
+        @test roles.observed == [:ya]
+        @test roles.generated == [:y]
+        rng = Xoshiro(1)
+        expected = [[rand.(Ref(rng), Normal.(mu .+ x, 1))] for x in shift]
+        @test prepare_generated(plan)([mu], Xoshiro(1)).y == expected
+    end
     # A series written without dots is emitted as written.
     numbers = @brm (; shift=[0.2, 0.3], T=3, ya=[0.4, 0.1]) begin
         mu ~ Normal(0, 1)
