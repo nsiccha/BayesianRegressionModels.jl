@@ -564,6 +564,26 @@ total_or_cell(v) = length(v) > 9 ? v : sum(v)
     @test moved(rk, 4) == 1:4
     @test attribution(lowered(longer, (:(loc = sum.(pred)),), ordinary)) ==
         ([:y => 1:4], Symbol[])
+    # The value of each unit alone, from the query that computes only that unit's rows.
+    # Every unit has one row, whose cell has 3, 2, 4 or 1 entries, all equal.
+    let rk = lowered(longer, (:(loc = sum.(pred)),), ordinary), v = view(rk)
+        point = [0.1 + 0.07k for k in eachindex(v.coordinates)]
+        at(name) = point[only(findall(==(Symbol(name)), v.coordinates))]
+        sd = exp(point[only(findall(==(:subject_scale), v.role))])
+        eta = [at("pop_eta.beta_pop.1") + at("pop_eta.beta_pop.2") * longer.x[i] +
+            sd * point[only(v.subject_coordinates[i])] for i in 1:4]
+        expected = [logpdf(Normal(n * eta[i], exp(at("sigma"))), longer.y[i])
+            for (i, n) in enumerate((3, 2, 4, 1))]
+        @test BRM._rk_pointwise_values(BRM._rk_pointwise_query(rk), point).y ≈ expected
+        partitioned = BRM._rk_nlme_partitioned(rk, v)
+        queries = BRM._brm_nlme_cell_queries(rk,
+            BRM._brm_nlme_subject_cells(rk, v, attribution(rk)...), partitioned, point)
+        units = BRM._brm_nlme_partition_queries(rk, queries, v, point, partitioned;
+            prepared=point)
+        @test units.labels == Set(1:4)
+        alone = [BRM._rk_nlme_partition_value(units.query, point, i) for i in 1:4]
+        @test alone ≈ expected
+    end
     # What is not known to give one number per cell is refused for a missing value, and
     # measured for an observation. One that no unit's draw moves counts for the first unit.
     for lines in ((:(loc = total_or_cell.(pred)),), (:(q = pred .* x), :(loc = sum.(q))))
