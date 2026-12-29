@@ -3,7 +3,9 @@ using Test, ReactiveKernels, ReactiveKernelsCpp
 include("testset_filter.jl")
 
 function run_rk_cpp_fixture(name, output_env; clang="clang++-21", opt="opt-21")
-    fixture = joinpath(pkgdir(ReactiveKernels), "benchmark", name, "check.jl")
+    # The benchmarks live at the repository root, above packages/ReactiveKernels.
+    root = dirname(dirname(pkgdir(ReactiveKernels)))
+    fixture = joinpath(root, "benchmark", name, "check.jl")
     @test isfile(fixture)
     plugin = get(ENV, "RK_CPP_ENZYME_PLUGIN", "")
     if isempty(plugin)

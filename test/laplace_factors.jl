@@ -82,7 +82,14 @@ end
         H = Symmetric(Matrix(D + B' * W * B))
         factor = BRM._brm_spl_augmented_factor(BRM._brm_spl_augmented_matrix(D, B, W), n)
         @test factor.positive_definite
-        @test factor.logdet ≈ logdet(H) atol=1e-6
+        # At high curvature, forming and factoring H in Float64 can cost
+        # more than the tolerance. Use the same stored blocks as the solver.
+        reference = setprecision(BigFloat, 256) do
+            J = BigFloat.(Matrix(B))
+            A = BigFloat.(Matrix(D)) + J' * BigFloat.(Matrix(W)) * J
+            logdet(cholesky(Symmetric(A)))
+        end
+        @test factor.logdet ≈ reference atol=1e-6
         b = H * x
         v = factor \ b
         @test norm(b - H * v) <= 1e-14 * norm(b)

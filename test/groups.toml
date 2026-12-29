@@ -17,6 +17,10 @@ summary-loading = [
 laplace-start-imports = [
     "laplace_start_imports.jl",
 ]
+# Check loading Profile before ReactiveKernels imports it.
+image-programs = [
+    "image_programs.jl",
+]
 revise-ar1 = [
     "revise_ar1.jl",
 ]
@@ -30,7 +34,10 @@ extensions = [
     "fitting_dependency_diagnostics.jl", "stanblocks_boundary.jl", "sb_external_extensions.jl",
 ]
 cpp = [
-    "rk_cpp_cells.jl", "rk_cpp_data.jl", "rk_rw_data.jl", "rk_binary_link_tails.jl",
+    "rk_cpp_cells.jl", "rk_cpp_data.jl", "rk_rw_data.jl",
+]
+flatppl = [
+    "flatppl_forms.jl", "flatppl_family_by.jl", "flatppl_series.jl", "gmrf_vecchia_flatppl.jl",
 ]
 js = [
     "hsgp_basis_js.jl", "hsgp_options.jl", "hsgp_at.jl",
@@ -108,7 +115,7 @@ jax-docs = [
     "docs_ou_backends.jl", "docs_wastewater_backends.jl",
 ]
 jax = [
-    "rk_jax.jl", "jax_module_driver_pytree.jl", "rk_jax_reproduce_driver.jl",
+    "rk_jax.jl", "jax_module_driver_pytree.jl", "rk_jax_reproduce_driver.jl", "rk_binary_link_tails.jl",
 ]
 estimation = [
     "nlme_estimation_ext.jl",
@@ -282,7 +289,8 @@ svi-fit-2 = [
     "nlme_svi_device_state.jl", "nlme_svi_footprint.jl", "nlme_svi_geometry.jl",
     "nlme_svi_heavy_tails.jl", "nlme_svi_linear_coupling.jl", "nlme_svi_missing_entries.jl",
     "nlme_svi_optimizer.jl",
-    "nlme_svi_ownership_algebra.jl", "nlme_svi_rank_step.jl", "nlme_svi_regroup_algebra.jl",
+    "nlme_svi_ownership_algebra.jl", "nlme_svi_pending_centering.jl",
+    "nlme_svi_rank_step.jl", "nlme_svi_regroup_algebra.jl",
 ]
 svi-fit-3 = [
     "nlme_svi_reoptimize.jl", "nlme_svi_reoptimize_step.jl", "nlme_svi_running.jl",
@@ -569,7 +577,8 @@ formula-3 = [
 ]
 families-1 = [
     "affine_distributions.jl", "composition_family.jl", "coordinates_axis_order.jl",
-    "exported_families.jl", "family_by.jl", "family_by_start.jl", "family_surfaces.jl",
+    "exported_families.jl", "family_by.jl", "family_by_bounded_laws.jl",
+    "family_by_start.jl", "family_surfaces.jl",
     "heterogeneous_mixtures.jl", "inverse_gaussian_family.jl", "logit_link_guard.jl",
     "mixture_evidence.jl",
 ]
@@ -616,7 +625,7 @@ models-2 = [
 models-3 = [
     "factor_reference_values.jl", "field_access.jl", "fitted_constants.jl", "forward_reads.jl",
     "generated_names.jl", "generative_plan.jl", "glm_fusion.jl", "hidden_markov.jl",
-    "historical_inventory_translate.jl", "hurdle_poisson.jl", "hypot.jl", "image_programs.jl",
+    "historical_inventory_translate.jl", "hurdle_poisson.jl", "hypot.jl",
 ]
 models-4 = [
     "indexed_transforms.jl", "lhs_broadcast.jl", "likelihood_weights.jl", "merge_models.jl",
@@ -849,7 +858,7 @@ files = [
     "nlme_svi_producer_audit.jl", "nlme_svi_rare_kind_fixture.jl", "nlme_svi_ridge_fixture.jl",
     "nlme_svi_streaming_fixture.jl", "nlme_svi_streaming_process.jl", "nlme_unit_checks.jl",
     "online_centering_fixture.jl", "rk_append_worker.jl", "rk_bounded_fixtures.jl",
-    "rk_cdar_fixture.jl", "rk_constrained_scalars.jl", "rk_consumer_support.jl",
+    "keyed_members_fixture.jl", "rk_cdar_fixture.jl", "rk_constrained_scalars.jl", "rk_consumer_support.jl",
     "rk_cpp_fixture.jl", "rk_density.jl", "rk_fitted_image_checks.jl", "rk_graph_value.jl",
     "rk_jax_parity.jl", "rk_law_cell_fixture.jl", "rk_program_text.jl", "rk_replay_support.jl",
     "rk_smooth_replay_models.jl", "rk_source_roundtrip.jl", "rk_structured_fixture.jl",

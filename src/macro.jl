@@ -5265,6 +5265,17 @@ _brm_open_endpoint(value::Expr, endpoint) = Meta.isexpr(value, :call, 2) &&
     (first(value.args) === :- ? _brm_open_endpoint(last(value.args), -endpoint) :
      first(value.args) === :+ && _brm_open_endpoint(last(value.args), endpoint))
 
+# A lower bound of `Inf` or an upper one of `-Inf` leaves a law no values. Only
+# refuse here: a bound rewritten in a shared plan would change the RK program a
+# stored fit is matched against.
+function _brm_refuse_empty_bounds(lower, upper, law)
+    for (side, bound, empty) in (("lower", lower, Inf), ("upper", upper, -Inf))
+        _brm_open_endpoint(bound, empty) && error(
+            "$law $side bound is `$empty`, which leaves no values; write `nothing` " *
+            "for an open side")
+    end
+end
+
 Base.@nospecializeinfer function _expand_nested_predictor_formulas(
         @nospecialize(operations::NamedTuple))
     brmi = BRMI(operations)

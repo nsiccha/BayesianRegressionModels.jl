@@ -291,6 +291,13 @@ Base.rand(rng::Random.AbstractRNG, d::_BRMFamilyByLaw) = _brm_family_by_draw(rng
 
 # ---- Responses ----------------------------------------------------------------
 
+# Both RK extensions need the same check and the same function identities,
+# whichever extension loads first. The native methods in rk_distribution_graphs.jl
+# raise a NumericalFailure. FlatPPL has no exceptions.
+@_brm_source _valid_nb2_parameter(x) = isfinite(x) && x > zero(x)
+function _rk_nb2_mu end
+function _rk_nb2_phi end
+
 # The RK extension can supply the same density as an explicit kernel graph.
 _rk_family_by_response_source!(defs, bindings, entry, ports, laws, kind, weight) = nothing
 
@@ -355,9 +362,13 @@ function _rk_family_by_observation!(defs, bindings, taken, observation,
     # `truncated(Normal(m, s), lo, hi)`) is built in the function too; every
     # other argument is a port of the row.
     function law!(law, stem)
+        law = _rk_family_by_positional_bounds(law)
         isempty(law.kwargs) || error(
             "RK backend: response `$name ~ family_by(…)`: write `$(law.callable)`'s " *
             "arguments positionally")
+        law.callable in (truncated, censored) && length(law.args) == 3 &&
+            _brm_refuse_empty_bounds(law.args[2], law.args[3],
+                "RK backend: response `$name ~ family_by(…)` `$(law.callable)`")
         arguments = map(enumerate(law.args)) do (j, arg)
             _rk_family_by_nested_law(arg) ? law!(arg, "$(stem)_$j") :
                 (value = port!("$(stem)_$j", arg); (value, value))
@@ -394,6 +405,13 @@ function _rk_family_by_observation!(defs, bindings, taken, observation,
     _rk_ast_dotted(:LogDensity, density, actuals...)
 end
 
+# `truncated(D; lower, upper)` with its bounds by position.
+_rk_family_by_positional_bounds(law) =
+    law.callable in (truncated, censored) && length(law.args) == 1 && !isempty(law.kwargs) &&
+    all(in((:lower, :upper)), keys(law.kwargs)) ? _BRMPreparedExpr(law.callable,
+        (only(law.args), get(law.kwargs, :lower, nothing), get(law.kwargs, :upper, nothing)),
+        (;)) : law
+
 _rk_family_by_nested_law(arg) = arg isa _BRMPreparedExpr && (arg.callable isa Type &&
     arg.callable <: Distribution || arg.callable in (truncated, censored))
 
@@ -401,13 +419,23 @@ _rk_family_by_nested_law(arg) = arg isa _BRMPreparedExpr && (arg.callable isa Ty
 # the response the same way. The cell computes the code and each law's
 # argument values, as it computes any law's (`_rk_kernel_observation_distribution`
 # reads them back); `shape` keeps the laws, each a constructor and its
-# arguments, `nothing` for a value the cell computes.
+# arguments, `nothing` for a value the cell computes. A `truncated` or
+# `censored` law is one over its base law and bounds, `:open` for a side without
+# one.
 function _rk_kernel_family_by_values(scope, values, kernel)
     length(values) >= 2 && !any(v -> Meta.isexpr(v, (:parameters, :kw)), values) || error(
         "RK backend: kernel `$kernel` `family_by(code, D1, D2, …)` takes a code and " *
         "its laws, positionally")
     leaves = Any[first(values)]
+    bound(value) = value === nothing ? :open : (push!(leaves, value); nothing)
     function node(law, top)
+        kind = top && Meta.isexpr(law, :call) ? _rk_kernel_bounded_kind(
+            _rk_kernel_observation_callee(scope, law, kernel)) : nothing
+        if kind in (:truncated, :censored)
+            base, sides = _rk_kernel_observation_law(scope, law, kernel)
+            return (kind === :truncated ? truncated : censored,
+                (node(base, true), bound(sides.lower), bound(sides.upper)))
+        end
         Meta.isexpr(law, :call) && !any(v -> Meta.isexpr(v, (:parameters, :kw)), law.args) ||
             error("RK backend: kernel `$kernel` `family_by` law `$law` must be a " *
                   "distribution call with positional arguments")
@@ -436,7 +464,7 @@ end
 function _rk_kernel_family_by_distribution(shape, arguments)
     position = 0
     take() = arguments[position += 1]
-    build(node) = node === nothing ? take() :
+    build(node) = node === nothing ? take() : node === :open ? nothing :
         _BRMPreparedExpr(first(node), Tuple(build(child) for child in last(node)), (;))
     code = take()
     laws = Tuple(build(law) for law in shape)

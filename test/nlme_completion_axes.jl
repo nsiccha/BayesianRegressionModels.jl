@@ -262,3 +262,584 @@ end
     end
     @test_throws BRM.BRMNLMEViewError brm_nlme_model(RKBRMI(coupled_model(d)); ad_backend=NLME_AD)
 end
+
+# A cell's result belongs to the units whose draws its inputs have, row by row. A
+# predictor of a table that has as many rows as the data by chance says nothing on it.
+@stestset "a plate's result has the rows of its unit draws" begin
+    pos = [5, 6, 7, 8, 1, 2, 3, 4, 13, 14, 15, 16, 9, 10, 11, 12]
+    d = (; region=repeat(1:4, inner=4), x=randn(Xoshiro(2), 16), w=randn(Xoshiro(3), 16),
+        y=randn(Xoshiro(4), 16), scale=1 .+ rand(Xoshiro(5), 16), pos, device=pos,
+        a=(a = Vector{Union{Missing,Float64}}(randn(Xoshiro(7), 16)); a[[3, 7, 14]] .= missing; a))
+    owners(m, name) = only(last(o) for o in m.attribution if first(o) === name)
+    fitted_model(model) = brm_nlme_model(RKBRMI(model; completions=:noncentered);
+        ad_backend=NLME_AD, subject_group=:region)
+    function check(model, name, expected)
+        m = fitted_model(model)
+        @test owners(m, name) == expected
+        check_unit_problems(m, Xoshiro(50))
+        m
+    end
+    check((@brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(eta)
+            pred[i] = tanh(eta[i]) * scale[i]
+        end
+        y .~ Normal.(pred .+ dev[device], sigma)
+    end), :y, d.region)
+    # Read through an index, the cells are the index's.
+    check((@brm d begin
+        sigma ~ Exponential(1)
+        mu ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(eta)
+            pred[i] = tanh(eta[i]) * scale[i]
+        end
+        y .~ Normal.(pred[pos] .+ mu[pos], sigma)
+    end), :y, d.region[pos])
+    # The missing entries of a column whose law reads the cells are their units'.
+    m = check((@brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(eta)
+            pred[i] = tanh(eta[i]) * scale[i]
+        end
+        mi(a) .~ Normal.(pred .+ dev[device], 1.0)
+        y .~ Normal.(a, sigma)
+    end), :y, d.region)
+    entries = findall(startswith("a.") ∘ string, m.view.coordinates)
+    @test m.view.subject[entries] == d.region[[3, 7, 14]]
+    # A plate over the devices has no unit draws, so it is no reason to refuse the model.
+    check((@brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(dev)
+            shift[i] = tanh(dev[i])
+        end
+        y .~ Normal.(eta .+ shift[device], sigma)
+    end), :y, d.region)
+end
+
+# A cell that picks its own row of the unit draws has that row's unit. Neither the order
+# of the data nor another index of the law says so, and where the row cannot be traced
+# an observation is measured and the law of missing values refused.
+@stestset "a plate's cell picks its own row of the unit draws" begin
+    pos = [5, 6, 7, 8, 1, 2, 3, 4, 13, 14, 15, 16, 9, 10, 11, 12]
+    back = reverse(1:16)
+    with_gaps(rows) = (v = Vector{Union{Missing,Float64}}(randn(Xoshiro(7), 16));
+        v[rows] .= missing; v)
+    d = (; region=repeat(1:4, inner=4), x=randn(Xoshiro(2), 16), w=randn(Xoshiro(3), 16),
+        y=randn(Xoshiro(4), 16), scale=1 .+ rand(Xoshiro(5), 16), pos, device=pos, back,
+        a=with_gaps([3, 7, 14]), t=with_gaps([1, 2]))
+    own = d.region[back]
+    lowered(model) = RKBRMI(model; completions=:noncentered)
+    view(rk) = brm_nlme_view(rk; subject_group=:region)
+    function traced(rk)
+        v = view(rk)
+        BRM._brm_nlme_row_subjects(rk, BRM._brm_nlme_row_units(v), (:region,), ())
+    end
+    subjects(v, name) = v.subject[findall(startswith("$name.") ∘ string, v.coordinates)]
+    observed(law) = traced(lowered(law(d))).observations[:y]
+    @test observed(d -> @brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(scale)
+            pred[i] = tanh(eta[back[i]]) * scale[i]
+        end
+        y .~ Normal.(pred .+ dev[device], sigma)
+    end) == own
+    # Both parts are read at `pos`, which says nothing on the rows inside the cells.
+    @test observed(d -> @brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(scale)
+            pred[i] = tanh(eta[back[i]]) * scale[i]
+        end
+        y .~ Normal.(pred[pos] .+ dev[pos], sigma)
+    end) == own[pos]
+    @test observed(d -> @brm d begin
+        sigma ~ Exponential(1)
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(scale)
+            pred[i] = tanh(eta[back[i]]) * scale[i]
+        end
+        y .~ Normal.(pred[pos], sigma)
+    end) == own[pos]
+    # The missing entries belong to the units of the rows the cells pick.
+    rk = lowered(@brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(scale)
+            pred[i] = tanh(eta[back[i]]) * scale[i]
+        end
+        mi(a) .~ Normal.(pred .+ dev[device], 1.0)
+        y .~ Normal.(a, sigma)
+    end)
+    @test subjects(view(rk), :a) == own[[3, 7, 14]] == [4, 3, 1]
+    check_unit_problems(brm_nlme_model(rk; ad_backend=NLME_AD, subject_group=:region),
+        Xoshiro(51))
+    # An index computed in the cell is not traced: `y` is measured ...
+    rk = lowered(@brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(scale)
+            pred[i] = tanh(eta[17 - pos[i]]) * scale[i]
+        end
+        y .~ Normal.(pred .+ dev[device], sigma)
+    end)
+    @test traced(rk).observations[:y] === missing
+    m = brm_nlme_model(rk; ad_backend=NLME_AD, subject_group=:region)
+    @test only(last(o) for o in m.attribution if first(o) === :y) == d.region[17 .- pos]
+    check_unit_problems(m, Xoshiro(52))
+    # ... and a law of missing values is refused, also next to a traced part.
+    untraced(law) = view(lowered(law(d)))
+    @test_throws r"`mi\(a\)`: the subjects of its entries are unknown.*`pred` reads `eta`" untraced(
+        d -> @brm d begin
+            sigma ~ Exponential(1)
+            eta ~ 1 + x + (1 | region)
+            @plate for i in eachindex(scale)
+                pred[i] = tanh(eta[17 - pos[i]]) * scale[i]
+            end
+            mi(a) .~ Normal.(pred .+ eta, 1.0)
+            y .~ Normal.(a, sigma)
+        end)
+    # What the message says to write instead.
+    @test subjects(untraced(d -> @brm d begin
+        sigma ~ Exponential(1)
+        eta ~ 1 + x + (1 | region)
+        picked = eta[back]
+        @plate for i in eachindex(scale)
+            pred[i] = tanh(picked[i]) * scale[i]
+        end
+        mi(a) .~ Normal.(pred, 1.0)
+        y .~ Normal.(a, sigma)
+    end), :a) == [4, 3, 1]
+    # A table of devices stays one next to a plate over the devices without unit draws.
+    rk = lowered(@brm d begin
+        sigma ~ Exponential(1)
+        dev ~ 1 + w
+        eta ~ 1 + x + (1 | region)
+        mi(t) .~ Normal(0, 1)
+        @plate for i in eachindex(dev)
+            shift[i] = tanh(dev[i])
+        end
+        y .~ Normal.(eta .+ t[device] .+ shift[device], sigma)
+    end)
+    @test all(iszero, subjects(view(rk), :t))
+    @test traced(rk).observations[:y] == d.region
+end
+
+# The unit of `region` whose draws move each of the `n` densities of `y`.
+function moved(rk, n)
+    view, query = brm_nlme_view(rk; subject_group=:region), BRM._rk_pointwise_query(rk)
+    densities(u) = copy(collect(BRM._rk_pointwise_values(query, u).y))
+    u = [0.1 + 0.01k for k in eachindex(view.coordinates)]
+    base, unit = densities(u), zeros(Int, n)
+    for (g, block) in enumerate(view.subject_coordinates), j in block
+        startswith(string(view.coordinates[j]), "a.") && continue
+        shifted = copy(u)
+        shifted[j] += 0.3
+        unit[findall(densities(shifted) .!= base)] .= g
+    end
+    unit
+end
+
+# Four cells that hold 2, 0, 1 and 1 entries have as many entries as cells. Only what
+# the cells compute says whether an entry is a cell. `@brm` refuses such cells as an
+# argument of a law; an assignment like `loc = pred .+ x` reads them laid end to end.
+# ReactiveKernels does not compute such a `loc` for one unit alone, so only the view
+# is checked for these cells, against the densities that move with each unit's draw.
+two_entries(x) = [x, x]
+@stestset "the entries of a plate's cells are not counted as cells" begin
+    d = (; region=1:4, x=[0.3, -0.2, 0.5, 0.1], y=[0.2, -0.4, 0.1, 0.6],
+        t=[[1.0, 1.5], Float64[], [0.5], [2.0]], a=[0.4, missing, -0.3, 0.8])
+    lowered(model) = RKBRMI(model; completions=:noncentered)
+    function traced(rk)
+        v = brm_nlme_view(rk; subject_group=:region)
+        v, BRM._brm_nlme_row_subjects(rk, BRM._brm_nlme_row_units(v), (:region,), ())
+    end
+    entry(v) = only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)])
+    vectors = lowered(@brm d begin
+        sigma ~ Exponential(1)
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(eta)
+            pred[i] = eta[i] .* t[i]
+        end
+        loc = pred .+ x
+        mi(a) .~ Normal.(loc, 1.0)
+        y .~ Normal.(loc .+ a, sigma)
+    end)
+    @test_throws "model code follows Julia" lowered(@brm d begin
+        sigma ~ Exponential(1)
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(eta)
+            pred[i] = eta[i] .* t[i]
+        end
+        y .~ Normal.(pred, sigma)
+    end)
+    v, owned = traced(vectors)
+    @test entry(v) == 1
+    @test owned.observations[:y] == moved(vectors, 4) == [1, 1, 3, 4]
+    numbers = lowered(@brm d begin
+        sigma ~ Exponential(1)
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(eta)
+            pred[i] = eta[i] * (1 + sum(t[i]))
+        end
+        loc = pred .+ x
+        mi(a) .~ Normal.(loc, 1.0)
+        y .~ Normal.(loc .+ a, sigma)
+    end)
+    v, owned = traced(numbers)
+    @test entry(v) == 2
+    @test owned.observations[:y] == moved(numbers, 4) == 1:4
+    m = brm_nlme_model(numbers; ad_backend=NLME_AD, subject_group=:region)
+    @test only(last(o) for o in m.attribution if first(o) === :y) == 1:4
+    check_unit_problems(m, Xoshiro(53))
+    # The code of a cell that calls a function giving a vector does not show how many
+    # entries it has: the units of `y` are left to be measured.
+    longer = (; d..., y=[0.2, -0.4, 0.1, 0.6, 0.3, -0.1, 0.5, 0.0], w=0.1 .* (1:8))
+    unknown = lowered(@brm longer begin
+        sigma ~ Exponential(1)
+        eta ~ 1 + x + (1 | region)
+        @plate for i in eachindex(eta)
+            pred[i] = two_entries(eta[i])
+        end
+        loc = pred .+ w
+        y .~ Normal.(loc, sigma)
+    end)
+    @test traced(unknown)[2].observations[:y] === missing
+    @test moved(unknown, 8) == repeat(1:4, inner=2)
+end
+
+# `sum.(pred)` calls `sum` once for each cell and has one row per cell, whatever the
+# cells' lengths. `reduce(vcat, pred)` has one row per entry.
+weighted_total(v; weight) = weight * sum(v)
+scaled_total(v, by, scale) = by * scale * sum(v)
+total_or_cell(v) = length(v) > 9 ? v : sum(v)
+@stestset "a dotted call over a plate has a row per cell and a joined plate one per entry" begin
+    d = (; region=1:4, x=[0.3, -0.2, 0.5, 0.1], y=[0.2, -0.4, 0.1, 0.6],
+        t=[[1.0], [1.0, 2.0], [1.0], Float64[]], a=[0.4, 0.8, missing, -0.3])
+    longer = (; d..., t=[ones(3), ones(2), ones(4), ones(1)])
+    cells = (:(eta ~ 1 + x + (1 | region)), :(@plate for i in eachindex(eta)
+        pred[i] = eta[i] .* t[i]
+    end))
+    gap = (:(mi(a) .~ Normal.(loc, 1.0)), :(y .~ Normal.(loc .+ a, sigma)))
+    ordinary = (:(y .~ Normal.(loc, sigma)),)
+    model(d, lines, law) = Base.invokelatest(brm(
+        Expr(:block, :(sigma ~ Exponential(1)), cells..., lines..., law...);
+        mod=@__MODULE__), d)
+    lowered(d, lines, law) = RKBRMI(model(d, lines, law); completions=:noncentered)
+    view(rk) = brm_nlme_view(rk; subject_group=:region)
+    entry(v) = only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)])
+    function attribution(rk)
+        v = view(rk)
+        point = [0.1 + 0.01k for k in eachindex(v.coordinates)]
+        BRM._brm_nlme_attribution(rk, v, BRM._rk_pointwise_query(rk), point)
+    end
+    # The draw of the empty cell's unit moves nothing. Entries and cells are both four.
+    per_cell, per_entry = [1, 2, 3, 0], [1, 2, 2, 3]
+    for (units, lines) in ((per_cell, (:(loc = sum.(pred)),)),
+            (per_cell, (:(loc = scaled_total.(pred, eta, sigma)),)),
+            (per_cell, (:(loc = weighted_total.(pred; weight=2.0)),)),
+            (per_cell, (:(loc = weighted_total.(pred; weight=sigma)),)),
+            (per_cell, (:(q = sum.(pred)), :(loc = identity.(q)))),
+            (per_entry, (:(loc = reduce(vcat, pred)),)),
+            (per_entry, (:(q = reduce(vcat, pred)), :(loc = identity.(q)))))
+        rk = lowered(d, lines, gap)
+        @test entry(view(rk)) == units[3]
+        @test moved(rk, 4) == units
+    end
+    @test attribution(lowered(d, (:(loc = sum.(pred)),), ordinary)) == ([:y => 1:4], Symbol[])
+    # Ten entries in four cells.
+    rk = lowered(longer, (:(loc = sum.(pred)),), gap)
+    @test entry(view(rk)) == 3
+    @test moved(rk, 4) == 1:4
+    @test attribution(lowered(longer, (:(loc = sum.(pred)),), ordinary)) ==
+        ([:y => 1:4], Symbol[])
+    # The value of each unit alone, from the query that computes only that unit's rows.
+    # Every unit has one row, whose cell has 3, 2, 4 or 1 entries, all equal. Before
+    # ReactiveKernels 0.2.434 the first law stopped with an error, and the plate used the
+    # first entry of each cell instead of the sum, without an error.
+    in_plate = (:(@plate for i in eachindex(loc)
+        y[i] ~ Normal(loc[i], sigma)
+    end),)
+    for law in (ordinary, in_plate)
+        rk = lowered(longer, (:(loc = sum.(pred)),), law)
+        v = view(rk)
+        point = [0.1 + 0.07k for k in eachindex(v.coordinates)]
+        at(name) = point[only(findall(==(Symbol(name)), v.coordinates))]
+        sd = exp(point[only(findall(==(:subject_scale), v.role))])
+        eta = [at("pop_eta.beta_pop.1") + at("pop_eta.beta_pop.2") * longer.x[i] +
+            sd * point[only(v.subject_coordinates[i])] for i in 1:4]
+        expected = [logpdf(Normal(n * eta[i], exp(at("sigma"))), longer.y[i])
+            for (i, n) in enumerate((3, 2, 4, 1))]
+        @test BRM._rk_pointwise_values(BRM._rk_pointwise_query(rk), point).y ≈ expected
+        partitioned = BRM._rk_nlme_partitioned(rk, v)
+        queries = BRM._brm_nlme_cell_queries(rk,
+            BRM._brm_nlme_subject_cells(rk, v, attribution(rk)...), partitioned, point)
+        units = BRM._brm_nlme_partition_queries(rk, queries, v, point, partitioned;
+            prepared=point)
+        @test units.labels == Set(1:4)
+        alone = [BRM._rk_nlme_partition_value(units.query, point, i) for i in 1:4]
+        @test alone ≈ expected
+    end
+    # What is not known to give one number per cell is refused for a missing value, and
+    # measured for an observation. One that no unit's draw moves counts for the first unit.
+    for lines in ((:(loc = total_or_cell.(pred)),), (:(q = pred .* x), :(loc = sum.(q))))
+        @test_throws r"`mi\(a\)`: the subjects of its entries are unknown.*reads cells of a" view(
+            lowered(d, lines, gap))
+    end
+    @test attribution(lowered(d, (:(loc = total_or_cell.(pred)),), ordinary)) ==
+        ([:y => [1, 2, 3, 1]], [:y])
+end
+
+# With cells of 1, 2, 1 and 0 entries, cell 3 is unit 3's and entry 3 of the joined cells
+# unit 2's. Behind another name or in a component an index may read either.
+@brm function third_of(v)
+    out = v[3]
+    return out
+end
+@brm function third_total(v)
+    @plate for i in eachindex(v)
+        s[i] = sum(v[i])
+    end
+    return s[3]
+end
+@brm function unit_cells(e, t)
+    @plate for i in eachindex(e)
+        s[i] = e[i] .* t[i]
+    end
+    return s
+end
+@brm function renamed_cells(e, t)
+    @plate for i in eachindex(e)
+        s[i] = e[i] .* t[i]
+    end
+    out = s
+    return out
+end
+@brm function same_cells(v)
+    return v
+end
+@stestset "an index into a plate's cells has one unit only where the read is known" begin
+    d = (; region=1:4, x=[0.3, -0.2, 0.5, 0.1], y=[0.2, -0.4, 0.1, 0.6],
+        t=[[1.0], [1.0, 2.0], [1.0], Float64[]], a=[0.4, 0.8, missing, -0.3])
+    cells = :(@plate for i in eachindex(eta)
+        pred[i] = eta[i] .* t[i]
+    end)
+    numbers = :(@plate for i in eachindex(eta)
+        num[i] = eta[i] * (1 + sum(t[i]))
+    end)
+    gap = (:(mi(a) .~ Normal.(loc, 1.0)), :(y .~ Normal.(loc .+ a, sigma)))
+    ordinary = (:(y .~ Normal.(loc, sigma)),)
+    lowered(lines, law) = RKBRMI(Base.invokelatest(brm(Expr(:block,
+            :(sigma ~ Exponential(1)), :(eta ~ 1 + x + (1 | region)), lines..., law...);
+            mod=@__MODULE__), d); completions=:noncentered)
+    view(rk) = brm_nlme_view(rk; subject_group=:region)
+    entry(v) = only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)])
+    function attribution(rk)
+        v = view(rk)
+        point = [0.1 + 0.01k for k in eachindex(v.coordinates)]
+        BRM._brm_nlme_attribution(rk, v, BRM._rk_pointwise_query(rk), point)
+    end
+    joined, alias = :(flat = reduce(vcat, pred)), :(q = pred)
+    at3 = :(loc = level .+ x)
+    # One unit for all rows, the measured rows of `a` included.
+    for (unit, lines) in ((3, (cells, :(loc = pred[3] .+ x))),
+            (2, (cells, joined, :(loc = flat[3] .+ x))),
+            (2, (cells, joined, :(level ~ third_of(flat)), at3)),
+            (3, (cells, :(level ~ third_total(pred)), at3)),
+            (3, (:(level ~ unit_cells(eta, t)), :(loc = level[3] .+ x))),
+            (3, (:(level ~ renamed_cells(eta, t)), :(loc = level[3] .+ x))),
+            (3, (numbers, :(q = num), :(loc = q[3] .+ x))),
+            (3, (numbers, :(level ~ third_of(num)), at3)))
+        rk = lowered(lines, gap)
+        @test entry(view(rk)) == unit
+        @test moved(rk, 4) == fill(unit, 4)
+        @test attribution(rk) == ([:a_obs => fill(unit, 3), :y => fill(unit, 4)], Symbol[])
+    end
+    for (unit, lines) in ((3, (cells, :(loc = pred[3] .+ x))),
+            (2, (cells, joined, :(loc = flat[3] .+ x))))
+        @test attribution(lowered(lines, ordinary)) == ([:y => fill(unit, 4)], Symbol[])
+    end
+    # Not known to be a cell: the missing value is refused, `y` is measured. A component's
+    # plate gets the cells of `pred`, but the entries of `q`.
+    for (units, lines) in ((fill(2, 4), (cells, alias, :(loc = q[3] .+ x))),
+            (fill(2, 4), (cells, :(level ~ third_of(pred)), at3)),
+            (fill(2, 4), (cells, alias, :(level ~ third_total(q)), at3)),
+            (fill(2, 4), (cells, :(level ~ same_cells(pred)), :(loc = level[3] .+ x))),
+            ([1, 2, 2, 3], (cells, alias, :(@plate for i in eachindex(eta)
+                loc[i] = sum(q[i])
+            end))))
+        @test_throws r"the subjects of its entries are unknown.*of `pred` by another name" view(
+            lowered(lines, gap))
+        rk = lowered(lines, ordinary)
+        @test moved(rk, 4) == units
+        @test attribution(rk) == ([:y => units], [:y])
+    end
+end
+
+# A component returns whole cells and hands them on, and arithmetic in the caller keeps
+# them: `(2 .* level)[3]` is unit 3's cell, while entry 3 of all cells is unit 2's.
+@brm function unit_numbers(e, t)
+    @plate for i in eachindex(e)
+        s[i] = e[i] * (1 + sum(t[i]))
+    end
+    return s
+end
+@brm function doubled_input(v)
+    @plate for i in eachindex(v)
+        s[i] = sum(v[i])
+    end
+    w = 2 .* v
+    return (; picked = w[3], total = s[3])
+end
+@stestset "arithmetic on a component's plate cells leaves their unit open" begin
+    d = (; region=1:4, x=[0.3, -0.2, 0.5, 0.1], y=[0.2, -0.4, 0.1, 0.6],
+        t=[[1.0], [1.0, 2.0], [1.0], Float64[]], a=[0.4, 0.8, missing, -0.3])
+    gap = (:(mi(a) .~ Normal.(loc, 1.0)), :(y .~ Normal.(loc .+ a, sigma)))
+    ordinary = (:(y .~ Normal.(loc, sigma)),)
+    lowered(lines, law) = RKBRMI(Base.invokelatest(brm(Expr(:block,
+            :(sigma ~ Exponential(1)), :(eta ~ 1 + x + (1 | region)), lines..., law...);
+            mod=@__MODULE__), d); completions=:noncentered)
+    view(rk) = brm_nlme_view(rk; subject_group=:region)
+    function attribution(rk)
+        v = view(rk)
+        point = [0.1 + 0.01k for k in eachindex(v.coordinates)]
+        BRM._brm_nlme_attribution(rk, v, BRM._rk_pointwise_query(rk), point)
+    end
+    level, at3 = :(level ~ unit_cells(eta, t)), :(loc = q[3] .+ x)
+    # Unit 3 moves every row: the missing value is refused, `y` is measured.
+    for (read, lines) in (("level", (level, :(q = 2 .* level), at3)),
+            ("level", (level, :(q = level .* x), at3)),
+            ("level", (level, :(loc = (2 .* level)[3] .+ x))),
+            ("wrapped", (level, :(wrapped ~ same_cells(level)), :(q = 2 .* wrapped), at3)),
+            ("v", (:(@plate for i in eachindex(eta)
+                pred[i] = eta[i] .* t[i]
+            end), :(level ~ doubled_input(pred)), :(loc = level.picked .+ x))))
+        @test_throws Regex("the subjects of its entries are unknown.*arithmetic on `$read` may") view(
+            lowered(lines, gap))
+        rk = lowered(lines, ordinary)
+        @test moved(rk, 4) == fill(3, 4)
+        @test attribution(rk) == ([:y => fill(3, 4)], [:y])
+    end
+    # Cells indexed first, and cells that are numbers, keep their unit.
+    for lines in ((level, :(loc = 2 .* level[3] .+ x)),
+            (:(level ~ unit_numbers(eta, t)), :(q = 2 .* level), at3))
+        rk = lowered(lines, gap)
+        v = view(rk)
+        @test only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)]) == 3
+        @test moved(rk, 4) == fill(3, 4)
+        @test attribution(rk) == ([:a_obs => fill(3, 3), :y => fill(3, 4)], Symbol[])
+    end
+end
+
+# No model: the owners of `n` cells cost one vector of their entries, not one per cell.
+@stestset "the owners of a plate's entries are laid out in one vector" begin
+    laid(owners, sizes) = BRM._brm_nlme_entry_owners(BRM._BRMNLMECellOwners(:pred, owners, sizes))
+    bytes(owners, sizes) = @allocated laid(owners, sizes)
+    for (owners, sizes) in (([4, 2, 2, 7], [2, 0, 1, 1]), ([4, 2, 7], [0, 3, 0]),
+            ([4, 2], [0, 0]), (Int[], Int[]))
+        @test laid(owners, sizes) == Int[o for (o, n) in zip(owners, sizes) for _ in 1:n]
+    end
+    for owners in ([3, 1, 2], Int[])
+        @test laid(owners, 1) === owners
+    end
+    for n in (512, 2048)
+        owners, sizes = collect(1:n), repeat([2, 0, 1, 1], n ÷ 4)
+        bytes(owners, sizes), bytes(owners, 1)
+        @test bytes(owners, sizes) <= 2 * sizeof(owners) + 1024
+        @test bytes(owners, 1) <= 1024
+    end
+end
+
+# A function of a whole vector may give its rows in another order, and nothing about its
+# result shows it. A component's returned value is traced in the component's own code.
+backward(v) = reverse(v)
+flip(x::Number) = x
+flip(v::AbstractVector) = reverse(v)
+double(x::Number) = 2x
+shifted_by(x; by=0.0) = x .+ by
+@brm function unit_rows(unit, k)
+    mu ~ 1 + (1 | unit)
+    return (; mu, back = mu[k])
+end
+@brm function nested_rows(who, k)
+    kin ~ unit_rows(who, k)
+    loc = kin.back
+    return loc
+end
+@brm function scaled_rows(v, k)
+    scale ~ Exponential(1)
+    return scale .* v[k]
+end
+@brm function turned_input(v, j)
+    scale ~ Exponential(1)
+    return (; same = scale .* v, back = scale .* v[j])
+end
+@brm function passed_rows(v, k, j)
+    pass = v[k]
+    loc ~ scaled_rows(pass, j)
+    return loc
+end
+@brm function passed_predictor(unit, j)
+    mu ~ 1 + (1 | unit)
+    kin ~ turned_input(mu, j)
+    loc = kin.back
+    return loc
+end
+@brm function shared_rows(device)
+    dev ~ 1 + (1 | device)
+    return dev
+end
+@stestset "functions and components between the unit draws and a law" begin
+    d = (; region=1:4, device=[1, 1, 2, 2], k=[4, 3, 2, 1], j=[2, 1, 3, 4],
+        x=[0.3, -0.2, 0.5, 0.1], y=[0.2, -0.4, 0.1, 0.6], a=[0.4, missing, -0.3, 0.8])
+    eta = :(eta ~ 1 + x + (1 | region))
+    law = (:(mi(a) .~ Normal.(loc, 1.0)), :(y .~ Normal.(loc .+ a, sigma)))
+    lowered(lines...) = RKBRMI(Base.invokelatest(brm(
+            Expr(:block, :(sigma ~ Exponential(1)), lines...); mod=@__MODULE__), d);
+        completions=:noncentered)
+    view(rk; options...) = brm_nlme_view(rk; subject_group=:region, options...)
+    entry(v) = only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)])
+    cells = :(@plate for i in eachindex(back)
+        loc[i] = 2 * back[i]
+    end)
+    for (units, lines) in ((1:4, (eta, :(loc = 2 .* eta))), (1:4, (eta, :(loc = double.(eta)))),
+            (4:-1:1, (eta, :(loc = eta[k]))),
+            (1:4, (:(kin ~ unit_rows(region, k)), :(loc = kin.mu))),
+            (4:-1:1, (:(kin ~ unit_rows(region, k)), :(loc = kin.back))),
+            (4:-1:1, (:(loc ~ nested_rows(region, k)),)),
+            (4:-1:1, (eta, :(loc ~ scaled_rows(eta, k)))),
+            (4:-1:1, (eta, :(loc ~ scaled_rows(2 .* eta, k)))),
+            (1:4, (eta, :(loc ~ scaled_rows(eta[k], k)))),
+            # A component's own value passed on to another one: `eta[k][j]`, `mu[j]`.
+            ([3, 4, 2, 1], (eta, :(loc ~ passed_rows(eta, k, j)))),
+            ([2, 1, 3, 4], (:(loc ~ passed_predictor(region, j)),)))
+        rk = lowered(lines..., law...)
+        @test entry(view(rk)) == units[2]
+        @test moved(rk, 4) == units
+    end
+    for (reason, lines) in (("passed whole to `backward`", (eta, :(loc = backward(eta)))),
+            ("passed whole to `flip`", (eta, :(back = flip(eta)), cells)),
+            ("in its keyword `by`", (eta, :(loc = shifted_by(x; by=eta)))))
+        @test_throws reason view(lowered(lines..., law...))
+    end
+    # Draws that all units share have no unit: the grouping column's rows decide.
+    shared = lowered(eta, :(dev ~ shared_rows(device)), :(loc = eta[k] .+ dev), law...)
+    @test entry(view(shared; shared_groups=(:device,))) == 3
+    # An observation is not refused: its units are measured.
+    rk = lowered(eta, :(loc = backward(eta)), :(y .~ Normal.(loc, sigma)))
+    v = view(rk)
+    point = [0.1 + 0.01k for k in eachindex(v.coordinates)]
+    @test BRM._brm_nlme_attribution(rk, v, BRM._rk_pointwise_query(rk), point) ==
+        ([:y => [4, 3, 2, 1]], [:y])
+end

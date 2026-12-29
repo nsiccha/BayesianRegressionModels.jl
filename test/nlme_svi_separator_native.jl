@@ -79,7 +79,20 @@ end
     continued = brm_svi_fit(limited_carry, m; max_iterations=0, ndraws=0, threads=1)
     @test continued.diagnostics.globals == limited_fit.diagnostics.globals
     @test continued.diagnostics.units == limited_fit.diagnostics.units
-    @test continued.diagnostics.q == limited_fit.diagnostics.q
+    # The checkpoint predates activation. With no updates, the returning
+    # unit stays deferred and retains its packed controls and optimizer state.
+    fresh, carried = limited_fit.diagnostics.q, continued.diagnostics.q
+    @test fresh.centering.active == [-1]
+    @test carried.centering.active == [-1]
+    @test limited_fit.diagnostics.centering.activation_window === nothing
+    @test continued.diagnostics.centering.activation_window === nothing
+    @test only(fresh.centering.x) == fill(-Inf, n)
+    @test carried.centering.x == fresh.centering.x
+    # Include the saved policy flags that svi_same_q does not inspect.
+    policy(q) = Base.structdiff(q.centering, NamedTuple{(:x, :positions, :opt)})
+    @test isequal(policy(carried), policy(fresh))
+    @test length(carried.unit_opt) == length(fresh.unit_opt)
+    @test svi_same_q(carried, fresh)
     @test continued.diagnostics.separator.status === :carried
     @test continued.diagnostics.separator.trials == 0
     @test continued.diagnostics.separator.max_promoted_coordinates == 1

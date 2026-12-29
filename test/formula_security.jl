@@ -35,6 +35,7 @@ end
         MeanFieldGlobal MissingColumn NamedColumn R2D2AdaptiveCenteringBlock RKBRMI
         RKDesignBinder RanefBlock S2ZEffectBlock SBBRMI TotalEffectBlock
         adaptive_centering_blocks adaptive_centering_cells adaptive_centering_controls
+        adaptive_centering_log_scale adaptive_centering_scale_table
         adaptive_centering_frame adaptive_centering_problem brm column_data compiles
         data_args data_columns dependencies description_texts effect_priors generative_plan
         getargs getf getkwargs getop grouping_factors hierarchical_outcomes

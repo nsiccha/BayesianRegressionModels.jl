@@ -8709,7 +8709,8 @@ Base.@nospecializeinfer function _rk_peel_observation(@nospecialize(brmi::BRMI),
             "objective weights and Normal precision weights only")
         rhs = weight_plan.distribution
     end
-    modifier = _brm_response_modifier_plan(rhs; prefix)
+    modifier = _brm_response_modifier_plan(rhs;
+        prefix="$prefix: response `$(observation.key)`")
     if !isnothing(modifier)
         modifier.kind in (:truncated, :censored, :interval_censored, :coarsened) || error(
             "$prefix: response `$(observation.key)` modifier " *

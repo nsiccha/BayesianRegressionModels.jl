@@ -45,12 +45,10 @@ _rk_extent_bindings(plan::_RKValuePlan) = _rk_extent_bindings(plan.regression)
 _rk_input_bindings(plan::_RKValuePlan) = _rk_input_bindings(plan.regression)
 _rk_generated_input_entries(plan::_RKValuePlan) = _rk_generated_input_entries(plan.regression)
 
-brm_invprobit(x) = 0.5erfc(-x / sqrt(2))
-# The inverse link of `cloglog`, under the name emitted programs call it by.
-# RKPPL recognises an inverse link by the function itself, so this is the very
-# function it knows, not a copy: a Bernoulli or Binomial is then scored from the
-# linear predictor. Scored from the probability, an observed 0 has log density
-# -Inf once `1 - exp(-exp(eta))` rounds to 1, from `eta = 3.7`.
+# Keep the names in saved programs. RKPPL recognises these functions by
+# identity and scores a Bernoulli or Binomial from the linear predictor
+# even when the inverse link rounds to 0 or 1.
+const brm_invprobit = StatsFuns.normcdf
 const brm_invcloglog = LogExpFunctions.cexpexp
 
 # Only for comparing a saved program or checkpoint that captured the

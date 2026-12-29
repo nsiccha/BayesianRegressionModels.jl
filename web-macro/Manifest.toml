@@ -183,7 +183,7 @@ uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 deps = ["Bessels", "CategoricalArrays", "DataStructures", "Distributions", "FixedEffects", "InverseFunctions", "Libdl", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "OrderedCollections", "PowerScaling", "PrecompileTools", "Preferences", "Random", "ReparametrizableDistributions", "SHA", "Serialization", "SparseArrays", "SpecialFunctions", "StaticArrays", "Statistics", "StatsBase", "StatsFuns", "Treebars"]
 path = ".."
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
-version = "0.3.187"
+version = "0.3.196"
 
     [deps.BayesianRegressionModels.extensions]
     BayesianRegressionModelsAlgebraOfVegaExt = "AlgebraOfVega"
@@ -201,6 +201,7 @@ version = "0.3.187"
     BayesianRegressionModelsPathfinderExt = "Pathfinder"
     BayesianRegressionModelsReactiveKernelsEnzymeExt = ["ReactiveKernels", "ReactiveKernelsPPL", "Enzyme", "DifferentiationInterface"]
     BayesianRegressionModelsReactiveKernelsExt = ["ReactiveKernels", "ReactiveKernelsPPL", "ReactiveKernelsDistributionKernels"]
+    BayesianRegressionModelsReactiveKernelsFlatPPLExt = ["ReactiveKernels", "ReactiveKernelsPPL", "ReactiveKernelsDistributionKernels", "ReactiveKernelsFlatPPL"]
     BayesianRegressionModelsReactiveKernelsStanBlocksExt = ["ReactiveKernels", "StanBlocks"]
     BayesianRegressionModelsSMCExt = ["ReactiveKernels", "ReactiveKernelsPPL", "SequentialMonteCarlo", "WarmupHMC", "Enzyme", "ADTypes", "DifferentiationInterface"]
     BayesianRegressionModelsSelectedInversionExt = "SelectedInversion"
@@ -227,6 +228,7 @@ version = "0.3.187"
     Pathfinder = "b1d3bc72-d0e7-4279-b92f-7fa5d6d2d454"
     ReactiveKernels = "78e9f072-d36b-4c73-b7a3-751b0eb26cf9"
     ReactiveKernelsDistributionKernels = "4b169cd9-fc12-43fd-ba39-43e54ed8db7a"
+    ReactiveKernelsFlatPPL = "1f8f89e9-96c1-4952-82ad-0a68024c30c4"
     ReactiveKernelsPPL = "e266ea2a-6817-46cd-8bec-6238f0035f44"
     SelectedInversion = "043bf095-3f01-458a-9f1c-8cf4448fe908"
     SequentialMonteCarlo = "8c675823-c5d5-50f8-acb2-29aff48dfc1d"

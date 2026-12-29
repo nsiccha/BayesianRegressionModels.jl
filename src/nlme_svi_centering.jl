@@ -67,7 +67,8 @@ the controls' logits, taken whenever their unit is in the batch.
 
 With `delay=true` (the default) a fresh fit explores with its cells in their packed
 coordinates first, the plain factorization, until exploration's ELBO test first reads
-flat (the trend test that ends exploration; its drift gate aside). Then each cell's
+flat (the trend test that ends exploration; its drift gate aside) or a recovery
+restores an earlier factor (`restore_best`). Then each cell's
 control starts at `start`, each unit's factor is carried
 into its learned coordinates at the global factor's mean, and exploration goes on,
 its stopping test reading only the windows since. Grouped HSGP weights learn
@@ -83,7 +84,13 @@ states cannot hold, and each unit's update then reads the coefficient rows of
 its states, their parents and the parents of those. With `fields=false` (the
 default) the states keep their packed coordinates.
 
-Streaming and optimizer continuation retain the saved policy.
+Streaming and optimizer continuation retain the saved policy. Cells that were still
+waiting when their unit's fit was saved go on waiting in the next streaming window
+that holds the unit, until that window's own exploration switches them on as a fresh
+fit's does. Units new to that window, and cells that already learned, learn from its
+first iteration. A stream of windows that all end earlier never centres its waiting
+cells:
+`diagnostics.centering.activation_window` is then `nothing`.
 """
 struct LearnedCentering
     start::Float64
@@ -108,11 +115,14 @@ struct LearnedCentering
     fields::Bool
     function LearnedCentering(; start::Real=0.5, step::Real=0.05, delay::Bool=true,
             fields::Bool=false)
-        0 < start < 1 || throw(ArgumentError(
-            "LearnedCentering: start must lie strictly between 0 and 1, got $start"))
-        isfinite(step) && step > 0 || throw(ArgumentError(
-            "LearnedCentering: step must be finite and positive, got $step"))
-        new(Float64(start), Float64(step), false, delay, fields)
+        # The stored values are checked: a start that rounds to 0 or 1 has an infinite
+        # logit, which marks a cell still waiting (`_brm_svi_pending_cells`).
+        c, h = Float64(start), Float64(step)
+        0 < c < 1 || throw(ArgumentError("LearnedCentering: start must lie strictly " *
+            "between 0 and 1 as a Float64, got $start, stored as $c"))
+        0 < h < Inf || throw(ArgumentError("LearnedCentering: step must be finite and " *
+            "positive as a Float64, got $step, stored as $h"))
+        new(c, h, false, delay, fields)
     end
     LearnedCentering(c::LearnedCentering, constant_laws::Bool) =
         new(c.start, c.step, constant_laws, c.delay, c.fields)
@@ -121,7 +131,8 @@ end
 # A saved centering policy: `(; start, step)` and, from BRM 0.2.322, `constant_laws`.
 # A state saved before it centred constant-law vectors and keeps doing so. A saved
 # state carries its own controls, so its policy never delays: a carried unit keeps
-# its frame and a new one starts at `start`. A streaming state with the field
+# its frame, also one still waiting to be centred (`_brm_svi_pending_cells`), and a
+# new one starts at `start`. A streaming state with the field
 # map on names `fields`; an optimizer checkpoint's controls hold `field_pass`.
 _brm_svi_saved_centering(saved) = LearnedCentering(
     LearnedCentering(; saved.start, saved.step, delay=false,
@@ -835,7 +846,8 @@ _brm_svi_cell_start(plan::_BRMSVICenteringPlan, cell) =
 
 # The controls of a target's cells: their logits, one Adam per unit and each
 # cell's position in its unit's block. A carried unit's cells start from its
-# previous logits, one per coordinate (`NaN` where none was learned).
+# previous logits, one per coordinate (`NaN` where none was learned), and wait for
+# this window's activation where they still waited when they were saved.
 function _brm_svi_centering_controls(plan::_BRMSVICenteringPlan; carried=nothing, defer=false)
     positions = [_brm_svi_cell_positions(plan, i) for i in eachindex(plan.ncells)]
     defer = defer && any(cells -> any(_brm_svi_deferred_cell, cells), plan.cells)
@@ -849,9 +861,11 @@ function _brm_svi_centering_controls(plan::_BRMSVICenteringPlan; carried=nothing
             _brm_svi_control_logit(_brm_svi_cell_start(plan, cell))
         end
     end
+    # Every unit is read, so that one waiting only in part is refused after any other.
+    pending = any([any(_brm_svi_pending_cells(plan, i, x[i])) for i in eachindex(x)])
     (; plan.start, plan.step, plan.constant_laws, x,
        opt=[_BRMSVIAdam(n, plan.step) for n in plan.ncells], positions,
-       active=[defer ? -1 : 0])
+       active=[pending ? -1 : 0])
 end
 
 # Which cells a deferred fit holds in their packed frame until it activates: all
@@ -873,15 +887,38 @@ function _brm_svi_deferred_logits(plan::_BRMSVICenteringPlan, i)
     x = [_brm_svi_control_logit(_brm_svi_cell_start(plan, cell)) for cell in plan.cells[i]]
     for inst in plan.instances[i], cell in inst.cells
         _brm_svi_deferred_cell(plan.cells[i][cell]) || continue
-        x[cell] = _brm_svi_packed_centering(inst) == 0 ? -Inf : Inf
+        x[cell] = _brm_svi_packed_logit(inst)
     end
     x
+end
+_brm_svi_packed_logit(inst) = _brm_svi_packed_centering(inst) == 0 ? -Inf : Inf
+
+# Which of unit i's cells, at logits `x`, still wait for the activation: deferred
+# cells at exactly their packed frame's infinite logit. No Adam step moves such a
+# logit, and none reaches it, a learned logit being finite however near 0 or 1 its
+# control. An unlearned field state's fixed `Inf` does not wait, its cell never being
+# deferred. The activation maps an instance as a whole, so one whose cells wait only in
+# part is refused: the map would move its learned cells twice.
+function _brm_svi_pending_cells(plan::_BRMSVICenteringPlan, i, x)
+    pending = falses(plan.ncells[i])
+    for inst in plan.instances[i]
+        waiting = count(inst.cells) do cell
+            _brm_svi_deferred_cell(plan.cells[i][cell]) && x[cell] == _brm_svi_packed_logit(inst)
+        end
+        waiting == 0 && continue
+        waiting == length(inst.cells) || throw(ArgumentError("brm_svi_fit: only $waiting " *
+            "of the $(length(inst.cells)) centering controls of one random-effect block or " *
+            "vector of unit number $i still wait to be learned, so its saved factor has no " *
+            "single frame"))
+        pending[inst.cells] .= true
+    end
+    pending
 end
 
 # The window at which a deferred fit switched its centering on: -1 while it still
 # explores in the packed frame, 0 for centering learned from the first iteration
 # (and every state saved before the delay existed), otherwise the window whose end
-# activated it.
+# activated it. A streaming window that carries a waiting unit is deferred too.
 _brm_svi_centering_activation(q) =
     hasproperty(q, :centering) && hasproperty(q.centering, :active) ? first(q.centering.active) : 0
 _brm_svi_centering_deferred(q) = _brm_svi_centering_activation(q) < 0
@@ -1137,24 +1174,27 @@ function _brm_svi_with_centering(t, q, centering::LearnedCentering)
 end
 
 # A deferred fit's centering, switched on at the end of window `window`: every
-# deferred cell's control moves from its packed frame to its start, the instances
-# holding them are carried into the learned coordinates at the global factor's mean
-# (the transport a fresh centered fit starts with, so the density q puts on the
-# packed coordinates is unchanged), and the unit's controls' Adam restarts, as does a
-# structured unit's own, its moments being in the old frame. Cells that were never
-# deferred keep their frame and controls. The caller resets what reads the factors'
-# frame: the units' entropies and iterate histories (`_brm_svi_centering_activated!`).
+# waiting cell's control moves from its packed frame to its start, the instances
+# holding them are carried into the learned coordinates at the global factor's mean,
+# the transport a fresh centered fit starts with (`_brm_svi_unit_affine!`: there, a
+# dense unit's density over the packed coordinates is unchanged, and a structured
+# unit keeps its rank part and each marginal variance). A unit holding a waiting cell
+# restarts its controls' Adam, and a structured one its own, whose moments are in the
+# old frame. Its cells that already learned keep their frame and controls. A unit
+# without a waiting cell keeps everything, its Adams included. The caller resets what
+# reads the factors' frame: the units' entropies and iterate histories
+# (`_brm_svi_centering_activated!`).
 function _brm_svi_activate_centering!(q, t, window)
     plan = _brm_svi_centering(t)
-    moved = [falses(length(plan.instances[i])) for i in eachindex(plan.ncells)]
+    # Every unit is checked before any of them changes.
+    waiting = [_brm_svi_pending_cells(plan, i, q.centering.x[i]) for i in eachindex(plan.ncells)]
+    moved = [[any(view(waiting[i], inst.cells)) for inst in plan.instances[i]]
+        for i in eachindex(plan.ncells)]
     for i in eachindex(plan.ncells)
+        any(waiting[i]) || continue
         x = q.centering.x[i]
-        for (n, inst) in enumerate(plan.instances[i])
-            moved[i][n] = any(cell -> isinf(x[cell]), inst.cells)
-        end
-        any(moved[i]) || continue
-        for (k, cell) in enumerate(plan.cells[i])
-            isinf(x[k]) && (x[k] = _brm_svi_control_logit(_brm_svi_cell_start(plan, cell)))
+        for k in findall(waiting[i])
+            x[k] = _brm_svi_control_logit(_brm_svi_cell_start(plan, plan.cells[i][k]))
         end
         q.centering.opt[i] = _BRMSVIAdam(plan.ncells[i], plan.step)
     end

@@ -1048,10 +1048,11 @@ printed-source round trips. It exercises constants feeding a parameter-dependent
 helper, so they remain graph recipes rather than bind-time data.
 
 `revise_ar1.jl` loads Revise before BRM, checks that all 16 AR(1) submodels
-match their anonymous `@slic` definitions, and rescans the package twice.
-It also edits and restores an unrelated method in a temporary copy of the
-cell source, checking that explicit rescans apply the edits and preserve the
-registered models. Run it as a standalone process with
+match their anonymous `@slic` definitions in the StanBlocks extension, and
+rescans BRM and the extension twice. It then edits and restores a method
+in a private copy of the extension file that registers the models. Each
+rescan checks the edited method, the live method, and the identities of
+both sets of models. Run it as a standalone process with
 `julia --startup-file=no --project=test test/revise_ar1.jl`.
 
 `nlme_laplace_values.jl` checks sparse integration of model-scope observations:
@@ -1099,7 +1100,9 @@ The files in this directory are standalone scripts, not a `Pkg.test` suite.
 `smc_window_identity.jl` checks carried-posterior identity across dictionary
 rebuilding, array padding, shared values, copying and serialization, plus
 window update/tuning, checkpoint replay and mutation rejection through the
-public APIs. `smc_window.jl` additionally checks replay in a fresh process.
+public APIs. It also checks that a Laplace checkpoint's identity leaves out the
+levels a random slope over a categorical column observed, which versions before
+0.3.191 did not record. `smc_window.jl` additionally checks replay in a fresh process.
 `plate_derived_inputs.jl` checks computed arrays read directly by plate cells:
 transformed hierarchical predictors, chained assignments, gathers and
 concatenations, including a derived array as the plate range. Independent
@@ -2892,9 +2895,41 @@ another row order, and refusals. `gmrf_rk_numerical.jl` checks the `mesh=` densi
 graph and its native Reverse gradient against a dense covariance, its sparse LDL,
 and `-Inf` where the factor loses a pivot or a length is zero or infinite, with
 long lengths it resolves exact against a 512-bit precision oracle; the other
-`gmrf_rk_*` density files include it. `gmrf_vecchia_stan.jl` checks
+`gmrf_rk_*` density files include it. `gmrf_vecchia_flatppl.jl` checks the padded
+density a FlatPPL program of the term computes against the native one, with shared
+and padded conditioning patterns, several channels, a state without parents and
+lengths outside the support, and writes both programs of a model. With
+`BRM_FLATPPL_PYTHON` naming a Python with `flatppl` and JAX it also compares the
+written density and its derivatives there. `gmrf_vecchia_stan.jl` checks
 valid Stan, the shared helper, RK/Stan parity through coordinate transport, replay
 and descriptions.
+
+Run the four FlatPPL files together with a Python environment containing
+`flatppl` and CPU JAX to include the numerical checks. The Julia tests also
+run without Python.
+
+```sh
+BRM_FLATPPL_PYTHON=/path/to/python julia --project=test test/run.jl \
+    flatppl_forms flatppl_family_by flatppl_series gmrf_vecchia_flatppl
+```
+
+`flatppl_forms.jl` checks the exact GP with fixed and inferred scales, and
+the daily masses of a lognormal delay (`censored_pmf`). It compares each
+helper with the native function, including both tails and invalid scales,
+and exercises both exports. Use flatppl-rust commit `c33f095c` or later
+to load the delay program. Earlier compilers double the load time with
+each nested function call ending in `erfc`.
+
+`flatppl_series.jl` exports a pair of unequal-length hidden Markov series
+and the five keyed member models shared with `rk_jax_models.jl`. With
+Python it checks both formats at three points against the Julia score
+and its five-point numerical derivatives. It also checks ten individual
+lookups and their gradients, including matrices with one state or step.
+
+`flatppl_family_by.jl` checks the mean and dispersion of a negative binomial
+in a response that selects a family by row. Set `BRM_FLATPPL_PYTHON` to check
+both programs' scores and gradients against Julia, including a Poisson row
+whose unused negative binomial arguments are invalid.
 
 `gmrf_laplace_start.jl` checks that the Laplace default start of a model-scope
 `gmrf` field equals its `brm_start(rk, (;); base=:prior_median)` medians, for
@@ -3007,11 +3042,13 @@ value/gradient parity and shared-cache refresh across changed points.
 Both partition fixtures use ordinary Enzyme Reverse
 with the repaired dogfood revision pinned by `setup_env.jl`.
 
-`nlme_laplace_capability.jl` checks an optional Laplace refusal using a toy
-recurrence whose selected outputs are summed. It verifies that the capability
+`nlme_laplace_capability.jl` checks an optional Laplace refusal using a helper
+without a row form inside each subject's cell. It verifies that the capability
 probe returns `false` and caches the RK locality diagnostic, ordinary protocol
 checks and a short SAEM fit succeed, explicit integration rethrows the same
-diagnostic, and unrelated errors propagate. A supported nested model remains
+diagnostic, and unrelated errors propagate. A toy recurrence whose selected
+outputs are summed is integrated: its Laplace values and population gradients
+equal the exact Normal marginal's. A supported nested model remains
 Laplace-capable. Run it in the same NLMEEstimation scratch environment.
 
 `nlme_integrated.jl` covers NLMEEstimation's integrated families on BRM
@@ -3388,9 +3425,9 @@ to zero, which ReactiveKernelsPPL rejects in the same way.
 `nlme_svi_authored_factors.jl` need a Python with our JAX fork.** Their modules
 report a missing factor or a scale of zero, which no JAX release supports. With a
 released JAX (`pip install "jax[cpu]"`) they refuse to import, so the test fails and
-is not skipped. For `family_by_exports.jl`, use
-[nsiccha/jax at `d9060efac`](../docs/src/jax.md#python-packages) even if
-`jax_requirements(source)` lists an older commit. With `cd740566d` the truncated
+is not skipped. For `family_by_exports.jl`, install the fork listed by
+[`jax_requirements(source)`](../docs/src/jax.md#python-packages).
+With `cd740566d` the truncated
 Normal/Gamma module imports but fails at `log_density` on the batched Gamma series.
 A module exported with `runtime_checks = :debug_check` runs on a
 released JAX. `rk_multigroup_hsgp_graph.jl` checks that this export requests
@@ -4271,6 +4308,10 @@ density.
 ambiguous term-prior addresses and that the most specific address resolves.
 `stanblocks_term_prior_semantics.jl` checks custom simplex densities through
 BridgeStan and prior-only RNG draws, alongside unchanged Dirichlet spellings.
+Two consumer modules define a simplex family of one name. The file checks that
+each model uses its own module's density and draws, for `mo1`, `mo` and a
+grouped `mo`, that a StanBlocks builtin keeps precedence while the name of a
+StanBlocks Julia function does not, and that the printed model reads back.
 `adaptive_centering_public_api.jl` exercises ordinary scalar, shared-ID `K=1`,
 and correlated `K=3` blocks through the public wrapper at both compiled endpoints.
 It checks scalar/per-cell controls, independent BridgeStan scale/correlation
@@ -4497,11 +4538,12 @@ sum cells, only the affected component backtracks. The test also checks the
 sequential fallback, conditional stationarity, marginal gradients and repeated
 evaluations.
 
-`rk_binary_link_tails.jl` checks RKBRMI's Bernoulli and Binomial densities and
-gradients under a cloglog link against log probabilities written out in log
-space, at predictors where the probability rounds to 1. It also checks C++
-source generation for both sampler densities. Run it with
-`julia --project=test test/rk_binary_link_tails.jl`.
+`rk_binary_link_tails.jl` checks RKBRMI's Bernoulli and Binomial densities
+and first derivatives under cloglog and probit links, including an observed
+zero where the probability rounds to 1. It also tests saved programs, a
+gathered probability, a direct probability read, C++ emission and JAX parity.
+Set `RK_JAX_PYTHON` to a Python with JAX and run
+`BRM_JAX_REQUIRE=1 julia --project=test test/rk_binary_link_tails.jl`.
 
 `rk_fused_negation.jl` checks that RKBRMI writes a model value's unary negation
 as the fused broadcast `(-).(x)`: the printed program parses back to the one
@@ -4631,9 +4673,8 @@ The script materializes every external dependency at an exact full-SHA revision
 in this host's package store,
 `~/.local/share/BayesianRegressionModels/package-sets/<pkg>-<sha12>`
 (`BRM_TEST_PACKAGE_STORE` overrides the directory). ReactiveKernels
-contributes its monorepo root **and** the nested
-`ReactiveKernelsDistributionKernels` and `ReactiveKernelsPPLExamples` packages
-from that same checkout; those nested packages have no standalone repositories.
+contributes `packages/ReactiveKernels` and its siblings from one checkout.
+Keep the whole checkout for the C++ fixtures under `benchmark/`.
 `ReactiveKernelsPPL` has its own repository,
 [`nsiccha/ReactiveKernelsPPL.jl`](https://github.com/nsiccha/ReactiveKernelsPPL.jl),
 and its own pin. When the ReactiveKernels pin moves, move it to an RKPPL commit
@@ -4943,6 +4984,11 @@ large, and raising `max_cell_width` permits genuinely dense local blocks.
   Slices match an entry by its unit and place, a table's entries by the table. In a
   window on other data unit draws start fresh, and centered or shared entries are
   refused; checkpoints of an earlier version in both uses.
+- `julia --project=test test/nlme_svi_pending_centering.jl`: units whose checkpoint
+  was saved before learned centering switched on. Which controls wait, a window
+  without iterations, new and learned units before the switch, the switch and the
+  learning after it, units that return after an absence or a window without any of
+  them, and exact resume before and after the switch. First-order gradients only.
 - `julia --project=test --threads=2 test/nlme_svi_weighted_resume.jl`: exact
   trajectories for uniform/work batches and dense/structured local factors,
   lazy polishing, thread-count changes and a fresh-process checkpoint resume.

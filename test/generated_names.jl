@@ -22,17 +22,19 @@ stanc_ok(sb) = StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=fa
 labels(brmi) = popcoefnames(brmi, :mu)[2:end]
 
 @testset "an expression is spelled in words" begin
-    spelled(term) = @eval only(labels((@brm begin
+    term_labels(term) = @eval labels((@brm begin
         sigma ~ Exponential(1)
         mu ~ 1 + $term
         y .~ Normal.(mu, sigma)
-    end)(FRAME)))
+    end)(FRAME))
+    spelled(term) = only(term_labels(term))
     @test spelled(:(zscale(log(w)))) === :zscale_log_w
     @test spelled(:(standardize(log(w / 10 + 1)))) === :standardize_log_w_div_10_plus_1
     @test spelled(:(log(w))) === :log_w
     @test spelled(:(w / 10)) === :w_div_10
     @test spelled(:(w^2)) === :w_pow_2
-    @test spelled(:(w * v)) === :w_times_v
+    @test term_labels(:(w * v)) == [:w, :v, :int_w_x_v]
+    @test spelled(:(protect(w * v))) === :protect_w_times_v
     @test spelled(:(center(w - 2.5))) === :center_w_minus_2_5
     @test spelled(:(exp(-w))) === :exp_minus_w
     @test spelled(:(1 / w)) === :expr_1_div_w

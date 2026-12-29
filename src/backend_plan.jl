@@ -1355,6 +1355,7 @@ function _brm_response_modifier_plan(wrapper, args, kwargs::NamedTuple;
     end
     isnothing(lower) && isnothing(upper) && error(
         "$prefix: `$kind` needs at least one non-`nothing` bound")
+    omitted || _brm_refuse_empty_bounds(lower, upper, "$prefix: `$kind`")
     _BRMResponseModifierPlan(kind, first(args), lower, upper)
 end
 

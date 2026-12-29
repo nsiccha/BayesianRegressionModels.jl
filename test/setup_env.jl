@@ -30,8 +30,8 @@
 # stock library gives wrong Reverse gradients the build fixes (skill
 # `enzyme-use`).
 #
-# ReactiveKernels contributes six developed paths from ONE pinned checkout: the
-# monorepo root and its nested packages, which have no standalone repos.
+# ReactiveKernels contributes seven developed paths from one pinned checkout.
+# The core and the other six packages are siblings under packages/.
 # `ReactiveKernelsPPL` has its own repository and its own pin.
 #
 # All developed paths enter ONE `Pkg.develop` call on EVERY Julia version we run.

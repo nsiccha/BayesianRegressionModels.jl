@@ -296,12 +296,18 @@ _brm_slap_other_observations(plan::_RKValuePlan) = sort!(collect(union(
 
 # The declaration lists include generated responses, even when they share a
 # predictor with a measured one. Use the bound program's activity once for
-# both eligibility and term construction.
+# both eligibility and term construction. The roles name a response that a
+# submodel call observes as the plan does (`z` for `z[p] ~ AR1Normal(…)`,
+# RKPPL 0.2.170). A name the plan does not declare stays in `other`, so that no
+# observation is left out without an error.
 function _brm_slap_observations(backend::RKBRMI)
-    observed = Set(_rk_bound_roles(backend).observed)
-    responses = filter(o -> o.response in observed, _rk_regression(backend.plan).responses)
-    other = intersect(observed, _brm_slap_other_observations(backend.plan))
-    (; responses, other)
+    observed = Set{Symbol}(_rk_bound_roles(backend).observed)
+    plan = backend.plan
+    rows = _rk_regression(plan).responses
+    cells = _brm_slap_other_observations(plan)
+    undeclared = setdiff(observed, _rk_observed_names(plan), cells, (o.response for o in rows))
+    (; responses=filter(o -> o.response in observed, rows),
+        other=union!(intersect(observed, cells), undeclared))
 end
 
 # Why a model has no row structure, or `nothing` when it has one.

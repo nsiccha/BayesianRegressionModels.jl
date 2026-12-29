@@ -12,6 +12,237 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.196
+
+- `RKBRMI` scores Bernoulli and Binomial responses with a probit link
+  from the linear predictor. At a predictor of 9, an observed Bernoulli
+  zero now contributes about −43.63 to the log density. Previously the
+  probability rounded to 1 and the contribution was `-Inf`. Saved programs
+  keep the same inverse-link name.
+- In BRM 0.3.187 through 0.3.195, a cloglog model could lose the predictor
+  through `q = p[rows]` followed by `y .~ Bernoulli.(q)`. We reproduced this
+  on 0.3.187. Versions 0.3.188 through 0.3.195 kept the same scoring code
+  and dependency pins for models that accept this specification. When `p`
+  rounded to 1, a zero could rule out a parameter value with finite
+  likelihood. At a predictor of 4 the correct contribution
+  is `-exp(4)` (about −54.60) on the log scale.
+  `RKBRMI` now uses the predictor for these indexed observations, as it
+  already did for `Bernoulli.(p)`. Other uses of `p` keep its probability.
+  After upgrading, review affected fits and refit if rounding could have
+  excluded plausible parameter values.
+- For a unit with one observation, `RKBRMI` could silently use the first
+  entry of a `@plate` cell instead of the sum over the cell. This happened
+  with `loc = sum.(pred)`, where the cells of `pred` are vectors, and another
+  `@plate` that observes `y[i] ~ Normal(loc[i], sigma)`. We saw it with BRM
+  0.3.195, ReactiveKernels 0.2.314 and ReactiveKernelsPPL 0.2.152. The
+  pointwise values of the whole model were correct. ReactiveKernels 0.2.434
+  fixed this. BRM now requires 0.2.441.
+  **Check past fits** of such a model if they evaluated one unit at a time,
+  for example with `brm_nlme_loglikelihood`, on ReactiveKernels before
+  0.2.434. Samplers in `brm_two_stage_fit` can call it when they request a
+  unit's log density. NLMEEstimation can call it for one subject or a subset
+  of subjects. Refit affected models. We compared the values of single units,
+  but no gradient and no fit.
+- **Breaking:** `RKBRMI` now requires ReactiveKernels 0.2.441,
+  ReactiveKernelsPPL 0.2.170 and ReactiveKernelsDistributionKernels 0.1.54
+  or later. For JAX export, use ReactiveKernelsJAX 0.1.20 or later with
+  ReactiveKernels 0.2.445 or later. ReactiveKernelsJAX 0.1.9 added
+  support for the correlation factors of group effects.
+  When installing ReactiveKernels from Git, use
+  `subdir = "packages/ReactiveKernels"` for the core. Install the back ends
+  from the same commit.
+- **Check past JAX exports.** Regenerate modules written by
+  ReactiveKernelsJAX 0.1.0 through 0.1.19 that use `end` in a `getindex`
+  or `view` call inside the brackets of another array or tuple. In
+  `w[getindex(q, end - 1)]`, `end` belongs to `w`. An exported module
+  could use the last index of `q` and silently return the wrong entry
+  or raise a bounds error. The nested brackets in `w[q[end - 1]]`
+  already gave the right index.
+- Regenerate JAX modules from before 0.1.19 that take `maximum` or
+  `minimum` of signed integers over a generator with an unsigned `init`.
+  A negative value could turn into a large unsigned integer. The same
+  issue affects unsigned entries with a negative `init`.
+- Regenerate JAX modules from before 0.1.17 that broadcast a function
+  over a tuple. The module could call the function once on the tuple.
+- Regenerate JAX modules from before 0.1.15 and C++ exports from before
+  ReactiveKernelsCpp 0.1.20 if a cell or partition reads one row of a
+  dotted call over array cells. The exported code could apply the call
+  to each entry of the cell separately.
+- Regenerate C++ exports from before ReactiveKernelsCpp 0.1.22 that
+  sum a function over a generator, as in `sum(abs, (x for x in v))`.
+  The generated code could omit the function.
+- Several tasks can build `RKBRMI` models at once. With ReactiveKernels
+  before 0.2.441, Julia could exit with an error such as "attempt to switch
+  to exited task".
+- The test and documentation environments now use ReactiveKernels 0.2.445,
+  ReactiveKernelsJAX 0.1.20, ReactiveKernelsCpp 0.1.23 and
+  ReactiveKernelsPPL 0.2.180. The main branch includes the data split
+  fix for named tuples. For checked JAX modules, `jax_requirements` selects
+  the fork that handles batched loops.
+- For a `gmrf(...; multiresolution=r)` field with learned length scales,
+  we tested one unit at a time with `r = 3` on ReactiveKernels 0.2.441
+  and ReactiveKernelsPPL 0.2.180. With released Enzyme 0.13.239
+  the log densities were correct, but the first request for a unit's
+  gradient threw `EnzymeRuntimeActivityError`. With the Enzyme revision
+  pinned in `test/Project.toml` (`53b9a1d3`) and its matching libEnzyme,
+  the gradients agreed with finite differences.
+- **New:** Write a bound `RKBRMI` model as a FlatPPL generative program or
+  packed density. The optional extension translates neighbour-based
+  space-time `gmrf` fields, exact `gp` terms, lognormal `censored_pmf` delays,
+  negative binomial checks in `family_by`, hidden Markov emissions and
+  keyed collections with both scalar and vector members. Load
+  `ReactiveKernelsFlatPPL` (0.1.20 or later) and `JSON`, then use
+  `write_flatppl(rk.model, rk_bound_plan(rk), destination; program=:generative)`
+  or `program=:density`. Each export needs a new destination directory.
+- `SBBRMI` accepts a `truncated` or `censored` law inside a response's
+  `family_by`, as `RKBRMI` does. Each law has its own bounds, numbers or data
+  columns, and only the rows its code selects are checked against them.
+  Predictive draws stay inside the bounds of a truncated law.
+
+  ```julia
+  y .~ family_by.(code, truncated.(Normal.(mu, s), 0, nothing), Normal.(mu, s))
+  ```
+
+  A bound around the whole `family_by` reads the truncated law's CDF, and a
+  censored or interval row need only be possible under its law. Around a
+  `censored` law `SBBRMI` refuses such a bound. Existing Stan programs do not
+  change.
+- In a `@plate` cell, both backends accept a `truncated` or `censored` law
+  inside `family_by`. Both refused it before.
+- `RKBRMI` accepts the bounds of one law as keywords,
+  `truncated.(D; lower=0)`.
+- **Breaking:** A literal lower bound of `Inf` or upper bound of `-Inf` on a
+  `truncated` or `censored` law is now an error that names the side, for every
+  law. Some of these were errors before. `RKBRMI` built the others, such as a
+  Gamma with an upper `-Inf`, and an observed response then had a density of
+  `-Inf` everywhere. Write `nothing` for an open side.
+- **Breaking:** Such a bound is also an error when the data do not hold the
+  response. `RKBRMI` built some of these models. A missing response adds no
+  density, but no prediction can lie inside such bounds either.
+- A streaming window now learns the centering of a returning unit whose first
+  fit ended before `LearnedCentering(; delay=true)` switched it on. The unit's
+  waiting random effects and vector elements used to keep their packed
+  coordinates for the rest of the stream. In one example with BRM 0.3.190
+  their controls were still exactly 0 after a window of 1500 iterations. They
+  now wait for the window's own exploration to read flat, or for a recovery,
+  as in a first fit. New units, and controls that already learned, still
+  learn from the first iteration.
+- In such a window `diagnostics.centering.activation_window` is `nothing`
+  until the switch and then names its window. It used to be 0. A stream whose
+  windows all end before the switch never centers its waiting units, so give
+  at least one window enough iterations. An interrupted window resumed with
+  `brm_svi_resume` keeps the schedule it was saved with.
+- **Breaking:** `LearnedCentering` now throws an `ArgumentError` if
+  `start` or `step` falls outside its range after conversion to `Float64`.
+  Choose a `start` that stays strictly between 0 and 1 and a `step` that stays
+  finite and positive after conversion. Previously a `start` such as
+  `big"1e-500"` or `1 - big"1e-30"` rounded to 0 or 1 and gave infinite logits.
+  A `step` could round to 0 or infinity.
+- A custom Stan family as the `simplex(lp, mo(c))` or `simplex(lp, mo1(c))`
+  prior now comes from the module given as `SBBRMI(brmi; mod)`, for the density
+  and for prior draws. It was found only in `Main`. A family defined in another
+  module stopped `stan_code` with "Could not find ... in model, builtin, ...",
+  and a family of the same name in `Main` was used in its place without a
+  message. **Check past fits** of a model built for another module while `Main`
+  held a family of that name. A StanBlocks builtin still comes first, and `Main`
+  still serves a family the module does not define. A family may have the name of
+  one of StanBlocks' Julia functions, such as `stan_code`. A missing family is
+  now reported when the model is built, with the module that was searched.
+- The printed `SBBRMI` writes such a prior as `($family)(...)`, which reads back
+  in the model's module as the same family when the printer can verify a name or
+  import alias there, or a path from the family's module or from `Main`. If it
+  cannot verify a reference, it prints the family without the `$`. In that
+  case reading the model back may fail.
+- `brm_laplace_problem(...; integrate=...)` again accepts a measured
+  `AR1Normal` series. Since 0.3.46 it could stop with "observation `z`
+  has no term in the row-structured Laplace", because ReactiveKernelsPPL
+  before 0.2.170 listed this observation as `z.y` in its roles. A series
+  written as a `@scan` in the cell was unaffected.
+- `brm_nlme_model` now uses the observed responses in the pointwise query
+  to decide whether the model is Gaussian. With a measured `AR1Normal`
+  series beside `Normal` responses it used to ask for the series' Normal
+  parameters and stop with "`:observations` has no named distribution
+  parameters for `z`".
+- `brm_nlme_view` and `brm_nlme_model` now find the unit of each row of a
+  `@plate` result from the random effects its cells read, such as `eta[i]`
+  or `eta[k[i]]` with `k` a data column. Previously, another part of the law
+  or the order of the data could decide. Where that was wrong,
+  `brm_nlme_model` refused the model ("effect coordinates owned by another
+  subject"), and `brm_nlme_view` silently gave missing entries of a `mi(a)`
+  law to the wrong units. This could happen with equally long tables
+  (`pred .+ dev[device]`), reordered rows or a plate with as many values
+  as rows but several values in some cells. For example, with `loc = pred .+ x`
+  and cells of lengths 2, 0, 1 and 1, only `brm_nlme_view` accepts the
+  model. `brm_nlme_model` still refuses it.
+  **Check past results** from 0.3.195 and earlier. Where the model might
+  read rows in a different order, check each missing entry's unit in
+  `view.subject`.
+- **Breaking:** BRM refuses a `mi(a)` law on the grouping column's rows
+  when it cannot trace the rows of the random effects in that law. The
+  message names the value and suggests a rewrite. This affects even valid
+  models whose helpers preserve row order.
+  - A function called without a dot on a whole vector, such as
+    `loc = double(eta)`, can reorder its rows. With `loc = reverse(eta)`,
+    `brm_nlme_view` previously assigned missing entries by position to
+    the wrong units. Write `2 .* eta` or `double.(eta)` with a function of
+    numbers. For a permutation, use a data column and write `eta[k]`.
+    Pass random effects as positional arguments. Even a dotted call passes
+    keywords whole. `addprop` needs no edit.
+  - For an index computed in a cell, such as `eta[k[i] + 1]`, prepare the
+    index in the data. To pick rows of a predictor before the `@plate`,
+    write `picked = eta[k]` and use `picked[i]` inside the cell.
+  - Keep each cell to a single unit and compute one number in each cell.
+    BRM may be unable to determine the length of a cell that contains a
+    loop or draw, calls a function that may return a vector, or reads a
+    component value without random effects.
+  - A dotted call may read cells of several values only from the `@plate`'s
+    own result, and only if Julia infers one number for each cell. BRM traces
+    `sum.(pred)` but not `sum.(q)` with `q = pred .* x`. Write
+    `total[i] = sum(pred[i] .* x[i])` in the cell instead. It traces
+    `reduce(vcat, pred)` where the lengths of the cells are known, and no
+    other `reduce`.
+  - Index the cells of a `@plate` result `pred` by its own name. After
+    `q = pred`, or in a component that receives `pred`, an index such as
+    `q[3]` may read the third entry of all the cells joined instead of the
+    third cell. This includes `q[i]` in another `@plate`. Write `pred[3]` for
+    the cell, or `flat = reduce(vcat, pred)` and `flat[3]` for the entry.
+    Nothing changes where each cell is one number, or where a component's own
+    `@plate` reads the cells of `pred`.
+  - Index before arithmetic on vector cells that a component returns from a
+    `@plate` or receives as an input, even if each has length one. After
+    `level ~ unit_cells(eta, t)`, the index in `q = 2 .* level` and `q[3]`
+    may pick a whole cell or one entry of all the cells joined. Write
+    `2 .* level[3]`, or compute in the cell. To pass entries to a component,
+    pass `flat = reduce(vcat, pred)`. BRM still traces arithmetic on a
+    `@plate` result of the same model by entry.
+  - If a component indexes `mu[k]`, pass a data column as the index.
+    Compute expressions such as `5 .- k` in the data before calling it.
+  - If another package adds a submodel with `_rk_submodel_rhs!` that
+    reads random effects, express it as an `@brm function`.
+
+  For ordinary observations with uncertain row order, `brm_nlme_model`
+  measures which unit each density reads. After the preparation point, a
+  successful measurement uses one shifted baseline and two evaluations for
+  each of ⌈log₂ n⌉ splits of the n units. All measured responses share these
+  1 + 2⌈log₂ n⌉ extra evaluations. Diagnosing a refusal can take more.
+  Measurement can fail to identify a unit or find several. Even after it
+  succeeds, the locality check can reject a model when a unit's densities
+  cannot be computed from its own rows, as with `reverse(eta)`.
+- Known limit in 0.3.196, as in 0.3.195: an assignment such as
+  `twice[i] = 2 * loc[i]` in a `@plate` over `eachindex(loc)` cannot be
+  prepared for one unit at a time if `loc` is a dotted call over another
+  `@plate`'s result, such as `loc = sum.(pred)`. It stops with "observation
+  partition reads ... effect coordinates owned by another subject". In
+  0.3.196, write `twice = 2 .* loc` outside a `@plate`, or loop over
+  `eachindex(eta)` if `eta` has the same rows. Observing
+  `y[i] ~ Normal(loc[i], sigma)` over `eachindex(loc)` works.
+- `brm_nlme_view` and `brm_nlme_model` now trace a component's returned
+  value in its own code. With a return such as `mu[k]`, the view could
+  give missing entries of a `mi(a)` law to the wrong units and
+  `brm_nlme_model` could refuse the model.
+- A table `mi(t)` read at the same index as a `@plate` result without
+  unit random effects stays a table. BRM previously refused the model.
+
 ## 0.3.195
 
 - When NLMEEstimation integrates every random-effect family, a subject

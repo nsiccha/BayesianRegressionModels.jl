@@ -18,6 +18,9 @@ import LogDensityProblems
 # (`spread`) is `v`, as `_brm_svi_window` reports them.
 svi_trend_windows(c, v) = [(; mean=x, center=x, spread=v) for x in c]
 
+# These synthetic runs have no centering controls. Exploration reads every window.
+svi_trend_run(windows) = (; windows, q=(;))
+
 @stestset "the trend test reads a slow rise two windows cannot see" begin
     W, P, L = 100, 10, 41
     c = (; window=W, patience=P, min_windows=40, trend_windows=L)
@@ -30,7 +33,7 @@ svi_trend_windows(c, v) = [(; mean=x, center=x, spread=v) for x in c]
     @test BRM._brm_svi_stalled(ws[40-P], ws[40], W)
     @test BRM._brm_svi_rising(ws, 40, L)
     @test !BRM._brm_svi_exploration_stalled(ws, 40, c)
-    run = (; windows=ws)
+    run = svi_trend_run(ws)
     @test BRM._brm_svi_explored(run, c) == 0
     # Off (`trend_windows = 0`) and in controls written before the keyword, the
     # two-window test alone decides, as in BRM 0.2.263.
@@ -42,7 +45,7 @@ svi_trend_windows(c, v) = [(; mean=x, center=x, spread=v) for x in c]
     # Once the rise stops, the test lets exploration end.
     flat = vcat(centres, fill(centres[end], 100) .+ 2.5 .* randn(rng, 100))
     fw = svi_trend_windows(flat, 2.5^2 * W)
-    stop = BRM._brm_svi_explored((; windows=fw), c)
+    stop = BRM._brm_svi_explored(svi_trend_run(fw), c)
     @test 200 < stop <= 300
     @test !BRM._brm_svi_rising(fw, stop, L)
 end
@@ -57,7 +60,7 @@ end
     delays = map(1:200) do seed
         rng = Xoshiro(seed)
         ws = svi_trend_windows(-1000 .+ 2.5 .* randn(rng, 400), 2.5^2 * W)
-        BRM._brm_svi_explored((; windows=ws), c) - BRM._brm_svi_explored((; windows=ws), old)
+        BRM._brm_svi_explored(svi_trend_run(ws), c) - BRM._brm_svi_explored(svi_trend_run(ws), old)
     end
     @test all(>=(0), delays)
     @test median(delays) == 0
@@ -81,7 +84,7 @@ svi_start_climb(c) = (c = copy(c); c[1] -= 4.5e4; c[2:3] .-= 600; c)
     c = (; window=W, patience=P, min_windows=40, trend_windows=L, trend_skip=P)
     through_start = Base.structdiff(c, NamedTuple{(:trend_skip,)})
     two = merge(c, (; trend_windows=0))
-    explored(ws, c) = BRM._brm_svi_explored((; windows=ws), c)
+    explored(ws, c) = BRM._brm_svi_explored(svi_trend_run(ws), c)
     # A rise of 0.4 nats per window under window noise of sd 2.5 that ends at window
     # 200. Through the first window, the start's residual swamps the slope's error,
     # so that line cannot see the rise and exploration ended where the two-window test
@@ -132,9 +135,21 @@ include(joinpath(@__DIR__, "nlme_svi_ridge_fixture.jl"))
 # The trimmed ELBO of each fit's factor on one shared set of base draws (brm-use
 # nlme.md, "What `q` is").
 function svi_ridge_elbos(rk, fits; ndraws=400, rng=Xoshiro(7))
-    p = rk_logdensity_problem(rk; ad_backend=NLME_AD)
     ds = [f.diagnostics for f in fits]
+    for (k, d) in enumerate(ds)
+        d.coupling === nothing && error("ridge fit $k needs linear coupling")
+        d.coupling.rank == 0 || error("ridge fit $k needs a rank-zero global factor")
+        any(u -> !isempty(u.rows) && !isempty(u.columns), d.coupling.units) ||
+            error("ridge fit $k has no unit coupled to a global")
+        d.centering === nothing || error("ridge fit $k needs centering turned off")
+        isempty(d.sparse_globals.coordinates) || error("ridge fit $k has sparse replacements")
+        all(unit -> unit.family === :dense, d.unit_families) ||
+            error("ridge fit $k needs dense unit roots")
+    end
+    p = rk_logdensity_problem(rk; ad_backend=NLME_AD)
     q1 = first(ds).q
+    # Coupling shifts the conditional mean. The joint draw is block triangular,
+    # so the shift contributes nothing to the log determinant.
     entropy(q) = sum(q.ρ) - sum(sum(log, diag(U)) for U in q.U; init=0.0)
     xs = [copy(first(fits).draws[:, 1]) for _ in fits]
     vals = [Float64[] for _ in fits]
@@ -144,7 +159,12 @@ function svi_ridge_elbos(rk, fits; ndraws=400, rng=Xoshiro(7))
         for (k, d) in enumerate(ds)
             xs[k][d.globals] .= d.q.μ .+ exp.(d.q.ρ) .* ε
             for (i, blk) in enumerate(d.units)
-                xs[k][blk] .= d.q.M[i] .+ LowerTriangular(Matrix(d.q.U[i]))' \ εu[i]
+                # M is the conditional mean at the global mean. Use the same
+                # standard normals that generated this draw of the globals.
+                u = d.coupling.units[i]
+                z = d.q.M[i] .+ LowerTriangular(Matrix(d.q.U[i]))' \ εu[i]
+                z[u.rows] .+= u.V * ε[u.columns]
+                xs[k][blk] .= z
             end
             push!(vals[k], LogDensityProblems.logdensity(p, xs[k]) + entropy(d.q))
         end
@@ -172,14 +192,14 @@ const SVI_RIDGE_OPT = (; subject_group=:unit, batch_size=4, ndraws=200,
     @test a.diagnostics.elbo[1:sb.exploring] == b.diagnostics.elbo[1:sb.exploring]
     @test sa.exploring >= 2sb.exploring && sa.exploring % W == 0
     # The two-window stop leaves the step mean and spread far from where a
-    # 400-window exploration puts them; the trend stop does not. Measured over
-    # 5 seeds each at 8 and 16 units: exp(m) 0.90-0.98 against 1.17-1.19, and
-    # the trend stop's factor within 0.5 nats of the long run's, 14.6-36.2 above
-    # the two-window stop's.
+    # 400-window exploration puts them. Compare the trend stop with that long
+    # run and with the two-window stop on the same base draws.
     gm(f) = median(exp.(rk_restore_draws(rk, f.draws).gain_mean))
     @test gm(b) < 1.0
     @test abs(gm(a) - gm(long)) < 0.01
     ea, eb, el = svi_ridge_elbos(rk, (a, b, long))
+    @info("Trimmed ridge ELBOs", trend=ea, two_window=eb, long=el,
+        trend_minus_two=ea - eb, trend_minus_long=ea - el)
     @test ea - eb > 10
     @test abs(ea - el) < 1
 end

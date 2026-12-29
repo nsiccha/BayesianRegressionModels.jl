@@ -172,7 +172,7 @@ end
     count_for(file) = TestGroups.threads(config, group_for[file])
     alone(file) = only(groups[group_for[file]]) == file
 
-    @test all(alone, ["lazy_dependencies.jl", "laplace_start_imports.jl",
+    @test all(alone, ["lazy_dependencies.jl", "laplace_start_imports.jl", "image_programs.jl",
         "summary_loading.jl", "rk_reporting.jl", "revise_ar1.jl", "adaptive_centering_threads.jl"])
     @test count_for("adaptive_centering_threads.jl") > 1
     @test all(file -> count_for(file) >= 4, ["nlme_threads.jl", "nlme_svi_threads.jl"])

@@ -26,6 +26,7 @@ HTMXObjects = "0.1.337"
 JSON = "1"
 KLU = "0.6.2"
 NodeJS = "2.0.2"
+ReactiveKernelsJAX = "0.1.20"
 StanBlocks = "0.2.133"
 ZipFile = "0.10"
 
@@ -58,22 +59,23 @@ rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.ReactiveKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
+rev = "a68cb19afbab6277e784735040e24d16dc3cd2bc"
+subdir = "packages/ReactiveKernels"
 
 [sources.ReactiveKernelsJAX]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
+rev = "a68cb19afbab6277e784735040e24d16dc3cd2bc"
 subdir = "packages/ReactiveKernelsJAX"
 
 [sources.ReactiveKernelsCpp]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "b04ee74b62edff67e489c7932e26ffb0bd688829"
+rev = "a68cb19afbab6277e784735040e24d16dc3cd2bc"
 subdir = "packages/ReactiveKernelsCpp"
 
 [sources.ReactiveKernelsPPL]
 # RKPPL's own repository; same commit as test/Project.toml.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "d6d4a2c490252ea7f2b844e3d337ef3c307531c0"
+rev = "d09d6a972e2d902dcbb92bb50e19bf1ed2107761"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl.git"

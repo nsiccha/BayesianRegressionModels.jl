@@ -11,7 +11,7 @@ const INTERACTION_FORMS = (
         values=d -> d.slope .* d.x .* d.x2),
     (label="right staged operand", term=:(x2 & (slope * x)),
         values=d -> d.x2 .* d.slope .* d.x),
-    (label="log product", term=:((log(x2) * x) & x2),
+    (label="log product", term=:(protect(log(x2) * x) & x2),
         values=d -> log.(d.x2) .* d.x .* d.x2),
     (label="centered operand", term=:(center(x) & x2),
         values=d -> (d.x .- mean(d.x)) .* d.x2),
