@@ -1029,9 +1029,11 @@ subdir = "packages/ReactiveKernelsJS"
 # 0.2.154 scores a probit response from the predictor (test/rk_binary_link_tails.jl).
 # 0.2.170 lists an observed `AR1Normal` series by the model's name for it, `z`
 # (test/rk_activity_roles.jl). 0.2.173 lowers keywords in a dotted call
-# (test/nlme_completion_axes.jl).
+# (test/nlme_completion_axes.jl). 0.2.184 lists a generated series even when
+# its step computes the time gap first and reuses a supplied draw of that
+# series (test/plate_scan.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "d09d6a972e2d902dcbb92bb50e19bf1ed2107761"
+rev = "2f6f5ff0fd7643a9b894176899bae01bbc3ac071"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"

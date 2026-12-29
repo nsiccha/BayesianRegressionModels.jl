@@ -26,10 +26,36 @@ function _brm_svi_gaussian_scale(scale, parameters)
     false
 end
 
+# A cell can draw a series after fitting if its column is absent and no
+# measured response uses the cell's calculations. Keep the refusal for
+# measured series, component calls (which can observe data themselves)
+# and statements whose effects we cannot classify.
+function _brm_svi_gaussian_unread_body(kernel, observed)
+    all(o -> _rk_omitted_column(get(kernel.columns, o.source, nothing)),
+        kernel.scan_observed) || return false
+    bound = Set{Symbol}()
+    for statement in kernel.body
+        if _rk_is_cell_component(statement)
+            return false
+        elseif Meta.isexpr(statement, :(=)) || _is_brm_scan(statement)
+            union!(bound, _rk_cell_statement_writes(statement))
+        elseif !isxcall(statement, :~)
+            return false
+        end
+    end
+    reads = Set{Symbol}()
+    for o in kernel.observations
+        o.source in observed || continue
+        foreach(arg -> arg isa _BRMPreparedRef ? push!(reads, arg.name) :
+            _brm_cell_value_refs!(reads, arg), o.arguments)
+    end
+    isdisjoint(bound, reads)
+end
+
 function _brm_svi_gaussian_kernel(kernel::_RKPreparedKernelAssignment, predictors, parameters,
         observed)
-    _brm_svi_gaussian_require(isempty(kernel.body) && kernel.collected === nothing &&
-        isempty(kernel.outputs) && isempty(kernel.scan_observed),
+    _brm_svi_gaussian_require(kernel.collected === nothing && isempty(kernel.outputs) &&
+        _brm_svi_gaussian_unread_body(kernel, observed),
         "UncertifiedPlateBody: only direct observation-only plates are certified")
     routes = Dict{Symbol,NamedTuple}()
     for o in kernel.observations

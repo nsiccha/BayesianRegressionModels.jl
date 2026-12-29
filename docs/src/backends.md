@@ -145,6 +145,26 @@ each parameter site. A fixed-bound restriction such as a standard Normal
 scale restricted to positive values draws from the corresponding truncated
 law. A restriction whose mass varies with an ancestor requires joint sampling.
 
+### Drawing an omitted series
+
+Suppose a plate over `groups(subject; order=t)` declares
+`z[p] ~ AR1Normal(mu[p], 0.5, phi; time=t[p])`. Leave the entire `z`
+column out of the input to generate a trajectory for each subject after
+fitting. If only this series needs `phi`, the model draws `phi` at that
+time too. Supplying the measured column puts its density back in the fit.
+
+For the trajectories themselves, call
+`draw = prepare_generated(rk_bound_plan(fit))(u, rng)` with a vector of fitted
+coordinates and a random number generator. Read `draw.z.y` for the
+`AR1Normal` call or `draw.z` for an inline `@scan` that draws `z`
+directly. For a summary, write `total = sum.(z)` after the plate.
+With one fitted draw per column of `U`, make
+`batch = rk_generated_draws(fit, U; seed=42)`.
+`rk_draw_values(fit, batch, (:total,)).total` gives one vector of subject
+totals per draw in `batch`. With `reprocess(fit, new_rows)`, each draw
+keeps its parameters and generates new trajectories for the new groups
+and times.
+
 ## Descriptions and inspection
 
 Pass the fitted `RKBRMI` to [`brm_description`](@ref) for equations, component

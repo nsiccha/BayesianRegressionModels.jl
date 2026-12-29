@@ -13,6 +13,7 @@
 include(joinpath(@__DIR__, "fitting_packages.jl"))
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using LinearAlgebra: Symmetric
+using Random: Xoshiro
 
 const SCAN_PANEL = (;
     y=[[0.12, 0.31, 0.2], [-0.05, 0.1, 0.42], [0.3, -0.2, 0.05]],
@@ -87,7 +88,7 @@ end
 
 stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
 
-@testset "plate scan" begin
+@stestset "plate scan" begin
     brmi = latent_ar(SCAN_PANEL)
 
     @testset "source" begin
@@ -180,7 +181,7 @@ stanc_ok(code) = StanBlocks.stanc_check(code; warn_pedantic=false).ok
 end
 
 
-@testset "plate scan on RK" begin
+@stestset "plate scan on RK" begin
     # BRM names the sum before using it as a response location. It is a
     # model-level vector, even when the seed depends on a sampled scale.
     @testset "sum of trajectories with scale in the $location" for location in (:prior, :seed)
@@ -296,5 +297,141 @@ end
             check_consumer_stan(problem, stan, mapping, backend, u)
         end
         @test isequal(data, saved)
+    end
+end
+
+# A response the data leave out is drawn after the fit, also when a cell
+# observes it step by step. Only the generated `total` reads `z`, so `z` and
+# `phi` stay out of the fit for both `AR1Normal` and the inline scan.
+module OmittedSeries
+using BayesianRegressionModels, Distributions
+const timed = @brm begin
+    mu ~ 1 + x
+    phi ~ Uniform(-1, 1)
+    ya .~ Normal.(mu, 0.5)
+    @plate for p in groups(subject; order=t)
+        z[p] ~ AR1Normal(mu[p], 0.5, phi; time=t[p])
+    end
+    total = sum.(z)
+end
+const stepped = @brm begin
+    mu ~ 1 + x
+    phi ~ Uniform(-1, 1)
+    ya .~ Normal.(mu, 0.5)
+    @plate for p in groups(subject; order=t)
+        z[p] ~ AR1Normal(mu[p], 0.5, phi)
+    end
+    total = sum.(z)
+end
+const scanned = @brm begin
+    mu ~ 1 + x
+    phi ~ Uniform(-1, 1)
+    ya .~ Normal.(mu, 0.5)
+    @plate for p in groups(subject; order=t)
+        m = mu[p]
+        @scan begin
+            z[p][1] ~ Normal(m[1], 0.5 / sqrt(1 - phi^2))
+            for k in 2:length(m)
+                z[p][k] ~ Normal(m[k] + phi * (z[p][k - 1] - m[k - 1]), 0.5)
+            end
+        end
+    end
+    total = sum.(z)
+end
+# Subjects of three and two rows, one time step apart.
+const ROWS = (; subject=[1, 1, 1, 2, 2], t=[1, 2, 3, 1, 2], x=[-1.0, 0.5, -0.5, 1.0, 0.0],
+    ya=[0.3, 0.9, -0.2, 0.4, 0.1])
+const Z = [1.1, 0.7, 0.2, 0.5, -0.3]
+end
+
+@stestset "a timed AR1Normal reuses the supplied series across unequal gaps" begin
+    rows = merge(OmittedSeries.ROWS, (; t=[1, 2, 4, 1, 3]))
+    fit = RKBRMI(OmittedSeries.timed(rows))
+    bound = rk_bound_plan(fit)
+    roles = authored_roles(bound)
+    site = Symbol("z.y")
+    @test roles.observed == [:ya]
+    @test site in roles.generated
+    @test site in ReactiveKernelsPPL.generated_sampled_sites(bound)
+    @test :total in generated_dependents(bound, site)
+
+    draw = prepare_generated(bound)
+    u = [0.2, -0.1]
+    phi = draw(u, Xoshiro(5)).phi
+    supplied = [[1.0, 2.0, 3.0], [4.0, 5.0]]
+    given = merge(ReactiveKernelsPPL.constrain(fit.model.layout, u), (; phi, z=(; y=supplied)))
+    repeated = draw(given, Xoshiro(8))
+    @test repeated.z.y == supplied
+    @test repeated.total == [6.0, 9.0]
+end
+
+for label in (:timed, :stepped, :scanned)
+    @stestset "an omitted series is drawn, one per subject ($label)" begin
+        model = getfield(OmittedSeries, label)
+        rows, Z = OmittedSeries.ROWS, OmittedSeries.Z
+        subjects = [findall(==(s), rows.subject) for s in unique(rows.subject)]
+        # Each entry less its mean given the entry before it, in units of its scale.
+        innovations(mean, phi, z) = mapreduce(vcat, subjects) do at
+            r = z[at] .- mean[at]
+            [r[1] * sqrt(1 - phi^2); r[2:end] .- phi .* r[1:end-1]] ./ 0.5
+        end
+        mean_at(u) = u[1] .+ u[2] .* rows.x
+        fit = RKBRMI(model(rows))
+        names = coordinate_names(fit.model.layout)
+        roles = authored_roles(rk_bound_plan(fit))
+        @test roles.observed == [:ya]
+        @test :phi in roles.generated
+        @test length(names) == 2 && :phi ∉ names
+        pointwise(rk, u) = BRM._rk_pointwise_values(BRM._rk_pointwise_query(rk), u)
+        u = [0.2, -0.1]
+        @test keys(pointwise(fit, u)) == (:ya,)
+        @test reduce(vcat, pointwise(fit, u).ya) ≈ logpdf.(Normal.(mean_at(u), 0.5), rows.ya)
+
+        # The innovations of the drawn series are standard normal at the drawn `phi`.
+        # RKPPL draws it: `rk_draw_values` answers any omitted response, a flat one
+        # too, with the stand-in for its missing column.
+        # Each call draws from a copy of its generator, so each draw gets its own.
+        draw = prepare_generated(rk_bound_plan(fit))
+        series(d) = label === :scanned ? d.z : d.z.y
+        draws = [draw(u, Xoshiro(seed)) for seed in 1:400]
+        @test all(d -> length.(series(d)) == length.(subjects), draws)
+        drawn = mapreduce(d -> innovations(mean_at(u), d.phi, reduce(vcat, series(d))), vcat, draws)
+        @test length(drawn) == 400 * length(Z)
+        @test abs(sum(drawn) / length(drawn)) < 5 / sqrt(length(drawn))
+        @test abs(sum(abs2, drawn) / length(drawn) - 1) < 5 * sqrt(2 / length(drawn))
+
+        # What reads the series shares its draw. New rows draw the series again, at
+        # the parameters the batch holds: `phi` too, though the fit does not sample it.
+        U = [0.2 0.7; -0.1 0.4]
+        batch = rk_generated_draws(fit, U; seed=5)
+        rng = Xoshiro(5)
+        seeds = [rand(rng, UInt64) for _ in axes(U, 2)]
+        own = [draw(U[:, k], Xoshiro(seeds[k])) for k in axes(U, 2)]
+        @test rk_draw_values(fit, batch, (:total,)).total == [sum.(series(d)) for d in own]
+        new = (; subject=[1, 1, 2, 2, 2, 3], t=[1, 2, 1, 2, 3, 1],
+            x=[0.1, 0.2, 0.3, -0.4, 0.5, 0.6], ya=zeros(6))
+        totals = rk_draw_values(reprocess(fit, new), batch, (:total,)).total
+        for k in axes(U, 2)
+            stream = Xoshiro(~seeds[k])
+            phi, mean = own[k].phi, U[1, k] .+ U[2, k] .* new.x
+            expected = map([1:2, 3:5, 6:6]) do at
+                z = [rand(stream, Normal(mean[at[1]], 0.5 / sqrt(1 - phi^2)))]
+                for i in at[2:end]
+                    push!(z, rand(stream, Normal(mean[i] + phi * (z[end] - mean[i - 1]), 0.5)))
+                end
+                sum(z)
+            end
+            @test totals[k] ≈ expected
+        end
+
+        # Measured, the same series is in the fit under its AR(1) density.
+        measured = RKBRMI(model(merge(rows, (; z=Z))))
+        names = coordinate_names(measured.model.layout)
+        @test length(names) == 3 && :phi in names
+        v = insert!(copy(u), findfirst(==(:phi), names), 0.3)
+        phi = uniform_value(0.3, -1, 1)
+        scales = mapreduce(at -> [0.5 / sqrt(1 - phi^2); fill(0.5, length(at) - 1)], vcat, subjects)
+        @test reduce(vcat, pointwise(measured, v).z) ≈
+            logpdf.(Normal(), innovations(mean_at(u), phi, Z)) .- log.(scales)
     end
 end

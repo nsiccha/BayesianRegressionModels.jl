@@ -16,8 +16,9 @@ struct _RKPreparedKernelAssignment
     # per-subject observation reads entry by entry.
     cells::Symbol
     # Responses the cell observes entry by entry, in a `@scan` block or by an
-    # indexed statement of its own, as `(; param, source)`: the plate observes
-    # them in place (`y[i][t] ~ …`, `y[i][1] ~ …`).
+    # indexed statement of its own, as `(; param, source, dotted)`: the plate
+    # observes them in place (`y[i][t] ~ …`, `y[i][1] ~ …`). `dotted` marks a
+    # response without data whose entries the cell states with `.~`.
     scan_observed::Tuple
     # The raw column whose rows label the cells (a random-effect grouping or a
     # `ragged(x, group => cells)` label column), or `nothing`.
@@ -552,6 +553,10 @@ Base.@nospecializeinfer function _rk_prepare_kernel_value(@nospecialize(brmi::BR
     observed = _rk_kernel_observed_columns(brmi, params, arguments, raw_body)
     scanned = _rk_scan_observed_params(raw_body, params)
     scan_observed = Any[]
+    # Neither the original omission nor the conditioned replay target has
+    # an entry to inspect. Both need the dots from the authored statements.
+    dotted(param, column) = columns[column] isa _BRMAbsentResponse &&
+        param in _brm_cell_dotted_params(first(getargs(rhs)))
     for (i, argument) in enumerate(arguments)
         if first_axis && i == 1
             source = _rk_kernel_column_name(argument)
@@ -589,6 +594,7 @@ Base.@nospecializeinfer function _rk_prepare_kernel_value(@nospecialize(brmi::BR
                 # Its series' rows on the `group` axis attribute each cell's
                 # density to the subject owning them (`brm_nlme_view`).
                 push!(scan_observed, (; param=params[i], source=column,
+                    dotted=dotted(params[i], column),
                     rows=partition.rows, group=_rk_kernel_column_name(group)))
                 continue
             end
@@ -623,7 +629,8 @@ Base.@nospecializeinfer function _rk_prepare_kernel_value(@nospecialize(brmi::BR
             columns[source] = values
             _rk_push_outer_length!(outer_lengths, values)
             push!(inputs, (; source, kind=:element, rows=nothing, column))
-            scan && push!(scan_observed, (; param=params[i], source))
+            scan && push!(scan_observed,
+                (; param=params[i], source, dotted=dotted(params[i], source)))
         elseif argument isa NamedColumn && (parent(argument) isa Union{ExprColumn,_BRMComponentInput} ||
                 parent(argument) isa MissingColumn && haskey(output_reads, _rk_kernel_column_name(argument)))
             # A predictor or another cell's output, collected or not, is read
@@ -922,9 +929,15 @@ end
 
 # Whether a response's entries hold one value per margin: each subject's series
 # holds vectors (`y::Vector{Vector{Vector{Float64}}}`, `y[i][t]` a vector).
-_rk_margin_entries(values) = values isa AbstractVector && any(values) do series
+_rk_margin_entries(values, gathered) = values isa AbstractVector && any(values) do series
     series isa AbstractVector && any(entry -> entry isa AbstractArray, series)
 end
+# A response without values has only its element type: one row's entry where a
+# ragged join gathers the rows, one subject's series otherwise. The first
+# design that omits a response has no type to go by, and declares numbers;
+# there the cell's own dots decide (`_brm_cell_dotted_params`).
+_rk_margin_entries(::_BRMAbsentResponse{T}, gathered) where {T} =
+    (gathered ? T : eltype(T)) <: AbstractArray
 
 # A cell observes the entries of `margins` one law per margin. BRM's cell
 # draws keep the law undotted (`_brm_cell_draw` strips the outer broadcast);
@@ -1833,9 +1846,10 @@ function _rk_emit_kernel_plate!(statements, bindings, taken, kernel, outputs;
     # Cell fields fit their supports at model scope, before the plate.
     selected = _rk_emit_cell_gmrf_supports!(statements, bindings, taken, slice.body)
     # A response observed in place whose entries are vectors is observed one
-    # law per margin.
-    margins = Set(entry.param for entry in kernel.scan_observed
-        if _rk_margin_entries(kernel.columns[entry.source]))
+    # law per margin. One drawn from dotted laws keeps its dots: RKPPL then
+    # takes each entry's shape from its laws, a number for a single law.
+    margins = Set(entry.param for entry in kernel.scan_observed if entry.dotted ||
+        _rk_margin_entries(kernel.columns[entry.source], haskey(entry, :rows)))
     # Plate-scoped cell locals keep their names unless a model name, which the
     # plate also reads or writes, already spells them.
     locals = Set{Symbol}()
