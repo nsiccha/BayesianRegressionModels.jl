@@ -301,8 +301,8 @@ end
 end
 
 # A response the data leave out is drawn after the fit, also when a cell
-# observes it step by step. `z` is read by nothing else, so `z` and `phi` are
-# no part of the fit, whether the cell calls `AR1Normal` or states the scan.
+# observes it step by step. Only the generated `total` reads `z`, so `z` and
+# `phi` stay out of the fit for both `AR1Normal` and the inline scan.
 module OmittedSeries
 using BayesianRegressionModels, Distributions
 const timed = @brm begin
@@ -342,6 +342,27 @@ end
 const ROWS = (; subject=[1, 1, 1, 2, 2], t=[1, 2, 3, 1, 2], x=[-1.0, 0.5, -0.5, 1.0, 0.0],
     ya=[0.3, 0.9, -0.2, 0.4, 0.1])
 const Z = [1.1, 0.7, 0.2, 0.5, -0.3]
+end
+
+@stestset "a timed AR1Normal reuses the supplied series across unequal gaps" begin
+    rows = merge(OmittedSeries.ROWS, (; t=[1, 2, 4, 1, 3]))
+    fit = RKBRMI(OmittedSeries.timed(rows))
+    bound = rk_bound_plan(fit)
+    roles = authored_roles(bound)
+    site = Symbol("z.y")
+    @test roles.observed == [:ya]
+    @test site in roles.generated
+    @test site in ReactiveKernelsPPL.generated_sampled_sites(bound)
+    @test :total in generated_dependents(bound, site)
+
+    draw = prepare_generated(bound)
+    u = [0.2, -0.1]
+    phi = draw(u, Xoshiro(5)).phi
+    supplied = [[1.0, 2.0, 3.0], [4.0, 5.0]]
+    given = merge(ReactiveKernelsPPL.constrain(fit.model.layout, u), (; phi, z=(; y=supplied)))
+    repeated = draw(given, Xoshiro(8))
+    @test repeated.z.y == supplied
+    @test repeated.total == [6.0, 9.0]
 end
 
 for label in (:timed, :stepped, :scanned)

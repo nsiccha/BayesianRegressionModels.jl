@@ -12,6 +12,25 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.197
+
+- `RKBRMI` now accepts a missing response column for a series in a
+  `@plate` over `groups(...)`. This works for `AR1Normal` with or without
+  recorded times and for an inline `@scan`. If no measured response needs
+  the series, the model draws it after fitting, once per group. A parameter
+  used only by the series stays out of the fit too. For vector entries,
+  write both the initial and subsequent draws with `.~` and dotted laws.
+- `rk_generated_draws` now recognizes `total = sum.(z)` as a calculation
+  when the grouped response `z` is absent. Previously it could reject
+  `total` as an unknown sampled site. On new rows, `rk_draw_values`
+  recomputes the totals from fresh response draws at the batch's parameters.
+- An omitted series or an unused calculation in a plate no longer
+  disqualifies an otherwise eligible Gaussian SVI block. A measured series
+  still disqualifies it.
+- **Breaking:** The RK backend requires ReactiveKernelsPPL 0.2.184 or
+  later. Older versions could silently redraw a supplied series when
+  a step computed the time gap before drawing the next entry.
+
 ## 0.3.196
 
 - `RKBRMI` scores Bernoulli and Binomial responses with a probit link

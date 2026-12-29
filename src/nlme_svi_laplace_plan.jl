@@ -26,12 +26,10 @@ function _brm_svi_gaussian_scale(scale, parameters)
     false
 end
 
-# Whether what a cell states beside its responses is no part of the fit: the data
-# leave out every series it observes, and no measured response reads a name it
-# binds. A component call can observe data itself, so it is not certified, and
-# neither is a statement of an unknown kind. The missing column decides whether a
-# series is left out. Its absence from `observed` does not: RKPPL can list a
-# measured series by the name a submodel gives it (`z.y`).
+# A cell can draw a series after fitting if its column is absent and no
+# measured response uses the cell's calculations. Keep the refusal for
+# measured series, component calls (which can observe data themselves)
+# and statements whose effects we cannot classify.
 function _brm_svi_gaussian_unread_body(kernel, observed)
     all(o -> _rk_omitted_column(get(kernel.columns, o.source, nothing)),
         kernel.scan_observed) || return false

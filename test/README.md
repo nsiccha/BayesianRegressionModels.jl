@@ -1786,10 +1786,20 @@ checks:
   density and gradient on both backends, RKBRMI's emitted source, SBBRMI's
   `y_likelihood` one term per subject (margins summed) and RKBRMI's pointwise
   `y` one entry per subject;
-- SBBRMI with the response omitted: a finite draw of every entry of every
-  subject's trajectory.
+- finite draws of every entry in every subject's trajectory when SBBRMI
+  omits the response.
+
+With the response omitted on RKBRMI, the draws must match an independent
+simulation with the same random stream. The cases include different numbers
+of margins across subjects and a single dotted entry outside a scan.
 
 Run it with `julia --project=test test/scan_vector_steps.jl`.
+
+`plate_scan.jl` also checks omitted series in a plate over `groups(...)`.
+It compares `AR1Normal` with and without recorded times and an inline
+`@scan`. The tests check the measured density, generated trajectories,
+totals on the original and new rows, and reuse of a supplied trajectory
+when the gaps between times differ.
 
 `scan_deterministic.jl` checks assigned cell recurrences against independent
 Julia densities and finite-difference gradients, native Enzyme Reverse, and
