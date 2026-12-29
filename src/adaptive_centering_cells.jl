@@ -43,7 +43,8 @@ function _adaptive_pair_blocks(blocks, walk_blocks, locations)
     ordinary, derived
 end
 
-function _adaptive_cell_blocks(model, names, walks; means=nothing, held=blocks -> nothing)
+Base.@nospecializeinfer function _adaptive_cell_blocks(@nospecialize(model), names, walks;
+        means=nothing, held=blocks -> nothing)
     blocks = adaptive_centering_blocks(model, names)
     locations = isnothing(means) ? _adaptive_ranef_locations(model, blocks, names; walks) :
         _adaptive_ranef_locations(model, blocks, names; walks, means, held=held(blocks))
@@ -58,7 +59,8 @@ _adaptive_midpoint_family(family) =
     !(_ranef_scale_kind(family) === :r2d2 || family in (:rw_walk, :pop))
 
 # Margin labels `(; predictor, coefficient)` by block binding.
-_adaptive_cell_margins(rk::RKBRMI, layout) = _rk_adaptive_margins(rk, layout.members)
+Base.@nospecializeinfer _adaptive_cell_margins(@nospecialize(rk::RKBRMI), layout) =
+    _rk_adaptive_margins(rk, layout.members)
 _adaptive_cell_margins(model, _) = _adaptive_block_margins(
     model isa BRMDescriptor ? model : brm_descriptor(model))
 
@@ -108,29 +110,30 @@ _adaptive_cell_mixing(b::R2D2AdaptiveCenteringBlock) = copy(b.mixing)
 # A model's `car` fields and `cdar` walks, as the wrapper builds them: an
 # SBBRMI's always, an RKBRMI's under `fields = true` (its default passes them
 # through).
-_adaptive_cell_car_blocks(rk::RKBRMI, names, fields) =
+Base.@nospecializeinfer _adaptive_cell_car_blocks(@nospecialize(rk::RKBRMI), names, fields) =
     fields ? _rk_adaptive_car_blocks(rk, names) : _CARAdaptiveCenteringBlock[]
 _adaptive_cell_car_blocks(model, names, _) = _adaptive_car_centering_blocks(model, names)
-_adaptive_cell_cdar_blocks(rk::RKBRMI, names, fields) =
+Base.@nospecializeinfer _adaptive_cell_cdar_blocks(@nospecialize(rk::RKBRMI), names, fields) =
     fields ? _rk_adaptive_cdar_blocks(rk, names) : _CDARAdaptiveCenteringBlock[]
 _adaptive_cell_cdar_blocks(model, names, _) = _adaptive_cdar_centering_blocks(model, names)
 
 # A model's HSGP basis-weight blocks, as the wrapper builds them: an SBBRMI's
 # always, an RKBRMI's unless `hsgp = false`.
-_adaptive_cell_hsgp_blocks(rk::RKBRMI, names, hsgp; chart_only=nothing) =
+Base.@nospecializeinfer _adaptive_cell_hsgp_blocks(@nospecialize(rk::RKBRMI), names, hsgp;
+        chart_only=nothing) =
     hsgp ? _rk_adaptive_hsgp_blocks(rk, names; chart_only) : _HSGPAdaptiveCenteringBlock[]
 _adaptive_cell_hsgp_blocks(model, names, _hsgp; chart_only=nothing) =
     _adaptive_hsgp_centering_blocks(model, names)
-_adaptive_cell_hsgp_level_blocks(rk::RKBRMI, names, enabled) =
+Base.@nospecializeinfer _adaptive_cell_hsgp_level_blocks(@nospecialize(rk::RKBRMI), names, enabled) =
     enabled ? _rk_adaptive_hsgp_level_blocks(rk, names) : _HSGPLevelAdaptiveCenteringBlock[]
 _adaptive_cell_hsgp_level_blocks(model, names, _) =
     _adaptive_hsgp_level_centering_blocks(model, names)
 
 # RKBRMI has no exact-total or S2Z wrapper cells. Keep these reads on the
 # SBBRMI/GenerativePlan path, without needing the WarmupHMC extension.
-_adaptive_cell_totals(::RKBRMI, names) = nothing
+_adaptive_cell_totals(@nospecialize(rk::RKBRMI), names) = nothing
 _adaptive_cell_totals(model, names) = _total_centering_columns(model, names)
-_adaptive_cell_s2z(::RKBRMI, names) = nothing
+_adaptive_cell_s2z(@nospecialize(rk::RKBRMI), names) = nothing
 _adaptive_cell_s2z(model, names) = _s2z_centering_cells(model, names)
 
 # An HSGP basis block's spectrum by name. A spatial × periodic term
@@ -169,14 +172,16 @@ end
 
 # A model's population-coefficient cells (`population = true`), as the wrapper
 # maps them: an RKBRMI's from its program, an SBBRMI's from its emitted body.
-_adaptive_cell_population(rk::RKBRMI, layout) = _rk_adaptive_population_cells(rk, layout)
+Base.@nospecializeinfer _adaptive_cell_population(@nospecialize(rk::RKBRMI), layout) =
+    _rk_adaptive_population_cells(rk, layout)
 _adaptive_cell_population(model, names) = _adaptive_population_cells(model, names)
 
-function _adaptive_centering_cells(model, names::Vector{String}; fields=false,
-                                   hsgp=true, hsgp_levels=false, cdar_coordinates=:level,
-                                   chart_only=nothing, population=true,
-                                   describe_frame=false, centeredness=nothing,
-                                   block_means=false)
+# A model's type names all its operations. Share the planner across models,
+# dispatching on the backend at the family readers and on the blocks below.
+Base.@nospecializeinfer function _adaptive_centering_cells(@nospecialize(model),
+        names::Vector{String}; fields=false, hsgp=true, hsgp_levels=false,
+        cdar_coordinates=:level, chart_only=nothing, population=true,
+        describe_frame=false, centeredness=nothing, block_means=false)
     population isa Bool || throw(ArgumentError("population must be true or false"))
     block_means isa Bool || throw(ArgumentError("block_means must be true or false"))
     cdar_coordinates in (:level, :innovations) || throw(ArgumentError(

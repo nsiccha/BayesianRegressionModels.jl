@@ -31,11 +31,12 @@ struct _RKAdaptiveMember
     backend::RKBRMI
 end
 
-_rk_adaptive_label(::RKBRMI, name) = name
+_rk_adaptive_label(@nospecialize(rk::RKBRMI), name) = name
 _rk_adaptive_label(m::_RKAdaptiveMember, name) = Symbol(m.component, ".", m.index, ".", name)
-_rk_adaptive_draws(::RKBRMI, z) = z
+_rk_adaptive_draws(@nospecialize(rk::RKBRMI), z) = z
 _rk_adaptive_draws(m::_RKAdaptiveMember, z) = Symbol(m.component, ".", z, ".", m.index)
-_rk_adaptive_inventory(rk::RKBRMI) = _rk_coordinate_records(rk; adaptive=true)
+Base.@nospecializeinfer _rk_adaptive_inventory(@nospecialize(rk::RKBRMI)) =
+    _rk_coordinate_records(rk; adaptive=true)
 _rk_adaptive_inventory(m::_RKAdaptiveMember) = m.records
 
 # A replay can omit training levels. Read the tables that actually size the
@@ -57,7 +58,7 @@ end
 # RK packs each plate index before the element indices of the local
 # declaration. Split the whole layout once, including a ragged plate's
 # scalar hyperparameters (where the index is the only one).
-function _rk_adaptive_members(rk, pos=nothing)
+Base.@nospecializeinfer function _rk_adaptive_members(@nospecialize(rk), pos=nothing)
     members = _RKAdaptiveMember[]
     ranges = Dict{Symbol,UnitRange{Int}}()
     fitted = Dict{Symbol,Any}()
@@ -106,8 +107,9 @@ struct _RKAdaptiveLayout
     members::Vector{_RKAdaptiveMember}
 end
 
-_rk_adaptive_layout(::RKBRMI, layout::_RKAdaptiveLayout) = layout
-function _rk_adaptive_layout(rk::RKBRMI, unc_names, population=nothing)
+_rk_adaptive_layout(@nospecialize(rk::RKBRMI), layout::_RKAdaptiveLayout) = layout
+Base.@nospecializeinfer function _rk_adaptive_layout(@nospecialize(rk::RKBRMI),
+        unc_names, population=nothing)
     names = [String(n) for n in unc_names]
     transforms = _rk_layout_coordinate_transforms(rk; centering=true)
     bounds = _rk_adaptive_scale_bounds(rk, transforms)
@@ -131,7 +133,7 @@ end
 # The RK random-effect records adaptive centring reads, in emission order:
 # ordinary and stratified blocks, and the adaptive-only records of
 # multi-membership (`:mm_ranef`) and R2D2-scaled (`:r2d2_ranef`) blocks.
-_rk_adaptive_records(rk) =
+Base.@nospecializeinfer _rk_adaptive_records(@nospecialize(rk)) =
     [r for r in _rk_adaptive_inventory(rk)
      if r.kind in (:ranef, :stratified_ranef, :mm_ranef, :r2d2_ranef)]
 
@@ -139,17 +141,17 @@ _rk_adaptive_records(rk) =
 # block's are the joint levels of its member columns (`levels(vcat(...))`).
 _rk_adaptive_multi(record) =
     record.kind === :mm_ranef || get(record, :form, :plain) === :mm
-function _rk_adaptive_levels(rk, record)
+Base.@nospecializeinfer function _rk_adaptive_levels(@nospecialize(rk), record)
     haskey(record, :fitted_levels) && return collect(record.fitted_levels)
     _rk_adaptive_multi(record) ?
-        _rk_grouping_levels(vcat(_rk_fit_role_columns(rk.plan, record.group)...)) :
+        _rk_grouping_levels(vcat(_rk_fit_role_columns(getfield(rk, :plan), record.group)...)) :
         _rk_ranef_record_levels(rk, record)
 end
 
 # A block's levels and the layout positions of its standardized draws
 # `<z>.<g>.<k>` (`K x G`), or `nothing` for a block with no sampler coordinate
 # (no observed likelihood reaches it). The layout must hold exactly `G` rows.
-function _rk_adaptive_effects(rk, record, pos)
+Base.@nospecializeinfer function _rk_adaptive_effects(@nospecialize(rk), record, pos)
     K = length(record.margins)
     levels = _rk_adaptive_levels(rk, record)
     G = length(levels)
@@ -231,7 +233,7 @@ wrapper adapts HSGP basis weights, grouped HSGP level cells under
 `hsgp_levels = true`, and `car` and `cdar` cells under `fields = true`, as cells
 of their own ([`adaptive_centering_cells`](@ref)).
 """
-function adaptive_centering_blocks(rk::RKBRMI,
+Base.@nospecializeinfer function adaptive_centering_blocks(@nospecialize(rk::RKBRMI),
         unc_names=_rk_layout_coordinate_names(rk))
     layout = _rk_adaptive_layout(rk, unc_names)
     out = AbstractAdaptiveCenteringBlock[]
@@ -242,7 +244,7 @@ function adaptive_centering_blocks(rk::RKBRMI,
     _rk_check_adaptive_blocks(out)
 end
 
-function _rk_adaptive_blocks!(out, rk, layout, pos)
+Base.@nospecializeinfer function _rk_adaptive_blocks!(out, @nospecialize(rk), layout, pos)
     (; names, transforms, bounds) = layout
     # Read the retained program once if any joint budget uses a computed
     # reference. A direct scale only needs the layout.
@@ -444,7 +446,7 @@ end
 # `lo + exp(u)` is `(lo, Inf)`, `lo + (hi - lo) * logistic(u)` is `(lo, hi)`),
 # or `nothing` for a transform that is not a positive scale's (an identity, an
 # upper bound alone, a simplex or a factor).
-function _rk_adaptive_scale_bounds(rk::RKBRMI, transforms)
+Base.@nospecializeinfer function _rk_adaptive_scale_bounds(@nospecialize(rk::RKBRMI), transforms)
     lo, hi = _rk_layout_coordinate_bounds(rk)
     map(eachindex(transforms)) do i
         t = transforms[i]
@@ -511,15 +513,18 @@ end
 
 # Margin labels `(; predictor, coefficient)` by block binding, in RK margin
 # order: the labels `adaptive_centering_controls` and the locations read.
-function _rk_adaptive_margins(rk::RKBRMI, members=_rk_adaptive_members(rk))
-    _rk_adaptive_scope_margins(Iterators.flatten(((rk,), members)))
-end
-function _rk_adaptive_scope_margins(scopes)
+Base.@nospecializeinfer _rk_adaptive_margins(@nospecialize(rk::RKBRMI),
+        members=_rk_adaptive_members(rk)) = _rk_adaptive_scope_margins(rk, members)
+Base.@nospecializeinfer function _rk_adaptive_scope_margins(@nospecialize(rk), members=())
     out = Dict{Symbol,Tuple}()
-    for scope in scopes, r in _rk_adaptive_records(scope)
-        out[_rk_adaptive_label(scope, _rk_adaptive_binding(r))] =
-            Tuple((; predictor=p, coefficient=c) for (p, c) in r.margins)
+    function add!(@nospecialize(scope))
+        for r in _rk_adaptive_records(scope)
+            out[_rk_adaptive_label(scope, _rk_adaptive_binding(r))] =
+                Tuple((; predictor=p, coefficient=c) for (p, c) in r.margins)
+        end
     end
+    add!(rk)
+    foreach(add!, members)
     out
 end
 
@@ -527,15 +532,17 @@ end
 # nesting rule compares (`_adaptive_nested_bindings`). The strata of a stratified
 # block share one column, as they share one group index on SBBRMI. A joint `|ID|`
 # block has none.
-function _rk_adaptive_group_index(rk, blocks)
-    joint = Set{Symbol}(_rk_adaptive_label(rk, _rk_adaptive_binding(r)) for r in _rk_adaptive_records(rk)
-                        if haskey(r, :joint_columns))
+Base.@nospecializeinfer function _rk_adaptive_group_index(@nospecialize(rk), blocks, columns)
+    joint = Set{Symbol}()
+    for r in _rk_adaptive_records(rk)
+        haskey(r, :joint_columns) && push!(joint, _rk_adaptive_label(rk, _rk_adaptive_binding(r)))
+    end
     index = Dict{Symbol,AbstractVector}()
     for block in blocks
         (; group, binding) = block.ranef
-        group isa Symbol && haskey(rk.plan.columns, group) || continue
+        group isa Symbol && haskey(columns, group) || continue
         binding in joint || haskey(index, binding) ||
-            (index[binding] = map(_brm_transport_level, rk.plan.columns[group]))
+            (index[binding] = map(_brm_transport_level, columns[group]))
     end
     index
 end
@@ -562,7 +569,8 @@ end
 # `(predictor, coefficient)`: RK's `:population` records whose coordinate the
 # layout keeps under the identity transform (a bounded coefficient's coordinate
 # is not its value).
-function _rk_adaptive_population(rk, pos, transforms; records=_rk_coordinate_records(rk))
+Base.@nospecializeinfer function _rk_adaptive_population(@nospecialize(rk), pos, transforms;
+        records=_rk_coordinate_records(rk))
     out = Dict{Tuple{Symbol,Symbol},Int}()
     for r in records
         r.kind === :population || continue
@@ -592,9 +600,9 @@ end
 # levels from `:population_block` records, walk cells from `:rw` records
 # (`_rk_adaptive_walk_terms`). As on SBBRMI, a multi-membership block (its group
 # a tuple of member columns) stays centred on 0: its rows average several levels.
-function _adaptive_ranef_locations(rk::RKBRMI, blocks, unc_names;
-                                   walks=_AdaptiveWalkTerm[], means=nothing,
-                                   held=_AdaptiveHeldCoefficients())
+Base.@nospecializeinfer function _adaptive_ranef_locations(@nospecialize(rk::RKBRMI),
+        blocks, unc_names; walks=_AdaptiveWalkTerm[], means=nothing,
+        held=_AdaptiveHeldCoefficients())
     out = IdDict{Any,_AdaptiveRanefLocations}()
     isempty(blocks) && return out
     (; pos, transforms, members) = _rk_adaptive_layout(rk, unc_names)
@@ -619,39 +627,44 @@ function _adaptive_ranef_locations(rk::RKBRMI, blocks, unc_names;
     _rk_adaptive_locations!(out, rk, outer, pos, transforms, walks; means, held)
 end
 
-function _rk_adaptive_locations!(out, rk, blocks, pos, transforms, walks;
-                                 means=nothing, held=_AdaptiveHeldCoefficients())
+Base.@nospecializeinfer function _rk_adaptive_locations!(out, @nospecialize(rk),
+        blocks, pos, transforms, walks; means=nothing, held=_AdaptiveHeldCoefficients())
     isempty(blocks) && return out
     # Random-effect locations also use unpaired R2D2 coefficients. The car
     # and cdar callers keep the ordinary inventory.
     records = _rk_adaptive_inventory(rk)
     population = _rk_adaptive_population(rk, pos, transforms; records)
-    margins = _rk_adaptive_scope_margins((rk,))
-    index = _rk_adaptive_group_index(rk, blocks)
+    margins = _rk_adaptive_scope_margins(rk)
+    columns = getfield(rk, :plan).columns
+    index = _rk_adaptive_group_index(rk, blocks, columns)
     replayed = _rk_is_replay(rk)
     rows = _rk_adaptive_group_rows(index, blocks; omitted=replayed)
     nested = _adaptive_nested_bindings(index, margins)
     coefficient(predictor, label) = get(population, (predictor, label), 0)
-    locate!(out, brmi, rows, walks, means) = _adaptive_scope_locations!(out, blocks, margins,
-        rows, nested, _AdaptiveProjector(_rk_adaptive_column_name, brmi, walks, coefficient,
-            predictor -> _rk_adaptive_categorical_columns(rk, predictor, pos, transforms;
-                records)), means, held, coefficient)
+    # A closure over rk carries the entire model type through _rk_on_own_rows.
+    # Keep only the columns and records, and read the formula inside the replay.
+    categorical(predictor) =
+        _rk_adaptive_categorical_columns(columns, records, predictor, pos, transforms)
+    locate!(out, @nospecialize(brmi), rows, walks, means) = _adaptive_scope_locations!(
+        out, blocks, margins, rows, nested,
+        _AdaptiveProjector(_rk_adaptive_column_name, brmi, walks, coefficient, categorical),
+        means, held, coefficient)
     own = isnothing(means) ? nothing : empty(means)
-    _rk_on_own_rows(brmi -> locate!(out, brmi, rows, walks, own), rk)
+    _rk_on_own_rows((@nospecialize(brmi)) -> locate!(out, brmi, rows, walks, own), rk)
     isnothing(means) || append!(means, own)
     replayed || return out
     # Up to 0.3.179 a replay's cells read the fitted rows, those of a record member
     # the new ones without the fit's scales, and nothing on a block whose last
     # level had no rows. Saved controls of such a replay belong to other
     # coordinates wherever the locations differ.
-    function previous()
+    function previous(@nospecialize(backend))
         before = IdDict{Any,_AdaptiveRanefLocations}()
         split = isnothing(means) ? nothing : empty(means)
-        locate!(before, rk.parent, _rk_adaptive_group_rows(index, blocks),
-            _rk_fitted_walk_rows(rk, walks), split)
+        locate!(before, getfield(backend, :parent), _rk_adaptive_group_rows(index, blocks),
+            _rk_fitted_walk_rows(backend, walks), split)
         before, split
     end
-    before, split = _rk_keeps_fitted_rows(rk) ? previous() : _rk_if_located(previous)
+    before, split = _rk_keeps_fitted_rows(rk) ? previous(rk) : _rk_if_located(previous, rk)
     _adaptive_location_rule!(out, blocks, own, before, split, _ADAPTIVE_REPLAY_ROWS)
 end
 
@@ -659,10 +672,10 @@ end
 # a record member, holds the new ones. Its cells read them with levels and scales of
 # their own, and raised where the rows gave none, as a constant column does to
 # `standardize`. No controls were saved then.
-_rk_keeps_fitted_rows(rk::RKBRMI) = rk.fitted === nothing
+_rk_keeps_fitted_rows(@nospecialize(rk::RKBRMI)) = rk.fitted === nothing
 _rk_keeps_fitted_rows(::_RKAdaptiveMember) = false
-_rk_if_located(previous) = try
-    previous()
+Base.@nospecializeinfer _rk_if_located(previous, @nospecialize(args...)) = try
+    previous(args...)
 catch err
     err isa InterruptException && rethrow()
     nothing, nothing
@@ -675,26 +688,28 @@ _adaptive_same_split(a::_AdaptiveBlockMeans, b::_AdaptiveBlockMeans) =
 
 # Whether `rk.plan` holds the rows of a replay. A replay's `parent` is bound to
 # the fitted rows, a record member's to the replay's.
-_rk_is_replay(rk::RKBRMI) = rk.replay_rows !== nothing
+_rk_is_replay(@nospecialize(rk::RKBRMI)) = rk.replay_rows !== nothing
 _rk_is_replay(member::_RKAdaptiveMember) = _rk_is_replay(member.backend)
 _rk_on_own_rows(f, member::_RKAdaptiveMember) = member.replay === nothing ?
     f(member.parent) : _brm_with_frozen_replay(() -> f(member.parent), member.replay)
 
 # `walks` with the steps of the fitted rows in place of the replay's.
-function _rk_fitted_walk_rows(rk, walks)
+Base.@nospecializeinfer function _rk_fitted_walk_rows(@nospecialize(rk), walks)
     isempty(walks) && return walks
-    brmi = _adaptive_formula(rk.parent)
+    brmi = _adaptive_formula(getfield(rk, :parent))
     context = _brm_backend_context(brmi)
     sources = Dict(r.declaration => r.time for r in _rk_coordinate_records(rk) if r.kind === :rw)
-    map(walks) do w
+    fitted = _AdaptiveWalkTerm[]
+    for w in walks
         st = _rk_adaptive_walk_state(brmi, context, w.predictor, sources[w.term])
-        _AdaptiveWalkTerm(w.predictor, w.term, w.order, w.sum_to_zero, w.sigma, w.path,
-            collect(Int, st.time_idx), w.block)
+        push!(fitted, _AdaptiveWalkTerm(w.predictor, w.term, w.order, w.sum_to_zero,
+            w.sigma, w.path, collect(Int, st.time_idx), w.block))
     end
+    fitted
 end
 
 # The prepared state of `predictor`'s `rw` term over `time`, on `brmi`'s rows.
-function _rk_adaptive_walk_state(brmi, context, predictor, time)
+Base.@nospecializeinfer function _rk_adaptive_walk_state(@nospecialize(brmi), context, predictor, time)
     for entry in _brm_term_coordinate_entries(brmi, predictor)
         getf(entry.value) === rw || continue
         candidate = _brm_prepare_term(entry.value, predictor, context)
@@ -714,12 +729,11 @@ _rk_adaptive_column_name(column) = _brm_population_column_is_categorical(column)
 # into the `:population_block` record's `level_values`, and each level's
 # coefficient position (0 for a level without one, a treatment-coded reference,
 # or one the layout does not sample unbounded).
-function _rk_adaptive_categorical_columns(rk, predictor, pos, transforms;
-                                          records=_rk_coordinate_records(rk))
+function _rk_adaptive_categorical_columns(columns, records, predictor, pos, transforms)
     out = _AdaptiveCategoricalColumns[]
     for r in records
         r.kind === :population_block && r.predictor === predictor || continue
-        column = get(rk.plan.columns, get(r, :column, nothing), nothing)
+        column = get(columns, get(r, :column, nothing), nothing)
         column isa AbstractVector || continue
         lookup = Dict{Any,Int}()
         coordinates = Int[]
@@ -745,13 +759,17 @@ cells) and a sum-to-zero walk of order 1 (its standardized path
 as the log of a positive value (`:exp`, or `:floored` at 0). A sum-to-zero walk of order 2 samples
 its level, slope and roughness in a basis, not a path, and is not read.
 """
-_rk_adaptive_walk_terms(rk::RKBRMI, unc_names=_rk_layout_coordinate_names(rk)) =
-    _rk_on_own_rows(brmi -> _rk_adaptive_walk_terms(rk, unc_names, brmi), rk)
-function _rk_adaptive_walk_terms(rk::RKBRMI, unc_names, brmi)
-    (; pos, transforms, bounds) = _rk_adaptive_layout(rk, unc_names)
+Base.@nospecializeinfer function _rk_adaptive_walk_terms(@nospecialize(rk::RKBRMI),
+        unc_names=_rk_layout_coordinate_names(rk))
+    layout = _rk_adaptive_layout(rk, unc_names)
+    records = _rk_coordinate_records(rk)
+    _rk_on_own_rows((@nospecialize(brmi)) -> _rk_adaptive_walk_terms(layout, records, brmi), rk)
+end
+Base.@nospecializeinfer function _rk_adaptive_walk_terms(layout, records, @nospecialize(brmi))
+    (; pos, transforms, bounds) = layout
     out = _AdaptiveWalkTerm[]
     context = nothing
-    for r in _rk_coordinate_records(rk)
+    for r in records
         r.kind === :rw || continue
         r.sum_to_zero && r.order == 2 && continue
         # `log sigma`: sampled as `exp`, or `floored` at 0 (`0 + exp(x)`).
@@ -997,8 +1015,8 @@ _rk_adaptive_hsgp_omega2(modes, widths) =
 
 # When preparing a program chart, keep the weights that have no native scale
 # recipe separately. They do not consume controls or change the native order.
-function _rk_adaptive_hsgp_blocks(rk::RKBRMI, unc_names=_rk_layout_coordinate_names(rk);
-                                  chart_only=nothing)
+Base.@nospecializeinfer function _rk_adaptive_hsgp_blocks(@nospecialize(rk::RKBRMI),
+        unc_names=_rk_layout_coordinate_names(rk); chart_only=nothing)
     layout = _rk_adaptive_layout(rk, unc_names)
     out = _HSGPAdaptiveCenteringBlock[]
     _rk_adaptive_hsgp_blocks!(out, rk, layout, layout.pos, chart_only)
@@ -1017,7 +1035,8 @@ function _rk_adaptive_hsgp_covariance(rk, o)
     selection.kernels[Int(code)]
 end
 
-function _rk_adaptive_hsgp_blocks!(out, rk, layout, pos, chart_only)
+Base.@nospecializeinfer function _rk_adaptive_hsgp_blocks!(out, @nospecialize(rk),
+        layout, pos, chart_only)
     (; names, bounds) = layout
     for r in _rk_adaptive_inventory(rk)
         r.kind === :hsgp && !_rk_hsgp_level_mapped(rk, r) || continue

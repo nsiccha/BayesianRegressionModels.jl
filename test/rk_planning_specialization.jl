@@ -375,3 +375,37 @@ end
         @test haskey(run.replay, Symbol(:x_zqdesign, index))
     end
 end
+
+# A chart's output names are model-specific. Its planning, including the callback
+# that projects locations on the fit's or replay's rows, should never compile on
+# the full backend or its formula. Look inside closure types as well.
+@testset "centering plans are shared across grouped models" begin
+    for index in (31, 32)
+        builder, data = define_member(index)
+        rk = RKBRMI(Base.invokelatest(builder, data))
+        z = Symbol(:z_zqspec, index)
+        moved = (; data..., z => data[z] .+ 1)
+        for shift in (0, 1)
+            backend = shift == 0 ? rk : reprocess(rk, moved)
+            chart, lines = compiled_during(() -> rk_centering_cells(backend))
+            marker = "_zqspec$index"
+            # The fit builds named outputs. The replay can reuse even those.
+            shift == 0 && @test any(line -> occursin(marker, line), lines)
+            specialized = filter(planning_lines(lines)) do line
+                occursin(marker, line) && (occursin(r"BayesianRegressionModels\.(RK)?BRMI\{", line) ||
+                    occursin("BayesianRegressionModels._rk_centering_", line))
+            end
+            isempty(specialized) || foreach(line -> println("CENTERING ", first(line, 400)),
+                specialized)
+            @test isempty(specialized)
+            @test isempty(chart.skipped)
+            @test chart.coverage.in_cells == 3
+            cells = adaptive_centering_cells(backend; population=false).cells
+            @test length(cells) == 3
+            for c in cells
+                rows = FAMILY_DATA.g .== c.level
+                @test only(c.location.terms).weight ≈ mean(FAMILY_DATA.z[rows]) + shift
+            end
+        end
+    end
+end

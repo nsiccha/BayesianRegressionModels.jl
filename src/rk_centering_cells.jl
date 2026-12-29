@@ -332,9 +332,13 @@ struct _RKCenteringContext
     records::Vector{Any}
     walks::Dict{Symbol,NamedTuple}
     taken::Set{Symbol}
+    Base.@nospecializeinfer function _RKCenteringContext(@nospecialize(rk::RKBRMI),
+            names, assignments, calls, statements, entries, records, walks, taken)
+        new(rk, names, assignments, calls, statements, entries, records, walks, taken)
+    end
 end
 
-function _rk_centering_context(rk::RKBRMI, names)
+Base.@nospecializeinfer function _rk_centering_context(@nospecialize(rk::RKBRMI), names)
     emitted = _rk_retained_program(rk)
     statements = Any[_brm_undoc(s) for s in emitted.main.args if !(s isa LineNumberNode)]
     assignments = Dict{Symbol,Any}()
@@ -2436,9 +2440,10 @@ end
 
 _rk_centering_with_feature(features, name) = name === nothing ? features : (features..., name)
 
-function _rk_centering_coverage(total, design)
+# Count from the pairs before the output NamedTuple puts the latent names in its type.
+function _rk_centering_coverage(total, designs)
     seen = falses(total)
-    for d in values(design), effect in d.effects
+    for (_, d) in designs, effect in d.effects
         seen[effect] = true
     end
     in_cells = count(seen)
@@ -2639,8 +2644,8 @@ forms) appear in `skipped` with their reason.
 ≥ 0.1.411 (scoped plate vector and matrix chart endpoints in `jax_source`'s
 `cells`) and the ReactiveKernels extension.
 """
-function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=false,
-                            cross_terms=false, population=false)
+Base.@nospecializeinfer function rk_centering_cells(@nospecialize(rk::RKBRMI);
+        hsgp=true, hsgp_levels=false, fields=false, cross_terms=false, population=false)
     names = String.(_rk_layout_coordinate_names(rk))
     # This chart leaves every cdar walk in its emitted frame (below), so read
     # the per-innovation rows: there, a block on the walk's predictor is a plain
@@ -2712,7 +2717,7 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
         end
     end
     unique!(needed)
-    values = isempty(needed) ? (;) : _rk_centering_values(rk, Tuple(needed))
+    values = _rk_centering_values(rk, needed)
     kept = NamedTuple[]
     for p in covered
         why = p.kind === :ranef ?
@@ -2724,7 +2729,7 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
     _rk_centering_check_scales!(kept, cx, rows, plate_info, skip!)
     sort!(skipped; by=s -> (something(s.cell, typemax(Int)), s.effect))
     isempty(kept) && return (; model=rk.model, plan=rk_bound_plan(rk), cells=nothing,
-        design=(;), skipped, coverage=_rk_centering_coverage(length(names), (;)))
+        design=(;), skipped, coverage=_rk_centering_coverage(length(names), ()))
     charted = Set{Int}(i for p in kept if p.kind === :pop for i in p.effects)
     definitions = Any[]
     specs = Pair{Symbol,Any}[]
@@ -2797,7 +2802,7 @@ function rk_centering_cells(rk::RKBRMI; hsgp=true, hsgp_levels=false, fields=fal
     design = NamedTuple{Tuple(first.(designs))}(Tuple(last.(designs)))
     (; model=built.model, plan=built.plan,
        cells=NamedTuple{Tuple(first.(specs))}(Tuple(last.(specs))),
-       design, skipped, coverage=_rk_centering_coverage(length(names), design))
+       design, skipped, coverage=_rk_centering_coverage(length(names), designs))
 end
 
 # Implemented by the ReactiveKernels extension: layout entries by name, the
