@@ -301,16 +301,37 @@ function _rk_nb2_phi end
 # The RK extension can supply the same density as an explicit kernel graph.
 _rk_family_by_response_source!(defs, bindings, entry, ports, laws, kind, weight) = nothing
 
-# A column can leave a different side open on each row. Use the one-sided
-# constructor on that row, so no CDF at infinity enters the reverse pass.
-# At the first count, subtracting its mass from its CDF would likewise
-# differentiate log(0). An inclusive bound there keeps the entire support.
-function _rk_family_by_truncated(d, lo, hi)
-    if d isa Distributions.DiscreteUnivariateDistribution
-        lo isa Real && lo <= minimum(d) && (lo = nothing)
-        hi isa Real && hi >= maximum(d) && (hi = nothing)
+# One column can leave a different side open on every row. Keep the two
+# endpoints until the score is requested. Distributions' four constructors
+# return different types, but each branch below returns just a number.
+struct _RKFamilyByTruncated{S<:Distributions.ValueSupport,D<:Distributions.UnivariateDistribution{S},L,U} <:
+        Distributions.UnivariateDistribution{S}
+    base::D
+    lower::L
+    upper::U
+end
+_rk_family_by_truncated(d, lo, hi) = _RKFamilyByTruncated(d, lo, hi)
+# Two truncations condition the same base law on the intersection.
+function _rk_family_by_truncated(d::_RKFamilyByTruncated, lo, hi)
+    meet(f, a, b) = a === nothing ? b : b === nothing ? a : f(a, b)
+    _RKFamilyByTruncated(d.base, meet(max, d.lower, lo), meet(min, d.upper, hi))
+end
+
+# No CDF at infinity enters the reverse pass. At the first count, subtracting
+# its mass from its CDF would likewise differentiate log(0). An inclusive
+# bound there keeps the entire support.
+function _rk_family_by_truncated_score(f, law, x)
+    d, lo, hi = law.base, law.lower, law.upper
+    discrete = d isa Distributions.DiscreteUnivariateDistribution
+    open_above = hi === nothing || hi == Inf || (discrete && hi >= maximum(d))
+    if lo === nothing || lo == -Inf || (discrete && lo <= minimum(d))
+        return open_above ? f(d, x) : f(truncated(d, nothing, hi), x)
     end
-    truncated(d, lo == -Inf ? nothing : lo, hi == Inf ? nothing : hi)
+    open_above ? f(truncated(d, lo, nothing), x) : f(truncated(d, lo, hi), x)
+end
+for f in (:logpdf, :cdf, :ccdf, :logcdf, :logccdf)
+    @eval Distributions.$f(d::_RKFamilyByTruncated, x::Real) =
+        _rk_family_by_truncated_score(Distributions.$f, d, x)
 end
 # This implements the same law. Keep the constructor's name in saved programs.
 _rk_callable_binding_name(::typeof(_rk_family_by_truncated)) = :truncated

@@ -88,6 +88,19 @@ end
 
 const OPEN = (; DATA..., lo=[0.5, 3.0, 3.0, -Inf], hi=[Inf, 0.1, 0.1, 2.0])
 
+@stestset "one score type across open and closed rows" begin
+    for base in (Normal(0.25, 1.1), Poisson(1.7)),
+            (lo, hi) in ((-Inf, Inf), (-Inf, 4.0), (0.0, Inf), (1.0, 4.0))
+        law = @inferred BRM._rk_family_by_truncated(base, lo, hi)
+        expected = truncated(base, lo, hi)
+        for f in (logpdf, cdf, ccdf, logcdf, logccdf)
+            @test (@inferred f(law, 2.0)) ≈ f(expected, 2.0)
+        end
+        outer = @inferred BRM._rk_family_by_truncated(law, 1.0, 3.0)
+        @test (@inferred logpdf(outer, 2.0)) ≈ logpdf(truncated(expected, 1.0, 3.0), 2.0)
+    end
+end
+
 @stestset "open sides, count tails and two truncations" begin
     nb2(m, phi) = NegativeBinomial(phi, phi / (phi + m))
     data = (; OPEN..., n=[1, 5, 1, 0], b=[1.4, 0.2, 0.7, 0.9])
