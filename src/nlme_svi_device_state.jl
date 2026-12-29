@@ -63,7 +63,7 @@ _brm_svi_part(x::Bool) = x
 _brm_svi_part(x::AbstractArray) = Array(x)
 _brm_svi_part(p::NamedTuple) = map(_brm_svi_part, p)
 _brm_svi_part(p::_BRMSVIStackedPart) = stack(p.arrays)
-_brm_svi_part(p::_BRMSVIJoinedPart) = reduce(vcat, p.vectors; init=Float64[])
+_brm_svi_part(p::_BRMSVIJoinedPart) = brm_flatten_cells(p.vectors)
 _brm_svi_part(p::_BRMSVINumberPart) = getproperty(p.owner, p.name)
 _brm_svi_part(p::_BRMSVINumbersPart) = [getproperty(o, p.name) for o in p.owners]
 function _brm_svi_part(p::_BRMSVIMomentPart)

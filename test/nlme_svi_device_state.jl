@@ -228,6 +228,25 @@ end
     @test coupling.noise === coupling.updates === nothing && size(coupling.loading) == (3, 4, 3)
 end
 
+@stestset "joining reader sites makes a fresh vector with linear allocation" begin
+    joined(rows) = BRM._brm_svi_part(BRM._BRMSVIJoinedPart(rows))
+    empty_sites = joined(Vector{Float64}[])
+    @test empty_sites isa Vector{Float64} && isempty(empty_sites)
+    row = [3.0, 1.0]
+    single = joined([row])
+    @test single == row && single !== row
+    @test joined([Float64[], row, Float64[], [2.0]]) == [3.0, 1.0, 2.0]
+
+    # With one entry per unit, copying each growing prefix would quadruple
+    # the allocated bytes when the number of units doubles.
+    function join_bytes(n)
+        rows = [[Float64(i)] for i in 1:n]
+        joined(rows)
+        @allocated joined(rows)
+    end
+    @test join_bytes(1024) < 3 * join_bytes(512)
+end
+
 @stestset "out and back in is the identity, and nothing returned is the run's memory" begin
     _, plain, _ = toy_run(; coupling=false, sites=false, rank=0)
     one_kind = let t = ToyUnits()
@@ -359,6 +378,9 @@ end
     @test_throws "is empty" BRM.brm_svi_state(run; groups=[Int[]])
     # Units in no group are left alone.
     part = BRM.brm_svi_state(run; groups=[[4]])
+    # Unit 4 has no site entries, but the state still carries every reader.
+    @test part.sites.precision == [x for row in run.sites.precision for x in row]
+    @test part.sites.pull == [x for row in run.sites.pull for x in row]
     part.units[1].mean .= -1
     copy = deepcopy(run)
     BRM.brm_svi_set_state!(copy, part; groups=[[4]])
