@@ -245,7 +245,7 @@ end
                 end
             end
         end
-        ya ~ Normal(mu, 1)
+        ya .~ Normal.(mu, 1)
     end
     mu = 0.35
     for (shift, steps) in (([0.2, 0.3], [3, 2]), (PANEL.shift, [3, 2]),
@@ -279,7 +279,9 @@ end
                 end
             end
         end
-        ya ~ Normal(mu, 1)
+        ya .~ Normal.(mu, 1)
     end
-    @test !occursin(".~", rk_main(numbers))
+    main = rk_main(numbers)
+    @test occursin("(y[i])[1] ~ Normal(", main)
+    @test occursin("(y[i])[t] ~ Normal(", main)
 end
