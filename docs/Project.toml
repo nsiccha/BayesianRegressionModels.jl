@@ -58,23 +58,23 @@ rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.ReactiveKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "9e9a33a55d89f611d358a85a7e2b5cb9d4ea06f4"
+rev = "3df7e7d5fc285d05660b7c769d6c52096b14e79d"
 subdir = "packages/ReactiveKernels"
 
 [sources.ReactiveKernelsJAX]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "9e9a33a55d89f611d358a85a7e2b5cb9d4ea06f4"
+rev = "3df7e7d5fc285d05660b7c769d6c52096b14e79d"
 subdir = "packages/ReactiveKernelsJAX"
 
 [sources.ReactiveKernelsCpp]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "9e9a33a55d89f611d358a85a7e2b5cb9d4ea06f4"
+rev = "3df7e7d5fc285d05660b7c769d6c52096b14e79d"
 subdir = "packages/ReactiveKernelsCpp"
 
 [sources.ReactiveKernelsPPL]
 # RKPPL's own repository; same commit as test/Project.toml.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "afa6a5581ba1d117e9b65420aaf98470c3dbd1f2"
+rev = "d09d6a972e2d902dcbb92bb50e19bf1ed2107761"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl.git"

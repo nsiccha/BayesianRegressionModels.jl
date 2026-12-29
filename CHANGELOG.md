@@ -30,16 +30,19 @@ instead of failing at run time.
   already did for `Bernoulli.(p)`. Other uses of `p` keep its probability.
   After upgrading, review affected fits and refit if rounding could have
   excluded plausible parameter values.
-- **Breaking:** `RKBRMI` now requires ReactiveKernelsPPL 0.2.165, which
-  requires ReactiveKernels 0.2.386 and ReactiveKernelsDistributionKernels
+- **Breaking:** `RKBRMI` now requires ReactiveKernelsPPL 0.2.170, which
+  requires ReactiveKernels 0.2.417 and ReactiveKernelsDistributionKernels
   0.1.54 or later. For JAX export of correlated group effects, use
   ReactiveKernelsJAX 0.1.9 or later.
-  When installing ReactiveKernels 0.2.404 or later from Git, use
+  When installing ReactiveKernels from Git, use
   `subdir = "packages/ReactiveKernels"` for the core. Install the back ends
   from the same commit. Regenerate JAX modules and C++ exports to pick up
   the fixes in the code generators.
-- The test and documentation environments now use ReactiveKernels 0.2.405
-  and ReactiveKernelsPPL 0.2.165. The main branch includes the data split
+- To build `RKBRMI` models in several tasks at once, use ReactiveKernels
+  0.2.441 or later. With earlier versions, Julia could exit with an error
+  such as "attempt to switch to exited task".
+- The test and documentation environments now use ReactiveKernels 0.2.441
+  and ReactiveKernelsPPL 0.2.180. The main branch includes the data split
   fix for named tuples. For checked JAX modules, `jax_requirements` selects
   the fork that handles batched loops.
 - **New:** Write a bound `RKBRMI` model as a FlatPPL generative program or
@@ -111,11 +114,9 @@ instead of failing at run time.
   case reading the model back may fail.
 - `brm_laplace_problem(...; integrate=...)` again accepts a measured
   `AR1Normal` series. Since 0.3.46 it could stop with "observation `z`
-  has no term in the row-structured Laplace". ReactiveKernelsPPL 0.2.165
-  lists this observation as `z.y` in its roles and as `z` in the pointwise
-  query. BRM now checks the pointwise names when a role names a response
-  absent from the plan. A series written as a `@scan` in the cell was
-  unaffected.
+  has no term in the row-structured Laplace", because ReactiveKernelsPPL
+  before 0.2.170 listed this observation as `z.y` in its roles. A series
+  written as a `@scan` in the cell was unaffected.
 - `brm_nlme_model` now uses the observed responses in the pointwise query
   to decide whether the model is Gaussian. With a measured `AR1Normal`
   series beside `Normal` responses it used to ask for the series' Normal

@@ -296,26 +296,16 @@ _brm_slap_other_observations(plan::_RKValuePlan) = sort!(collect(union(
 
 # The declaration lists include generated responses, even when they share a
 # predictor with a measured one. Use the bound program's activity once for
-# both eligibility and term construction.
-#
-# RKPPL's roles list a response that a submodel call observes by the submodel's
-# own local (the `z` of `z[p] ~ AR1Normal(…)` is `z.y`), which the plan does not
-# declare. Such a response is no regression row, so without `point` it stays in
-# `other` as listed and nothing is evaluated. The sparse Laplace needs the
-# declared name. The pointwise query names every observation as the model does
-# and holds no generated response; reading its names takes one evaluation, at
-# the packed point `point()`, where the model must have a value.
-function _brm_slap_observations(backend::RKBRMI, point=nothing)
+# both eligibility and term construction. The roles name a response that a
+# submodel call observes as the plan does (`z` for `z[p] ~ AR1Normal(…)`,
+# RKPPL 0.2.170). A name the plan does not declare stays in `other`, so that no
+# observation is left out without an error.
+function _brm_slap_observations(backend::RKBRMI)
     observed = Set{Symbol}(_rk_bound_roles(backend).observed)
     plan = backend.plan
     rows = _rk_regression(plan).responses
     cells = _brm_slap_other_observations(plan)
     undeclared = setdiff(observed, _rk_observed_names(plan), cells, (o.response for o in rows))
-    if !isempty(undeclared) && point !== nothing
-        query = _rk_pointwise_query(backend)
-        union!(observed, keys(_rk_pointwise_values(query, point())))
-        empty!(undeclared)
-    end
     (; responses=filter(o -> o.response in observed, rows),
         other=union!(intersect(observed, cells), undeclared))
 end

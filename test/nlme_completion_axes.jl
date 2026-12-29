@@ -548,6 +548,8 @@ total_or_cell(v) = length(v) > 9 ? v : sum(v)
     per_cell, per_entry = [1, 2, 3, 0], [1, 2, 2, 3]
     for (units, lines) in ((per_cell, (:(loc = sum.(pred)),)),
             (per_cell, (:(loc = scaled_total.(pred, eta, sigma)),)),
+            (per_cell, (:(loc = weighted_total.(pred; weight=2.0)),)),
+            (per_cell, (:(loc = weighted_total.(pred; weight=sigma)),)),
             (per_cell, (:(q = sum.(pred)), :(loc = identity.(q)))),
             (per_entry, (:(loc = reduce(vcat, pred)),)),
             (per_entry, (:(q = reduce(vcat, pred)), :(loc = identity.(q)))))
@@ -556,15 +558,6 @@ total_or_cell(v) = length(v) > 9 ? v : sum(v)
         @test moved(rk, 4) == units
     end
     @test attribution(lowered(d, (:(loc = sum.(pred)),), ordinary)) == ([:y => 1:4], Symbol[])
-    # RKPPL 0.2.152 lowers no dotted call with a keyword ("unsupported expression head
-    # parameters in a vector expression"), so the rows are checked on the plan only.
-    for lines in ((:(loc = weighted_total.(pred; weight=2.0)),),
-            (:(loc = weighted_total.(pred; weight=sigma)),))
-        plan = BRM._brm_rk_plan(model(d, lines, gap))
-        traced = BRM._brm_nlme_row_subjects(plan, collect(1:4), Set{Symbol}(), (:region,), ())
-        @test traced.completions[:a] == 1:4
-        @test traced.observations[:y] == 1:4
-    end
     # Ten entries in four cells.
     rk = lowered(longer, (:(loc = sum.(pred)),), gap)
     @test entry(view(rk)) == 3
