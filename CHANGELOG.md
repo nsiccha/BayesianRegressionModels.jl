@@ -26,7 +26,7 @@ instead of failing at run time.
   recomputes the totals from fresh response draws at the batch's parameters.
 - An omitted series or an unused calculation in a plate no longer
   disqualifies an otherwise eligible Gaussian SVI block. A measured series
-  still disqualifies it.
+  that reads an integrated predictor still disqualifies it.
 - **Breaking:** The RK backend requires ReactiveKernelsPPL 0.2.184 or
   later. Older versions could silently redraw a supplied series when
   a step computed the time gap before drawing the next entry.

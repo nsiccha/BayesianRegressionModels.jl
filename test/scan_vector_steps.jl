@@ -268,6 +268,15 @@ end
         end
         @test prepare_generated(plan)([mu], Xoshiro(1)).y == expected
     end
+    # Completing the batch conditions on y, but still has no y values
+    # from which to infer that each entry holds multiple margins.
+    fit = RKBRMI(series((; shift=PANEL.shift, steps=[3, 2], ya=[0.4, 0.1])))
+    batch = rk_generated_draws(fit, reshape([mu], 1, 1); seed=1)
+    target = rk_generated_replay(fit, batch).backend
+    completed = sprint(Base.show_unquoted, BRM._rk_emit_ast(target.plan).main)
+    @test occursin("(y[i])[1] .~ Normal.(mu .+ shift[i], 1)", completed)
+    @test occursin("(y[i])[t] .~ Normal.(mu .+ 0.2 .* (y[i])[t - 1], 1)", completed)
+
     # One entry of its own, outside a `@scan`: each cell holds that entry alone
     # (RKPPL 0.2.180, snag omitted-dotted-v-4a71c883).
     single(data) = @brm data begin

@@ -553,9 +553,9 @@ Base.@nospecializeinfer function _rk_prepare_kernel_value(@nospecialize(brmi::BR
     observed = _rk_kernel_observed_columns(brmi, params, arguments, raw_body)
     scanned = _rk_scan_observed_params(raw_body, params)
     scan_observed = Any[]
-    # A series the data leave out shows no entry, so whether an entry holds
-    # margins follows from the dots its statements were written with.
-    dotted(param, column) = _rk_omitted_column(columns[column]) &&
+    # Neither the original omission nor the conditioned replay target has
+    # an entry to inspect. Both need the dots from the authored statements.
+    dotted(param, column) = columns[column] isa _BRMAbsentResponse &&
         param in _brm_cell_dotted_params(first(getargs(rhs)))
     for (i, argument) in enumerate(arguments)
         if first_axis && i == 1

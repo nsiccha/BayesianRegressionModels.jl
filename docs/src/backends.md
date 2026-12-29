@@ -154,10 +154,12 @@ fitting. If only this series needs `phi`, the model draws `phi` at that
 time too. Supplying the measured column puts its density back in the fit.
 
 For the trajectories themselves, call
-`prepare_generated(rk_bound_plan(fit))(u, rng)` with a vector of fitted
+`draw = prepare_generated(rk_bound_plan(fit))(u, rng)` with a vector of fitted
 coordinates and a random number generator. Read `draw.z.y` for the
 `AR1Normal` call or `draw.z` for an inline `@scan` that draws `z`
 directly. For a summary, write `total = sum.(z)` after the plate.
+With one fitted draw per column of `U`, make
+`batch = rk_generated_draws(fit, U; seed=42)`.
 `rk_draw_values(fit, batch, (:total,)).total` gives one vector of subject
 totals per draw in `batch`. With `reprocess(fit, new_rows)`, each draw
 keeps its parameters and generates new trajectories for the new groups
