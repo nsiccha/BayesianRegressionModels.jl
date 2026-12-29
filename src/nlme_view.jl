@@ -1849,6 +1849,9 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
             elseif (_rk_rowwise_callable(value.callable) ||
                     value.callable === _brm_effective_lower ||
                     value.callable isa _BRMBroadcastCall) && !any(bearing, values(value.kwargs))
+                value.callable isa _BRMBroadcastCall || for arg in value.args
+                    may_read_cells(arg) && return unproved_arithmetic(arg)
+                end
                 # Entry `k` of the result comes from entry `k` of the arguments only.
                 (isempty(value.kwargs) && !(value.callable isa _BRMBroadcastCall) ||
                     !any(holds_cells, value.args)) && return combine(value.args, target)
@@ -1880,6 +1883,29 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
         end
         label isa Symbol && !haskey(component.inputs, label) &&
             haskey(_brm_nlme_plate_results(component.plan), label)
+    end
+    # Whether arithmetic on `value` may take whole cells: a component's input or result with
+    # cells that are not known to be numbers, by any name. That no cell is known to be read
+    # (`by_cell`) does not show that entries are, since components hand cells on. A plate's
+    # own result is joined where arithmetic of its plan reads it.
+    unaliased(value) = value isa _BRMPreparedRef && haskey(assignments, value.name) ?
+        unaliased(assignments[value.name]) : value
+    function may_read_cells(value)
+        value = unaliased(value)
+        value isa _BRMPreparedRef ? (haskey(given, value.name) ||
+            haskey(submodels, value.name)) && several(named(value.name, value.name)) :
+            value isa _BRMPreparedExpr && value.callable === _brm_component_field &&
+            several(rows(value, first(value.args).name))
+    end
+    function unproved_arithmetic(value)
+        value = unaliased(value)
+        name = value isa _BRMPreparedRef ? value.name :
+            "$(first(value.args).name).$(last(value.args).value)"
+        _BRMNLMEUnknownOwners("arithmetic on `$name` may take whole cells of a `@plate`, " *
+            "vectors of one number included, instead of all their entries joined. " *
+            (by_cell(value) ? "Index the cells first (`2 .* $name[3]`)" :
+            "Compute in the cell of the `@plate`, or join its result in the model that has " *
+            "the `@plate` (`flat = reduce(vcat, pred)`) and pass the entries"))
     end
     unproved_cells(source, reader) = _BRMNLMEUnknownOwners("$reader picks from the cells of " *
         "`$(source.name)` by another name or in a component, where it may read one entry " *

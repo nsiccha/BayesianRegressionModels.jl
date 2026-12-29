@@ -56,6 +56,12 @@ instead of failing at run time.
     the third cell. Write `pred[3]` for the cell, or `flat = reduce(vcat, pred)`
     and `flat[3]` for the entry. Where each cell is one number, and where a
     component's own `@plate` reads the cells of `pred`, nothing changes.
+  - Arithmetic on what a component returns from a `@plate`, or gets as an input,
+    if its cells are vectors, even of length one: `level ~ unit_cells(eta, t)`,
+    then `q = 2 .* level` and `q[3]`. It may take whole cells or all their
+    entries joined. Index first, `2 .* level[3]`, or compute in the cell. To
+    pass entries to a component, pass `flat = reduce(vcat, pred)`. Arithmetic on
+    a `@plate` result of the same model is still traced by entry.
   - A submodel that another package adds with `_rk_submodel_rhs!` and that reads
     the random effects: write it as an `@brm function`.
 

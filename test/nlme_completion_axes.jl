@@ -667,6 +667,61 @@ end
     end
 end
 
+# A component returns whole cells and hands them on, and arithmetic in the caller keeps
+# them: `(2 .* level)[3]` is unit 3's cell, while entry 3 of all cells is unit 2's.
+@brm function unit_numbers(e, t)
+    @plate for i in eachindex(e)
+        s[i] = e[i] * (1 + sum(t[i]))
+    end
+    return s
+end
+@brm function doubled_input(v)
+    @plate for i in eachindex(v)
+        s[i] = sum(v[i])
+    end
+    w = 2 .* v
+    return (; picked = w[3], total = s[3])
+end
+@stestset "arithmetic on a component's plate cells leaves their unit open" begin
+    d = (; region=1:4, x=[0.3, -0.2, 0.5, 0.1], y=[0.2, -0.4, 0.1, 0.6],
+        t=[[1.0], [1.0, 2.0], [1.0], Float64[]], a=[0.4, 0.8, missing, -0.3])
+    gap = (:(mi(a) .~ Normal.(loc, 1.0)), :(y .~ Normal.(loc .+ a, sigma)))
+    ordinary = (:(y .~ Normal.(loc, sigma)),)
+    lowered(lines, law) = RKBRMI(Base.invokelatest(brm(Expr(:block,
+            :(sigma ~ Exponential(1)), :(eta ~ 1 + x + (1 | region)), lines..., law...);
+            mod=@__MODULE__), d); completions=:noncentered)
+    view(rk) = brm_nlme_view(rk; subject_group=:region)
+    function attribution(rk)
+        v = view(rk)
+        point = [0.1 + 0.01k for k in eachindex(v.coordinates)]
+        BRM._brm_nlme_attribution(rk, v, BRM._rk_pointwise_query(rk), point)
+    end
+    level, at3 = :(level ~ unit_cells(eta, t)), :(loc = q[3] .+ x)
+    # Unit 3 moves every row: the missing value is refused, `y` is measured.
+    for (read, lines) in (("level", (level, :(q = 2 .* level), at3)),
+            ("level", (level, :(q = level .* x), at3)),
+            ("level", (level, :(loc = (2 .* level)[3] .+ x))),
+            ("wrapped", (level, :(wrapped ~ same_cells(level)), :(q = 2 .* wrapped), at3)),
+            ("v", (:(@plate for i in eachindex(eta)
+                pred[i] = eta[i] .* t[i]
+            end), :(level ~ doubled_input(pred)), :(loc = level.picked .+ x))))
+        @test_throws Regex("the subjects of its entries are unknown.*arithmetic on `$read` may") view(
+            lowered(lines, gap))
+        rk = lowered(lines, ordinary)
+        @test moved(rk, 4) == fill(3, 4)
+        @test attribution(rk) == ([:y => fill(3, 4)], [:y])
+    end
+    # Cells indexed first, and cells that are numbers, keep their unit.
+    for lines in ((level, :(loc = 2 .* level[3] .+ x)),
+            (:(level ~ unit_numbers(eta, t)), :(q = 2 .* level), at3))
+        rk = lowered(lines, gap)
+        v = view(rk)
+        @test only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)]) == 3
+        @test moved(rk, 4) == fill(3, 4)
+        @test attribution(rk) == ([:a_obs => fill(3, 3), :y => fill(3, 4)], Symbol[])
+    end
+end
+
 # No model: the owners of `n` cells cost one vector of their entries, not one per cell.
 @stestset "the owners of a plate's entries are laid out in one vector" begin
     laid(owners, sizes) = BRM._brm_nlme_entry_owners(BRM._BRMNLMECellOwners(:pred, owners, sizes))
