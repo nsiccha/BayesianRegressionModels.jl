@@ -12,16 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
-## 0.3.194
+## 0.3.196
 
 - `RKBRMI` scores Bernoulli and Binomial responses with a probit link
   from the linear predictor. At a predictor of 9, an observed Bernoulli
   zero now contributes about −43.63 to the log density. Previously the
   probability rounded to 1 and the contribution was `-Inf`. Saved programs
   keep the same inverse-link name.
-- In BRM 0.3.187 through 0.3.193, a cloglog model could lose the predictor
+- In BRM 0.3.187 through 0.3.195, a cloglog model could lose the predictor
   through `q = p[rows]` followed by `y .~ Bernoulli.(q)`. We reproduced this
-  on 0.3.187. Versions 0.3.188 through 0.3.193 kept the same scoring code
+  on 0.3.187. Versions 0.3.188 through 0.3.195 kept the same scoring code
   and dependency pins for models that accept this specification. When `p`
   rounded to 1, a zero could rule out a parameter value with finite
   likelihood. At a predictor of 4 the correct contribution
@@ -132,7 +132,7 @@ instead of failing at run time.
   as rows but several values in some cells. For example, with `loc = pred .+ x`
   and cells of lengths 2, 0, 1 and 1, only `brm_nlme_view` accepts the
   model. `brm_nlme_model` still refuses it.
-  **Check past results** from 0.3.193 and earlier. Where the model might
+  **Check past results** from 0.3.195 and earlier. Where the model might
   read rows in a different order, check each missing entry's unit in
   `view.subject`.
 - **Breaking:** BRM refuses a `mi(a)` law on the grouping column's rows
@@ -173,6 +173,27 @@ instead of failing at run time.
   `brm_nlme_model` could refuse the model.
 - A table `mi(t)` read at the same index as a `@plate` result without
   unit random effects stays a table. BRM previously refused the model.
+
+## 0.3.195
+
+- When NLMEEstimation integrates every random-effect family, a subject
+  reaching the Laplace iteration limit no longer costs the other subjects
+  their marginal values, modes or covariance blocks. The warning identifies
+  the affected subjects. Their values are `-Inf` and the gradient of a sum
+  including them is undefined. A batch of converged subjects alone still
+  returns its gradient, even if a subject outside that batch failed.
+
+## 0.3.194
+
+- **Breaking:** `adaptive_centering_frame` now describes the separate grouping
+  means by default (`block_means = true`), as `adaptive_centering_problem` has
+  sampled them since 0.3.173. Called without options, the two used to give
+  different coordinates for a model such as `mu ~ 1 + (1 | g)`, with the same
+  number of controls and no error. For a model whose groupings get a separate
+  mean, `fixed` now has `kind = :block_means` and the walks' map is in
+  `fixed.inner`. On every model a random-effect `location` also has `sums`. Pass
+  `block_means = false` to both functions for the previous rows.
+  `adaptive_centering_problem` and `adaptive_centering_cells` are unchanged.
 
 ## 0.3.193
 

@@ -3056,9 +3056,11 @@ models: SAEM integrates the chosen covariance families by BRM's sparse Laplace
 and samples the rest. `check_protocol` with each set of families integrated
 on a Normal and a Poisson nested model compares the values, modes and
 covariance blocks with NLMEEstimation's own Laplace and the gradients with
-central differences. Laplace-EM on a Gaussian nested panel reaches the direct
-L-BFGS maximum of the same objective, and SAEM sampling the subjects with the
-units integrated ends within half a log-likelihood unit of it.
+central differences. The fully integrated corner test compares a reordered
+subset's values and gradient with the same model built without the subject
+whose mode stays on a corner. Laplace-EM on a Gaussian nested panel reaches
+the direct L-BFGS maximum of the same objective, and SAEM sampling the
+subjects with the units integrated ends within half a log-likelihood unit of it.
 `brm_ladder_fit`'s rung 3 runs two SAEM phases with replanning between them on
 that model written as formula rows, whose affine Normal reads the automatic plan
 certifies, so both families are integrated and SAEM is Laplace-EM. Written with

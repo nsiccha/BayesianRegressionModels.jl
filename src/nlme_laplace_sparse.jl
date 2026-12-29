@@ -2246,7 +2246,7 @@ end
 # being at the mode). Steps and weights go into `search`, whose `stages` the paths
 # have. A likelihood that is not finite at z moves z halfway toward zero effects
 # until it is (deterministically).
-function _brm_spl_follow!(p::BRMSparseLaplaceProblem, pop, z, search)
+function _brm_spl_follow!(p::BRMSparseLaplaceProblem, pop, z, search; isolate=false)
     n = length(z); nc = length(p.components)
     paths = fill(_brm_lap_path(search.stages), nc)
     weight = [q.target for q in paths]
@@ -2307,8 +2307,8 @@ function _brm_spl_follow!(p::BRMSparseLaplaceProblem, pop, z, search)
         # Only probe a damped intermediate search, on arrival or when its
         # unshifted steps stop contracting. Probe all such components together.
         for c in 1:nc
-            corner[c] = _brm_lap_corner_candidate(paths[c], λ[c], previous[c], taken[c],
-                p.tol) && shift[c] == 0
+            corner[c] = !done[c] && _brm_lap_corner_candidate(paths[c], λ[c], previous[c],
+                taken[c], p.tol) && shift[c] == 0
         end
         any(corner) && _brm_spl_corners!(corner, p, pop, z, δ, fc, weight)
         copyto!(resting, done)
@@ -2336,11 +2336,32 @@ function _brm_spl_follow!(p::BRMSparseLaplaceProblem, pop, z, search)
                 end
             end
         end
-        all(done) && return (; status=:converged, iterations, h)
         if any(>(p.maxiter), taken)
-            search.stop[taken .> p.maxiter] .= :failed
-            return (; status=:unconverged, iterations, h, converged=taken .<= p.maxiter, λ,
-                weight)
+            stuck = taken .> p.maxiter
+            search.stop[stuck] .= :failed
+            isolate || return (; status=:unconverged, iterations, h, converged=.!stuck,
+                λ, weight)
+            # Only the per-subject hooks can use an incomplete search. Keep
+            # the other paths moving. At the next assembly the failed blocks
+            # contribute only their prior, so their last (possibly indefinite)
+            # curvature cannot spoil the factor for the independent modes.
+            search.decrement[stuck] .= λ[stuck]
+            done[stuck] .= true
+            resting[stuck] .= true
+            weight[stuck] .= 0
+            taken[stuck] .= 0
+            if all(done) && !all(==(:failed), search.stop)
+                # No further step will assemble the final weights.
+                _brm_spl_assemble!(fc, g, h, p, pop.A, pop.C, z; derivatives=true,
+                    uA=pop.uA, weight)
+            end
+        end
+        if all(done)
+            if isolate && :failed in search.stop
+                return (; status=:unconverged, iterations, h, converged=search.stop .!= :failed,
+                    λ=search.decrement, weight=[q.target for q in paths])
+            end
+            return (; status=:converged, iterations, h)
         end
         iterations += 1
         if trial_precision === nothing && p.algebra === nothing
@@ -2415,12 +2436,14 @@ _brm_spl_search(nc, stages) = (; stages=collect(stages), steps=zeros(Int, nc),
 #
 # `tangents = false` (a value alone) leaves C's derivatives out of the state;
 # the gradient computes them when it meets such a state (`_brm_spl_dC`).
+# Only NLME's dedicated all-integrated problems supply term owners. For
+# those problems a rejected joint point can also carry a partial result.
 _brm_spl_mode!(p::BRMSparseLaplaceProblem, φ::AbstractVector; start=nothing,
-        tangents::Bool=true) =
-    _brm_laplace_last!((p, φ) -> _brm_spl_search!(p, φ; start, tangents), p, φ)
+        tangents::Bool=true, owners=nothing) =
+    _brm_laplace_last!((p, φ) -> _brm_spl_search!(p, φ; start, tangents, owners), p, φ)
 
 function _brm_spl_search!(p::BRMSparseLaplaceProblem, φ::AbstractVector; start=nothing,
-        tangents::Bool=true)
+        tangents::Bool=true, owners=nothing)
     p.algebra === nothing || empty!(p.algebra.diagnostics)
     pop = _brm_spl_population(p, φ; tangents)
     if !(all(isfinite, pop.A) && all(isfinite, pop.C))
@@ -2434,16 +2457,20 @@ function _brm_spl_search!(p::BRMSparseLaplaceProblem, φ::AbstractVector; start=
     p.search = search
     z = start === nothing || length(stages) > 1 ? _brm_spl_prior_mode(p, pop) :
         collect(Float64, start)
-    (; status, iterations, h) = r = _brm_spl_follow!(p, pop, z, search)
+    (; status, iterations, h) = r = _brm_spl_follow!(p, pop, z, search;
+        isolate=owners !== nothing)
     if status === :unconverged
         p.unconverged += 1
         stuck = .!r.converged
+        failed = _brm_spl_failed_terms(p, pop.A, search.stop)
+        units = owners === nothing ? "" : " (subjects $(sort!(unique(owners[failed]))))"
         @warn("brm_laplace_problem: $(count(stuck)) of $nc components' modes did not " *
             "converge in $(p.maxiter) Newton iterations at likelihood weight " *
-            "$(r.weight[stuck]) and population point $(repr(collect(φ))); its log " *
-            "density is -Inf. Decrements: $(r.λ[stuck])", maxlog=3)
-        return (; finite=false, value=-Inf, iterations,
-            failed=_brm_spl_failed_terms(p, pop.A, search.stop))
+            "$(r.weight[stuck]) and population point $(repr(collect(φ))); the joint log " *
+            "density is -Inf. Components $(findall(stuck))$units. Decrements: $(r.λ[stuck])",
+            maxlog=3)
+        (owners === nothing || !any(r.converged) || !any(failed)) &&
+            return (; finite=false, value=-Inf, iterations, failed)
     elseif status === :nonfinite
         p.nonfinite += 1
         return (; finite=false, value=-Inf, iterations,
@@ -2463,9 +2490,14 @@ function _brm_spl_search!(p::BRMSparseLaplaceProblem, φ::AbstractVector; start=
         return (; finite=false, value=-Inf, iterations,
             failed=_brm_spl_failed_terms(p, pop.A, search.stop))
     end
-    p.u[p.integrated] .= z
     u = copy(pop.uA)
     u[p.integrated] .= z
+    if status === :unconverged
+        # Never publish a partial mode as a successful joint evaluation.
+        partial = (; pop..., z, u, h, F, W)
+        return (; finite=false, value=-Inf, iterations, failed, partial)
+    end
+    p.u[p.integrated] .= z
     (; finite=true, pop..., z, u, h, F, W, iterations)
 end
 

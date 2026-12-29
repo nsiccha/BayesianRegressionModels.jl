@@ -75,7 +75,7 @@ function check_checkpoint(model, target, names; changed=true, order=:declared)
         unc_names=names, centeredness=c, ranef_order=order, block_means=false)
     a, b = wrap(controls), wrap(0.0)
     rows = adaptive_centering_controls(a, model; unc_names=names)
-    frame = adaptive_centering_frame(model, names; centeredness=controls)
+    frame = adaptive_centering_frame(model, names; centeredness=controls, block_means=false)
     @test [(c.effect, c.location, c.c) for c in frame.cells] ==
           [(c.effect, c.location, controls[c.cell]) for c in cells]
     @test [(r.index, r.margin, r.c) for r in rows] ==
