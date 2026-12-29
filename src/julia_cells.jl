@@ -173,6 +173,20 @@ function _BRMCellReader(key::Symbol, body::_BRMInlineBody)
     reader
 end
 
+# The cell slices whose every entry statement was written with dots,
+# `y[i][t] .~ F.(args...)`. The lowered cell holds `y[t] ~ F(args...)` for
+# those and for undotted ones alike (`_brm_cell_draw`). A cell without its
+# authored statements (a `kernel(...) do` cell, a pruned one) names none.
+_brm_cell_dotted_params(_body) = Set{Symbol}()
+function _brm_cell_dotted_params(body::_BRMInlineBody)
+    dotted, undotted = Set{Symbol}(), Set{Symbol}()
+    for (lowered, authored) in _BRMCellReader(:cell, body).aligned
+        isxcall(lowered, :~) && Meta.isexpr(lowered.args[2], :ref) || continue
+        push!(isxcall(authored, :.~) ? dotted : undotted, first(lowered.args[2].args))
+    end
+    setdiff!(dotted, undotted)
+end
+
 # The probe evaluates a copy of the cell with the plate's index bound
 # (`_brm_plate_bind_index`), node for node the lowered cell otherwise: each
 # copied node takes over what the reader knows of its original.

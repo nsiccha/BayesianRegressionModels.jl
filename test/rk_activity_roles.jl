@@ -207,6 +207,31 @@ end
     @test generated(:center) == generated(:(mean(x)))
 end
 
+# The assignment is evaluated on the response's stand-in while planning. It then
+# holds that stand-in as its own column, but is no response the data leave out.
+@stestset "an assignment over the groups of an omitted response is drawn with it" begin
+    model = @brm begin
+        mu ~ 1 + x
+        ya .~ Normal.(mu, 0.5)
+        @plate for p in groups(subject)
+            z[p] .~ Normal.(mu[p], 0.5)
+        end
+        total = sum.(z)
+    end
+    fit = RKBRMI(model((; subject=[1, 1, 1, 2, 2], x=[-1.0, 0.5, -0.5, 1.0, 0.0], ya=zeros(5))))
+    U = [0.2 0.7; -0.1 0.4]
+    batch = rk_generated_draws(fit, U; seed=5)
+    draws = rkppl_generated(fit, U, 5)
+    @test length.(first(draws).z) == [3, 2]
+    @test rk_draw_values(fit, batch, (:total,)).total == [sum.(d.z) for d in draws]
+    new = reprocess(fit, (; subject=[1, 2, 2, 3], x=[0.1, 0.3, -0.4, 0.6], ya=zeros(4)))
+    query = prepare_generated(rk_bound_plan(new))
+    rng = Xoshiro(5)
+    expected = [query(collect(u), Xoshiro(~rand(rng, UInt64))) for u in eachcol(U)]
+    @test length.(first(expected).z) == [1, 2, 1]
+    @test rk_draw_values(new, batch, (:total,)).total == [sum.(d.z) for d in expected]
+end
+
 @stestset "a reprocessed response uses its own stream with the same generated offset" begin
     model = @brm begin
         mu ~ 1 + x

@@ -26,10 +26,38 @@ function _brm_svi_gaussian_scale(scale, parameters)
     false
 end
 
+# Whether what a cell states beside its responses is no part of the fit: the data
+# leave out every series it observes, and no measured response reads a name it
+# binds. A component call can observe data itself, so it is not certified, and
+# neither is a statement of an unknown kind. The missing column decides whether a
+# series is left out. Its absence from `observed` does not: RKPPL can list a
+# measured series by the name a submodel gives it (`z.y`).
+function _brm_svi_gaussian_unread_body(kernel, observed)
+    all(o -> _rk_omitted_column(get(kernel.columns, o.source, nothing)),
+        kernel.scan_observed) || return false
+    bound = Set{Symbol}()
+    for statement in kernel.body
+        if _rk_is_cell_component(statement)
+            return false
+        elseif Meta.isexpr(statement, :(=)) || _is_brm_scan(statement)
+            union!(bound, _rk_cell_statement_writes(statement))
+        elseif !isxcall(statement, :~)
+            return false
+        end
+    end
+    reads = Set{Symbol}()
+    for o in kernel.observations
+        o.source in observed || continue
+        foreach(arg -> arg isa _BRMPreparedRef ? push!(reads, arg.name) :
+            _brm_cell_value_refs!(reads, arg), o.arguments)
+    end
+    isdisjoint(bound, reads)
+end
+
 function _brm_svi_gaussian_kernel(kernel::_RKPreparedKernelAssignment, predictors, parameters,
         observed)
-    _brm_svi_gaussian_require(isempty(kernel.body) && kernel.collected === nothing &&
-        isempty(kernel.outputs) && isempty(kernel.scan_observed),
+    _brm_svi_gaussian_require(kernel.collected === nothing && isempty(kernel.outputs) &&
+        _brm_svi_gaussian_unread_body(kernel, observed),
         "UncertifiedPlateBody: only direct observation-only plates are certified")
     routes = Dict{Symbol,NamedTuple}()
     for o in kernel.observations

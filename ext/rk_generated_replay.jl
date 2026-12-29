@@ -23,7 +23,10 @@ end
 # including individual parameters of the same component.
 function _rk_response_plan(bound, fit, target, generated)
     fit === target && return nothing
-    omitted = [n for n in generated if BRM._rk_omitted_column(get(fit.plan.columns, n, nothing))]
+    # RKPPL names a draw by its site. The series `z` an `AR1Normal` call observes is
+    # its submodel's `y`, the only site there, so a left-out `z` is drawn as `z.y`.
+    omitted = [n for n in generated
+        if BRM._rk_omitted_response(fit.plan, BRM._rk_record_root(n))]
     isempty(omitted) && return nothing
     dependents = ReactiveKernelsPPL.generated_dependents(bound, omitted)
     isempty(dependents) && return nothing
@@ -130,7 +133,7 @@ BRM._rk_bound_roles(backend::BRM.RKBRMI) =
 # be generated when the response law lacks a generator.
 function _rk_generated_parameters(backend, generated)
     Tuple(name for name in unique(BRM._rk_record_root.(generated))
-        if !BRM._rk_omitted_column(get(backend.plan.columns, name, nothing)))
+        if !BRM._rk_omitted_response(backend.plan, name))
 end
 
 function BRM._rk_generated_values(backend, points, generated, names, generated_names)
