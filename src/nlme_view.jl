@@ -1681,6 +1681,13 @@ end
 # to go row by row (`_rk_rowwise_callable`). What a component returns is traced in the
 # component's own plan.
 #
+# Which rows a value has where a plate's cells hold several numbers follows the backend's
+# reads (`_rk_plate_cell_reads`). `pred .+ x` reads the entries laid end to end. Any other
+# call that names the plate's result reads its cells: `sum.(pred)` has one row per cell.
+# `pred[3]` is a cell too, but behind another name (`q = pred`) or in a component the same
+# index may read entry 3 of all cells. Its owners are unknown unless the read is proved
+# to be of cells (`by_cell`).
+#
 # An observation with unknown owners is `missing` here and is measured. The law of missing
 # values on the grouping column's rows is refused: which unit an entry belongs to must be
 # known before any density can be measured, and nothing later checks it.
@@ -1710,11 +1717,15 @@ _brm_nlme_entry_owners(cells::_BRMNLMECellOwners) =
         "`$(cells.name)` is read entry by entry, and it is not known how many entries each " *
         "of its cells has. $_BRM_NLME_NUMBER_CELLS") :
     cells.sizes === 1 ? cells.owners : inverse_rle(cells.owners, cells.sizes)
+# The owners of a value's cells, for a function called once for each cell.
+_brm_nlme_cell_owners(owned) = owned
+_brm_nlme_cell_owners(cells::_BRMNLMECellOwners) = cells.owners
 
 # With `result`, the owners of that value of a component's own plan. `given` are the
-# owners of the component's inputs that are values of its caller.
+# owners of the component's inputs that are values of its caller, `given_cells` those
+# of them that the backend passes as a plate's cells.
 function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, shared;
-        given=Dict{Symbol,Any}(), result=nothing)
+        given=Dict{Symbol,Any}(), given_cells=(), result=nothing)
     plates = _brm_nlme_plate_results(plan)
     reads = _brm_nlme_reader(plan, groups, shared, plates)
     tables = _brm_nlme_table_completions(plan, reads)
@@ -1766,17 +1777,22 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
                 something(rows(value, name), _BRMNLMEUnknownOwners("$(named_draws(value)) " *
                     "has rows that are not known to be the grouping column's"))
             for (input, value) in arguments)
+        # The call passes cells only for the name of a plate's own result, and only where a
+        # plate of the component reads that input (`brm_component_cells`).
+        passed_cells = Tuple(input for (input, source) in component.inputs
+            if !haskey(given, source) && haskey(plates, source) &&
+                _brm_nlme_plate_reads(component.plan, input))
         owned = _brm_nlme_row_subjects(component.plan, subjects, Set{Symbol}(), within,
-            Tuple(setdiff(keys(component.plan.columns), within)); given=inherited, result=label)
+            Tuple(setdiff(keys(component.plan.columns), within)); given=inherited,
+            given_cells=passed_cells, result=label)
         owned isa _BRMNLMEUnknownOwners && !(owned in values(inherited)) ?
             _BRMNLMEUnknownOwners("in the component call `$name`, $(owned.reason)") : owned
     end
     # The names with unit draws that `value` reads, for a refusal's message.
     named_draws(value) = join(("`$name`" for name in sort!(unique!(Symbol[name
         for (name, _) in reads(value) if name !== nothing && bearing_name(name)]))), ", ")
-    function combine(values, target)
-        parts = Tuple{Any,Any}[(value, _brm_nlme_entry_owners(rows(value, target)))
-            for value in values]
+    function combine(values, target, owners_of=_brm_nlme_entry_owners)
+        parts = Tuple{Any,Any}[(value, owners_of(rows(value, target))) for value in values]
         for (_, owners) in parts
             owners isa _BRMNLMEUnknownOwners && return owners
         end
@@ -1810,7 +1826,8 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
                 return called(first(value.args).name, last(value.args).value)
             elseif value.callable === getindex && length(value.args) == 2
                 source = rows(first(value.args), target)
-                source isa _BRMNLMEUnknownOwners && return source
+                # One unit's rows are its own whichever of them an index picks.
+                source isa Union{Integer,_BRMNLMEUnknownOwners} && return source
                 index = indices(last(value.args))
                 if source === nothing || index === nothing
                     bearing(first(value.args)) || return nothing
@@ -1822,6 +1839,8 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
                         "$names is read at an index that is no data. Use a data column")
                 end
                 source isa _BRMNLMECellOwners || return source[index]
+                source.sizes === 1 || by_cell(first(value.args)) ||
+                    return unproved_cells(source, "an index")
                 (index isa Integer || source.sizes !== nothing && all(==(1), source.sizes)) &&
                     checkbounds(Bool, source.owners, index) && return source.owners[index]
                 return _BRMNLMEUnknownOwners("an index picks cells of `$(source.name)`, " *
@@ -1829,12 +1848,127 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
             elseif (_rk_rowwise_callable(value.callable) ||
                     value.callable === _brm_effective_lower ||
                     value.callable isa _BRMBroadcastCall) && !any(bearing, values(value.kwargs))
+                value.callable isa _BRMBroadcastCall || for arg in value.args
+                    may_read_cells(arg) && return unproved_arithmetic(arg)
+                end
                 # Entry `k` of the result comes from entry `k` of the arguments only.
-                return combine(value.args, target)
+                (isempty(value.kwargs) && !(value.callable isa _BRMBroadcastCall) ||
+                    !any(holds_cells, value.args)) && return combine(value.args, target)
+                value.callable isa _BRMBroadcastCall && return over_cells(value, target)
+            elseif joined_cells(value)
+                return _brm_nlme_entry_owners(rows(last(value.args), target))
             end
             return passed(value)
         end
         nothing
+    end
+    # Whether element `k` of `value` is cell `k` of a plate's result: the plate is this
+    # plan's, or a component's that returns its result, or `value` is an input passed as
+    # cells. Another name of a result is not known to be: the backend lays out
+    # its entries end to end.
+    by_cell(value) = value isa _BRMPreparedRef &&
+        (haskey(given, value.name) ? value.name in given_cells :
+        haskey(plates, value.name) || returns_cells(value.name))
+    # As `_brm_component_cell_output`: a returned name is followed to the component's own
+    # plate. An input that it returns is none.
+    function returns_cells(name)
+        component = haskey(submodels, name) ? submodels[name].component : nothing
+        component === nothing && return false
+        renamed = Dict(a.name => a.expression.name for a in component.plan.assignments
+            if a isa _BRMPreparedAssignment && a.expression isa _BRMPreparedRef)
+        label = component.definition.result
+        while haskey(renamed, label)
+            label = renamed[label]
+        end
+        label isa Symbol && !haskey(component.inputs, label) &&
+            haskey(_brm_nlme_plate_results(component.plan), label)
+    end
+    # Whether arithmetic on `value` may take whole cells: a component's input or result with
+    # cells that are not known to be numbers, by any name. That no cell is known to be read
+    # (`by_cell`) does not show that entries are, since components hand cells on. A plate's
+    # own result is joined where arithmetic of its plan reads it.
+    unaliased(value) = value isa _BRMPreparedRef && haskey(assignments, value.name) ?
+        unaliased(assignments[value.name]) : value
+    function may_read_cells(value)
+        value = unaliased(value)
+        value isa _BRMPreparedRef ? (haskey(given, value.name) ||
+            haskey(submodels, value.name)) && several(named(value.name, value.name)) :
+            value isa _BRMPreparedExpr && value.callable === _brm_component_field &&
+            several(rows(value, first(value.args).name))
+    end
+    function unproved_arithmetic(value)
+        value = unaliased(value)
+        name = value isa _BRMPreparedRef ? value.name :
+            "$(first(value.args).name).$(last(value.args).value)"
+        _BRMNLMEUnknownOwners("arithmetic on `$name` may take whole cells of a `@plate`, " *
+            "vectors of one number included, instead of all their entries joined. " *
+            (by_cell(value) ? "Index the cells first (`2 .* $name[3]`)" :
+            "Compute in the cell of the `@plate`, or join its result in the model that has " *
+            "the `@plate` (`flat = reduce(vcat, pred)`) and pass the entries"))
+    end
+    unproved_cells(source, reader) = _BRMNLMEUnknownOwners("$reader picks from the cells of " *
+        "`$(source.name)` by another name or in a component, where it may read one entry " *
+        "of all the cells joined. Index the `@plate`'s result by its own name " *
+        "(`$(source.name)[k]`), or join its cells first " *
+        "(`flat = reduce(vcat, $(source.name))`, then `flat[k]`)")
+    # Whether `value` is a plate's own result whose cells are vectors of known lengths.
+    vector_cells(value) = value isa _BRMPreparedRef && haskey(plates, value.name) &&
+        cell_sizes(value.name) isa Vector
+    # `reduce(vcat, pred)` of such a result: its entries laid end to end. A function passed
+    # as an argument is a name in the plan, Base's where no value of the model has it.
+    joined_cells(value) = value.callable === reduce && isempty(value.kwargs) &&
+        length(value.args) == 2 && base_vcat(first(value.args)) &&
+        vector_cells(last(value.args))
+    base_vcat(f) = f === vcat || f isa _BRMPreparedRef && f.name === :vcat &&
+        !(:vcat in declared) && !any(names -> haskey(names, :vcat),
+            (given, assignments, predictors, plates, submodels, completions))
+    # Whether `value` is a plate's result with unit draws whose cells are not known to hold
+    # one number each, or is computed from one and not known to be numbers again.
+    found_cells = Dict{Symbol,Bool}()
+    holds_cells(_value) = false
+    holds_cells(value::_BRMPreparedRef) = get!(found_cells, value.name) do
+        name = value.name
+        haskey(plates, name) ? bearing_name(name) && cell_sizes(name) !== 1 :
+            haskey(assignments, name) ? holds_cells(assignments[name]) :
+            (haskey(given, name) || haskey(submodels, name)) && several(named(name, name))
+    end
+    function holds_cells(value::_BRMPreparedExpr)
+        value.callable === _brm_component_field &&
+            return several(rows(value, first(value.args).name))
+        any(holds_cells, value.args) || return false
+        value.callable isa _BRMBroadcastCall && return !one_number(value)
+        # One cell has numbers for entries, as have the joined cells.
+        !(joined_cells(value) || value.callable === getindex && length(value.args) == 2 &&
+            indices(last(value.args)) isa Integer)
+    end
+    several(owned) = owned isa _BRMNLMECellOwners && owned.sizes !== 1
+    # Whether each call of a dotted function is known to give one number: Julia infers it
+    # from what the call gets, a whole cell of a plate's result and its keywords as they are.
+    function one_number(value)
+        f = value.callable.f
+        types = Any[vector_cells(arg) ? Vector{Float64} : something(entry_type(arg), Any)
+            for arg in value.args]
+        gives = isempty(value.kwargs) ? Base.promote_op(f, types...) :
+            Base.promote_op(Core.kwcall, NamedTuple{keys(value.kwargs),
+                Tuple{map(keyword_type, values(value.kwargs))...}}, Core.Typeof(f), types...)
+        _brm_nlme_number_type(gives) !== nothing
+    end
+    function keyword_type(value)
+        whole = _brm_nlme_cell_value(value isa _BRMPreparedRef ? value.name : value,
+            Dict{Symbol,Any}(), nothing, plan, entry_type)
+        whole === nothing ? Any : whole.type
+    end
+    # A dotted call that reads cells of several numbers. Its rows are the cells' where every
+    # cell it reads is a plate's own and each call gives a number. What is computed from
+    # cells, such as `pred .* x`, is entries to one reader and cells to another.
+    function over_cells(value, target)
+        all(arg -> vector_cells(arg) || !holds_cells(arg), value.args) && one_number(value) &&
+            return combine(value.args, target, _brm_nlme_cell_owners)
+        f = value.callable.f
+        _BRMNLMEUnknownOwners("`$f.(...)` reads cells of a `@plate` that hold several " *
+            "numbers, or may, and is not known to give one number for each cell. Compute " *
+            "the number in the cell (`total[i] = $f(cells[i])`), with a function whose " *
+            "result Julia infers to be a number")
     end
     # The result of any other function may have its arguments' rows in another order, or
     # join them: with unit draws, its rows are not traced. A dotted call passes its
@@ -1863,7 +1997,8 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
         (haskey(given, name) || haskey(submodels, name)) &&
             return named(name, name) isa Vector ? Float64 : nothing
         (haskey(predictors, name) || haskey(completions, name) ||
-            any(p -> p.name === name, plan.regression.vector_parameters)) && return Float64
+            any(p -> p.name === name, plan.regression.vector_parameters) ||
+            _brm_nlme_scalar_parameter(plan, name)) && return Float64
         haskey(plates, name) && return cell_sizes(name) === 1 ? Float64 : nothing
         haskey(assignments, name) && return entry_type(assignments[name])
         _brm_nlme_number_type(eltype(get(plan.columns, name, Nothing[])))
@@ -1900,7 +2035,10 @@ function _brm_nlme_row_subjects(plan::_RKValuePlan, subjects, unfitted, groups, 
                         "$(reading(input.source)) at rows of several subjects, or of none. " *
                         "Join the rows of one subject in each cell"))
             elseif input.kind === :element
-                part isa _BRMNLMECellOwners && (part = part.owners)
+                if part isa _BRMNLMECellOwners
+                    part = part.sizes === 1 || by_cell(ref(input.source)) ? part.owners :
+                        unproved_cells(part, "a cell of `$name`")
+                end
             else
                 part = nothing
             end
@@ -2101,6 +2239,12 @@ function _brm_nlme_plate_results(plan::_RKValuePlan)
     results
 end
 
+# Whether a plate of `plan` reads the model value `name` element by element.
+_brm_nlme_plate_reads(plan, name) = any(plan.assignments) do a
+    a isa _RKPreparedKernelAssignment && any(input -> input.source === name &&
+        input.kind === :element && get(input, :column, nothing) === nothing, a.inputs)
+end
+
 # Whether a plate's input is a data column, and the names of the others its cells read.
 _brm_nlme_plate_data(plate, input, completions) =
     !haskey(completions, input.source) && haskey(plate.columns, input.source)
@@ -2159,13 +2303,19 @@ function _brm_nlme_cell_sizes(plate, plan, entry_type, sizes_of)
     value === nothing ? nothing : value.sizes
 end
 
+# Whether `name` is a sampled parameter of one number: a correlation or covariance factor
+# is a matrix.
+_brm_nlme_scalar_parameter(plan, name) = any(plan.regression.parameters) do p
+    p.name === name && p.dimension === nothing && p.family !== :LKJCovarianceFactor
+end
+
 # What the value of `x` in a cell is known to be (see `_brm_nlme_cell_sizes`).
 _brm_nlme_cell_value(_x, _known, _plate, _plan, _entry_type) = nothing
 _brm_nlme_cell_value(x::Number, _known, _plate, _plan, _entry_type) =
     (; type=typeof(x), sizes=1)
 function _brm_nlme_cell_value(x::Symbol, known, plate, plan, _entry_type)
     haskey(known, x) && return known[x]
-    any(p -> p.name === x, plan.regression.parameters) && return (; type=Float64, sizes=1)
+    _brm_nlme_scalar_parameter(plan, x) && return (; type=Float64, sizes=1)
     value = get(plan.columns, x, nothing)
     value isa Number ? (; type=typeof(value), sizes=1) : nothing
 end

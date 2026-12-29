@@ -152,8 +152,27 @@ instead of failing at run time.
   - Keep each cell to a single unit and compute one number in each cell.
     BRM may be unable to determine the length of a cell that contains a
     loop or draw, calls a function that may return a vector, or reads a
-    component value without random effects. This also applies to cells of
-    several values joined by `reduce(vcat, pred)`.
+    component value without random effects.
+  - A dotted call may read cells of several values only from the `@plate`'s
+    own result, and only if Julia infers one number for each cell. BRM traces
+    `sum.(pred)` but not `sum.(q)` with `q = pred .* x`. Write
+    `total[i] = sum(pred[i] .* x[i])` in the cell instead. It traces
+    `reduce(vcat, pred)` where the lengths of the cells are known, and no
+    other `reduce`.
+  - Index the cells of a `@plate` result `pred` by its own name. After
+    `q = pred`, or in a component that receives `pred`, an index such as
+    `q[3]` may read the third entry of all the cells joined instead of the
+    third cell. This includes `q[i]` in another `@plate`. Write `pred[3]` for
+    the cell, or `flat = reduce(vcat, pred)` and `flat[3]` for the entry.
+    Nothing changes where each cell is one number, or where a component's own
+    `@plate` reads the cells of `pred`.
+  - Index before arithmetic on vector cells that a component returns from a
+    `@plate` or receives as an input, even if each has length one. After
+    `level ~ unit_cells(eta, t)`, the index in `q = 2 .* level` and `q[3]`
+    may pick a whole cell or one entry of all the cells joined. Write
+    `2 .* level[3]`, or compute in the cell. To pass entries to a component,
+    pass `flat = reduce(vcat, pred)`. BRM still traces arithmetic on a
+    `@plate` result of the same model by entry.
   - If a component indexes `mu[k]`, pass a data column as the index.
     Compute expressions such as `5 .- k` in the data before calling it.
   - If another package adds a submodel with `_rk_submodel_rhs!` that
