@@ -30,6 +30,18 @@ instead of failing at run time.
   already did for `Bernoulli.(p)`. Other uses of `p` keep its probability.
   After upgrading, review affected fits and refit if rounding could have
   excluded plausible parameter values.
+- For a unit with one observation, `RKBRMI` could silently use the first
+  entry of a `@plate` cell instead of the sum over the cell. This happened
+  with `loc = sum.(pred)`, where the cells of `pred` are vectors, and another
+  `@plate` that observes `y[i] ~ Normal(loc[i], sigma)`. We saw it with BRM
+  0.3.195, ReactiveKernels 0.2.314 and ReactiveKernelsPPL 0.2.152. The
+  pointwise values of the whole model were correct. The installed
+  ReactiveKernels decides, not the version of BRM: 0.2.434 fixed this, and
+  BRM now requires 0.2.441.
+  **Check past fits** of such a model if they evaluated one unit at a time,
+  as `brm_nlme_model` does, with ReactiveKernels before 0.2.434. Refit
+  affected models. We compared the values of single units, but no gradient
+  and no fit.
 - **Breaking:** `RKBRMI` now requires ReactiveKernels 0.2.441,
   ReactiveKernelsPPL 0.2.170 and ReactiveKernelsDistributionKernels 0.1.54
   or later. For JAX export of correlated group effects, use
@@ -187,6 +199,13 @@ instead of failing at run time.
   Measurement can fail to identify a unit or find several. Even after it
   succeeds, the locality check can reject a model when a unit's densities
   cannot be computed from its own rows, as with `reverse(eta)`.
+- Known limit, as in 0.3.195: with such a `loc = sum.(pred)`, an assignment
+  computed in another `@plate` over `eachindex(loc)`, such as
+  `twice[i] = 2 * loc[i]`, cannot be prepared for one unit at a time. It
+  stops with "observation partition reads ... effect coordinates owned by
+  another subject". Write `twice = 2 .* loc` outside a `@plate`, or loop over
+  `eachindex(eta)` if `eta` has the same rows. Observing
+  `y[i] ~ Normal(loc[i], sigma)` over `eachindex(loc)` works.
 - `brm_nlme_view` and `brm_nlme_model` now trace a component's returned
   value in its own code. With a return such as `mu[k]`, the view could
   give missing entries of a `mi(a)` law to the wrong units and
