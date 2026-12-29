@@ -30,17 +30,17 @@ instead of failing at run time.
   already did for `Bernoulli.(p)`. Other uses of `p` keep its probability.
   After upgrading, review affected fits and refit if rounding could have
   excluded plausible parameter values.
-- **Breaking:** `RKBRMI` now requires ReactiveKernelsPPL 0.2.170, which
-  requires ReactiveKernels 0.2.417 and ReactiveKernelsDistributionKernels
-  0.1.54 or later. For JAX export of correlated group effects, use
+- **Breaking:** `RKBRMI` now requires ReactiveKernels 0.2.441,
+  ReactiveKernelsPPL 0.2.170 and ReactiveKernelsDistributionKernels 0.1.54
+  or later. For JAX export of correlated group effects, use
   ReactiveKernelsJAX 0.1.9 or later.
   When installing ReactiveKernels from Git, use
   `subdir = "packages/ReactiveKernels"` for the core. Install the back ends
   from the same commit. Regenerate JAX modules and C++ exports to pick up
   the fixes in the code generators.
-- To build `RKBRMI` models in several tasks at once, use ReactiveKernels
-  0.2.441 or later. With earlier versions, Julia could exit with an error
-  such as "attempt to switch to exited task".
+- Several tasks can build `RKBRMI` models at once. With ReactiveKernels
+  before 0.2.441, Julia could exit with an error such as "attempt to switch
+  to exited task".
 - The test and documentation environments now use ReactiveKernels 0.2.441
   and ReactiveKernelsPPL 0.2.180. The main branch includes the data split
   fix for named tuples. For checked JAX modules, `jax_requirements` selects
