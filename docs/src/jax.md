@@ -41,9 +41,20 @@ Markdown.parse("The dataset has " * string(Int(run["rows"])) * " observations in
 
 ## Module export
 
-Use ReactiveKernelsJAX 0.1.9 or later to export this model. Version 0.1.8
-could fail while translating the correlation factor for the intercepts
-and slopes.
+Use ReactiveKernelsJAX 0.1.20 or later with ReactiveKernels 0.2.445 or later.
+ReactiveKernelsJAX 0.1.9 added support for the correlation factor for
+the intercepts and slopes in this model.
+
+**Check existing modules.** Export a module again with the fixed versions
+if ReactiveKernelsJAX 0.1.0 through 0.1.19 wrote it and it uses `end`
+in a `getindex` or `view` call inside the brackets of another array or tuple.
+In `w[getindex(q, end - 1)]`, Julia takes `end` from `w`. The exported
+module could take it from `q` and silently read the wrong entry or raise
+a bounds error. In `w[q[end - 1]]`, `end` belongs to `q` and the export
+was correct. Updating the Julia packages leaves existing Python files
+unchanged. For other fixes that require a new export, check the
+[exporter's release notes](https://github.com/nsiccha/ReactiveKernels.jl/blob/a68cb19afbab6277e784735040e24d16dc3cd2bc/packages/ReactiveKernelsJAX/CHANGELOG.md)
+for the versions since you generated the module.
 
 ```@eval
 using Markdown

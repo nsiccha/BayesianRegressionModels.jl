@@ -45,21 +45,43 @@ instead of failing at run time.
   but no gradient and no fit.
 - **Breaking:** `RKBRMI` now requires ReactiveKernels 0.2.441,
   ReactiveKernelsPPL 0.2.170 and ReactiveKernelsDistributionKernels 0.1.54
-  or later. For JAX export of correlated group effects, use
-  ReactiveKernelsJAX 0.1.9 or later.
+  or later. For JAX export, use ReactiveKernelsJAX 0.1.20 or later with
+  ReactiveKernels 0.2.445 or later. ReactiveKernelsJAX 0.1.9 added
+  support for the correlation factors of group effects.
   When installing ReactiveKernels from Git, use
   `subdir = "packages/ReactiveKernels"` for the core. Install the back ends
-  from the same commit. Regenerate JAX modules and C++ exports to pick up
-  the fixes in the code generators.
+  from the same commit.
+- **Check past JAX exports.** Regenerate modules written by
+  ReactiveKernelsJAX 0.1.0 through 0.1.19 that use `end` in a `getindex`
+  or `view` call inside the brackets of another array or tuple. In
+  `w[getindex(q, end - 1)]`, `end` belongs to `w`. An exported module
+  could use the last index of `q` and silently return the wrong entry
+  or raise a bounds error. The nested brackets in `w[q[end - 1]]`
+  already gave the right index.
+- Regenerate JAX modules from before 0.1.19 that take `maximum` or
+  `minimum` of signed integers over a generator with an unsigned `init`.
+  A negative value could turn into a large unsigned integer. The same
+  issue affects unsigned entries with a negative `init`.
+- Regenerate JAX modules from before 0.1.17 that broadcast a function
+  over a tuple. The module could call the function once on the tuple.
+- Regenerate JAX modules from before 0.1.15 and C++ exports from before
+  ReactiveKernelsCpp 0.1.20 if a cell or partition reads one row of a
+  dotted call over array cells. The exported code could apply the call
+  to each entry of the cell separately.
+- Regenerate C++ exports from before ReactiveKernelsCpp 0.1.22 that
+  sum a function over a generator, as in `sum(abs, (x for x in v))`.
+  The generated code could omit the function.
 - Several tasks can build `RKBRMI` models at once. With ReactiveKernels
   before 0.2.441, Julia could exit with an error such as "attempt to switch
   to exited task".
-- The test and documentation environments now use ReactiveKernels 0.2.441
-  and ReactiveKernelsPPL 0.2.180. The main branch includes the data split
+- The test and documentation environments now use ReactiveKernels 0.2.445,
+  ReactiveKernelsJAX 0.1.20, ReactiveKernelsCpp 0.1.23 and
+  ReactiveKernelsPPL 0.2.180. The main branch includes the data split
   fix for named tuples. For checked JAX modules, `jax_requirements` selects
   the fork that handles batched loops.
 - For a `gmrf(...; multiresolution=r)` field with learned length scales,
-  we tested one unit at a time with `r = 3`. With released Enzyme 0.13.239
+  we tested one unit at a time with `r = 3` on ReactiveKernels 0.2.441
+  and ReactiveKernelsPPL 0.2.180. With released Enzyme 0.13.239
   the log densities were correct, but the first request for a unit's
   gradient threw `EnzymeRuntimeActivityError`. With the Enzyme revision
   pinned in `test/Project.toml` (`53b9a1d3`) and its matching libEnzyme,

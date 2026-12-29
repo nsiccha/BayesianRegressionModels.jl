@@ -26,6 +26,7 @@ HTMXObjects = "0.1.337"
 JSON = "1"
 KLU = "0.6.2"
 NodeJS = "2.0.2"
+ReactiveKernelsJAX = "0.1.20"
 StanBlocks = "0.2.133"
 ZipFile = "0.10"
 
@@ -58,17 +59,17 @@ rev = "7beed552589bfb593038b1055827724695c3b492"
 
 [sources.ReactiveKernels]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "3df7e7d5fc285d05660b7c769d6c52096b14e79d"
+rev = "a68cb19afbab6277e784735040e24d16dc3cd2bc"
 subdir = "packages/ReactiveKernels"
 
 [sources.ReactiveKernelsJAX]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "3df7e7d5fc285d05660b7c769d6c52096b14e79d"
+rev = "a68cb19afbab6277e784735040e24d16dc3cd2bc"
 subdir = "packages/ReactiveKernelsJAX"
 
 [sources.ReactiveKernelsCpp]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"
-rev = "3df7e7d5fc285d05660b7c769d6c52096b14e79d"
+rev = "a68cb19afbab6277e784735040e24d16dc3cd2bc"
 subdir = "packages/ReactiveKernelsCpp"
 
 [sources.ReactiveKernelsPPL]
