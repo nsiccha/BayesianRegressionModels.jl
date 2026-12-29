@@ -199,7 +199,8 @@ end
 # coefficient labels of its random-effect columns in plan order, their values on
 # the predictor's rows, and each row's level code. A grouping whose plans
 # disagree on the rows, or repeat a label, has no design.
-function _adaptive_grouping_designs(column_name, brmi, context, predictor)
+Base.@nospecializeinfer function _adaptive_grouping_designs(column_name,
+        @nospecialize(brmi), context, predictor)
     out = Dict{Symbol,_AdaptiveGroupingDesign}()
     # One declaration at a time: the shared planner plans a predictor's blocks
     # together and refuses one that repeats a grouping (`(1 | h) + (0 + x | h)`),
@@ -242,7 +243,7 @@ end
 # computes (`x = f(z)`) is data there, as it is for the emitter, so a cell reads
 # it like a supplied one. Bind it once and pass it on: a bound formula comes back
 # unchanged, and binding evaluates every assignment again.
-_adaptive_formula(brmi::BRMI) =
+Base.@nospecializeinfer _adaptive_formula(@nospecialize(brmi::BRMI)) =
     _brm_coefficient_formula(brmi; prefix="BRM adaptive centering")
 _adaptive_formula(d::BRMDescriptor) =
     _brm_fitted_formula(d.plan; prefix="BRM adaptive centering")
@@ -270,8 +271,8 @@ end
 # `row_source` names a data column on the predictor's rows, for a caller that
 # knows them when no population column or observed response does: an
 # intercept-only predictor read only inside a `@plate` likelihood.
-function _adaptive_numeric_columns(brmi, context, predictor, n, coordinate;
-                                   row_source=nothing)
+Base.@nospecializeinfer function _adaptive_numeric_columns(@nospecialize(brmi),
+        context, predictor, n, coordinate; row_source=nothing)
     out = _AdaptiveNumericColumn[]
     op = linear_predictor_op(brmi, predictor)
     isnothing(op) && return out
@@ -414,8 +415,8 @@ end
 
 # The rows of `predictor` adaptive centring projects on, or `nothing` when its
 # shared geometry has no grouping design.
-function _adaptive_predictor_rows(column_name, brmi, context, predictor, walks, coordinate,
-                                  categorical)
+Base.@nospecializeinfer function _adaptive_predictor_rows(column_name, @nospecialize(brmi),
+        context, predictor, walks, coordinate, categorical)
     designs = _adaptive_grouping_designs(column_name, brmi, context, predictor)
     isempty(designs) && return nothing
     n = length(first(values(designs)).codes)
@@ -444,9 +445,10 @@ struct _AdaptiveProjector
     written::Union{Nothing,_AdaptiveProjector}
 end
 
-function _AdaptiveProjector(column_name, brmi, walks, coordinate, categorical;
-                            written=brmi, written_categorical=categorical)
-    projector(formula, categorical, written) = _AdaptiveProjector(column_name, formula,
+Base.@nospecializeinfer function _AdaptiveProjector(column_name, @nospecialize(brmi),
+        walks, coordinate, categorical; @nospecialize(written=brmi),
+        written_categorical=categorical)
+    projector(@nospecialize(formula), categorical, written) = _AdaptiveProjector(column_name, formula,
         Ref{Any}(nothing), walks, coordinate, categorical, Dict{Symbol,Any}(),
         Dict{Tuple{Symbol,Symbol},Any}(), Ref{Any}(nothing), written)
     formula = _adaptive_formula(brmi)
@@ -526,4 +528,5 @@ end
 
 # The walks the wrapper maps for `model`, as `_adaptive_cell_blocks` reads them.
 _adaptive_cell_walks(model, names) = _adaptive_walk_terms(model, names)
-_adaptive_cell_walks(rk::RKBRMI, names) = _rk_adaptive_walk_terms(rk, names)
+Base.@nospecializeinfer _adaptive_cell_walks(@nospecialize(rk::RKBRMI), names) =
+    _rk_adaptive_walk_terms(rk, names)

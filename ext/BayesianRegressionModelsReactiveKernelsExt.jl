@@ -1211,16 +1211,24 @@ end
 # rk_centering_cells (src/rk_centering_cells.jl): the backend's program with
 # `definitions` appended, bound and built as `rk_bound_plan(rk)` and `rk.model`
 # are; the values it checks the location weights on; layout entries and names.
-function BRM._rk_centering_build(rk::BRM.RKBRMI, definitions::Expr)
+Base.@nospecializeinfer function BRM._rk_centering_build(@nospecialize(rk::BRM.RKBRMI),
+        definitions::Expr)
     bound = _rk_bind_program(_rk_program(rk), rk.plan; frozen=_rk_frozen(rk),
         graph_plan=rk.model_plan, extra=definitions)
     (; model=build_kernel(bound), plan=bound)
 end
-function BRM._rk_centering_values(rk::BRM.RKBRMI, names::Tuple)
+Base.@nospecializeinfer function BRM._rk_centering_values(@nospecialize(rk::BRM.RKBRMI),
+        names::Vector{Symbol})
+    # The weight checks read by name. A NamedTuple here specializes every
+    # projection on the input names, even when only the names differ.
+    selected = Dict{Symbol,Any}()
+    isempty(names) && return selected
     plan = BRM.rk_bound_plan(rk)
     bound = _rk_bound_inputs(plan)
-    missing = Symbol[name for name in names if !haskey(bound, name)]
-    isempty(missing) && return NamedTuple{names}(Tuple(bound[name] for name in names))
+    missing = Symbol[]
+    for name in names
+        isdefined(bound, name) || push!(missing, name)
+    end
     # Top-level data definitions freeze directly; plate-scoped data-only cell
     # values (names containing `.`) are read through the model's value query.
     top = Tuple(name for name in missing if !occursin('.', String(name)))
@@ -1230,7 +1238,10 @@ function BRM._rk_centering_values(rk::BRM.RKBRMI, names::Tuple)
         u0 = zeros(Float64, length(coordinate_names(rk.model.layout)))
         values = merge(values, prepare_query(rk.model, plan, scoped)(u0))
     end
-    NamedTuple{names}(Tuple(values[name] for name in names))
+    for name in names
+        selected[name] = getfield(values, name)
+    end
+    selected
 end
 # A plate Dirichlet packs its unconstrained values in an identity array.
 # Its per-member simplex is recorded on the cell geometry instead.
@@ -1239,7 +1250,7 @@ function _rk_centering_transform(layout, entry)
     cell === nothing && return entry.transform
     cell.geometry.support === :simplex ? :simplex : :cell_geometry
 end
-function BRM._rk_centering_entries(built)
+Base.@nospecializeinfer function BRM._rk_centering_entries(@nospecialize(built))
     layout = built.layout
     latents = layout.cell_latents
     geoms = layout.cell_geometries
@@ -1254,7 +1265,8 @@ function BRM._rk_centering_entries(built)
                entry.offset, entry.size)
         for entry in layout.entries)
 end
-BRM._rk_centering_coordinate_names(built) = coordinate_names(built.layout)
+Base.@nospecializeinfer BRM._rk_centering_coordinate_names(@nospecialize(built)) =
+    coordinate_names(built.layout)
 
 # A binding's data: its columns, and the frozen values RK preparation takes as
 # HAVE values in place of the definitions it folds (not in `columns`).
@@ -1416,7 +1428,8 @@ Base.@nospecializeinfer function BRM._rk_layout_empty_declarations(
     empty
 end
 # Each packed coordinate's layout transform, in coordinate order.
-function BRM._rk_layout_coordinate_transforms(backend::BRM.RKBRMI; centering=false)
+Base.@nospecializeinfer function BRM._rk_layout_coordinate_transforms(
+        @nospecialize(backend::BRM.RKBRMI); centering=false)
     layout = backend.model.layout
     transforms = fill(:unassigned, layout.total)
     for entry in layout.entries
@@ -1466,7 +1479,7 @@ end
 # Each packed coordinate's constrained bounds `(lower, upper)` under a bounded
 # transform (`:interval`, `:floored`, `:upper`, `:bounded`), as two vectors;
 # `NaN` where the transform states none or the bound is not one number.
-function BRM._rk_layout_coordinate_bounds(backend::BRM.RKBRMI)
+Base.@nospecializeinfer function BRM._rk_layout_coordinate_bounds(@nospecialize(backend::BRM.RKBRMI))
     layout = _rk_bound_layout(backend)
     lower, upper = fill(NaN, layout.total), fill(NaN, layout.total)
     at(b, k) = b isa AbstractArray{<:Real} ? Float64(b[k]) :

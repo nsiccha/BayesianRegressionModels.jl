@@ -141,9 +141,9 @@ Base.@nospecializeinfer _rk_seed_coordinate_records!(@nospecialize(rk::RKBRMI), 
 # from that table and not from the replayed column. A component call's block is
 # read through its call's plan alone (`(; plan)`, in the coordinate transport and
 # `brm_start`), which holds no such table.
-_rk_levels_replay(rk::RKBRMI) = rk.fitted
+_rk_levels_replay(@nospecialize(rk::RKBRMI)) = rk.fitted
 _rk_levels_replay(_) = nothing
-function _rk_ranef_record_levels(rk, record)
+Base.@nospecializeinfer function _rk_ranef_record_levels(@nospecialize(rk), record)
     columns = haskey(record, :joint_columns) ? Tuple(record.joint_columns) : (record.group,)
     replay = _rk_levels_replay(rk)
     if replay !== nothing && !any(c -> c in replay.resample, columns)
@@ -154,7 +154,9 @@ function _rk_ranef_record_levels(rk, record)
     # Else the levels are fitted from the columns' fit-role copies, which hold the
     # training values on a `reprocess` replay, and the replayed ones of a column
     # it resamples.
-    fit_columns = _rk_fit_role_columns(rk.plan, columns)
+    # This can also be a member or a (plan=...,) tuple. A dynamic getproperty
+    # here would specialize on each backend even in this shared method.
+    fit_columns = _rk_fit_role_columns(getfield(rk, :plan), columns)
     _rk_grouping_levels(haskey(record, :joint_columns) ?
         brm_joint_fit_levels(fit_columns...) : only(fit_columns))
 end

@@ -7083,12 +7083,14 @@ popcoefnames(brmi::BRMI, lp::_LinearPredictorEntry) = popcoefnames(brmi, lp.name
 
 # With no plan, bind the columns exactly as both backends do. Internal
 # callers that already prepared a formula pass it straight to the layout.
-function _brm_coefficient_formula(brmi::BRMI; prefix="popcoefnames", kwargs...)
+Base.@nospecializeinfer function _brm_coefficient_formula(@nospecialize(brmi::BRMI);
+        prefix="popcoefnames", kwargs...)
     resolved, _ = _brm_resolve_constants(brmi; prefix, kwargs...)
     first(_brm_resolve_data_assignments(resolved; prefix))
 end
 
-function _sb_population_formula(brmi::BRMI, lhs::Symbol; fitted=nothing)
+Base.@nospecializeinfer function _sb_population_formula(@nospecialize(brmi::BRMI),
+        lhs::Symbol; fitted=nothing)
     op = linear_predictor_op(brmi, lhs)
     isnothing(op) && return nothing
     _brm_operation_role(op) === :predictor || return nothing
@@ -7106,7 +7108,8 @@ end
 _sb_population_names(brmi; fitted=nothing) = Symbol[x.name for x in linear_predictors(brmi)
     if !isnothing(_sb_population_formula(brmi, x.name; fitted))]
 
-function _sb_coefficient_layout(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
+Base.@nospecializeinfer function _sb_coefficient_layout(@nospecialize(brmi::BRMI),
+        lhs::Symbol; frozen_preproc=nothing)
     op = _sb_population_formula(brmi, lhs)
     isnothing(op) && return nothing
     left, rhs = getargs(op, 2)
@@ -7190,7 +7193,8 @@ _brm_column_labels(columns) = Symbol[c.label for c in columns]
 _sb_layout_labels(layout) = isnothing(layout) ? nothing : _brm_column_labels(layout.columns)
 _sb_layout_cats(layout) = isnothing(layout) ? nothing : layout.cats
 
-function _sb_popcoefnames(brmi::BRMI, lhs::Symbol; frozen_preproc=nothing)
+Base.@nospecializeinfer function _sb_popcoefnames(@nospecialize(brmi::BRMI),
+        lhs::Symbol; frozen_preproc=nothing)
     _sb_layout_labels(_sb_coefficient_layout(brmi, lhs; frozen_preproc))
 end
 

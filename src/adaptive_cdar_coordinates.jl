@@ -154,21 +154,23 @@ end
 
 function _adaptive_cdar_columns(rk::RKBRMI, names, terms, walks)
     (; pos, transforms) = _rk_adaptive_layout(rk, names)
-    population = _rk_adaptive_population(rk, pos, transforms)
+    columns, records = rk.plan.columns, _rk_coordinate_records(rk)
+    population = _rk_adaptive_population(rk, pos, transforms; records)
+    replayed = _rk_is_replay(rk)
     _rk_on_own_rows(rk) do brmi
         context = _brm_backend_context(brmi)
         [_adaptive_cdar_projection_inputs(brmi, context, term, walks,
             label -> get(population, (term.block.logical, label), 0),
-            _rk_adaptive_categorical_columns(rk, term.block.logical, pos, transforms);
-            names=_rk_adaptive_population_names(rk, brmi, term.block.logical, population))
+            _rk_adaptive_categorical_columns(columns, records, term.block.logical, pos, transforms);
+            names=_rk_adaptive_population_names(replayed, brmi, term.block.logical, population))
             for term in terms]
     end
 end
 
 # As `popcoefnames`. A replay's rows can lack a fitted level, or be too few to fit
 # a column's scale again, so there the fit's coordinates name the coefficients.
-_rk_adaptive_population_names(rk, brmi, predictor, population) =
-    _rk_is_replay(rk) ? sort!([label for (p, label) in keys(population) if p === predictor]) :
+_rk_adaptive_population_names(replayed, brmi, predictor, population) =
+    replayed ? sort!([label for (p, label) in keys(population) if p === predictor]) :
     popcoefnames(brmi, predictor)
 
 @inline function _adaptive_cdar_rho(block::_CDARAdaptiveCenteringBlock, x)
@@ -518,7 +520,7 @@ function _adaptive_cdar_fixed_frame(model, names, paths, blocks;
     columns = _adaptive_cdar_columns(model, names, terms, walks)
     # RK cdar paths come from the main program. A record member can use the
     # same predictor name, but its intercept contributes to a different mean.
-    margins = model isa RKBRMI ? _rk_adaptive_scope_margins((model,)) :
+    margins = model isa RKBRMI ? _rk_adaptive_scope_margins(model) :
         _adaptive_cell_margins(model, names)
     predictors = Set(b.logical for b in paths)
     commons = Tuple(b for b in blocks if any(m -> m.predictor in predictors &&
