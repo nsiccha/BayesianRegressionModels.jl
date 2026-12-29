@@ -146,7 +146,8 @@ def _rk_host_position_np(i):
 
 
 def _brm_checked_group_position_np(levels, label, position):
-    if position == 0:
+    condition = position == 0
+    if condition:
         raise ValueError("".join([str("RK backend: group label `"), str(label), str("` is not one of the "), str(len(levels)), str(" fitted levels. A replay keeps the fitted levels of every grouping it does not resample; name the grouping in `resample_groups` to take the new data's own levels.")]))
     return position
 
@@ -158,7 +159,8 @@ def _brm_group_dict_indices_np(labels, levels, member):
     indices = np.zeros((len(labels),), dtype=np.int64)
     for r in range(1, len(labels) + 1):
         position = 1
-        if np.logical_not(member and (labels[_rk_host_position_np(r)] is None)):
+        condition = np.logical_not(member and (labels[_rk_host_position_np(r)] is None))
+        if condition:
             position = lookup.get(labels[_rk_host_position_np(r)], 0)
         value = _brm_checked_group_position_np(levels, labels[_rk_host_position_np(r)], position)
         indices[_rk_host_position_np(r)] = value
@@ -728,6 +730,8 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
     if not (jnp.asarray(y).ndim == 1 and (jnp.asarray(y).dtype == jnp.float64)):
         raise ValueError("authored argument requires AbstractVector{Float64}")
     y = jnp.asarray(y)
+    if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
+        raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
     if _entry in ("log_density", "log_prior", "log_likelihood", "constrain"):
         if not ((1) >= 1 and (1) <= unconstrained.shape[0]): _rk_check(((1 >= 1) & (1 <= unconstrained.shape[0])), "BoundsError: index outside array axis 1")
         u_argument = unconstrained[0]
@@ -790,6 +794,7 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
         ppl_prior_sigma_checked_call = ppl_prior_sigma_logpdf_log_density
         ppl_prior_sigma = ppl_prior_sigma_checked_call
     if _entry in ("log_density", "log_jacobian"):
+        if not ((1) >= 1 and (1) <= unconstrained.shape[0]): _rk_check(((1 >= 1) & (1 <= unconstrained.shape[0])), "BoundsError: index outside array axis 1")
         u_argument_2 = unconstrained[0]
         if not (jnp.asarray(u_argument_2).ndim == 0 and (jnp.asarray(u_argument_2).dtype == jnp.float64)):
             raise ValueError("authored argument requires Float64")
@@ -867,24 +872,14 @@ def model(_entry: str, unconstrained: ArrayLike, **prepared: ArrayLike) -> Any:
     if _entry in ("log_density",):
         posterior = prior + ppl_lik_y_resp + log_jacobian_2
     if _entry == "log_density":
-        if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
-            raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
         return jnp.asarray(posterior, dtype=jnp.float64)
     if _entry == "log_prior":
-        if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
-            raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
         return jnp.asarray(prior, dtype=jnp.float64)
     if _entry == "log_likelihood":
-        if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
-            raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
         return jnp.asarray(ppl_lik_y_resp, dtype=jnp.float64)
     if _entry == "log_jacobian":
-        if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
-            raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
         return jnp.asarray(log_jacobian_2, dtype=jnp.float64)
     if _entry == "constrain":
-        if not (unconstrained.size == ppl_last_pop_mu_beta_pop):
-            raise ValueError("[layout] packed length ≠ layout total: a packed point holds the coordinates of the binding whose layout packed it")
         return {"sigma": jnp.asarray(sigma, dtype=jnp.float64), "b_mu__g_g": {"tau": jnp.asarray(b_mu_g_g_tau), "L": jnp.asarray(b_mu_g_g_L), "z": jnp.asarray(b_mu_g_g_z)}, "pop_mu": {"beta_pop": jnp.asarray(pop_mu_beta_pop)}, "mu": jnp.asarray(ppl_offset_mu)}
 
 
