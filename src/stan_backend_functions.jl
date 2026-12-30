@@ -23,6 +23,7 @@ function _brmd_submodel_priors! end
 function _generative_plan end
 function _ranef_blocks end
 function _ranef_raw_group end
+function _sb_assembled_submodel end
 function _sb_caller_prior_call end
 function _sb_car_submodel_expr end
 function _sb_cat_prior_model end

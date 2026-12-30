@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.201
+
+- A printed `SBBRMI` reads back as the same model when the length scale or
+  standard deviation of a term has its own formula, as in
+  `log(length_scale(mu, hsgp(x))) ~ 1 + z + (1 | g)`, or when a coefficient has
+  a `Horseshoe` prior and another coefficient of that predictor has a different
+  one. Before BRM 0.3.201 the text had `(SlicModel(untraced; ...))` in place of
+  that part of the model. It is now defined under `configured submodels:`. The
+  models themselves are unchanged.
+
 ## 0.3.200
 
 - `SBBRMI(brmi; mod)` takes a custom Stan family in these priors from `mod`,

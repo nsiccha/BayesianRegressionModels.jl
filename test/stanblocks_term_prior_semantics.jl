@@ -468,10 +468,10 @@ const HIGH_SCALE = scale_consumer(:BRMHighScale, 0.75)
         @test locations(code) == Set(location)
         @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
     end
-    # A replay keeps the family, and so does the printed configuration. The
-    # submodel of a length-scale formula has no name to print, so `hyper` does
-    # not read back.
-    for name in (:smooth, :walks)
+    # A replay keeps the family, and so does the printed model. It prints a
+    # named submodel with the changed statements (`smooth`, `walks`), or the
+    # whole submodel BRM assembled (`hyper`, `horseshoe`).
+    for name in (:smooth, :walks, :hyper, :horseshoe)
         fitted_sb = LOW_SCALE.build(getfield(LOW_SCALE, name), fitted_data)
         code = StanBlocks.stan_code(fitted_sb)
         @test StanBlocks.stan_code(reprocess(fitted_sb, fitted_data)) == code
