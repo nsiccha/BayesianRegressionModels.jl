@@ -99,14 +99,8 @@ const _SB_MIXTURE_MEMBERSHIP = IdDict{StanBlocks.ValueFamily,NamedTuple}()
 # descriptor recognizes a membership output by the function computing it.
 const _SB_MIXTURE_MEMBERSHIP_FUNCTIONS = IdDict{StanBlocks.ValueUDF,Int}()
 
-const _sb_lower_conditioning_rng = StanBlocks.lower_conditioning_rng
-
-const _sb_upper_conditioning_rng = StanBlocks.upper_conditioning_rng
-
-const _sb_conditioning_rng = StanBlocks.conditioning_rng
-
 function _sb_vector_prior_family(priors; positive::Bool=true, mod::Module=Main)
-    calls, actuals, shape, argkinds = _sb_vector_prior_parts(priors; positive)
+    calls, actuals, shape, argkinds = _sb_vector_prior_parts(priors; positive, mod)
     selectors = [_sb_vector_prior_selector(c.dist, mod) for c in calls]
     # The generated RNG body embeds each selector as a function VALUE, so the
     # cache key must distinguish same-named families defined in different
@@ -160,14 +154,16 @@ function _sb_vector_prior_family(priors; positive::Bool=true, mod::Module=Main)
             # live on the declaration) while contributing the exact constant zero.
             push!(densities, distname === :flat ? 0.0 :
                 Expr(:call, Symbol(distname, :_lpdf), Expr(:ref, :x, i), c.names...))
-            selector = selectors[i]
+            selector, names = _sb_vector_prior_draw(selectors[i], c.names)
+            # StanBlocks' functions themselves: the body is traced in `home`,
+            # which may be the caller's module and see no name of this one.
             push!(draws, isnothing(c.lower) && isnothing(c.upper) ?
-                Expr(:call, :predictive, selector, c.names...) :
+                Expr(:call, :predictive, selector, names...) :
                 isnothing(c.lower) ?
-                    Expr(:call, :_sb_upper_conditioning_rng, selector, c.upper, c.names...) :
+                    Expr(:call, StanBlocks.upper_conditioning_rng, selector, c.upper, names...) :
                 isnothing(c.upper) ?
-                    Expr(:call, :_sb_lower_conditioning_rng, selector, c.lower, c.names...) :
-                    Expr(:call, :_sb_conditioning_rng, selector, c.lower, c.upper, c.names...))
+                    Expr(:call, StanBlocks.lower_conditioning_rng, selector, c.lower, names...) :
+                    Expr(:call, StanBlocks.conditioning_rng, selector, c.lower, c.upper, names...))
         end
         total = foldl((a,b)->Expr(:call, :+, a, b), densities)
         point = Any[:(@stan_assert n == $(length(calls))), :(out::vector[n])]
@@ -197,6 +193,16 @@ function _sb_vector_prior_family(priors; positive::Bool=true, mod::Module=Main)
         end
     end
     family, actuals
+end
+
+# The family and arguments a coordinate's draw conditions on its declared
+# bounds. A `truncated` law gives the family it truncates: its own bounds are
+# among the declared ones, and StanBlocks conditions no conditioned law.
+function _sb_vector_prior_draw(selector, names)
+    selector === StanBlocks.conditioning && return first(names), names[4:end]
+    selector in (StanBlocks.lower_conditioning, StanBlocks.upper_conditioning) &&
+        return first(names), names[3:end]
+    selector, names
 end
 
 _sb_vector_prior_coordinates(family::StanBlocks.ValueFamily) =
@@ -253,13 +259,14 @@ end
 # generated family. A `vcat` call names no size, so that statement's LHS
 # declares it: `declaration` (the target's existing typed declaration), else
 # `target::vector[nvalue]`, which keeps the plan's `dimension`.
-function _sb_native_vector_prior(target::Symbol, priors, nvalue; positive::Bool, matrix_inputs=nothing,
+function _sb_native_vector_prior(target::Symbol, priors, nvalue; positive::Bool, mod::Module=Main,
+                                 matrix_inputs=nothing,
                                  declaration=Expr(:(::), target, Expr(:ref, :vector, nvalue)))
     length(priors) > 1 || return nothing
     all(prior -> _brm_distribution_shape(prior) ==
             (Distributions.Univariate, Distributions.Continuous), priors) || return nothing
-    calls, actuals, _, argkinds = _sb_vector_prior_parts(priors; positive)
-    all(c -> c.dist isa Symbol && c.dist !== :flat && isdefined(StanBlocks, c.dist),
+    calls, actuals, _, argkinds = _sb_vector_prior_parts(priors; positive, mod)
+    all(c -> c.dist isa Symbol && c.dist !== :flat && _sb_is_slic_builtin(c.dist),
         calls) || return nothing
     all(==(:real), argkinds) || return nothing
     offsets = cumsum([0; [length(c.names) for c in calls]])
@@ -3772,7 +3779,10 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     # Hyper-predictor statements validate here (they need the term context)
     # and ride the `data` side-channel to their term's emitter; the statement
     # emitter skips them below.
-    data[_SB_HYPER_PLANS_KEY] = _sb_collect_hyper_plans(brmi)
+    # Their priors enter a BRM-owned submodel, as a term's do, so a plan carries
+    # the model's module too (`_sb_caller_prior_call`).
+    data[_SB_HYPER_PLANS_KEY] = map(plan -> Base.merge(plan, (; mod)),
+        _sb_collect_hyper_plans(brmi))
     effect_overrides = _sb_prior_overrides(brmi; term_priors=context.term_priors,
         hyper_plans=data[_SB_HYPER_PLANS_KEY], frozen_preproc=_frozen_preproc, mod)
     # Prepass 2: collect brms-style `|ID|` ranef buckets across all sub-formulas,
@@ -4256,22 +4266,25 @@ function _sb_display_reference(f::Function, mod::Module)
 end
 
 # A configured statement whose prior is a caller's family
-# (`_sb_caller_simplex_family`) prints it interpolated, `x ~ ($family)(…)`: read
-# back in the model's module, the merge takes the family itself again, where a
-# bare name would be looked up in this module. A family no reference reaches
-# prints as Julia shows it: by its module path, which a `@slic` body refuses, or
-# by a bare name `Main` holds, where StanBlocks finds the family again.
+# (`_sb_caller_prior_call`) prints it interpolated, `x ~ ($family)(…)` or
+# `x ~ restricted($family, …; lower = 0.0)`: read back in the model's module, the
+# merge takes the family itself again, where a bare name would be looked up in
+# this module. A family no reference reaches prints as Julia shows it: by its
+# module path, which a `@slic` body refuses, or by a bare name `Main` holds,
+# where StanBlocks finds the family again.
 function _sb_display_override(stmt, mod::Module)
     shown = _sb_display_names(stmt)
-    Meta.isexpr(shown, :call, 3) && shown.args[1] === :~ &&
-        Meta.isexpr(shown.args[3], :call) || return shown
-    family = first(shown.args[3].args)
+    Meta.isexpr(stmt, :call, 3) && stmt.args[1] === :~ || return shown
+    i = _sb_prior_family_index(stmt.args[3])
+    isnothing(i) && return shown
+    prior = shown.args[3].args
+    family = prior[i]
     family isa Function &&
         !(parentmodule(family) in (@__MODULE__, BayesianRegressionModels)) || return shown
     reference = _sb_display_reference(family, mod)
     isnothing(reference) && return shown
     Expr(:call, :~, shown.args[2],
-        Expr(:call, Expr(:$, reference), shown.args[3].args[2:end]...))
+        Expr(:call, prior[1:i-1]..., Expr(:$, reference), prior[i+1:end]...))
 end
 
 function _sb_display_parts(sb::SBBRMI)
@@ -5037,10 +5050,14 @@ function _sb_emit_prior!(stmts, target, ::typeof(truncated), op)
     rhs = only(translated).args[3]
     any(arg -> Meta.isexpr(arg, :parameters), rhs.args[2:end]) && error(
         "sbimpl: compose truncated distributions before adding declaration bounds")
+    # A family neither StanBlocks nor BRM owns is the caller's: it keeps its
+    # name, which resolves where the statement is traced, or in the model's
+    # module when a BRM-owned submodel or a generated family takes it
+    # (`_sb_caller_prior_call`).
     token = rhs.args[1]
-    family = token isa Symbol ?
-        (isdefined(StanBlocks, token) ? getfield(StanBlocks, token) :
-         getfield(@__MODULE__, token)) : token
+    family = !(token isa Symbol) ? token :
+        _sb_is_slic_builtin(token) ? getfield(StanBlocks.stan.builtin, token) :
+        token in _sb_own_names() ? getfield(@__MODULE__, token) : token
     lower = isnothing(spec.lower) ? nothing : _sb_effect_prior_arg(spec.lower)
     upper = isnothing(spec.upper) ? nothing : _sb_effect_prior_arg(spec.upper)
     lower, upper = _sb_open_bounds(lower, upper)
@@ -5374,6 +5391,11 @@ function _sb_term_sd_submodel(term_overrides, t; mod::Module=@__MODULE__,
         return (; model=getf(t) === s ? _sb_s_generic : _sb_t2_generic,
                 kwargs=NamedTuple())
     cfgs = [_sb_term_cfg(term_overrides, t, slot) for slot in slots]
+    # A smooth inside a random-effect block is emitted without the model's
+    # module; its configuration carries that module (`_sb_term_slot_config`).
+    for cfg in cfgs
+        isnothing(cfg) || (mod = get(cfg, :mod, mod))
+    end
     foreach(cfg -> _sb_refuse_derived(cfg, "a smoothing scale"), cfgs)
     base = getf(t) === s ? _sb_s_generic : _sb_t2_generic
     known = findall(cfg -> !isnothing(cfg) && _sb_known_cfg(cfg), cfgs)
@@ -5384,12 +5406,13 @@ function _sb_term_sd_submodel(term_overrides, t; mod::Module=@__MODULE__,
     (; model=configured.model, kwargs=(; configured.inputs...))
 end
 
-# A custom simplex family is a name in the model's module `mod`, but `_sb_mo`
-# keeps this module after the merge and StanBlocks looks a name up there and
-# then in `Main`. So the statement carries the family itself: its density and
-# its draws both come from the module that defines it, also when `Main` or
-# another model's module has a family of the same name. A StanBlocks builtin and
-# a family of this module keep their names.
+# A custom family is a name in the model's module `mod`, but a BRM-owned
+# submodel (`_sb_mo`, `_sb_gp`, ...) keeps this module after a prior is merged
+# into it, and StanBlocks looks a name up there and then in `Main`. So the
+# statement carries the family itself: its density and its draws both come from
+# the module that defines it, also when `Main` or another model's module has a
+# family of the same name. A StanBlocks builtin and a family of this module keep
+# their names.
 #
 # A builtin is a name the `builtin` module itself owns, as StanBlocks resolves
 # it. `_brm_stan_token` is wider: it also knows StanBlocks' Julia functions, and
@@ -5398,13 +5421,29 @@ end
 # families it defines count, and then `Main`'s.
 _sb_is_slic_builtin(name::Symbol) = (builtin = StanBlocks.stan.builtin;
     isdefined(builtin, name) && Base.which(builtin, name) === builtin)
-function _sb_caller_simplex_family(call, mod::Module)
-    family = Meta.isexpr(call, :call) ? first(call.args) : nothing
+function _sb_caller_prior_call(call, mod::Module, what)
+    i = _sb_prior_family_index(call)
+    family = isnothing(i) ? nothing : call.args[i]
     family isa Symbol && !_sb_is_slic_builtin(family) || return call
     caller = mod === (@__MODULE__) ? Main : mod
     family in _sb_own_names() && !(caller === mod && isdefined(mod, family)) && return call
-    Expr(:call, _sb_module_family(family, caller, "simplex-prior"), call.args[2:end]...)
+    Expr(:call, call.args[1:i-1]..., _sb_module_family(family, caller, what),
+        call.args[i+1:end]...)
 end
+
+# Where a prior's call holds its family: at the head, or as the first argument
+# of the call that bounds it (`_sb_restricted_prior!`, a `truncated` prior).
+function _sb_prior_family_index(call)
+    Meta.isexpr(call, :call) || return nothing
+    first(call.args) === StanBlocks.restricted ? _sb_family_argument(call) :
+        something(_sb_truncated_family_index(call), 1)
+end
+function _sb_truncated_family_index(call)
+    Meta.isexpr(call, :call) && first(call.args) in (StanBlocks.lower_conditioning,
+        StanBlocks.upper_conditioning, StanBlocks.conditioning) || return nothing
+    _sb_family_argument(call)
+end
+_sb_family_argument(call) = findnext(arg -> !Meta.isexpr(arg, :parameters), call.args, 2)
 
 function _sb_mo_prior_plan(term_overrides, t, levels, data, name, raw_ref)
     k = length(levels) - 1
@@ -5431,8 +5470,8 @@ function _sb_mo_prior_plan(term_overrides, t, levels, data, name, raw_ref)
 
     args = map(_sb_effect_prior_arg, getargs(prior))
     kwargs = map(_sb_effect_prior_arg, getkwargs(prior))
-    rhs = _sb_caller_simplex_family(
-        _sb_stan_distribution_call(constructor, args, kwargs), cfg.mod)
+    rhs = _sb_caller_prior_call(
+        _sb_stan_distribution_call(constructor, args, kwargs), cfg.mod, "simplex-prior")
     refs = _sb_prior_references(prior)
     rhs = _sb_bind_prior_references(rhs, refs)
     (; model=Base.merge(_sb_mo, Expr(:call, :~, :simplex_incr, rhs)),
@@ -5461,7 +5500,8 @@ function _sb_me_submodel(term_overrides, t)
         push!(parameters.args, Expr(:kw, :n, :(num_elements(x_obs))))
     end
     refs = _sb_prior_references(cfg.prior)
-    stmt.args[3] = _sb_bind_prior_references(rhs, refs)
+    stmt.args[3] = _sb_bind_prior_references(
+        _sb_caller_prior_call(rhs, cfg.mod, "term-prior"), refs)
     _sb_restricted_prior!(stmt)
     (; model=Base.merge(_sb_me, stmt),
        kwargs=(; (ref => ref for ref in refs)...))
@@ -5724,7 +5764,7 @@ end
 # scale, `hs_tau`, as on RKBRMI (`_rk_ast_horseshoe_block!`). `beta_pop`
 # assembles the columns in order. No `n_covariates`: the vector length is fixed
 # by construction, not by data.
-function _sb_horseshoe_popefs_model(specs, overrides)
+function _sb_horseshoe_popefs_model(specs, overrides; mod::Module=@__MODULE__)
     temps = Symbol[]
     body = Any[]
     globals = [_sb_hs_scale_name(last(spec)) for spec in specs.hs if !isnothing(spec)]
@@ -5762,7 +5802,9 @@ function _sb_horseshoe_popefs_model(specs, overrides)
             length(emitted) == 1 || error(
                 "sbimpl: internal: sibling prior `$(getf(expr))` " *
                 "emitted $(length(emitted)) statements, expected one")
-            push!(body, _sb_restricted_prior!(only(emitted)))
+            stmt = only(emitted)
+            stmt.args[3] = _sb_caller_prior_call(stmt.args[3], mod, "effect-prior")
+            push!(body, _sb_restricted_prior!(stmt))
             push!(temps, temp)
         end
     end
