@@ -167,8 +167,32 @@ Groups with the same environment and thread count share machines, aiming
 for about 150 minutes of tests per job. Each group runs its selected files
 in the listed order in a fresh Julia process. A failed process leaves the
 other groups running and makes the job fail at the end. GitHub runs at most
-ten jobs at a time and queues any further jobs. To inspect the jobs without
-submitting, run this from the repository root.
+ten jobs at a time and queues any further jobs.
+
+Within a single-thread `models` job, [the runner](../.github/ci/run_batches.py)
+can run two independent batches at once. It starts the longest measured
+batches first and gives the next one to the first free worker. All other
+batches run alone. Each process has its own temporary build directory.
+Concurrent logs appear one complete batch at a time as processes finish.
+The runner checks the queued files, starts, whole-file scopes and timed
+results in order, even after a process fails. A missing, extra, repeated
+or unsuccessful file result fails the job.
+
+The [measurements](../.github/ci/parallel.tsv) list only reviewed batches.
+Each row gives the Actions job ID, process elapsed seconds, peak resident
+memory rounded up to MiB and the exact files in order. A different subset
+or an expanded group runs alone. Use the `TEST_PROCESS` line from a
+single-thread model run when adding a row. Check that the files and their
+helpers have no timing assertions, nested Julia launches or shared writes.
+Remove the row if those assumptions or the workload change. Keep the
+per-process peak within 4,352 MiB, close to the largest process in the
+[comparison](https://github.com/nsiccha/BayesianRegressionModels.jl/actions/runs/52622940807).
+Pairing requires another 4 GiB available beyond the two largest peaks.
+The runner stops paired tests if available memory falls below 2 GiB.
+Check the scheduler locally with `python3 -B .github/ci/test_run_batches.py`
+(Python 3.11 or newer).
+
+To inspect the jobs without submitting, run this from the repository root.
 
 ```sh
 julia --project=@stdlib -e 'include("test/groups.jl")
