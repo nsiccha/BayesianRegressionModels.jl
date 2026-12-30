@@ -85,6 +85,7 @@ function _sb_is_slic_builtin end
 function _sb_truncated_family_index end
 function _sb_unmarked_value end
 function _sb_vector_positive_priors end
+function _sb_vector_prior_call end
 function _sb_vector_prior_family end
 function _sb_family_by_family end
 function _sb_family_by_restricted end

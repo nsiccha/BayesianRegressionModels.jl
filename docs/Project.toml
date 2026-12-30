@@ -27,7 +27,7 @@ JSON = "1"
 KLU = "0.6.2"
 NodeJS = "2.0.2"
 ReactiveKernelsJAX = "0.1.20"
-StanBlocks = "0.2.133"
+StanBlocks = "0.2.167"
 ZipFile = "0.10"
 
 [sources.BayesianRegressionModels]
@@ -79,7 +79,7 @@ rev = "2f6f5ff0fd7643a9b894176899bae01bbc3ac071"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl.git"
-rev = "8dec0bad6e7f9de44b038d98eb0c6407288fbe85"
+rev = "5debd3e349860f1f2209be71857c1285f1a64791"
 
 [sources.SelectedInversion]
 url = "https://github.com/nsiccha/SelectedInversion.jl.git"

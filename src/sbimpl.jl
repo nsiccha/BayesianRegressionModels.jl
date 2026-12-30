@@ -115,6 +115,7 @@ function _sb_vector_prior_parts(priors; positive::Bool=true, mod::Module=Main)
             push!(argkinds, selector ? :selector : :real)
         end
         dist = rhs.args[1]
+        own = _sb_vector_prior_own_bounds(prior, bounds)
         lower = get(bounds, :lower, positive ? 0.0 : nothing)
         positive && (lower = max(0.0, lower))
         upper = get(bounds, :upper, nothing)
@@ -125,10 +126,32 @@ function _sb_vector_prior_parts(priors; positive::Bool=true, mod::Module=Main)
         end
         !isnothing(lower) && !isnothing(upper) && lower >= upper &&
             error("vector prior has empty support")
-        push!(calls, (; dist, names, lower, upper))
+        # The density keeps the law's own normalization, so the mass a tighter
+        # declared bound cuts off is missing from it. That is a constant unless
+        # the law reads a name (`_sb_vector_prior_call`).
+        reads = Set{Symbol}()
+        foreach(arg -> _sb_vector_prior_dependencies!(reads, arg), rawargs)
+        cut = !isempty(reads) && (something(lower, -Inf) > own.lower ||
+                                  something(upper, Inf) < own.upper)
+        push!(calls, (; dist, names, lower, upper, cut))
         push!(shape, (dist, Tuple(argkinds[end-length(names)+1:end]), lower, upper))
     end
     calls, actuals, shape, argkinds
+end
+
+# The bounds a margin's law is normalized for: its family's support, and a
+# `truncated` law's `bounds`. Distributions defines `minimum` and `maximum` of a
+# family's type when no parameter moves them. Any other support counts as
+# unbounded here.
+function _sb_vector_prior_own_bounds(prior, bounds)
+    truncation = getf(prior) === truncated
+    law = truncation ? _as_expr_column(first(getargs(prior))) : prior
+    T = isnothing(law) ? nothing : _as_distribution_type(getf(law))
+    fixed(extreme) = T isa Type && parentmodule(which(extreme, Tuple{Type{T}})) === Distributions
+    lower = fixed(minimum) ? Float64(minimum(T)) : -Inf
+    upper = fixed(maximum) ? Float64(maximum(T)) : Inf
+    truncation || return (; lower, upper)
+    (; lower=max(lower, get(bounds, :lower, -Inf)), upper=min(upper, get(bounds, :upper, Inf)))
 end
 
 function _sb_vector_prior_selector(dist::Symbol, mod::Module)
@@ -250,10 +273,10 @@ function _sb_vector_prior_statement(lhs, target::Symbol, priors, nvalue;
     end
     native = _sb_native_vector_prior(target, priors, nvalue; positive, mod, declaration, matrix_inputs)
     isnothing(native) || (!vcat && _sb_is_vcat_prior(native.statement)) || return native
-    family, args = _sb_vector_prior_family(priors; positive, mod)
+    family, args, cut = _sb_vector_prior_family(priors; positive, mod)
     # Intrinsic bounds belong to the value family, including when this
     # parameter is redrawn in generated quantities.
-    rhs = Expr(:call, family, Expr(:parameters, Expr(:kw, :n, nvalue)), args...)
+    rhs = _sb_vector_prior_call(family, args, nvalue, cut)
     dependencies = Set{Symbol}()
     foreach(arg -> _sb_vector_prior_dependencies!(dependencies, arg), args)
     (; statement=Expr(:call, :~, lhs, rhs), dependencies=sort!(collect(dependencies)))

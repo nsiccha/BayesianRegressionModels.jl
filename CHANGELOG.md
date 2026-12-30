@@ -12,6 +12,24 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.202
+
+- SBBRMI: a model without its response now has the same prior as the fitted model
+  when a standard deviation's prior gives probability to values below zero and
+  one of its arguments is a model parameter:
+
+  ```julia
+  m ~ Normal(0, 1)
+  sd(mu, g) ~ truncated(Normal(m, 1); upper=2)   # a standard deviation is above 0
+  ```
+
+  The fit gives a value of `m` less weight when `Normal(m, 1)` puts more
+  probability below zero. Prior draws ignored that. Such a model now samples `m`
+  and the standard deviation instead of drawing them directly. Fits do not change,
+  and neither do priors whose arguments are constants or data. Repeat prior draws
+  and prior predictive checks of such a model.
+- **StanBlocks 0.2.167 is required** (from 0.2.133).
+
 ## 0.3.201
 
 - A printed `SBBRMI` reads back as the same model when the length scale or

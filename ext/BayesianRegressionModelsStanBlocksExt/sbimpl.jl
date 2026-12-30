@@ -192,7 +192,20 @@ function _sb_vector_prior_family(priors; positive::Bool=true, mod::Module=Main)
         generated
         end
     end
-    family, actuals
+    family, actuals, any(c -> c.cut, calls)
+end
+
+# The call of a generated family. Where a declared bound cuts mass off a law
+# that reads a name (`cut`), the call is `restricted` to the family's own
+# support. The fitted density stays the family's. Without a response, StanBlocks
+# keeps the vector and what it reads sampled if a parameter moves the missing
+# mass: a draw given those parameters would drop its weight on them. If every
+# argument is data, it draws as before.
+function _sb_vector_prior_call(family, args, nvalue, cut::Bool)
+    size = Expr(:kw, :n, nvalue)
+    cut || return Expr(:call, family, Expr(:parameters, size), args...)
+    support = (Expr(:kw, side, bound) for (side, bound) in pairs(family.support))
+    Expr(:call, StanBlocks.restricted, Expr(:parameters, size, support...), family, args...)
 end
 
 # The family and arguments a coordinate's draw conditions on its declared
