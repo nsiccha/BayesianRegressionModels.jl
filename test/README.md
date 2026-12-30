@@ -187,7 +187,9 @@ helpers have no timing assertions, nested Julia launches or shared writes.
 Remove the row if those assumptions or the workload change. Keep the
 per-process peak within 4,352 MiB, close to the largest process in the
 [comparison](https://github.com/nsiccha/BayesianRegressionModels.jl/actions/runs/52622940807).
-Pairing requires another 4 GiB available beyond the two largest peaks.
+Pairing initially requires 4 GiB available beyond the two largest peaks.
+Each later pairing reserves the same margin and both peaks, crediting
+only the running worker's already resident anonymous memory.
 The runner stops paired tests if available memory falls below 2 GiB.
 Check the scheduler locally with `python3 -B .github/ci/test_run_batches.py`
 (Python 3.11 or newer).

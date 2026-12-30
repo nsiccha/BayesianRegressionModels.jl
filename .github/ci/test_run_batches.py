@@ -148,6 +148,45 @@ class RunBatches(unittest.TestCase):
             self.assertFalse(list(Path(root).iterdir()))
         self.assertEqual(output.getvalue().count("(exit -9)"), 2)
 
+    def test_admission_after_available_memory_drops(self):
+        batches = [runner.Batch(f, (f,), 100, peak) for f, peak in
+                   zip("abcd", (3405, 3045, 4339, 4200))]
+        for survivor, resident, starts in [(False, None, [0, 0, 1, 2]),
+                                           (True, None, [0, 0, 2, 2]),
+                                           (True, 500, [0, 0, 2, 2]),
+                                           (True, 3405, [0, 0, 1, 2])]:
+            tick = 0
+            launched = []
+
+            class Child:
+                pid = None if resident is None else 123
+
+                def __init__(self, batch):
+                    self.end = tick + (2 if survivor and batch.name == "a" else 1)
+
+                def poll(self):
+                    self.returncode = 0 if self.end <= tick else None
+                    return self.returncode
+
+            def launch(command, batch, folder, log):
+                launched.append((batch.name, tick))
+                for event in ("queued {}", "start {}", "scope {} full", "passed {} 0.1 s"):
+                    log.write(("TEST_FILE " + event.format("test/" + batch.name) + "\n").encode())
+                return Child(batch)
+
+            def advance(seconds):
+                nonlocal tick
+                tick += 1
+                self.assertLess(tick, 6)
+
+            status = f"RssAnon: {(resident or 0) * 1024} kB\n"
+            with tempfile.TemporaryDirectory() as root, redirect_stdout(io.StringIO()), \
+                    patch.object(Path, "read_text", return_value=status), \
+                    patch.object(runner, "available_mib", lambda: 8500 if tick == 1 else 14000), \
+                    patch.object(runner.time, "sleep", advance), patch.object(runner, "launch", launch):
+                runner.run([], batches, [], root)
+            self.assertEqual(launched, list(zip("abcd", starts)))
+
 
 if __name__ == "__main__":
     unittest.main()

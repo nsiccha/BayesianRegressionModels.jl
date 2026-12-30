@@ -74,6 +74,20 @@ def available_mib():
     raise RuntimeError("No MemAvailable reading on the Linux runner")
 
 
+def resident_mib(child):
+    # Credit only anonymous resident pages. File-backed pages may already
+    # count towards MemAvailable. Without a reading, reserve the full peak.
+    pid = getattr(child, "pid", None)
+    if pid is not None:
+        try:
+            for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+                if line.startswith("RssAnon:"):
+                    return int(line.split()[1]) // 1024
+        except OSError:  # The worker may have finished since poll().
+            pass
+    return 0
+
+
 def report(batch, stream):
     """Forward the complete log once, retaining only the runner's receipts."""
     files = ["test/" + file for file in batch.files]
@@ -144,19 +158,26 @@ def run_parallel(command, batches, root):
             for child in list(running):
                 if child.poll() is not None:
                     finish(child)
+            # A survivor can still grow to its measured peak. Deduct only
+            # memory already resident before the available-memory sample.
+            growth = 0
+            if pending and len(running) == 1:
+                child, (other, _) = next(iter(running.items()))
+                growth = max(0, other.peak_mib - resident_mib(child))
             free = available_mib()
             low = min(low, free)
             if free < STOP_MIB:
                 raise RuntimeError(f"Runner memory reserve exhausted: {free} MiB available")
             while pending and len(running) < 2:
-                # On a refill the other process may still be growing.
-                if running and free < pending[0].peak_mib + HEADROOM_MIB:
+                if running and free < growth + pending[0].peak_mib + HEADROOM_MIB:
                     break
                 batch = pending.popleft()
                 folder = tempfile.TemporaryDirectory(dir=root)
                 with Path(folder.name, "test.log").open("wb") as log:
                     child = launch(command, batch, folder.name, log)
                 running[child] = batch, folder
+                # Both launches on this tick share the same memory sample.
+                growth = batch.peak_mib
             if running:
                 if time.monotonic() >= next_report:
                     print("Running:", ", ".join(b.name for b, _ in running.values()),
