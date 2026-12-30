@@ -138,8 +138,8 @@ function _sb_vector_prior_selector(dist::Symbol, mod::Module)
     # same builtin -> mod -> Main chain `forward!` uses when the emitted model
     # is traced). Looking ONLY in StanBlocks made every custom family crash at
     # lowering time with `UndefVarError: <family> not defined`.
-    _sb_is_slic_builtin(dist) ? _brm_stan_token(dist) :
-        _sb_module_family(dist, mod, "vector-prior")
+    token = _sb_is_slic_builtin(dist) ? _brm_stan_token(dist) : nothing
+    token === nothing ? _sb_module_family(dist, mod, "vector-prior") : token
 end
 _sb_vector_prior_selector(dist, _mod) = dist
 
