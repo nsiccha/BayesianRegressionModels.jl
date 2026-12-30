@@ -152,3 +152,49 @@ end
     @test occursin("sigma ~ restricted(normal, ", text)
     @test !occursin("StanBlocks.builtin", text)
 end
+
+# BRM assembles these submodels statement by statement, so none is a named
+# submodel with changed statements. The display defines each by its body.
+@testset "SBBRMI display of assembled submodels" begin
+    df = (; u=cos.(1:24), x=collect(range(-1.0, 1.0; length=24)), w=sin.(2:25), y=sin.(1:24),
+        z=repeat([-1.0, 0.0, 1.0]; inner=8), g=repeat(1:3; inner=8), h=repeat(1:6; inner=4))
+    assembled(text) = length(findall(r"^_sb_assembled_\d+ = "m, text))
+    scales = @brm df begin
+        mu ~ hsgp(u; k=4, by=g)
+        log(length_scale(mu, hsgp(u))) ~ 1 + z + (1 | g)
+        log(sd(mu, hsgp(u))) ~ 1 + z
+        effect(length_scale(mu, hsgp(u)), z) ~ Normal(0, 0.5)
+        y .~ Normal.(mu, 1.0)
+    end
+    text = display_roundtrip(SBBRMI(scales))
+    @test assembled(text) == 1
+    @test occursin("_sb_assembled_1(;", last(split(text, "emitted @slic body:\n")))
+
+    # One definition for two calls of the same submodel, another for a different one.
+    shared = @brm df begin
+        mu ~ hsgp(u; k=4, by=g)
+        eta ~ hsgp(u; k=4, by=g)
+        nu ~ hsgp(u; k=4, by=g)
+        log(length_scale(mu, hsgp(u))) ~ 1 + z
+        log(length_scale(eta, hsgp(u))) ~ 1 + z
+        log(length_scale(nu, hsgp(u))) ~ 1 + z + (1 | g)
+        y .~ Normal.(mu .+ nu, exp.(eta))
+    end
+    @test assembled(display_roundtrip(SBBRMI(shared))) == 2
+
+    horseshoe = @brm df begin
+        mu ~ 1 + x + w
+        effect(mu, x) ~ Horseshoe()
+        effect(mu, w) ~ Normal(0, 2)
+        y .~ Normal.(mu, 1.0)
+    end
+    @test assembled(display_roundtrip(SBBRMI(horseshoe))) == 1
+
+    # A block per stratum is a named submodel with changed statements.
+    stratified = @brm df begin
+        mu ~ 1 + (1 + x | gr(h, by=g))
+        sd(mu, h) ~ Exponential(2)
+        y .~ Normal.(mu, 1.0)
+    end
+    @test assembled(display_roundtrip(SBBRMI(stratified))) == 0
+end

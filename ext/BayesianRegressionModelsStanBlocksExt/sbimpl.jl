@@ -4287,6 +4287,16 @@ function _sb_display_override(stmt, mod::Module)
         Expr(:call, prior[1:i-1]..., Expr(:$, reference), prior[i+1:end]...))
 end
 
+# A submodel BRM assembles statement by statement, such as that of a length
+# scale with a formula, is no named submodel with changed statements. The
+# display defines it by its body.
+_sb_assembled_submodel(body::Expr) = _sb_slic(body, Dict{Symbol,Any}(), @__MODULE__)
+function _sb_is_assembled_submodel(x::StanBlocks.SlicModel)
+    x.mod === (@__MODULE__) && x.model isa Expr && isempty(x.data) || return false
+    rebuilt = _sb_assembled_submodel(x.model)
+    isequal(rebuilt.observations, x.observations) && isequal(rebuilt.derived, x.derived)
+end
+
 function _sb_display_parts(sb::SBBRMI)
     templates = _sb_display_templates()
     own = _sb_own_names()
@@ -4296,31 +4306,59 @@ function _sb_display_parts(sb::SBBRMI)
     display_node(x) = _sb_display_name(x)
     display_node(x::Expr) = Expr(x.head, display_node.(x.args)...)
     display_node(x::GlobalRef) = x.mod === (@__MODULE__) && x.name in own ? x.name : x
-    function display_node(x::StanBlocks.SlicModel)
-        config = _sb_display_configuration(x, templates)
-        isnothing(config) && return x
-        base = _sb_display_submodel(config.name)
-        isempty(config.overrides) && !config.single_margin && return config.name
+    # Binds the value of `constructor` to a name with this `stem`, once per `config`.
+    function definition(constructor, config, stem)
         for (prior, alias) in configurations
             isequal(prior, config) && return alias
         end
-        stem = config.single_margin ? :_single_margin_ : :_configured_
+        shown = constructor()
         index = 1
-        alias = Symbol(config.name, stem, index)
-        while alias in used
+        while Symbol(stem, index) in used
             index += 1
-            alias = Symbol(config.name, stem, index)
         end
+        alias = Symbol(stem, index)
         push!(used, alias)
+        push!(definitions, Expr(:(=), alias, shown))
+        push!(configurations, (config, alias))
+        alias
+    end
+    # The body of a submodel BRM assembled is read in BRM's module. So BRM's own
+    # functions keep their names, and what the text or the model's module
+    # defines is interpolated.
+    function assembled_node(x)
+        shown = display_node(x)
+        shown isa Function && isdefined(@__MODULE__, nameof(shown)) &&
+            getfield(@__MODULE__, nameof(shown)) === shown ? nameof(shown) : shown
+    end
+    function assembled_node(x::StanBlocks.SlicModel)
+        shown = display_node(x)
+        shown isa Symbol && !(shown in own) ? Expr(:$, shown) : shown
+    end
+    function assembled_node(x::Expr)
+        Meta.isexpr(x, :call, 3) && x.args[1] === :~ &&
+            !isnothing(_sb_prior_family_index(x.args[3])) &&
+            (x = _sb_display_override(x, sb.model.mod))
+        Expr(x.head, assembled_node.(x.args)...)
+    end
+    function display_node(x::StanBlocks.SlicModel)
+        config = _sb_display_configuration(x, templates)
+        if isnothing(config)
+            _sb_is_assembled_submodel(x) || return x
+            return definition((; assembled=_sb_display_tree(x.model)), :_sb_assembled_) do
+                Expr(:call, GlobalRef(BayesianRegressionModels, :_sb_assembled_submodel),
+                    Expr(:quote, assembled_node(x.model)))
+            end
+        end
+        base = _sb_display_submodel(config.name)
+        isempty(config.overrides) && !config.single_margin && return config.name
         config.single_margin && (base = Expr(:call,
             GlobalRef(BayesianRegressionModels, :_sb_single_margin_ranef), base))
         constructor = isempty(config.overrides) ? base :
             Expr(:call, GlobalRef(Base, :merge), base,
                  Expr(:quote, Expr(:block,
                      (_sb_display_override(stmt, sb.model.mod) for stmt in config.overrides)...)))
-        push!(definitions, Expr(:(=), alias, constructor))
-        push!(configurations, (config, alias))
-        alias
+        definition(() -> constructor, config,
+            Symbol(config.name, config.single_margin ? :_single_margin_ : :_configured_))
     end
     body = display_node(sb.model.model)
     cited = setdiff!(intersect!(_sb_display_symbols!(Set{Symbol}(), body), own), keys(sb.data))
@@ -5375,7 +5413,7 @@ function _sb_hsgp_by_hyper_model(term_overrides, t, rho_plan, sigma_plan,
         :(return brm_hsgp_by_level_rows(
             PHI_by_level, beta_scaled, level_order, level_sorted)))
     base = _sb_hsgp_hyper_levels(
-        _sb_slic(Expr(:block, body...), Dict{Symbol,Any}(), @__MODULE__),
+        _sb_assembled_submodel(Expr(:block, body...)),
         level)
     stmts = _sb_hyper_configured(term_overrides, t, rho_plan, sigma_plan)
     isempty(stmts) && return base
@@ -5812,7 +5850,7 @@ function _sb_horseshoe_popefs_model(specs, overrides; mod::Module=@__MODULE__)
     push!(body, Expr(:return, :(X * beta_pop)))
     # No runtime definition is needed for an anonymous submodel. Returning a
     # fresh value also keeps label-dependent names and mutable ASTs private.
-    _sb_slic(Expr(:block, body...), Dict{Symbol,Any}(), @__MODULE__)
+    _sb_assembled_submodel(Expr(:block, body...))
 end
 
 # The single-margin forms of the families emitted by name, derived once.
