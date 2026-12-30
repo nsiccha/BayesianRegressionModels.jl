@@ -3,7 +3,7 @@
 _brmd_allocation_scale_math(id)= "s_{"*join((_brmd_escape(x) for x in (id[2],id[4:end]...)),",")*"}"
 
 function _brmd_allocation_notation(d,notation,labels,texts)
-    result=NamedTuple[notation...]
+    result=copy(notation)
     function add(key,symbol,meaning)
         isnothing(key) && return
         id=haskey(d.plan.data,key) ? (:prepared_data,key) : (:parameter,key)
@@ -27,7 +27,7 @@ function _brmd_allocation_notation(d,notation,labels,texts)
         add(allocation.r2_name,"R^2_{"*sub*"}",_brmd_text(texts,:budget_r2_meaning))
         add(allocation.phi_name,"\\phi_{"*sub*"}",_brmd_text(texts,:budget_simplex_meaning))
     end
-    Tuple(result)
+    result
 end
 
 function _brmd_allocation_reference(d,key)
@@ -46,12 +46,13 @@ function _brmd_prepared_rhs(d,x,seen=())
     _brmd_prepared_rhs(d,last(only(matches).args),(seen...,x))
 end
 
-function _brmd_allocation_components(d,priors,constants,notation,texts,groups)
+function _brmd_allocation_components(base,groups)
+    d = base.descriptor
     roots=BRMDescriptionComponent[]
     for (_,binding) in sort!(collect(d.plan.bindings);by=p->string(first(p)))
         scheme=get(binding,:prior_scheme,(;kind=:ordinary))
         if scheme.kind!==:ordinary
-            env=_brmd_environment(d,binding.logical,:prior_allocation,priors,constants,notation,texts)
+            env=_brmd_environment(base,binding.logical,:prior_allocation)
             kwargs=if scheme.kind===:r2d2
                 (;r2=_brmd_allocation_reference(d,scheme.names.r2_name),
                     phi=_brmd_allocation_reference(d,scheme.names.phi_name),
@@ -69,21 +70,21 @@ function _brmd_allocation_components(d,priors,constants,notation,texts,groups)
         end
         a=get(binding,:allocation_scheme,nothing)
         isnothing(a) && continue
-        env=_brmd_environment(d,a.block,:prior_allocation,priors,constants,notation,texts)
+        env=_brmd_environment(base,a.block,:prior_allocation)
         kwargs=(;r2=_brmd_allocation_reference(d,a.r2_name),phi=_brmd_allocation_reference(d,a.phi_name))
         push!(roots,_brmd_component(env,(:allocation,a.block...,a.budget),:prior_allocation,
             nothing,(_brmd_snapshot(a),),kwargs))
     end
     for group in groups
         _ranef_scale_kind(group.block.family) === :r2d2 || continue
-        env=_brmd_environment(d,group.key,:prior_allocation,priors,constants,notation,texts)
+        env=_brmd_environment(base,group.key,:prior_allocation)
         raw=get(group.declaration.keywords,:tau,get(group.declaration.keywords,:scale,nothing))
         isnothing(raw) && continue
         expression=_brmd_value(_brmd_prepared_rhs(d,raw),env,(:allocation,group.key...,:scale_expression))
         push!(roots,_brmd_component(env,(:allocation,group.key...,:derived_scales),:prior_allocation,
             nothing,((;kind=:derived_group_scales,block=group.key,n_terms=group.block.n_terms,margins=group.margins),expression)))
     end
-    Tuple(roots)
+    roots
 end
 
 function _brmd_builtin_kind(::Val{:prior_allocation},c)

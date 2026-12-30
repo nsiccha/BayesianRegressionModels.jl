@@ -153,7 +153,15 @@ end
         g = sum.(a .* x)
         y .~ Normal.(g, s)
     end
-    r = _dotted_description(dotted)
+    # Stan would reduce the whole parameter-dependent vector. A separate
+    # assignment on a data column is evaluated in Julia and can be described.
+    @test_throws "applies `sum` to all of `v` together" SBBRMI(dotted; mod=@__MODULE__)
+    data_only = @brm DOTTED_DATA begin
+        s ~ Exponential(1)
+        g = sum.(x)
+        y .~ Normal.(g, s)
+    end
+    r = _dotted_description(data_only)
     @test !r.complete
     @test only(r.diagnostics) == "No scientific description for sum. at (:assignment, :g, :expression)"
     @test _has_equation(r, "\\mathrm{g}=\\mathrm{sum.}\\left(")

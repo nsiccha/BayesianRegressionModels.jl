@@ -3414,7 +3414,7 @@ function _sb_coefficient_layout(plan::GenerativePlan, lhs::Symbol)
     (; columns, cats=_sb_fitted_cats(plan, lhs, link))
 end
 
-_sb_effect_prior_overrides(plan::GenerativePlan; provenance=false) =
+Base.@nospecializeinfer _sb_effect_prior_overrides(@nospecialize(plan::GenerativePlan); provenance=false) =
     _sb_effect_prior_overrides(plan.parent; provenance, fitted=plan)
 
 _brm_categorical_effect_entries(d::BRMDescriptor, logical::Symbol, link) =
