@@ -4247,6 +4247,16 @@ function _sb_display_name(f::Function)
     parentmodule(f) === builtin && isdefined(builtin, name) &&
         getfield(builtin, name) === f ? name : f
 end
+# The family of a `truncated` prior that is cut again has no name. It prints as the
+# call that makes it.
+function _sb_display_name(f::StanBlocks.ValueFamily)
+    made = _sb_restricted_truncation_call(f)
+    isnothing(made) && return f
+    value(x) = x isa Symbol ? QuoteNode(x) : x
+    Expr(:$, Expr(:call, GlobalRef(BayesianRegressionModels, :_sb_restricted_truncation_family),
+        Expr(:parameters, (Expr(:kw, side, value(bound)) for (side, bound) in made[4:end])...),
+        map(value, made[1:3])...))
+end
 _sb_display_names(x) = _sb_display_name(x)
 _sb_display_names(x::Expr) = Expr(x.head, _sb_display_names.(x.args)...)
 
@@ -4385,10 +4395,10 @@ function _sb_plan_unrestricted(x::Expr)
     parameters = filter(a -> Meta.isexpr(a, :parameters), x.args[2:end])
     rest = filter(a -> !Meta.isexpr(a, :parameters), x.args[2:end])
     # A `truncated` law that its declaration cuts again (`_sb_restricted_truncation`).
-    family, extra = lock(_SB_GEN_LOCK) do
-        get(_SB_RESTRICTED_TRUNCATION_HEADS, first(rest), (first(rest), 0))
-    end
-    Expr(:call, family, parameters..., rest[2:end-extra]...)
+    made = _sb_restricted_truncation_call(first(rest))
+    isnothing(made) && return Expr(:call, first(rest), parameters..., rest[2:end]...)
+    extra = count(((side, bound),) -> bound === Symbol(:declared_, side), made[4:end])
+    Expr(:call, getfield(StanBlocks, first(made)), parameters..., rest[2:end-extra]...)
 end
 
 _sb_plan_copy(x::Union{StanBlocks.ValueFamily,StanBlocks.ValueUDF}) = x
@@ -5186,43 +5196,53 @@ function _sb_restricted_truncation(stmt, i)
     all(((side, bound),) -> ended(side, bound), declared) && return stmt
     vector = Meta.isexpr(stmt.args[2], :(::), 2) && Meta.isexpr(stmt.args[2].args[2], :ref) ||
         any(kw -> Meta.isexpr(kw, :kw) && first(kw.args) === :n, rhs.args[i].args)
-    family, extra = _sb_restricted_truncation_family(producer, sides, law, declared,
-        length(operands) - 1 - length(sides), vector)
+    # A declared bound that is neither a number nor the law's own is one more argument.
+    extra = Any[]
+    ends = map(sort!(collect(declared); by=first)) do (side, bound)
+        side => bound isa Real ? Float64(bound) :
+            isequal(get(law, side, nothing), bound) ? Symbol(:law_, side) :
+            (push!(extra, bound); Symbol(:declared_, side))
+    end
+    family = _sb_restricted_truncation_family(nameof(producer),
+        length(operands) - 1 - length(sides), vector; ends...)
     stmt.args[3] = Expr(:call, StanBlocks.restricted, rhs.args[i], family, operands..., extra...)
     stmt
 end
 
-# The generated families by what they do, and for each the `truncated` head it
-# has the density of and its number of extra arguments (`_sb_plan_unrestricted`).
+# The generated families by the call that makes them, and that call for each.
 const _SB_RESTRICTED_TRUNCATIONS = Dict{Tuple,StanBlocks.ValueFamily}()
-const _SB_RESTRICTED_TRUNCATION_HEADS = IdDict{StanBlocks.ValueFamily,Tuple{Any,Int}}()
+const _SB_RESTRICTED_TRUNCATION_CALLS = IdDict{StanBlocks.ValueFamily,Tuple}()
+_sb_restricted_truncation_call(@nospecialize(_family)) = nothing
+_sb_restricted_truncation_call(family::StanBlocks.ValueFamily) = lock(_SB_GEN_LOCK) do
+    get(_SB_RESTRICTED_TRUNCATION_CALLS, family, nothing)
+end
 
-# Its arguments are the law's: the family, the law's bounds and the family's own
-# arguments. A declared bound that is neither a number nor the law's own follows.
-# `vector`: the prior is of one value per axis, whose bounds and arguments may be
-# one number or one per axis.
-function _sb_restricted_truncation_family(producer, sides, law, declared, nargs, vector::Bool)
+# The family with the density of the law that `producer` makes from a family with
+# `nargs` arguments, and draws between `lower` and `upper`. Each of these is a
+# number, the law's own bound `:law_lower` or `:law_upper`, or `:declared_lower` or
+# `:declared_upper` for an argument that follows the law's. `vector`: the prior is of
+# one value per axis, whose bounds and arguments may be one number or one per axis.
+# A printed model names the family by this call (`_sb_display_name`).
+function _sb_restricted_truncation_family(producer::Symbol, nargs::Integer, vector::Bool; bounds_drawn...)
+    ends = Dict{Symbol,Any}(side => bound isa Real ? Float64(bound) : bound
+        for (side, bound) in bounds_drawn)
+    sides = producer === :lower_conditioning ? (:lower,) :
+        producer === :upper_conditioning ? (:upper,) : (:lower, :upper)
     names = [Symbol(:arg_, j) for j in 1:nargs]
     bounds = Dict{Symbol,Any}(side => Symbol(:law_, side) for side in sides)
-    ends, extra, passed = Dict{Symbol,Any}(), Symbol[], Any[]
-    for side in (:lower, :upper)
-        haskey(declared, side) || continue
-        bound = declared[side]
-        ends[side] = bound isa Real ? Float64(bound) :
-            isequal(get(law, side, nothing), bound) ? bounds[side] :
-            (push!(extra, Symbol(:declared_, side)); push!(passed, bound); last(extra))
-    end
+    extra = Symbol[ends[side] for side in (:lower, :upper)
+        if get(ends, side, nothing) === Symbol(:declared_, side)]
     moving = any(bound -> bound isa Symbol, values(ends))
     key = (producer, nargs, vector, sort!(collect(ends); by=first)...)
-    family = lock(_SB_GEN_LOCK) do
+    lock(_SB_GEN_LOCK) do
         get!(_SB_RESTRICTED_TRUNCATIONS, key) do
             stem = Symbol(:brm_restricted_truncation_, _sb_stable_fingerprint(
-                repr((nameof(producer), nargs, vector, sort!(collect(ends); by=first)...))))
+                repr(key)))
             typed(name) = vector ? name : :($name::real)
             formals = Any[:family, (typed(bounds[side]) for side in sides)...,
                 map(typed, names)..., map(typed, extra)...]
             selected = Any[:family, (bounds[side] for side in sides)..., names...]
-            density(suffix) = Expr(:call, Symbol(nameof(producer), suffix), :x, selected...)
+            density(suffix) = Expr(:call, Symbol(producer, suffix), :x, selected...)
             cut = !haskey(ends, :lower) ? :upper_conditioning :
                 !haskey(ends, :upper) ? :lower_conditioning : :conditioning
             drawn = Any[:family, (ends[side] for side in (:lower, :upper) if haskey(ends, side))...,
@@ -5244,11 +5264,10 @@ function _sb_restricted_truncation_family(producer, sides, law, declared, nargs,
                     if get(ends, side, nothing) isa Real)...),
                 (moving ? (; lcdf=definition(:_lcdf, (:(x::real),), tails.lcdf),
                     lccdf=definition(:_lccdf, (:(x::real),), tails.lccdf)) : (;))...)
-            _SB_RESTRICTED_TRUNCATION_HEADS[generated] = (producer, length(extra))
+            _SB_RESTRICTED_TRUNCATION_CALLS[generated] = key
             generated
         end
     end
-    family, passed
 end
 
 # The log probabilities below and above `x` of a law cut at `bounds`, for `x`

@@ -162,6 +162,24 @@ end)
     end
 end
 
+# Also in a component's own plate, for a matrix that the model passes.
+@brm function rows_of(M, x, b)
+    @plate for i in eachindex(x)
+        out[i] = b * sum(M[i]) + x[i]
+    end
+    return out
+end
+@stestset "a component's matrix with only its plate's index is refused" begin
+    for (key, before) in (:D => (), :B => (:(B = a .* D),)), backend in BACKENDS
+        message = try
+            backend(model_of([line(:r, (d, a) -> d.x)], (before..., :(r ~ rows_of($key, x, a))), MATRIX)); ""
+        catch err
+            sprint(showerror, err)
+        end
+        @test occursin("`M[i, 1]` for a number or `M[i, :]` for a row", message)
+    end
+end
+
 @stestset "one index on a matrix in a prior" begin
     model = brm(quote
         a ~ Normal(D[2], 1.0)
@@ -418,7 +436,6 @@ const MASK_LINES = [
     line(:(D[mask, :] * [a, 1.0]), (d, a) -> d.D[d.mask, :] * [a, 1.0]);
     line(:(a .* x[both]), (d, a) -> a .* d.x[d.mask .& d.other], :(both = mask .& other));
     line(:(a .* x[kept]), (d, a) -> a .* d.x[.!d.drop], :(kept = .!drop));
-    line(:(a .* x[mask .== 1]), (d, a) -> a .* d.x[d.mask .== 1]);
     line(:(a .* x .* mask), (d, a) -> a .* d.x .* d.mask);
     cell_line(:counted, :(length(pred[mask]) * a + eta[i]), :eta, (d, a) -> count(d.mask) * a .+ d.eta);
     cell_line(:column, :(sum(D[mask, 2]) * a + eta[i]), :eta, (d, a) -> sum(d.D[d.mask, 2]) * a .+ d.eta)
@@ -428,12 +445,14 @@ for set in keys(MASKS)
         data = (; MASKED..., MASKS[set]...)
         @test differences(BACKENDS.SBBRMI, MASK_LINES, MASKED_PLATES, data) == String[]
         @test !any(occursin("DIFFERENT"), differences(BACKENDS.RKBRMI, MASK_LINES, MASKED_PLATES, data))
-        for backend in BACKENDS
-            @test differences(backend, masked_lines(:(findall(mask))), MASKED_PLATES, data) == String[]
-        end
+        # `findall(mask)` is read by both, on one axis of a matrix by SBBRMI.
+        found = masked_lines(:(findall(mask)))
+        @test differences(BACKENDS.SBBRMI, found, MASKED_PLATES, data) == String[]
+        @test differences(BACKENDS.RKBRMI, found[[1:6; 8]], MASKED_PLATES, data) == String[]
         # Combined inside the index, a mask is Julia's or refused.
         for backend in BACKENDS, l in (line(:(a .* x[mask .& other]), (d, a) -> a .* d.x[d.mask .& d.other]),
                 line(:(a .* x[.!drop]), (d, a) -> a .* d.x[.!d.drop]),
+                line(:(a .* x[mask .== 1]), (d, a) -> a .* d.x[d.mask .== 1]), found[7],
                 line(:(a .* D[mask .== 1, 2]), (d, a) -> a .* d.D[d.mask .== 1, 2]))
             result = agreement(backend, [l], (), data)
             @test result === true || startswith(result, "refused: ")

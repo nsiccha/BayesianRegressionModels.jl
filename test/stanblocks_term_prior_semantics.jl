@@ -619,7 +619,9 @@ end
     for (prior, law) in ((:(truncated(Normal(m, 1); upper=2)), m -> truncated(Normal(m, 1); upper=2)),
             (:(truncated(Normal(m, 1); upper=u)), m -> truncated(Normal(m, 1); upper=2)),
             (:(truncated(Normal(m, 1); lower=-1, upper=2)), m -> truncated(Normal(m, 1), -1, 2)))
-        fitted = instantiate_term_semantics(built(prior, fitted_data))
+        fitted_sb = built(prior, fitted_data)
+        @test StanBlocks.stan_code(displayed_model(fitted_sb, CutScale)) == StanBlocks.stan_code(fitted_sb)
+        fitted = instantiate_term_semantics(fitted_sb)
         names = BS.param_unc_names(fitted.model)
         # Two values of `m`, which no other term of the density reads.
         points = map((-0.3, 0.9)) do m
@@ -634,7 +636,9 @@ end
         drawn = built(prior, data)
         @test :m in sampled(drawn)
         @test StanBlocks.stan_code(reprocess(drawn, data)) == StanBlocks.stan_code(drawn)
-        @test StanBlocks.stan_code(displayed_model(drawn, CutScale)) == StanBlocks.stan_code(drawn)
+        # Any printed model without a response leaves out the copy `y_gen` of `y`.
+        without_copy(code) = replace(code, r"\n[^\n]* y_gen = y;" => "")
+        @test StanBlocks.stan_code(displayed_model(drawn, CutScale)) == without_copy(StanBlocks.stan_code(drawn))
     end
     # Constants and data: drawn directly, and never below zero.
     for prior in (:(truncated(Normal(-0.5, 1); upper=2)), :(truncated(Normal(0, 1); upper=u)),
@@ -647,7 +651,7 @@ end
         draws = [BS.param_constrain(stan.model, raw; include_tp=true, include_gq=true,
             rng=BS.StanRNG(stan.model, 40_000 + i))[at] for i in 1:1024]
         @test all(0 .<= draws .<= 2)
-        law = truncated(Normal(prior.args[2].args[2], 1), 0, 2)
+        law = truncated(Normal(prior.args[end].args[2], 1), 0, 2)
         @test mean(cdf.(law, draws)) ≈ 1 / 2 atol=0.04
     end
 end
@@ -685,7 +689,7 @@ end
         draws = reduce(hcat, [BS.param_constrain(stan.model, raw; include_tp=true, include_gq=true,
             rng=BS.StanRNG(stan.model, 50_000 + i))[at] for i in 1:512])
         @test size(draws, 1) == 2 && all(0 .<= draws .<= 2)
-        law = truncated(Normal(prior.args[2].args[2], 1), 0, 2)
+        law = truncated(Normal(prior.args[end].args[2], 1), 0, 2)
         @test all(abs.(vec(mean(cdf.(law, draws); dims=2)) .- 1 / 2) .< 0.05)
     end
     # The floor of a length scale is never below zero, and these priors have no

@@ -74,6 +74,7 @@ function _sb_population_ranef end
 function _sb_reprocess_covariates end
 function _sb_reprocess_resample end
 function _sb_restricted_prior! end
+function _sb_restricted_truncation_family end
 function _sb_rw_submodel_expr end
 function _sb_shares_total_evidence end
 function _sb_single_margin_family end
