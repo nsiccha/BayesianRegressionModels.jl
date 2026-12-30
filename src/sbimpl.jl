@@ -1770,6 +1770,7 @@ end
 # in an observation's arguments (`_sb_scalar_expr`): Stan's `*`, `/` and `^` of
 # two matrices are not one value per entry.
 function _sb_prior_call(x::ExprColumn, args, kwargs)
+    getf(x) === getindex && return _sb_index_read(first(getargs(x)), first(args), args[2:end])
     f = getf(x)
     call = _sb_prior_call(f, args, kwargs)
     _brm_is_dotted(x) && length(args) == 2 && f in (+, -, *, /, ^) &&
@@ -15562,6 +15563,16 @@ function _sb_scalar_expr(x::ExprColumn{F}, data) where {F<:Union{_BRMMatrixProdu
     end
     _sb_julia_stan_call(getf(x), (left, right))
 end
+# One index on a matrix counts its entries by column in Julia and names a row in
+# Stan. Only StanBlocks knows the shape of a model value, so `brm_linear_read`
+# chooses. A data vector keeps Stan's plain index.
+_sb_index_read(@nospecialize(x), object, indices) =
+    length(indices) == 1 && !_sb_is_data_vector(x) ?
+        Expr(:call, brm_linear_read, object, filter(!=(:(:)), collect(Any, indices))...) :
+        Expr(:ref, object, indices...)
+_sb_is_data_vector(@nospecialize(_x)) = false
+_sb_is_data_vector(x::NamedColumn) =
+    parent(x) isa DataColumn && parent(parent(x)) isa AbstractVector
 # The Julia syntax pass separates whole-array calls and matrix products.
 # Only scalar scaling and explicit entrywise products reach the elementwise
 # multiply below. In particular `v * w` for two vectors fails at model build.
@@ -15583,8 +15594,8 @@ _sb_scalar_expr(x::ExprColumn, data) = begin
     elseif f === getindex
         obj = first(getargs(x))
         idxs = getargs(x)[2:end]
-        return Expr(:ref, _sb_scalar_expr(obj, data),
-                    (_sb_scalar_expr(a, data) for a in idxs)...)
+        return _sb_index_read(obj, _sb_scalar_expr(obj, data),
+            map(a -> _sb_scalar_expr(a, data), idxs))
     end
     # `1 - p` over a probability that is the logistic of `x` is `inv_logit(-x)`.
     if isempty(getkwargs(x))
@@ -15592,6 +15603,15 @@ _sb_scalar_expr(x::ExprColumn, data) = begin
         complement === nothing || return complement
     end
     args = Any[_sb_scalar_expr(a, data) for a in getargs(x)]
+    # Where BRM does not know what the cells hold, Stan's types do: a Julia
+    # function of a whole output needs a number in each (`_brm_stan_check_whole`).
+    if _brm_is_julia_library(f) && isnothing(_brm_entrywise_callable(f))
+        for (i, arg) in enumerate(getargs(x))
+            cells = _sb_plate_output_cells(arg, data)
+            isnothing(cells) || (args[i] = Expr(:call, brm_plate_scalars,
+                (_sb_scalar_expr(cell, data) for cell in cells)...))
+        end
+    end
     # A Julia callable Stan spells differently (`vcat` -> nested `append_row`,
     # `cumsum` -> `cumulative_sum`, ...) takes the kernel cells' spelling.
     if isempty(getkwargs(x))

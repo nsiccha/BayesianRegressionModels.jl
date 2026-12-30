@@ -228,6 +228,10 @@ function _sb_cell_keywords!(keywords, arg::Expr)
     keywords
 end
 
+# `end` in the index of a matrix, which another index inside it does not share.
+_sb_cell_last_index(x, last) = x === :end ? last : x
+_sb_cell_last_index(x::Expr, last) = x.head === :ref ? x :
+    Expr(x.head, (_sb_cell_last_index(a, last) for a in x.args)...)
 # A deterministic cell expression in StanBlocks spelling.
 _sb_cell_value(x, scope) = x
 function _sb_cell_value(x::Expr, scope)
@@ -261,6 +265,12 @@ function _sb_cell_value(x::Expr, scope)
             map(a -> _sb_cell_argument(a, scope), x.args[2].args), scope)
     elseif x.head === :. && length(x.args) == 2 && x.args[2] isa QuoteNode
         return Expr(:., _sb_cell_value(x.args[1], scope), x.args[2])
+    elseif Meta.isexpr(x, :ref, 2) && get(scope.data, x.args[1], nothing) isa AbstractMatrix
+        # One index counts a matrix's entries by column (`brm_linear_read`).
+        matrix, index = x.args
+        index === :(:) && return Expr(:call, brm_linear_read, matrix)
+        return Expr(:call, brm_linear_read, matrix,
+            _sb_cell_value(_sb_cell_last_index(index, :(num_elements($matrix))), scope))
     elseif Meta.isexpr(x, :ref, 3) && x.args[3] === :(:) &&
             _sb_cell_scalar_index(x.args[2], scope)
         # A single row is a vector in Julia and a row_vector in Stan.

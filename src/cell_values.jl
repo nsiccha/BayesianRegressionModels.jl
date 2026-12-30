@@ -418,7 +418,10 @@ function _brm_mark_reads!(m::_BRMCellMarks, @nospecialize(x::ExprColumn), formul
     # A formula's own calls act on rows; only its reductions read a whole value.
     formula && !_brm_is_whole_read(f) &&
         return (foreach(child -> _brm_mark_reads!(m, child, true), children); m)
-    m.stan && _brm_stan_check_dotted(x, children, m)
+    if m.stan
+        _brm_stan_check_dotted(x, children, m)
+        _brm_stan_check_whole(x, m)
+    end
     m.inline[] |= _brm_reduces_cells(x, m)
     if f isa BRMComponent
         _brm_mark_names!(m, x)
@@ -641,6 +644,25 @@ function _brm_stan_check_dotted(@nospecialize(x::ExprColumn), children, m::_BRMC
         "`$(_brm_julia_name(f.f))` to the stored cells together",
         "Write it in a cell with an index, as in `@plate for i in eachindex(x); " *
         "total[i] = sum(pred[i]); end`")
+end
+
+# `maximum(pred)`: Julia's function takes the cells, and Stan's the numbers of all
+# of them. The reads of `sb_plate_outputs.jl` act on the cells.
+function _brm_stan_check_whole(@nospecialize(x::ExprColumn), m::_BRMCellMarks)
+    f = getf(x)
+    _brm_is_julia_library(f) && isnothing(_brm_entrywise_callable(f)) &&
+        f !== getproperty && !_brm_stan_reads_cells(x) || return nothing
+    any(arg -> _brm_cell_kind(arg, m) === :cells, _brm_operands(getargs(x))) || return nothing
+    _brm_unsupported_cells("SBBRMI", x, "the Stan code BRM writes would apply " *
+        "`$(_brm_julia_name(f))` to the numbers of all cells together",
+        "Of one cell, write `$(_brm_julia_name(f))(pred[i])` in a cell with an index. Of all " *
+        "numbers together, write `$(_brm_julia_name(f))(reduce(vcat, pred))`")
+end
+function _brm_stan_reads_cells(@nospecialize(x::ExprColumn))
+    f, args = getf(x), _brm_operands(getargs(x))
+    isempty(getkwargs(x)) || return false
+    f === getindex || length(args) == 1 && (f === sum || f === length || f === mean) ||
+        f === reduce && length(args) == 2 && _brm_is_vcat(first(args))
 end
 
 # RKBRMI runs Julia's own methods, and differentiates those it can.

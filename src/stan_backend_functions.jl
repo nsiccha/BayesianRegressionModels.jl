@@ -170,6 +170,7 @@ function brm_joint_observed end
 function brm_joint_observed_lpdf end
 function brm_joint_observed_lpdfs end
 function brm_joint_observed_rng end
+function brm_linear_read end
 function brm_lower_cell end
 function brm_lower_cell_from_excess end
 function brm_lower_cell_lpdf end
@@ -225,7 +226,9 @@ function brm_plate_axis end
 function brm_plate_axis_entry end
 function brm_plate_cell end
 function brm_plate_cells end
+function brm_plate_count end
 function brm_plate_flat end
+function brm_plate_mean end
 function brm_plate_scalars end
 function brm_plate_sum end
 function brm_r2d2_scale end

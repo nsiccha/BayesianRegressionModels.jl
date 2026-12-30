@@ -44,6 +44,21 @@ StanBlocks.@deffun begin
     @inline brm_plate_sum(x::int[n], i::int) = x[i]
     @inline brm_plate_sum(x::matrix[k, n], i::int) = sum(col(x, i))
     @inline brm_plate_sum(x::RaggedVector, i::int) = sum(x[i])
+    # `length(out)` counts the cells, and `mean(out)` is their sum over that count.
+    # `out[i]` is one cell, whose entries both take.
+    @inline brm_plate_count(x) = length(x)
+    @inline brm_plate_count(x::matrix[k, n]) = cols(x)
+    @inline brm_plate_count(x, idx::int[m]) = size(idx)
+    @inline brm_plate_count(x, i::int) = num_elements(brm_plate_cell(x, i))
+    @inline brm_plate_count(x::vector[n], i::int) = 1
+    @inline brm_plate_count(x::int[n], i::int) = 1
+    @inline brm_plate_mean(x) = brm_plate_sum(x) / brm_plate_count(x)
+    @inline brm_plate_mean(x::vector[n]) = mean(x)
+    @inline brm_plate_mean(x::int[n]) = mean(x)
+    @inline brm_plate_mean(x, idx::int[m]) = brm_plate_sum(x, idx) / size(idx)
+    @inline brm_plate_mean(x, i::int) = mean(brm_plate_cell(x, i))
+    @inline brm_plate_mean(x::vector[n], i::int) = x[i]
+    @inline brm_plate_mean(x::int[n], i::int) = x[i]
     # `reduce(vcat, out)`: the cells end to end. A fixed-width output holds one
     # cell per column, so its column-major entries are the cells in order; a
     # ragged value's memory is its cells in order.
@@ -59,6 +74,9 @@ StanBlocks.@deffun begin
     # cells have no method, so their model does not compile.
     @inline brm_plate_scalars(x::vector[n]) = x
     @inline brm_plate_scalars(x::int[n]) = x
+    @inline brm_plate_scalars(x::vector[n], idx::int[m]) = x[idx]
+    @inline brm_plate_scalars(x::int[n], idx::int[m]) = x[idx]
+    @inline brm_plate_scalars(x, i::int) = brm_plate_cell(x, i)
     @inline brm_plate_cell(x::vector[n], i) = x[i]
     @inline brm_plate_cell(x::int[n], i) = x[i]
     @inline brm_plate_cell(x::matrix[k, n], i::int) = col(x, i)
@@ -66,6 +84,19 @@ StanBlocks.@deffun begin
     @inline brm_plate_cell(x::matrix[k, n], idx::int[m]) = EachCol(x[:, idx])
     @inline brm_plate_cell(x::RaggedVector, i) = x[i]
     @inline brm_plate_cell(x::NestedRaggedVector, i) = x[i]
+
+    # `x[i]` with one index, and `x[:]`. Julia counts the entries of a matrix by
+    # column, where Stan's `M[i]` is a row (StanBlocks 0.2.135).
+    @inline brm_linear_read(x) = x
+    @inline brm_linear_read(x::matrix[k, n]) = to_vector(x)
+    @inline brm_linear_read(x::int[k, n]) = to_vector(to_matrix(x))
+    @inline brm_linear_read(x, i) = x[i]
+    @inline brm_linear_read(x::matrix[k, n], i::int) =
+        x[i - ((i - 1) ÷ rows(x)) * rows(x), (i - 1) ÷ rows(x) + 1]
+    @inline brm_linear_read(x::int[k, n], i::int) =
+        x[i - ((i - 1) ÷ dims(x)[1]) * dims(x)[1], (i - 1) ÷ dims(x)[1] + 1]
+    @inline brm_linear_read(x::matrix[k, n], idx::int[m]) = to_vector(x)[idx]
+    @inline brm_linear_read(x::int[k, n], idx::int[m]) = to_vector(to_matrix(x))[idx]
 
     # Preserve the member axis when concatenating declaration variants.
     # A fixed-width collection stores columns, a ragged one stores flat

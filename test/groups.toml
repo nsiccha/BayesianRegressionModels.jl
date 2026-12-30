@@ -530,7 +530,7 @@ time-series-2 = [
 matrix-1 = [
     "cell_matrix_functions.jl", "derived_ragged_carrythrough.jl",
     "effect_prior_vector_arguments.jl", "formula_matrix_products.jl",
-    "historical_inventory_matrix.jl", "matrix_call_products.jl", "matrix_keyword_products.jl",
+    "historical_inventory_matrix.jl", "index_and_count_reads.jl", "matrix_call_products.jl", "matrix_keyword_products.jl",
     "matrix_operand_products.jl", "matrix_parameters.jl", "matrix_start_values.jl",
     "matrix_vector_assignment.jl", "mvnormal_vector_parameters.jl",
 ]

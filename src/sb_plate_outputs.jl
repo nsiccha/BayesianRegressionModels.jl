@@ -26,7 +26,8 @@ function _sb_computes_cells(x::NamedColumn)
 end
 
 # The Stan call for a model-scope read of a plate output, or `nothing` when
-# `x` is not one: `out[i]`, `sum(out)`, `sum(out[idx])` and `reduce(vcat, out)`.
+# `x` is not one: `out[i]`, `reduce(vcat, out)`, and `sum`, `length` and `mean` of
+# `out` or `out[idx]`, which act on the cells.
 _sb_plate_output_read(x::ExprColumn, data) = _sb_plate_output_read(getf(x), x, data)
 _sb_plate_output_read(_f, _x, _data) = nothing
 function _sb_plate_output_read(::typeof(getindex), x, data)
@@ -35,12 +36,15 @@ function _sb_plate_output_read(::typeof(getindex), x, data)
         _sb_plate_output(first(args), data)) || return nothing
     Expr(:call, brm_plate_cell, (_sb_scalar_expr(arg, data) for arg in args)...)
 end
-function _sb_plate_output_read(::typeof(sum), x, data)
+_sb_plate_output_read(::typeof(sum), x, data) = _sb_plate_reduction(brm_plate_sum, x, data)
+_sb_plate_output_read(::typeof(length), x, data) = _sb_plate_reduction(brm_plate_count, x, data)
+_sb_plate_output_read(::typeof(mean), x, data) = _sb_plate_reduction(brm_plate_mean, x, data)
+function _sb_plate_reduction(reduction, x, data)
     args = getargs(x)
     (length(args) == 1 && isempty(getkwargs(x))) || return nothing
     cells = _sb_plate_output_cells(only(args), data)
     cells === nothing && return nothing
-    Expr(:call, brm_plate_sum, (_sb_scalar_expr(arg, data) for arg in cells)...)
+    Expr(:call, reduction, (_sb_scalar_expr(arg, data) for arg in cells)...)
 end
 # `reduce(vcat, out)` lays the cells end to end, `reduce(vcat, out[idx])` the
 # cells `idx` (snag `matrix-times-a-p-874d60b8`). `vcat` is passed by name, so

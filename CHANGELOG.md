@@ -28,6 +28,16 @@ instead of failing at run time.
   and the standard deviation instead of drawing them directly. Fits do not change,
   and neither do priors whose arguments are constants or data. Repeat prior draws
   and prior predictive checks of such a model.
+- SBBRMI: `length(pred)` and `mean(pred)` of a `@plate` output count and average
+  its cells, as in Julia and RKBRMI. When the cells were vectors, SBBRMI counted
+  and averaged the numbers in all of them. This also holds for `pred[idx]` with a
+  list `idx`. Check fits of a model with such a line. `sum(pred)` was right.
+- SBBRMI refuses other Julia functions of a whole output whose cells are vectors,
+  such as `maximum(pred)`, `first(pred)` or `norm(pred)`. It applied them to the
+  numbers of all cells together. The message says what to write instead.
+- SBBRMI: one index on a matrix, `D[2]`, counts its entries by column, as in Julia
+  and RKBRMI. It can also be a list, a range or `:`. SBBRMI refused some of these
+  before BRM 0.3.202.
 - **StanBlocks 0.2.167 is required** (from 0.2.133).
 
 ## 0.3.201
