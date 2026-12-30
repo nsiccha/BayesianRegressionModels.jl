@@ -3687,7 +3687,8 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     brmi = _brm_evaluate_constants(brmi;
         fitted=(key, source) -> _sb_fitted_constant(fit_records, key, source))
     # Model code follows Julia, also in a model no builder finalized.
-    brmi = _brm_resolve_prior_addresses(_brm_julia_values(brmi; final=true))
+    brmi = _brm_resolve_prior_addresses(_brm_julia_values(brmi; final=true, backend=:stan,
+        returned=something(_component_output, ())))
     _brm_check_component_reads(brmi)
     # A frozen re-emission codes releveled factors over their fitted levels.
     isnothing(_frozen_preproc) || (brmi = _sb_fit_factor_levels(brmi, _frozen_preproc))
@@ -3932,7 +3933,7 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     # Captured indexed outputs in a cell need the same shape-aware selection
     # as a model-scope read (fixed-width cells are stored as matrix columns).
     plate_outputs = union(Set(keys(output_reads)), Set(key for (key, op) in
-        _brm_operation_entries(brmi) if _sb_kernel_producer(op) !== nothing))
+        _brm_operation_entries(brmi) if _sb_kernel_producer(op) !== nothing || _sb_computes_cells(op)))
     select_cell(name, index) = Expr(:call, brm_plate_cell, name, index)
     map!(stmt -> _brm_plate_cell_refs(select_cell, stmt, plate_outputs), stmts, stmts)
     # StanBlocks stores a cell's non-collected output `tot` as `<target>_tot`;

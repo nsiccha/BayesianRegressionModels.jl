@@ -451,11 +451,10 @@ function moved(rk, n)
     unit
 end
 
-# Four cells that hold 2, 0, 1 and 1 entries have as many entries as cells. Only what
-# the cells compute says whether an entry is a cell. `@brm` refuses such cells as an
-# argument of a law; an assignment like `loc = pred .+ x` reads them laid end to end.
-# ReactiveKernels does not compute such a `loc` for one unit alone, so only the view
-# is checked for these cells, against the densities that move with each unit's draw.
+# Four cells of lengths 2, 0, 1 and 1 have four entries. Joining them explicitly
+# assigns the missing second entry to unit 1, while the scalar control assigns
+# the second cell to unit 2. Compare the view with the densities that move
+# with each unit's draw. The single-unit queries below test the per-cell sums.
 two_entries(x) = [x, x]
 @stestset "the entries of a plate's cells are not counted as cells" begin
     d = (; region=1:4, x=[0.3, -0.2, 0.5, 0.1], y=[0.2, -0.4, 0.1, 0.6],
@@ -472,7 +471,7 @@ two_entries(x) = [x, x]
         @plate for i in eachindex(eta)
             pred[i] = eta[i] .* t[i]
         end
-        loc = pred .+ x
+        loc = reduce(vcat, pred) .+ x
         mi(a) .~ Normal.(loc, 1.0)
         y .~ Normal.(loc .+ a, sigma)
     end)
@@ -512,7 +511,7 @@ two_entries(x) = [x, x]
         @plate for i in eachindex(eta)
             pred[i] = two_entries(eta[i])
         end
-        loc = pred .+ w
+        loc = reduce(vcat, pred) .+ w
         y .~ Normal.(loc, sigma)
     end)
     @test traced(unknown)[2].observations[:y] === missing
@@ -599,10 +598,28 @@ total_or_cell(v) = length(v) > 9 ? v : sum(v)
     end
     @test attribution(lowered(d, (:(loc = total_or_cell.(pred)),), ordinary)) ==
         ([:y => [1, 2, 3, 1]], [:y])
+    # Joined cells are traced on the plate's own result only. The message names two
+    # ways to write it, and both give the entry its unit.
+    for lines in ((:(loc = reduce(vcat, 2 .* pred)),),
+            (:(q = 2 .* pred), :(loc = reduce(vcat, q))),
+            (:(loc = reduce(vcat, pred .* x)),))
+        @test_throws r"traced only on a `@plate`'s own result.*join first" view(
+            lowered(d, lines, gap))
+        @test attribution(lowered(d, lines, ordinary)) == ([:y => per_entry], [:y])
+    end
+    for lines in ((:(loc = 2 .* reduce(vcat, pred)),),
+            (:(@plate for i in eachindex(eta)
+                twice[i] = 2 .* eta[i] .* t[i]
+            end), :(loc = reduce(vcat, twice))))
+        rk = lowered(d, lines, gap)
+        @test entry(view(rk)) == 2
+        @test moved(rk, 4) == per_entry
+    end
 end
 
 # With cells of 1, 2, 1 and 0 entries, cell 3 is unit 3's and entry 3 of the joined cells
-# unit 2's. Behind another name or in a component an index may read either.
+# unit 2's. A second name preserves cell 3. Check what the tracer can prove
+# in a component against the unit whose draw changes the observed density.
 @brm function third_of(v)
     out = v[3]
     return out
@@ -659,6 +676,8 @@ end
             (3, (cells, :(level ~ third_total(pred)), at3)),
             (3, (:(level ~ unit_cells(eta, t)), :(loc = level[3] .+ x))),
             (3, (:(level ~ renamed_cells(eta, t)), :(loc = level[3] .+ x))),
+            (3, (cells, alias, :(loc = q[3] .+ x))),
+            (3, (cells, alias, :(p = q), :(loc = 2 .* p[3] .+ x))),
             (3, (numbers, :(q = num), :(loc = q[3] .+ x))),
             (3, (numbers, :(level ~ third_of(num)), at3)))
         rk = lowered(lines, gap)
@@ -670,15 +689,19 @@ end
             (2, (cells, joined, :(loc = flat[3] .+ x))))
         @test attribution(lowered(lines, ordinary)) == ([:y => fill(unit, 4)], Symbol[])
     end
-    # Not known to be a cell: the missing value is refused, `y` is measured. A component's
-    # plate gets the cells of `pred`, but the entries of `q`.
-    for (units, lines) in ((fill(2, 4), (cells, alias, :(loc = q[3] .+ x))),
-            (fill(2, 4), (cells, :(level ~ third_of(pred)), at3)),
-            (fill(2, 4), (cells, alias, :(level ~ third_total(q)), at3)),
-            (fill(2, 4), (cells, :(level ~ same_cells(pred)), :(loc = level[3] .+ x))),
-            ([1, 2, 2, 3], (cells, alias, :(@plate for i in eachindex(eta)
-                loc[i] = sum(q[i])
-            end))))
+    # A plate that reads the cells by their second name has a row per cell. No draw moves
+    # the row of the empty cell.
+    totals = :(@plate for i in eachindex(eta)
+        loc[i] = sum(q[i])
+    end)
+    rk = lowered((cells, alias, totals), gap)
+    @test entry(view(rk)) == 3
+    @test moved(rk, 4) == [1, 2, 3, 0]
+    # A component reads cell 3 of what it is passed, which is not known to the plan: the
+    # missing value is refused, `y` is measured.
+    for (units, lines) in ((fill(3, 4), (cells, :(level ~ third_of(pred)), at3)),
+            (fill(3, 4), (cells, alias, :(level ~ third_total(q)), at3)),
+            (fill(3, 4), (cells, :(level ~ same_cells(pred)), :(loc = level[3] .+ x))))
         @test_throws r"the subjects of its entries are unknown.*of `pred` by another name" view(
             lowered(lines, gap))
         rk = lowered(lines, ordinary)
@@ -718,14 +741,15 @@ end
     end
     level, at3 = :(level ~ unit_cells(eta, t)), :(loc = q[3] .+ x)
     # Unit 3 moves every row: the missing value is refused, `y` is measured.
-    for (read, lines) in (("level", (level, :(q = 2 .* level), at3)),
-            ("level", (level, :(q = level .* x), at3)),
-            ("level", (level, :(loc = (2 .* level)[3] .+ x))),
-            ("wrapped", (level, :(wrapped ~ same_cells(level)), :(q = 2 .* wrapped), at3)),
-            ("v", (:(@plate for i in eachindex(eta)
+    on(name) = "arithmetic on `$name` may"
+    for (reason, lines) in ((on("level"), (level, :(q = 2 .* level), at3)),
+            (on("level"), (level, :(q = level .* x), at3)),
+            (on("level"), (level, :(loc = (2 .* level)[3] .+ x))),
+            (on("wrapped"), (level, :(wrapped ~ same_cells(level)), :(q = 2 .* wrapped), at3)),
+            ("in the component call `level`, `\\*.\\(...\\)` reads cells", (:(@plate for i in eachindex(eta)
                 pred[i] = eta[i] .* t[i]
             end), :(level ~ doubled_input(pred)), :(loc = level.picked .+ x))))
-        @test_throws Regex("the subjects of its entries are unknown.*arithmetic on `$read` may") view(
+        @test_throws Regex("the subjects of its entries are unknown.*$reason") view(
             lowered(lines, gap))
         rk = lowered(lines, ordinary)
         @test moved(rk, 4) == fill(3, 4)

@@ -1614,6 +1614,13 @@ end
 function _rk_value_expr!(bindings,
         @nospecialize(expression::_BRMPreparedExpr{<:_BRMBroadcastCall}), taken)
     lower(@nospecialize(arg)) = _rk_value_expr!(bindings, arg, taken)
+    # A broadcast over plate cells is the dotted call the model wrote. Its
+    # operands name the cells by now (`_rk_plate_cell_reads`).
+    if _brm_is_cell_call(expression.callable)
+        expression.callable.f === identity && return lower(only(expression.args))
+        return _rk_value_expr!(bindings, _BRMPreparedExpr(expression.callable.f,
+            expression.args, expression.kwargs), taken)
+    end
     _rk_broadcast_expr!(bindings, expression.callable,
         Any[lower(arg) for arg in _brm_operands(expression.args)],
         _brm_map_operands(lower, expression.kwargs), taken)
@@ -1953,8 +1960,10 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
         (p.name for p in plan.regression.predictors),
         Iterators.flatten(values(kernel_outputs)))
     hoisted = _rk_nested_kernel_arguments(plan, bindings, taken)
-    # Each plate output's per-cell graph value, for model-scope reads by cell.
+    # Each plate output's per-cell graph value, for model-scope reads by cell,
+    # and that of each assignment computed from one by cell.
     cells = Dict{Symbol,Symbol}()
+    computed = Dict{Symbol,Vector{Symbol}}()
     for assignment in _brm_statements(plan.assignments)
         if assignment isa _RKPreparedKernelAssignment
             _rk_emit_value_assignment!(defs, stmts, bindings, taken, assignment;
@@ -1966,6 +1975,8 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
                 laws=laws === nothing ? nothing : program_laws,
                 documentation=get(documentation_owners, assignment.name, ()))
             _rk_plate_output_cells!(cells, stmts, assignment, kernel_outputs[assignment.name])
+        elseif _rk_computes_cells(assignment)
+            _rk_emit_computed_cells!(defs, stmts, bindings, taken, assignment, cells, computed)
         else
             _rk_emit_value_assignment!(defs, stmts, bindings, taken,
                 _rk_plate_cell_reads(assignment, cells);
@@ -1979,7 +1990,7 @@ function _rk_emit_ast(plan::_RKValuePlan; coordinates=nothing, cell_sources=noth
                 target=assignment.name, component=assignment.component))
     end
     cell_sources === nothing || merge!(cell_sources, cells)
-    _rk_offset_scalar_cells!(defs, stmts, taken, plan, cells)
+    _rk_offset_scalar_cells!(defs, stmts, taken, plan, cells, computed)
     _rk_offset_scalar_reductions!(defs, stmts, bindings, taken, plan, cells)
     for completion in plan.completions
         parts = _rk_emit_missing_value!(defs, stmts, bindings, taken, completion;

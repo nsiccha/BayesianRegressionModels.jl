@@ -224,6 +224,19 @@ end
     return (; picked, loc)
 end
 
+# Empty subjects disappear in a join. Check the returned plate against the
+# member's schedule before comparing it with the independent flat reference.
+function check_readings(expected_cell, cells, schedule, expected_flat)
+    @test cells isa AbstractVector
+    @test length(cells) == length(schedule)
+    for s in eachindex(schedule)
+        @test cells[s] isa AbstractVector
+        @test length(cells[s]) == length(schedule[s])
+        @test cells[s] ≈ expected_cell(s)
+    end
+    @test reduce(vcat, cells; init=Float64[]) ≈ expected_flat
+end
+
 const observed_collection = @brm begin
     gain ~ Normal(0, 1)
     @plate for s in eachindex(x)
@@ -277,7 +290,9 @@ end
             draws = rk_draw_values(rk, batch, (:loc,); submodel=(:sensors, record.id))
             expected_loc = [u[coordinate(names, :gain)] * x[s][row] + u[coordinate(names, bias)]
                 for s in eachindex(x) for row in record.picks[s]]
-            @test only(draws.loc) ≈ expected_loc
+            check_readings(only(draws.loc), record.picks, expected_loc) do s
+                u[coordinate(names, :gain)] .* x[s][record.picks[s]] .+ u[coordinate(names, bias)]
+            end
             generated = rk_draw_values(rk, batch, (:calibration_bias,))
             @test isfinite(only(generated.calibration_bias))
         end
@@ -366,7 +381,9 @@ end
             for rec in design.records
                 for (field, value) in ((:picked, picked), (:loc, location))
                     expected = reduce(vcat, (value(rec, s, u) for s in eachindex(rec.y)); init=Float64[])
-                    @test draws[rec.id][field][j] ≈ expected
+                    check_readings(draws[rec.id][field][j], rec.picks, expected) do s
+                        value(rec, s, u)
+                    end
                     indices = brm_output_coordinates(descriptor, field, names; submodel=(:sensors, rec.id))
                     @test constrained[indices] ≈ expected
                 end
@@ -478,8 +495,8 @@ end
     m = site_model((; site=collect(1:4), read_time, records, n_margins=3))
     rk = RKBRMI(m)
     problem = rk_logdensity_problem(rk; ad_backend=AutoEnzyme(; mode=Enzyme.Reverse))
-    flat(record) = (; rows=reduce(vcat, record.rows), y=reduce(vcat, record.y),
-        decay=reduce(vcat, [exp.(-0.1 .* read_time[s][record.stack[s]]) for s in eachindex(reads)]))
+    flat(record) = (; stack=record.stack, rows=reduce(vcat, record.rows), y=reduce(vcat, record.y),
+        decay=reduce(vcat, [exp.(-0.1 .* read_time[s][record.stack[s]]) for s in eachindex(record.stack)]))
     a, b = flat(records[2]), flat(records[1])
     twin = site_twin((; site=collect(1:4), n_margins=3, a_site=collect(1:4), b_site=collect(1:4),
         a_rows=a.rows, a_decay=a.decay, ya=a.y, b_rows=b.rows, b_decay=b.decay, yb=b.y))
@@ -518,7 +535,10 @@ end
         for (key, record, shift, offset) in ((:a, a, only(parts.a_shift), v[coordinate(tnames, :a_offset)]),
                                              (:b, b, only(parts.b_shift), v[coordinate(tnames, :b_offset)]))
             fitted = offset .+ shift[record.rows] .+ exp.(level[record.rows]) .* record.decay
-            @test only(rk_draw_values(rk, reshape(u, :, 1), (:loc,); submodel=(:channels, key)).loc) ≈ fitted
+            draws = rk_draw_values(rk, reshape(u, :, 1), (:loc,); submodel=(:channels, key))
+            check_readings(only(draws.loc), record.stack, fitted) do s
+                offset .+ shift[s] .+ exp(level[s]) .* exp.(-0.1 .* read_time[s][record.stack[s]])
+            end
             indices = brm_output_coordinates(descriptor, :loc, stan_names; submodel=(:channels, key))
             @test constrained[indices] ≈ fitted
         end

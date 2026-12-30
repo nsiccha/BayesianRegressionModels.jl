@@ -280,7 +280,7 @@ Base.@nospecializeinfer function _brm_rk_role_plan(@nospecialize(brmi::BRMI),
     brmi = _rk_declare_omitted_responses(brmi)
     # Model code follows Julia, also in a model no builder finalized.
     brmi = _brm_resolve_prior_addresses(
-        _rk_julia_calls_differentiate(_brm_julia_values(brmi; final=true)))
+        _rk_julia_calls_differentiate(_brm_julia_values(brmi; final=true, backend=:reactive)))
     # A `constant(...)` becomes a named data constant (a number or an array),
     # which the graph binds.
     brmi, constants = _brm_resolve_constants(brmi; prefix="RK backend")

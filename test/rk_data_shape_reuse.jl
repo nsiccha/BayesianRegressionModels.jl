@@ -59,12 +59,14 @@ flat_scale(data) = @brm data begin
     end
 end
 # The same response with an argument holding one value per flattened row: it
-# keeps the flattened route.
+# keeps the flattened route. Only the deprecated `kernel(...) do` reads its
+# cells end to end here; after `@plate`, `loc .- offset` is Julia's and refused
+# (test/plate_dotted_axes.jl).
 flat_rows(data) = @brm data begin
     log_k ~ Normal(0, 1)
     a ~ Exponential(1)
-    @plate for i in eachindex(t)
-        loc[i] = dose[i] .* exp.(-exp(log_k) .* t[i])
+    loc ~ kernel(dose, t) do dose_i, ts
+        dose_i .* exp.(-exp(log_k) .* ts)
     end
     y .~ Normal.(loc .- offset, a)
 end

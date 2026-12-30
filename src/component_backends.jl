@@ -157,19 +157,34 @@ _sb_emit!(statements, data, key, ::_BRMComponentInput; kwargs...) = nothing
 _sb_prior_arg_named(value::NamedColumn, ::_BRMComponentInput) = name(value)
 _sb_records_submodel_hook(::BRMComponent) = false
 
-# Follow a returned binding's aliases to a local plate output. A component
-# returns the authored collection of cells, not its backend's flat storage.
-# Nested component calls already return that collection at their own boundary.
+# Follow a returned binding's aliases to a local plate output, or to a value
+# computed from one by cell (`_brm_mark_cells`). A component returns the authored
+# collection of cells, not its backend's flat storage. Nested component calls
+# already return that collection at their own boundary.
 function _brm_component_cell_output(value::NamedColumn)
     _sb_kernel_producer(value) !== nothing && return name(value)
-    operation = parent(value)
-    operation isa ExprColumn{typeof(assign)} || return nothing
-    _brm_component_cell_output(last(getargs(operation)))
+    _brm_is_computed_cells(value) || return parent(value) isa ExprColumn{typeof(assign)} ?
+        _brm_component_cell_output(last(getargs(parent(value)))) : nothing
+    call = last(getargs(parent(value)))
+    source = getf(call).f === identity ? _brm_component_cell_output(only(getargs(call))) : nothing
+    something(source, name(value))
 end
 _brm_component_cell_output(value) = nothing
-_brm_component_cell_output(component::BRMComponent, instance) =
-    component.result isa Symbol ?
-        _brm_component_cell_output(_brm_operation(instance, component.result)) : nothing
+_brm_is_computed_cells(value) = false
+function _brm_is_computed_cells(value::NamedColumn)
+    parent(value) isa ExprColumn{typeof(assign)} || return false
+    call = last(getargs(parent(value)))
+    call isa ExprColumn && _brm_gives_cells(getf(call))
+end
+# Each returned binding that holds cells, with the local value they are of. One
+# number per cell is stored as the cells already, so a returned field that holds
+# such cells keeps its statement, and with it the stored fits of the model.
+_brm_component_cell_outputs(component::BRMComponent, instance) =
+    Pair{Symbol,Symbol}[result => source for result in _brm_component_results(component)
+        if component.result isa Symbol || _brm_has_operation(instance, result) &&
+            _brm_is_computed_cells(_brm_operation(instance, result))
+        for source in (_brm_component_cell_output(_brm_operation(instance, result)),)
+        if source !== nothing]
 
 struct _BRMComponentReplay
     component::BRMComponent
@@ -329,6 +344,11 @@ end
 # extents even though they are not themselves record members.
 function _brm_component_rk_plan(component, call; member::Bool=false, collection_cell::Bool=member)
     instance = _brm_component_instance(component, call)
+    # The body is model code: a call on its plate outputs, or on an input it is
+    # given by cell, reads the cells as at model scope.
+    isnothing(_brm_cell_sources(_brm_operation_entries(instance))) ||
+        (instance = _brm_julia_values(instance; final=true, backend=:reactive,
+            returned=_brm_component_results(component)))
     instance = _brm_resolve_prior_addresses(instance)
     instance, inputs = _brm_separate_component_inputs(component, instance)
     frozen = _brm_frozen_replay()
@@ -470,18 +490,16 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
         # Multi-membership blocks still have no member chart.
         filter!(r -> r.kind !== :mm_ranef, coordinates)
     end
-    cell_output = _brm_component_cell_output(component, instance)
-    if cell_output !== nothing
+    cell_outputs = _brm_component_cell_outputs(component, instance)
+    for (result, cell_output) in cell_outputs, program in (emitted, stated)
         # Keep the raw cells in the returned binding. Its public local plate
         # value retains the ordinary flattened representation for other reads.
-        for program in (emitted, stated)
-            program === nothing && continue
-            returned = [plain for statement in program.main.args
-                for plain in (_brm_undoc(statement),)
-                if Meta.isexpr(plain, :(=), 2) && plain.args[1] === component.result]
-            length(returned) == 1 || error("component emission lost returned binding `$(component.result)`")
-            only(returned).args[2] = cells[cell_output]
-        end
+        program === nothing && continue
+        returned = [plain for statement in program.main.args
+            for plain in (_brm_undoc(statement),)
+            if Meta.isexpr(plain, :(=), 2) && plain.args[1] === result]
+        length(returned) == 1 || error("component emission lost returned binding `$result`")
+        only(returned).args[2] = cells[cell_output]
     end
     taken = union(Set{Symbol}(formals), Set(_brm_operation_names(instance)),
         Set{Symbol}(reserved))
@@ -531,7 +549,9 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     completed = Set{Symbol}(c.source for c in plan.completions)
     used = filter(i -> !(formals[i] in completed), used)
     params = Symbol[formals[i] for i in used]
-    args = Any[_rk_value_expr!(bindings, _brm_prepare_expr(arguments[i]), taken) for i in used]
+    written(i) = i <= length(getargs(call)) || haskey(getkwargs(call), component.inputs[i])
+    args = Any[_rk_component_argument!(bindings, arguments[i], _brm_call_cells(call).names, taken;
+        written=written(i)) for i in used]
     columns = merge(_rk_source_data_columns(plan, emitted), Dict(_rk_extent_bindings(plan)))
     column_names = Dict{Symbol,Any}(input => arg for (input, arg) in zip(params, args))
     local_reads = _rk_source_symbols!(Set{Symbol}(), body)
@@ -595,8 +615,9 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
         source=instance, replay, fitted_names=Dict(key => renames[key] for key in keys(fitted)),
         levels=_rk_member_level_records(plan, emitted, renames, column_names, coordinates), law)
     row_cells = Dict{Symbol,Any}()
+    returned_as = Dict{Symbol,Symbol}(source => result for (result, source) in cell_outputs)
     for (output, raw) in cells
-        returned = output === cell_output ? component.result : output
+        returned = get(returned_as, output, output)
         row_cells[Symbol(target, ".", output)] = (; definition=entry,
             output=get(renames, returned, returned),
             cells=get(renames, raw, raw))
@@ -622,6 +643,41 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
         coordinates, inputs, expressions, formals, replay)
     (; kind=:component, fit_inputs=outer_fits, labels, observed, component=metadata, law)
 end
+
+# One argument of a component's call. `cells` names the values it reads by cell
+# (`_brm_component_cells`): the statement states each as `brm_component_cells`,
+# which the parent program replaces with that value's own cells.
+function _rk_component_argument!(bindings, @nospecialize(argument), cells, taken; written=true)
+    prepared = _brm_prepare_expr(argument)
+    isempty(cells) && return _rk_value_expr!(bindings, prepared, taken)
+    stand_ins = Dict{Symbol,Symbol}(name =>
+        _rk_ast_fresh_name(string(name, "_component_cells"), taken) for name in sort!(collect(cells)))
+    expression = _rk_value_expr!(bindings, _rk_cell_operands(prepared, stand_ins, written), taken)
+    _rk_component_cells(expression, Dict(own => name for (name, own) in stand_ins))
+end
+_brm_is_vcat(x::_BRMPreparedRef) = x.name === :vcat
+_rk_cell_operands(@nospecialize(x), stand_ins, _written) = x
+_rk_cell_operands(x::_BRMPreparedRef, stand_ins, _written) =
+    haskey(stand_ins, x.name) ? _BRMPreparedRef(stand_ins[x.name], x.axis) : x
+_rk_cell_operands(@nospecialize(x::Tuple), stand_ins, written) =
+    _brm_map_operands((@nospecialize(value)) -> _rk_cell_operands(value, stand_ins, written), x)
+function _rk_cell_operands(@nospecialize(x::_BRMPreparedExpr), stand_ins, written)
+    # `reduce(vcat, pred)` is the value RKBRMI stores under the name already.
+    # `_brm_mark_cells` has respelled a written operand whose entries differ.
+    if x.callable === reduce && length(x.args) == 2 && isempty(x.kwargs) && _brm_is_vcat(first(x.args))
+        cells = last(x.args)
+        (cells isa _BRMPreparedRef || written && cells isa _BRMPreparedExpr &&
+            _rk_rowwise_callable(cells.callable)) && return x
+    end
+    operands(@nospecialize(value)) = _rk_cell_operands(value, stand_ins, written)
+    _BRMPreparedExpr(x.callable, _brm_map_operands(operands, x.args),
+        _brm_map_operands(operands, x.kwargs))
+end
+_rk_component_cells(@nospecialize(x), _names) = x
+_rk_component_cells(x::Symbol, names) =
+    haskey(names, x) ? Expr(:brm_component_cells, names[x]) : x
+_rk_component_cells(x::Expr, names) =
+    Expr(x.head, Any[_rk_component_cells(arg, names) for arg in x.args]...)
 
 # The helper definitions of a component stated as their law (`stated`), named
 # as its non-centred ones (`emitted`) are. Only helpers may differ: the
