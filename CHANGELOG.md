@@ -49,7 +49,7 @@ instead of failing at run time.
   Through 0.3.198, `v.loc[j]` joined the readings. To recover that order
   even with zero subjects, use `reduce(vcat, v.loc[j]; init=Float64[])`.
   This applies to fitted and generated draws and to replay. Scalar cells
-  and fields defined outside the plate keep their shapes. The low-level
+  and fields unrelated to plate outputs keep their shapes. The low-level
   graph binding for the local plate output still holds the joined entries.
 - In an NLME model, `q = pred` preserves the cells and their units. With
   cell lengths 1, 2, 1 and 0, `q[3]` reads unit 3's cell. The third entry of
@@ -86,14 +86,17 @@ instead of failing at run time.
   Other shapes could raise an error instead. SBBRMI now refuses these calls
   where Stan would compute them. A separate assignment `s = sum.(t)` on a
   data column was already correct.
-- Both backends still refuse some Julia expressions by name.
-  - RKBRMI accepts `sum.(pred)` directly in a likelihood. A dotted reduction
-    of a computed or selected value, such as `sum.(pred .* x)`, needs a
-    separate assignment. So does one entry of a comparison, `second = pick[2]`
-    after `pick = pred .== other`, or one cell of a negated output that a
-    component returns, `l = r[1]`. RKBRMI refuses a data column `s` with one
-    vector per cell in `pred .+ s` or `pred .== s`. It also refuses a comparison
-    of vector cells in an `offset` or as the condition of `ifelse`.
+- RKBRMI accepts `matches[2]` after `matches = pred .== other` directly in
+  a likelihood. It also accepts `r[2]` there when a component returns a
+  negated plate output `r`. With `q = pred`, `pick(i) = i - 1` and `j = 4`,
+  `q[pick(j)]` reads cell 3. BRM fails to build the model with `q[pick(end)]`.
+- Both backends still refuse some Julia expressions.
+  - RKBRMI accepts `sum.(pred)` directly in a likelihood. Lowering fails
+    for `sum.(pred .* x)` there. The assignments `q = pred .* x` and
+    `sums = sum.(q)` give the per-cell sums. RKBRMI refuses a data column
+    `s` with one vector per cell in `pred .+ s` or `pred .== s`. It also
+    refuses a comparison of vector cells in an `offset` or as the condition
+    of `ifelse`.
   - SBBRMI refuses scaling by a value that differs by cell (`pred .* x`), a function of whole
     cells (`sum.(pred)`), a comparison of vector cells, and matrix cells under
     `.*` or `.^`. For arithmetic and sums the message gives the spelling in a
