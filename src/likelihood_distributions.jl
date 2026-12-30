@@ -631,6 +631,15 @@ Distributions.logpdf(d::BetaBinomial2, k::Real) = logpdf(_beta_binomial2_base(d)
 Random.rand(rng::Random.AbstractRNG, d::BetaBinomial2) =
     rand(rng, _beta_binomial2_base(d))
 
+# Truncation and censoring need both tails. Delegate to the same distribution
+# as logpdf, including its integer support and its stable log probabilities.
+for f in (:cdf, :ccdf, :logcdf, :logccdf)
+    @eval Distributions.$f(d::NegativeBinomial2, x::Real) =
+        Distributions.$f(_negative_binomial2_base(d), x)
+    @eval Distributions.$f(d::BetaBinomial2, x::Real) =
+        Distributions.$f(_beta_binomial2_base(d), x)
+end
+
 """
     BinomialLogit(n, logitp)
 

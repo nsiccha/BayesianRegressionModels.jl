@@ -4108,6 +4108,15 @@ Base.parent(d::DataColumn) = getfield(d, :parent)
 DataColumn(parent::AbstractArray{Any}) = (values = isempty(parent) ? parent :
     map(identity, parent); DataColumn{typeof(values)}(values))
 
+# A count column can be stored in a wider numeric vector (Real[1, 2]).
+# Give the backends the same integer column as [1, 2], without rounding
+# or changing the type of any entry in a mixed column.
+function DataColumn(parent::Vector{T}) where {T<:Number}
+    values = !isconcretetype(T) && !isempty(parent) && all(x -> x isa Integer, parent) ?
+        map(identity, parent) : parent
+    DataColumn{typeof(values)}(values)
+end
+
 """
     NestedPredictorFormula(parent)
 

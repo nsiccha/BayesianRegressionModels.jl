@@ -394,6 +394,10 @@ function _rk_callable_own_name(@nospecialize(callable))
     Base.isidentifier(name) && !Base.isoperator(name) ? name : nothing
 end
 
+# An equivalent implementation can keep a saved program's spelling while
+# package-image checks still look up the callable by its own Julia name.
+_rk_callable_binding_name(@nospecialize(callable)) = _rk_callable_own_name(callable)
+
 # A name with a fixed meaning in RK source names only that meaning:
 # `logistic` names the inverse-logit link, never a caller's `logistic`.
 function _rk_callable_name_free(name::Symbol, @nospecialize(callable))
@@ -420,7 +424,7 @@ function _rk_name_callable_bindings(emitted::_RKEmittedProgram, taken=())
     renames = Dict{Symbol,Symbol}()
     for (placeholder, callable) in emitted.bindings
         _rk_is_callable_placeholder(placeholder) || continue
-        name = something(_rk_callable_own_name(callable), :brm_value_function)
+        name = something(_rk_callable_binding_name(callable), :brm_value_function)
         while name in used || !_rk_callable_name_free(name, callable)
             name = Symbol(name, "_")
         end

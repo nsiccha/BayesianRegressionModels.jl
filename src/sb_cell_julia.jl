@@ -396,6 +396,7 @@ end
 # A `truncated` or `censored` law of an in-cell `family_by`: its base law, which
 # sides are bounded, and the bounds as cell values. Any other law is itself.
 function _sb_cell_family_by_bounds(law, scope, k)
+    law = _brm_cell_base_call(law)
     callable = Meta.isexpr(law, :call) ? _sb_cell_binding(scope, first(law.args)) : nothing
     callable in (truncated, censored) || return law, nothing, Any[]
     kind = callable === truncated ? :truncated : :censored

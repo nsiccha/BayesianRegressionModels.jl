@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.198
+
+- Both backends accept `y[i] .~ family_by.(code[i], D1.(…), D2.(…))` in
+  a `@plate` cell, including nested and bounded laws. RKBRMI also accepts
+  one observed number and one integer code per cell.
+- RKBRMI treats `-Inf` below and `Inf` above as open sides of a selected
+  law's truncation. This avoids undefined gradients, including when a
+  second truncation wraps the whole response. `NegativeBinomial2` and
+  `BetaBinomial2` now provide the CDF and both log tails.
+- **Breaking:** RKBRMI refuses a selected law's impossible bound at build
+  time. Use `-Inf` for an open lower bound and `Inf` for an open upper
+  bound. A bounded law without a CDF now fails at build time as well.
+  Supply a law with a CDF to compute its probabilities.
+- A count bound column such as `Real[1, 1, 1]` works like `[1, 1, 1]` on
+  SBBRMI. A fractional entry still fails the integer check.
+
 ## 0.3.197
 
 - `RKBRMI` now accepts a missing response column for a series in a
