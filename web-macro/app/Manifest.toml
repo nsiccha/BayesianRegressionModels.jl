@@ -189,7 +189,7 @@ uuid = "2a0f44e3-6c83-55bd-87e4-b1978d98bd5f"
 deps = ["Bessels", "CategoricalArrays", "DataStructures", "Distributions", "FixedEffects", "InverseFunctions", "Libdl", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "OrderedCollections", "PowerScaling", "PrecompileTools", "Preferences", "Random", "ReparametrizableDistributions", "SHA", "Serialization", "SparseArrays", "SpecialFunctions", "StaticArrays", "Statistics", "StatsBase", "StatsFuns", "Treebars"]
 path = "../.."
 uuid = "cdd3e328-398d-47a6-a87b-6047aaf4b4bc"
-version = "0.3.198"
+version = "0.3.202"
 
     [deps.BayesianRegressionModels.extensions]
     BayesianRegressionModelsAlgebraOfVegaExt = "AlgebraOfVega"
@@ -1624,12 +1624,12 @@ uuid = "91464d47-22a1-43fe-8b7f-2d57ee82463f"
 version = "0.1.7"
 
 [[deps.StanBlocks]]
-deps = ["BridgeStan", "FileWatching", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "MutatingFunctions", "OrderedCollections", "SHA", "SpecialFunctions", "StanLogDensityProblems", "StaticArrays", "Statistics", "Tables"]
-git-tree-sha1 = "bc2272e4934444ede2a043bf2c74fadfd110c9d2"
-repo-rev = "8dec0bad6e7f9de44b038d98eb0c6407288fbe85"
+deps = ["BridgeStan", "DataStructures", "FileWatching", "JSON", "LinearAlgebra", "LogDensityProblems", "LogExpFunctions", "Markdown", "MutatingFunctions", "OrderedCollections", "SHA", "SpecialFunctions", "StanLogDensityProblems", "StaticArrays", "Statistics", "Tables"]
+git-tree-sha1 = "c0d9f07c0925baafa5c112bcd0e37a6ecdf8fa55"
+repo-rev = "5debd3e349860f1f2209be71857c1285f1a64791"
 repo-url = "https://github.com/nsiccha/StanBlocks.jl.git"
 uuid = "2e771a56-c23a-4e0b-9282-20c2e37157e9"
-version = "0.2.134"
+version = "0.2.167"
 
     [deps.StanBlocks.extensions]
     PosteriorDBExt = "PosteriorDB"

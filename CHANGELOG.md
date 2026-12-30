@@ -38,7 +38,11 @@ instead of failing at run time.
 - SBBRMI: one index on a matrix, `D[2]`, counts its entries by column, as in Julia
   and RKBRMI. It can also be a list, a range or `:`. SBBRMI refused some of these
   before BRM 0.3.202.
-- **StanBlocks 0.2.167 is required** (from 0.2.133).
+- **StanBlocks 0.2.167 is required** (from 0.2.133). StanBlocks 0.2.135 to 0.2.167
+  also repair functions you write with `@deffun` that gave a wrong density without a
+  message, among them functions that take or make closures and functions that write
+  into an argument. If your model calls such a function, look for "Check" and
+  "Recheck" in the StanBlocks changelog.
 
 ## 0.3.201
 
