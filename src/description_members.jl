@@ -109,7 +109,8 @@ function _brmd_fitted_member(parent, call, plan, trace, responses, held_out)
         push!(inputs, (; name=formal, column, transform, i.observed,
                          held_out=i.held_out || formal in held_out))
     end
-    (; parent.id, plan, stan=trace, columns=semantics.columns, inputs, outputs)
+    _BRMDStanDescription(parent.id, plan, trace, semantics.columns, inputs, outputs, (),
+        _brmd_by_target(plan))
 end
 
 function _brmd_member_inputs(axis, loop, d, index, plan, env)
@@ -156,7 +157,8 @@ end
 
 # Components without a formula or nested plate need no separate fit. The
 # descriptor already holds their emitted SLIC declaration and its input ports.
-function _brmd_simple_member(d, call, inputs, axis, index, env, notation, texts)
+function _brmd_simple_member(base, call, inputs, axis, index, env)
+    d = base.descriptor
     values = Dict{Symbol,Any}(pairs(call.inputs))
     for b in inputs
         haskey(values,b.name) && (values[b.name]=b.value)
@@ -170,16 +172,18 @@ function _brmd_simple_member(d, call, inputs, axis, index, env, notation, texts)
         values[port.formal] isa Symbol && (values[port.formal]=BRMDescriptionReference(port.formal,:observation))
     end
     ps = BRMPriorDescription[]
-    _brmd_submodel_priors!(ps,d,call.model,prior_values,(:parameter,),Dict(),notation,texts)
+    _brmd_submodel_priors!(ps,base,call.model,prior_values,(:parameter,),Dict())
     priors=Tuple(ps)
-    body=_brmd_included_model(merge(env,(;priors)),call.model,values,(:body,),(:parameter,))
+    body=_brmd_included_model(_brmd_with(env;priors),call.model,values,(:body,),(:parameter,))
     roots=(body,(p.distribution for p in priors if p.distribution isa BRMDescriptionComponent)...)
     (; roots,priors,notation=(),constants=())
 end
 
-function _brmd_members(d, axes, labels, anchors, texts, parent_priors, constants, notation)
+function _brmd_members(model, axes, labels, anchors, texts)
     result = Dict{Symbol,Vector{BRMDescriptionComponent}}()
     isempty(axes) && return result
+    d = model.descriptor
+    base = _brmd_with(model; priors=())
     calls = Dict((call.path...,call.target) => call for call in d.submodels)
     parent = (; d.id, inputs=Dict(i.name => i for i in d.inputs),
               outputs=Dict(o.name => o for o in d.outputs))
@@ -188,11 +192,11 @@ function _brmd_members(d, axes, labels, anchors, texts, parent_priors, constants
     for axis in axes
         isempty(axis.path) && continue
         loop = only(st for st in axis.builder.statements if st isa _BRMCollectionLoop && st.target === axis.collection)
-        fits = _brm_member_fits(d,axis)
+        fits = _brm_member_fits(d.plan.preproc,axis)
         outputs_by_member, held_out = _brmd_member_responses(d,axis)
         trace = isnothing(fits) ? nothing : _brmd_member_trace(d,axis.path)
         roots = BRMDescriptionComponent[]
-        env = _brmd_environment(d,axis.collection,:submodel,parent_priors,constants,notation,texts)
+        env = _brmd_environment(model,axis.collection,:submodel)
         for (index,key) in enumerate(axis.keys)
             member = (axis.collection,key)
             call = calls[member]
@@ -200,7 +204,7 @@ function _brmd_members(d, axes, labels, anchors, texts, parent_priors, constants
             plan = _brmd_member_plan(fit,call,axis,d.plan.data,index)
             inputs, arguments = _brmd_member_inputs(axis,loop,d,index,plan,env)
             parts = if isnothing(plan)
-                _brmd_simple_member(d,call,inputs,axis,index,env,notation,texts)
+                _brmd_simple_member(base,call,inputs,axis,index,env)
             else
                 fitted = _brmd_fitted_member(parent,call,plan,trace,outputs_by_member[index],held_out)
                 _brmd_model_parts(fitted,labels,Dict(),texts)
@@ -213,7 +217,7 @@ function _brmd_members(d, axes, labels, anchors, texts, parent_priors, constants
             external = Tuple(arg for (i,arg) in enumerate(arguments) if i != loop.record)
             uses = _brmd_component(env,(:inputs,),:submodel,loop.component,external)
             inherited = brm_description_prior_references(uses)
-            scope = merge(scope,(;priors=(priors..., (p for p in parent_priors if p.id in inherited)...)))
+            scope = merge(scope,(;priors=(priors..., (p for p in model.priors if p.id in inherited)...)))
             children = Tuple(_brmd_member_value(c,scope) for c in parts.roots)
             id = _brmd_member_id(scope,())
             outputs = Tuple((;o.name,o.logical,o.role,o.kind,segments=_brmd_snapshot(o.segments),
@@ -222,7 +226,8 @@ function _brmd_members(d, axes, labels, anchors, texts, parent_priors, constants
                 (name,value) in zip(loop.component.inputs,arguments))
             provenance = merge(env.provenance,(;member, scope.variant,local_id=(),
                 member_prior_ids=Tuple(p.id for p in priors)))
-            wrapper = merge(env,(;priors=scope.priors, bindings, provenance, outputs, parts.notation, parts.constants))
+            wrapper = _brmd_with(env;priors=scope.priors, bindings, provenance, outputs,
+                notation=Tuple(parts.notation), parts.constants)
             push!(roots,_brmd_component(wrapper,id,:submodel,loop.component,arguments;extra_children=children))
         end
         result[first(axis.path)] = roots
@@ -299,5 +304,5 @@ function _brmd_sections(inventory, fragments, covered, texts)
         push!(sections,section)
         previous = group
     end
-    Tuple(sections), Tuple(notation)
+    sections, notation
 end

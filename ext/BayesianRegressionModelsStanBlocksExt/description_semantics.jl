@@ -29,13 +29,13 @@ _brmd_callable(::Union{StanBlocks.ValueUDF,StanBlocks.ValueFamily,StanBlocks.Sli
 
 function _brmd_inclusions(d,env,id)
     included=()
-    sites=filter(p->p.target===env.provenance.owner && isempty(p.context),d.plan.declarations)
+    sites=_brmd_sites(d,env.provenance.owner)
     if length(sites)==1
         site=only(sites)
         f=_brmd_binding(site.family,env.mod)
         if f isa StanBlocks.SlicModel && f.mod !== @__MODULE__
             included=(_brmd_included_model(env,f,site.keywords,(id...,:included),(:parameter,site.target)),)
-            env=merge(env,(;bindings=only(included).bindings))
+            env=_brmd_with(env;bindings=only(included).bindings)
         end
     end
     env,included
@@ -116,8 +116,8 @@ function _brmd_value(x::Expr, env, id)
     declaration=_brmd_documented(x)
     declaration===x || return _brmd_value(declaration,env,(id...,:documented))
     # Only this expression is in distribution position, never its arguments.
-    distribution=get(env,:distribution,false)
-    distribution && (env=merge(env,(;distribution=false)))
+    distribution=env.distribution
+    distribution && (env=_brmd_with(env;distribution=false))
     if x.head===:tuple && length(x.args)==1 &&
        only(x.args) isa Expr && only(x.args).head===:parameters
         fields=only(x.args).args
@@ -137,7 +137,7 @@ function _brmd_value(x::Expr, env, id)
     if x.head===:(=) && first(x.args) isa Symbol
         lhs=first(x.args)
         out=(;name=lhs,logical=lhs,role=:deterministic,kind=:cell_assignment,segments=nothing)
-        env=merge(env,(; outputs=(out,)))
+        env=_brmd_with(env;outputs=(out,))
     end
     if x.head === :. && length(x.args)==2 && x.args[2] isa Expr && x.args[2].head === :tuple
         args = Tuple(_brmd_value(a,env,(id...,:argument,i))
@@ -170,8 +170,8 @@ function _brmd_value(x::Expr, env, id)
             sources=isempty(aliases) ? () : _brmd_response_sources(only(aliases).value,env.bindings)
             attribution=_brmd_response_provenance(env.descriptor,lhs,sources,env.observed,env.heldout)
             role=attribution.observation_role!==:unconditioned || !isempty(aliases) ? :observation : :parameter
-            localenv=merge(env,(;provenance=merge(env.provenance,(;owner=lhs,
-                attribution...))))
+            localenv=_brmd_with(env;provenance=merge(env.provenance,(;owner=lhs,
+                attribution...)))
             if role===:observation
                 # A bound or held-out response's twins carry its data source as
                 # their logical name. An omitted response has no twin: its
@@ -182,7 +182,7 @@ function _brmd_value(x::Expr, env, id)
                     segments=_brmd_snapshot(o.segments)) for o in env.descriptor.outputs
                     if o.logical in sources || !isnothing(cell) && !isnothing(o.declaration) &&
                         o.declaration.target===lhs && o.declaration.context==(cell,))
-                localenv=merge(localenv,(;outputs))
+                localenv=_brmd_with(localenv;outputs)
                 # Likelihood hooks and their observation parent share the
                 # actual response outputs, including held-out predictive twins.
                 args=Tuple(argument(i,a,localenv) for (i,a) in enumerate(rawargs))
@@ -192,7 +192,7 @@ function _brmd_value(x::Expr, env, id)
             f=rhs isa Expr && rhs.head===:call ? _brmd_binding(first(rhs.args),env.mod) : nothing
             if f isa StanBlocks.SlicModel
                 _,kws=_sb_plan_call_parts(rhs)
-                path=(get(env,:included_path,(:parameter,env.provenance.owner))...,lhs)
+                path=(something(env.included_path,(:parameter,env.provenance.owner))...,lhs)
                 included=(_brmd_included_model(localenv,f,kws,(id...,:included),path),)
             end
             return _brmd_component(localenv,id,role,nothing,args,kwargs;extra_children=included)
@@ -206,7 +206,7 @@ function _brmd_value(x::Expr, env, id)
                 kwargs=merge(kwargs,(;broadcast=true))
                 # Only a cell knows which of its products are of two arrays:
                 # the values of an included SLIC model have no shapes here.
-                products=get(env,:products,nothing)
+                products=env.products
                 bound===(*) && !isnothing(products) && get(products,x,false) &&
                     (kwargs=merge(kwargs,(;entrywise=true)))
                 return _brmd_component(env,id,:call,bound,args,kwargs)
@@ -214,7 +214,7 @@ function _brmd_value(x::Expr, env, id)
         end
         callable=_brmd_call_binding(env, head, x.args[2:end], distribution)
         callable===vcat && !distribution &&
-            (env=merge(env,(;provenance=merge(env.provenance,(;concatenation=true)))))
+            (env=_brmd_with(env;provenance=merge(env.provenance,(;concatenation=true))))
         callable,kwargs=_brmd_called(callable,kwargs)
         return _brmd_call_component(env, id, callable, args, kwargs)
     end
@@ -238,10 +238,9 @@ function _brmd_covariance_factor_binding(d,owner)
 end
 
 function _brmd_role(d,op,key)
-    is_observation = any(p -> p.role === :observation && isempty(p.context) && p.target === key,
-                         d.plan.declarations)
+    sites=_brmd_sites(d,key)
+    is_observation = any(p -> p.role === :observation,sites)
     role = is_observation ? :observation : op.role
-    sites=filter(p->p.target===key && isempty(p.context),d.plan.declarations)
     if length(sites)==1
         f=_brmd_binding(only(sites).family,d.plan.model.mod)
         f isa StanBlocks.SlicModel && f.mod !== (@__MODULE__) && (role=:submodel_output)

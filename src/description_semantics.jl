@@ -1,3 +1,79 @@
+# A descriptor's type contains the entire formula. Read its fields once and
+# traverse the same types of inputs and outputs regardless of the model size.
+# The RK backend supplies its own _RKDescription with the same interface.
+struct _BRMDStanDescription
+    id::String
+    plan::GenerativePlan
+    stan::Any
+    columns::Tuple
+    inputs::Union{Vector{BRMInput},Vector{NamedTuple}}
+    outputs::Vector{BRMOutput}
+    submodels::Tuple
+    by_target::Dict{Symbol,Vector{GenerativeDeclaration}}
+end
+
+Base.@nospecializeinfer function _brmd_vector(::Type{T}, @nospecialize(xs::Tuple)) where T
+    result = Vector{T}(undef, nfields(xs))
+    for i in eachindex(result)
+        result[i] = getfield(xs, i)
+    end
+    result
+end
+
+Base.@nospecializeinfer function _BRMDStanDescription(@nospecialize(d::BRMDescriptor))
+    _BRMDStanDescription(d.id, d.plan, d.stan, d.columns,
+        _brmd_vector(BRMInput, d.inputs), _brmd_vector(BRMOutput, d.outputs), d.submodels,
+        _brmd_by_target(d.plan))
+end
+
+# A target can have several sites, including declarations in nested cells.
+# Keep the original order and let each reader choose its scope.
+Base.@nospecializeinfer function _brmd_by_target(@nospecialize(plan))
+    result = Dict{Symbol,Vector{GenerativeDeclaration}}()
+    for site in plan.declarations
+        push!(get!(Vector{GenerativeDeclaration}, result, site.target), site)
+    end
+    result
+end
+_brmd_declarations(d::_BRMDStanDescription, target) = get(d.by_target, target, ())
+_brmd_sites(d, target) = filter(site -> isempty(site.context), _brmd_declarations(d, target))
+# Random-effect metadata is also read directly by the draw and start methods.
+_brmd_declarations(d, target) = filter(site -> site.target === target, d.plan.declarations)
+
+# The recursive expression walk and its closures must not specialize on the
+# descriptor, the number of priors or the fitted values in each scope.
+struct _BRMDEnvironment
+    descriptor::Any
+    mod::Union{Module,Nothing}
+    references::Dict{Symbol,Symbol}
+    axes::Tuple
+    priors::Tuple
+    constants::Tuple
+    provenance::NamedTuple
+    notation::Tuple
+    bindings::Tuple
+    outputs::Tuple
+    shape_probe::Base.RefValue{Any}
+    observed::Set{Symbol}
+    heldout::Set{Symbol}
+    included_path::Union{Nothing,Tuple}
+    factors::Union{Nothing,Dict{Any,Bool}}
+    products::Union{Nothing,IdDict{Any,Bool}}
+    distribution::Bool
+end
+
+# Nested calls inherit the outer scope. Only the shape probe is filled lazily
+# across scopes. A cell makes its own reference and product tables.
+function _brmd_with(env::_BRMDEnvironment; mod=env.mod, references=env.references,
+        priors=env.priors, constants=env.constants, provenance=env.provenance,
+        notation=env.notation, bindings=env.bindings, outputs=env.outputs,
+        included_path=env.included_path, factors=env.factors, products=env.products,
+        distribution=env.distribution)
+    _BRMDEnvironment(env.descriptor, mod, references, env.axes, priors, constants,
+        provenance, notation, bindings, outputs, env.shape_probe, env.observed,
+        env.heldout, included_path, factors, products, distribution)
+end
+
 # Snapshots expose semantic facts without leaking the mutable compiler carriers.
 _brmd_snapshot(x) = isbitstype(typeof(x)) ? x :
     (; (key => _brmd_snapshot(getfield(x,key)) for key in fieldnames(typeof(x)))...)
@@ -156,7 +232,7 @@ _brmd_family_arguments(_f)=nothing
 # is SLIC's block-wise prior family `vcat(prior₁, prior₂, …)`; anywhere else in
 # an authored expression it concatenates values, as Stan's `append_row`.
 _brmd_distribution(x,env,id)=_brmd_value(x,env,id)
-_brmd_distribution(x::Expr,env,id)=_brmd_value(x,merge(env,(;distribution=true)),id)
+_brmd_distribution(x::Expr,env,id)=_brmd_value(x,_brmd_with(env;distribution=true),id)
 
 _brmd_callable(x) = x isa Union{Function,Type}
 
@@ -188,7 +264,7 @@ end
 # The spelling that names an `hsgp` term's fitted basis (`_brmd_record_term_key`).
 _brmd_term_environment(_x,env) = env
 _brmd_term_environment(x::ExprColumn{typeof(hsgp)},env) =
-    merge(env,(;provenance=merge(env.provenance,(;term_key=_brm_term_full_key(x)))))
+    _brmd_with(env;provenance=merge(env.provenance,(;term_key=_brm_term_full_key(x))))
 
 _brmd_value(x::Number, _env, _id) = x
 _brmd_value(x::AbstractString, _env, _id) = String(x)
@@ -297,7 +373,7 @@ function _brmd_included_model(env,model,kwargs,id,path)
         push!(bindings,(;name=last(logical),role=:parameter,
             value=BRMDescriptionReference(last(logical),:scalar,logical),prior_ids=Tuple(ids),path=localpath))
     end
-    subenv=merge(env,(;mod=model.mod,bindings=Tuple(bindings),included_path=path))
+    subenv=_brmd_with(env;mod=model.mod,bindings=Tuple(bindings),included_path=path)
     body=model.model
     if body isa Expr && body.head===:block
         supplied=Set(b.name for b in bindings if b.role===:alias)
@@ -322,7 +398,7 @@ function _brmd_included_model(env,model,kwargs,id,path)
             value=_brmd_value(rhs,subenv,(id...,:binding,name))
             push!(bindings,(;name,role=rhs isa Union{Number,AbstractString,QuoteNode} ? :constant : :deterministic,
                 value,prior_ids=(),path=(name,)))
-            subenv=merge(subenv,(;bindings=Tuple(bindings)))
+            subenv=_brmd_with(subenv;bindings=Tuple(bindings))
         end
     end
     publicbody=_brmd_value(body,subenv,(id...,:body))
@@ -373,10 +449,10 @@ function _brmd_cell_environment(x::ExprColumn{typeof(kernel)},env,id;owner=env.p
     refs=copy(env.references)
     foreach(n->refs[n]=:cell,names)
     factors=_brmd_cell_factors(x,env,owner)
-    localenv=merge(env,(; references=refs,bindings=(env.bindings...,aliases...),factors,
+    localenv=_brmd_with(env; references=refs,bindings=(env.bindings...,aliases...),factors,
         products=_brmd_cell_products!(IdDict{Any,Bool}(),lambda,lambda,factors),
         provenance=merge(env.provenance,(;cell_owner=owner,cell_names=Tuple(unique(names)),
-            cell_plate=_brmd_plate(first(raw),params,outer)))))
+            cell_plate=_brmd_plate(first(raw),params,outer))))
     lambda,outer,localenv
 end
 function _brmd_value(x::ExprColumn{typeof(kernel)},env,id)
@@ -492,7 +568,7 @@ end
 
 # A consumer term's replay record (`:submodel_hook`) names a hook call to repeat,
 # not a fitted constant.
-function _brmd_constants(plan)
+Base.@nospecializeinfer function _brmd_constants(@nospecialize(plan))
     Tuple((; input=key, kind=entry.kind, source=_brmd_snapshot(entry.raw_ref),
              value=_brmd_snapshot(entry.const_), dimension_coupled=entry.dim_coupled,
              term_key=_brmd_record_term_key(plan,key,entry))
@@ -515,8 +591,9 @@ end
 
 _brmd_module(d) = d.plan.model.mod
 
-function _brmd_environment(d, owner, kind, priors, constants, notation, texts;groups=(),
-        shape_probe=Ref{Any}(nothing))
+# Take the shared snapshots once, before expanding any priors. Each component
+# needs immutable tuples, but a prior must not refer back to the prior list.
+function _brmd_base_environment(d, notation, texts)
     refs = Dict{Symbol,Symbol}(key => get(d.plan.data,key,nothing) isa Number ? :scalar : :observation for key in d.columns)
     for i in d.inputs
         isnothing(i.column) && continue
@@ -529,27 +606,36 @@ function _brmd_environment(d, owner, kind, priors, constants, notation, texts;gr
                    fitted=_brmd_snapshot(entry.const_)) for (_,entry) in
                    sort!(collect(d.plan.preproc);by=p->string(first(p)))
                   if entry.kind in (:group_index,:kernel_ragged,:multi_membership,:kernel_subject_count))
+    observed,heldout=_brmd_observation_sets(d)
+    _BRMDEnvironment(d, _brmd_module(d), refs, axes, (), _brmd_constants(d.plan),
+        (; description_texts=texts), Tuple(notation), (), (), Ref{Any}(nothing),
+        observed, heldout, nothing, nothing, nothing, false)
+end
+
+function _brmd_environment(base, owner, kind; groups=(), shape_probe=base.shape_probe)
+    d = base.descriptor
     outputs = [o for o in d.outputs if o.logical === owner]
     public_outputs=Tuple((;name=o.name,logical=o.logical,role=o.role,kind=o.kind,
                            segments=_brmd_snapshot(o.segments)) for o in outputs)
-    axes = (axes..., ((; kind=:output, owner, size=o.size, segments=_brmd_snapshot(o.segments))
+    axes = (base.axes..., ((; kind=:output, owner, size=o.size, segments=_brmd_snapshot(o.segments))
                        for o in outputs)...)
-    observed,heldout=_brmd_observation_sets(d)
-    attribution=_brmd_response_provenance(d,owner,(),observed,heldout)
+    attribution=_brmd_response_provenance(d,owner,(),base.observed,base.heldout)
     population=filter(b->b.role===:population_effect && b.logical===owner,collect(values(d.plan.bindings)))
     design_columns=length(population)==1 ? get(only(population),:design_columns,nothing) : nothing
     provenance = (; model_id=d.id, owner, declaration=kind, attribution...,
         covariance_factor=_brmd_covariance_factor_binding(d,owner),
         design_columns=isnothing(design_columns) ? nothing : map(c->_brmd_design_column(d,c),design_columns),
         random_effects=Tuple((;id=g.key,group=g.block.group,shared_id=g.block.id,margins=g.margins) for g in groups),
-        description_texts=texts)
-    bindings=Tuple((;name=last(p.id),role=:parameter,
-                    value=BRMDescriptionReference(last(p.id),:scalar,p.id),prior_ids=(p.id,))
-                   for p in priors if last(p.id) isa Symbol &&
-                   owner in p.id && first(p.id) in (:parameter,:kernel))
-    (; mod=_brmd_module(d), references=refs, axes, priors, constants, provenance,
-       notation,bindings,outputs=public_outputs,descriptor=d,shape_probe,
-       observed,heldout)
+        description_texts=base.provenance.description_texts)
+    bindings=NamedTuple[]
+    for p in base.priors
+        last(p.id) isa Symbol && owner in p.id && first(p.id) in (:parameter,:kernel) || continue
+        push!(bindings,(;name=last(p.id),role=:parameter,
+            value=BRMDescriptionReference(last(p.id),:scalar,p.id),prior_ids=(p.id,)))
+    end
+    _BRMDEnvironment(d, base.mod, base.references, axes, base.priors, base.constants, provenance,
+        base.notation, Tuple(bindings), public_outputs, shape_probe, base.observed, base.heldout,
+        nothing, nothing, nothing, false)
 end
 
 function _brmd_design_column(d,c)
@@ -571,18 +657,18 @@ function _brmd_design_column(d,c)
 end
 
 
-_brm_lp_logical_name(brmi, key) = begin
-    op = _named_op(brmi.operations[key])
+Base.@nospecializeinfer function _brm_lp_logical_name(@nospecialize(brmi), key)
+    op = _named_op(_brm_operation(brmi,key))
     isnothing(op) && return nothing
     lhs = first(getargs(op))
     peeled = _peel_lp_lhs(lhs)
     isnothing(peeled) ? nothing : last(peeled)
 end
 
-function _brmd_components(d, priors, constants, notation, texts;groups=(), collections=(), members=Dict())
+function _brmd_components(base; groups=(), collections=(), members=Dict())
+    d = base.descriptor
     program = _brm_prepare_program(d.plan.parent)
     byname = Dict(op.name => op for op in program.operations)
-    shape_probe = Ref{Any}(nothing)
     result = BRMDescriptionComponent[]
     for key in program.order
         if haskey(members, key)
@@ -601,13 +687,10 @@ function _brmd_components(d, priors, constants, notation, texts;groups=(), colle
         lhs isa ExprColumn && getf(lhs) === effect && continue
         owner = something(_brm_lp_logical_name(d.plan.parent, key), key)
         role = _brmd_role(d,op,key)
-        env = _brmd_environment(d, owner, role, priors, constants, notation, texts;groups,shape_probe)
+        env = _brmd_environment(base, owner, role;groups)
         expr = _brmd_value(rhs, env, (role, owner, :expression))
-        outputs = Tuple((; name=o.name, logical=o.logical, role=o.role,
-                          kind=o.kind, segments=_brmd_snapshot(o.segments))
-                        for o in d.outputs if o.logical === owner)
         push!(result, _brmd_component(env, (role, owner), role, nothing,
-              (_brmd_value(lhs, env, (role, owner, :lhs)), expr); outputs))
+              (_brmd_value(lhs, env, (role, owner, :lhs)), expr)))
     end
-    Tuple(result)
+    result
 end

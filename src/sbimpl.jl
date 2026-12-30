@@ -1394,9 +1394,9 @@ priors_of(sb::SBBRMI)    = priors_of(parent(sb))
 # Resolve only the predictors an address reaches. Non-formulas (for example
 # scalar priors) have no cells. A failure to name a formula must reach the
 # caller, even for a wildcard prior.
-function _sb_effect_prior_overrides(brmi::BRMI; frozen_preproc=nothing,
-                                    provenance::Bool=false, prepared=false,
-                                    fitted=nothing)
+Base.@nospecializeinfer function _sb_effect_prior_overrides(@nospecialize(brmi::BRMI);
+        frozen_preproc=nothing, provenance::Bool=false, prepared=false,
+        @nospecialize(fitted=nothing))
     specs = effect_priors(brmi)
     isempty(specs) && return Dict{Symbol,Any}()
 

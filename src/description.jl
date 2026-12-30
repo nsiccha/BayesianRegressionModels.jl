@@ -265,14 +265,33 @@ function _brmd_prior_references!(ids,c,x::BRMDescriptionReference)
     end
 end
 
-"""Return the complete, ordered recursive semantic inventory."""
-function brm_description_components(component::BRMDescriptionComponent)
-    (component, (node for child in component.children
-                for node in brm_description_components(child))...)
+# In preorder each subtree is a contiguous range. The renderer records its
+# last index to validate hook coverage without walking every subtree again.
+function _brmd_inventory!(nodes, ends, c::BRMDescriptionComponent)
+    push!(nodes, c)
+    index = length(nodes)
+    isnothing(ends) || push!(ends, index)
+    for child in c.children
+        _brmd_inventory!(nodes, ends, child)
+    end
+    isnothing(ends) || (ends[index] = length(nodes))
+    nodes
 end
-brm_description_components(description::BRMDescription) =
-    Tuple(node for root in description.components
-          for node in brm_description_components(root))
+
+_brmd_inventory(component::BRMDescriptionComponent) =
+    _brmd_inventory!(BRMDescriptionComponent[], nothing, component)
+
+function _brmd_inventory(roots, ends=nothing)
+    nodes = BRMDescriptionComponent[]
+    for root in roots
+        _brmd_inventory!(nodes, ends, root)
+    end
+    nodes
+end
+
+"""Return the complete, ordered recursive semantic inventory."""
+brm_description_components(component::BRMDescriptionComponent) = Tuple(_brmd_inventory(component))
+brm_description_components(description::BRMDescription) = Tuple(_brmd_inventory(description.components))
 
 include("description_semantics.jl")
 include("description_priors.jl")
