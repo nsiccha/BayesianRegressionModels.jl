@@ -22,7 +22,9 @@ instead of failing at run time.
     standard deviation;
   - the standard deviation of a smooth inside a group, as in `(1 + s(x) | g)`;
   - a coefficient, when another coefficient of the same predictor has a
-    `Horseshoe` prior.
+    `Horseshoe` prior;
+  - a coefficient or a standard deviation of a group or smooth, when the family
+    has the name of a Julia function of StanBlocks, such as `stanc_check`.
 
   Before BRM 0.3.200 the family was looked up in BRM and then in `Main`. If
   `Main` had a family of the same name, SBBRMI silently used that one, and the
