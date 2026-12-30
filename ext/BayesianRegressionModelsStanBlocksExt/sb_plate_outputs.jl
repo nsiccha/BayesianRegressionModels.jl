@@ -95,6 +95,10 @@ StanBlocks.@deffun begin
     @inline brm_plate_cell(x::matrix[k, n], idx::int[m]) = EachCol(x[:, brm_cell_positions(x, idx)])
     @inline brm_plate_cell(x::RaggedVector, i) = x[i]
     @inline brm_plate_cell(x::NestedRaggedVector, i) = x[i]
+    # Such a collection as an argument of a component.
+    @inline brm_plate_sum(x::EachCol) = brm_plate_sum(x.X)
+    @inline brm_plate_flat(x::EachCol) = brm_plate_flat(x.X)
+    @inline brm_plate_cell(x::EachCol, i) = brm_plate_cell(x.X, i)
 
     # `x[i]` with one index, and `x[:]`. Julia counts the entries of a matrix by
     # column, where Stan's `M[i]` is a row (StanBlocks 0.2.135).

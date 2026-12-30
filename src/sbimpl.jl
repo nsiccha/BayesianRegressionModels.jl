@@ -1773,7 +1773,8 @@ function _sb_prior_call(x::ExprColumn, args, kwargs)
     # A plate output is read by cell, as in a likelihood (`sb_plate_outputs.jl`).
     read = _sb_plate_output_read(x, _SB_NO_OUTPUT_READS, _sb_prior_arg)
     read === nothing || return read
-    getf(x) === getindex && return _sb_index_read(first(getargs(x)), first(args), args[2:end])
+    getf(x) === getindex && return _sb_index_read(first(getargs(x)), first(args),
+        _sb_index_values(first(args), getargs(x)[2:end], _sb_prior_arg))
     f = getf(x)
     if _brm_is_cell_call(f)
         f.f === identity && return only(args)
@@ -15598,6 +15599,19 @@ _sb_axis_indices(object, indices) = length(indices) == 1 ? indices :
 _sb_may_be_mask(index) = index isa Symbol && index !== :(:) ||
     index isa Expr && index.head !== :brm_plate_index && !Meta.isexpr(index, :vect) &&
         !(Meta.isexpr(index, :call) && first(index.args) in (:(:), :+, :-, :*))
+# The indices of `object[indices...]`. A column or row of a true/false matrix is one of
+# the numbers 0 and 1 in StanBlocks, so its true positions are asked for here.
+_sb_index_values(object, indices, lower, count=brm_linear_count) =
+    Any[!_sb_reads_mask(index) ? lower(index) : Expr(:call, findall, lower(index),
+            length(indices) == 1 ? Expr(:call, count, object) : _sb_axis_length(object, d))
+        for (d, index) in enumerate(indices)]
+_sb_reads_mask(@nospecialize(_x)) = false
+function _sb_reads_mask(@nospecialize(x::ExprColumn))
+    getf(x) === getindex || return false
+    values = first(getargs(x))
+    values isa NamedColumn && parent(values) isa DataColumn &&
+        _sb_selects_mask(parent(parent(values)), getargs(x)[2:end])
+end
 _sb_is_data_vector(@nospecialize(_x)) = false
 _sb_is_data_vector(x::NamedColumn) =
     parent(x) isa DataColumn && parent(parent(x)) isa AbstractVector
@@ -15622,8 +15636,9 @@ _sb_scalar_expr(x::ExprColumn, data) = begin
     elseif f === getindex
         obj = first(getargs(x))
         idxs = getargs(x)[2:end]
-        return _sb_index_read(obj, _sb_scalar_expr(obj, data),
-            map(a -> _sb_scalar_expr(a, data), idxs))
+        object = _sb_scalar_expr(obj, data)
+        return _sb_index_read(obj, object,
+            _sb_index_values(object, idxs, a -> _sb_scalar_expr(a, data)))
     end
     # `1 - p` over a probability that is the logistic of `x` is `inv_logit(-x)`.
     if isempty(getkwargs(x))

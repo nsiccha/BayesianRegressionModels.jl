@@ -616,7 +616,9 @@ end
     sampled(sb) = Set(k for (k, v) in pairs(BRM._traced_output_kinds(sb)) if v === :parameter)
     entry(names) = only(findall(endswith("_sigma"), names))
     # A bound that is data is cut at zero as well.
-    for prior in (:(truncated(Normal(m, 1); upper=2)), :(truncated(Normal(m, 1); upper=u)))
+    for (prior, law) in ((:(truncated(Normal(m, 1); upper=2)), m -> truncated(Normal(m, 1); upper=2)),
+            (:(truncated(Normal(m, 1); upper=u)), m -> truncated(Normal(m, 1); upper=2)),
+            (:(truncated(Normal(m, 1); lower=-1, upper=2)), m -> truncated(Normal(m, 1), -1, 2)))
         fitted = instantiate_term_semantics(built(prior, fitted_data))
         names = BS.param_unc_names(fitted.model)
         # Two values of `m`, which no other term of the density reads.
@@ -626,7 +628,7 @@ end
         end
         sigma = BS.param_constrain(fitted.model, points[1])[entry(BS.param_names(fitted.model))]
         @test 0 < sigma < 2
-        prior_density(m) = logpdf(Normal(), m) + logpdf(truncated(Normal(m, 1); upper=2), sigma)
+        prior_density(m) = logpdf(Normal(), m) + logpdf(law(m), sigma)
         @test -(reverse(BS.log_density.(Ref(fitted.model), points; propto=false, jacobian=false))...) ≈
             prior_density(0.9) - prior_density(-0.3) atol=1e-9
         drawn = built(prior, data)
@@ -635,7 +637,8 @@ end
         @test StanBlocks.stan_code(displayed_model(drawn, CutScale)) == StanBlocks.stan_code(drawn)
     end
     # Constants and data: drawn directly, and never below zero.
-    for prior in (:(truncated(Normal(-0.5, 1); upper=2)), :(truncated(Normal(0, 1); upper=u)))
+    for prior in (:(truncated(Normal(-0.5, 1); upper=2)), :(truncated(Normal(0, 1); upper=u)),
+            :(truncated(Normal(-0.5, 1); lower=-1, upper=2)))
         sb = built(prior, data)
         @test isempty(filter(endswith("_sigma") ∘ string, sampled(sb)))
         stan = instantiate_term_semantics(sb)
@@ -647,6 +650,48 @@ end
         law = truncated(Normal(prior.args[2].args[2], 1), 0, 2)
         @test mean(cdf.(law, draws)) ≈ 1 / 2 atol=0.04
     end
+end
+
+# With `iso=false` the term has one length scale per axis, declared as a vector.
+@testset "a length scale per axis, cut at zero, $term" for term in (:(gp(x, z; iso=false)), :(hsgp(x, z; k=(3, 3), iso=false)))
+    data = (; x=[0.1, 0.4, 0.7, 1.0], z=[0.9, 0.2, 0.5, 0.3], u=2.0)
+    fitted_data = merge(data, (; y=[0.1, 0.2, 0.3, 0.4]))
+    built(prior, d) = CutScale.build(@eval(CutScale, @brm begin
+        m ~ Normal(0, 1)
+        mu ~ 1 + $term
+        length_scale(mu, $(Expr(:call, filter(arg -> !Meta.isexpr(arg, :parameters), term.args)...))) ~ $prior
+        y .~ Normal.(mu, 1)
+    end), d)
+    scales(names) = findall(name -> occursin(r"_rho\.\d+$", name), names)
+    for prior in (:(truncated(Normal(m, 1); upper=2)), :(truncated(Normal(m, 1); upper=u)))
+        fitted = instantiate_term_semantics(built(prior, fitted_data))
+        names = BS.param_unc_names(fitted.model)
+        points = map((-0.3, 0.9)) do m
+            raw = fill(0.2, length(names)); raw[only(findall(==("m"), names))] = m
+            raw
+        end
+        rho = BS.param_constrain(fitted.model, points[1])[scales(BS.param_names(fitted.model))]
+        @test length(rho) == 2 && all(0 .< rho .< 2)
+        prior_density(m) = logpdf(Normal(), m) + sum(logpdf.(truncated(Normal(m, 1); upper=2), rho))
+        @test -(reverse(BS.log_density.(Ref(fitted.model), points; propto=false, jacobian=false))...) ≈
+            prior_density(0.9) - prior_density(-0.3) atol=1e-9
+        drawn = built(prior, data)
+        @test StanBlocks.stan_code(reprocess(drawn, data)) == StanBlocks.stan_code(drawn)
+    end
+    for prior in (:(truncated(Normal(-0.5, 1); upper=2)), :(truncated(Normal(0, 1); upper=u)))
+        stan = instantiate_term_semantics(built(prior, data))
+        at = scales(BS.param_names(stan.model; include_tp=true, include_gq=true))
+        raw = zeros(LogDensityProblems.dimension(stan))
+        draws = reduce(hcat, [BS.param_constrain(stan.model, raw; include_tp=true, include_gq=true,
+            rng=BS.StanRNG(stan.model, 50_000 + i))[at] for i in 1:512])
+        @test size(draws, 1) == 2 && all(0 .<= draws .<= 2)
+        law = truncated(Normal(prior.args[2].args[2], 1), 0, 2)
+        @test all(abs.(vec(mean(cdf.(law, draws); dims=2)) .- 1 / 2) .< 0.05)
+    end
+    # The floor of a length scale is never below zero, and these priors have no
+    # values there: the law is cut once and keeps its Stan code.
+    code = StanBlocks.stan_code(built(:(truncated(LogNormal(0, 4); lower=length_scale_floor)), fitted_data))
+    @test !occursin("brm_restricted_truncation", code)
 end
 
 @testset "a printed simplex family reads back as the same function" begin

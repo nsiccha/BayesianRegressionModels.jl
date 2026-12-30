@@ -36,13 +36,17 @@ function _sb_plate_output_read(f, x, data, lower)
     args = getargs(x)
     (reduction !== nothing && length(args) == 1 && isempty(getkwargs(x))) || return nothing
     cells = _sb_plate_output_cells(only(args), data)
-    cells === nothing ? nothing : Expr(:call, reduction, map(lower, cells)...)
+    cells === nothing ? nothing : Expr(:call, reduction, _sb_lower_cells(cells, lower)...)
 end
 function _sb_plate_output_read(::typeof(getindex), x, data, lower)
     args = getargs(x)
     (length(args) == 2 && isempty(getkwargs(x)) &&
         _sb_plate_output(first(args), data)) || return nothing
-    Expr(:call, brm_plate_cell, map(lower, args)...)
+    Expr(:call, brm_plate_cell, _sb_lower_cells(args, lower)...)
+end
+function _sb_lower_cells(cells, lower)
+    object = lower(first(cells))
+    (object, _sb_index_values(object, cells[2:end], lower, brm_plate_count)...)
 end
 _sb_plate_reduction_of(@nospecialize(_f)) = nothing
 _sb_plate_reduction_of(::typeof(sum)) = brm_plate_sum
@@ -57,7 +61,7 @@ function _sb_plate_output_read(::typeof(reduce), x, data, lower)
         return nothing
     cells = _sb_plate_output_cells(last(args), data)
     cells === nothing && return nothing
-    Expr(:call, brm_plate_flat, map(lower, cells)...)
+    Expr(:call, brm_plate_flat, _sb_lower_cells(cells, lower)...)
 end
 # A second output of a plate is a bare name to a prior, which does not know the
 # model's plates. Its reads are written once the statements are complete. A cell
@@ -90,7 +94,8 @@ function _sb_late_output_reads(x::Expr, outputs)
     Expr(:call, args...)
 end
 _sb_is_vcat(f) = f === vcat
-_sb_is_vcat(x::NamedColumn) = parent(x) isa MissingColumn && name(x) === :vcat
+_sb_is_vcat(x::NamedColumn) =
+    parent(x) isa Union{MissingColumn,_BRMComponentInput} && name(x) === :vcat
 # `(out,)` for a plate output `out`, `(out, idx)` for `out[idx]`.
 _sb_plate_output_cells(x, data) = _sb_plate_output(x, data) ? (x,) : nothing
 _sb_plate_output_cells(x::ExprColumn, data) = _sb_plate_output_cells(getf(x), x, data)

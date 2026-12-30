@@ -53,13 +53,42 @@ function _brm_cell_component_reads(statements, scope, field_expr)
     Any[rewrite(statement) for statement in statements]
 end
 
-function _brm_component_cell_ir(component, call, scope, captures=(;))
+# `outputs` names the plate outputs that the arguments read by cell.
+function _brm_component_cell_ir(component, call, scope, captures=(;), outputs=())
+    cells = _BRMCallCells()
+    call = _brm_cell_call_arguments!(cells, component, call)
     locals = _BRMScope(scope)
     refs = _brm_cell_value_refs!(Set{Symbol}(), call)
     for name in refs
-        locals.vars[name] = get(captures, name, NamedColumn(name, _BRMComponentInput(name)))
+        held = name in outputs || name in cells.names ? Some(nothing) : nothing
+        locals.vars[name] = get(captures, name, NamedColumn(name, _BRMComponentInput(name, held)))
     end
-    _brm_interpret(_brm_expand(_x(call), scope), locals)
+    rhs = _brm_interpret(_brm_expand(_x(call), scope), locals)
+    isempty(cells.names) && isempty(cells.inputs) ? rhs : _brm_with_component_cells(rhs, cells)
+end
+# The call without the marks of its arguments that hold cells
+# (`_brm_cell_component_call`), which go to `cells`.
+function _brm_cell_call_arguments!(cells::_BRMCallCells, component, call)
+    plain(@nospecialize(x)) = x
+    function plain(x::Expr)
+        Meta.isexpr(x, :brm_component_cells, 1) || return Expr(x.head, map(plain, x.args)...)
+        push!(cells.names, only(x.args))
+        only(x.args)
+    end
+    function argument(input, x)
+        Meta.isexpr(x, :brm_cell_argument, 2) || return plain(x)
+        cells.inputs[input] = something(x.args[2])
+        plain(x.args[1])
+    end
+    keyword(x) = Meta.isexpr(x, :kw, 2) ? Expr(:kw, x.args[1], argument(x.args[1], x.args[2])) : x
+    position = 0
+    args = map(call.args[2:end]) do arg
+        Meta.isexpr(arg, :parameters) && return Expr(:parameters, map(keyword, arg.args)...)
+        Meta.isexpr(arg, :kw) && return keyword(arg)
+        position += 1
+        position <= length(component.inputs) ? argument(component.inputs[position], arg) : plain(arg)
+    end
+    Expr(:call, first(call.args), args...)
 end
 
 # Preserve the enclosing model's named scalar data, including resolved fitted

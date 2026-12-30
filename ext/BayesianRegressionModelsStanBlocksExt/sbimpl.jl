@@ -4385,7 +4385,9 @@ function _sb_plan_unrestricted(x::Expr)
     parameters = filter(a -> Meta.isexpr(a, :parameters), x.args[2:end])
     rest = filter(a -> !Meta.isexpr(a, :parameters), x.args[2:end])
     # A `truncated` law that its declaration cuts again (`_sb_restricted_truncation`).
-    family, extra = get(_SB_RESTRICTED_TRUNCATION_HEADS, first(rest), (first(rest), 0))
+    family, extra = lock(_SB_GEN_LOCK) do
+        get(_SB_RESTRICTED_TRUNCATION_HEADS, first(rest), (first(rest), 0))
+    end
     Expr(:call, family, parameters..., rest[2:end-extra]...)
 end
 
@@ -5177,10 +5179,15 @@ function _sb_restricted_truncation(stmt, i)
         StanBlocks.CanonicalExpr(first(operands), operands[2+length(sides):end]...)) : (;)
     ended(side, bound) = isequal(get(law, side, nothing), bound) ||
         (bound isa Real && get(support, side, nothing) isa Real &&
-            (side === :lower ? support.lower >= bound : support.upper <= bound))
+            (side === :lower ? support.lower >= bound : support.upper <= bound)) ||
+        # The larger of two lower bounds cuts nothing where neither does.
+        Meta.isexpr(bound, :call) && first(bound.args) === (side === :lower ? :fmax : :fmin) &&
+            all(part -> ended(side, part), bound.args[2:end])
     all(((side, bound),) -> ended(side, bound), declared) && return stmt
+    vector = Meta.isexpr(stmt.args[2], :(::), 2) && Meta.isexpr(stmt.args[2].args[2], :ref) ||
+        any(kw -> Meta.isexpr(kw, :kw) && first(kw.args) === :n, rhs.args[i].args)
     family, extra = _sb_restricted_truncation_family(producer, sides, law, declared,
-        length(operands) - 1 - length(sides))
+        length(operands) - 1 - length(sides), vector)
     stmt.args[3] = Expr(:call, StanBlocks.restricted, rhs.args[i], family, operands..., extra...)
     stmt
 end
@@ -5192,7 +5199,9 @@ const _SB_RESTRICTED_TRUNCATION_HEADS = IdDict{StanBlocks.ValueFamily,Tuple{Any,
 
 # Its arguments are the law's: the family, the law's bounds and the family's own
 # arguments. A declared bound that is neither a number nor the law's own follows.
-function _sb_restricted_truncation_family(producer, sides, law, declared, nargs)
+# `vector`: the prior is of one value per axis, whose bounds and arguments may be
+# one number or one per axis.
+function _sb_restricted_truncation_family(producer, sides, law, declared, nargs, vector::Bool)
     names = [Symbol(:arg_, j) for j in 1:nargs]
     bounds = Dict{Symbol,Any}(side => Symbol(:law_, side) for side in sides)
     ends, extra, passed = Dict{Symbol,Any}(), Symbol[], Any[]
@@ -5204,25 +5213,33 @@ function _sb_restricted_truncation_family(producer, sides, law, declared, nargs)
             (push!(extra, Symbol(:declared_, side)); push!(passed, bound); last(extra))
     end
     moving = any(bound -> bound isa Symbol, values(ends))
-    key = (producer, nargs, sort!(collect(ends); by=first)...)
+    key = (producer, nargs, vector, sort!(collect(ends); by=first)...)
     family = lock(_SB_GEN_LOCK) do
         get!(_SB_RESTRICTED_TRUNCATIONS, key) do
             stem = Symbol(:brm_restricted_truncation_, _sb_stable_fingerprint(
-                repr((nameof(producer), nargs, sort!(collect(ends); by=first)...))))
-            formals = Any[:family, (:($(bounds[side])::real) for side in sides)...,
-                (:($name::real) for name in names)..., (:($name::real) for name in extra)...]
+                repr((nameof(producer), nargs, vector, sort!(collect(ends); by=first)...))))
+            typed(name) = vector ? name : :($name::real)
+            formals = Any[:family, (typed(bounds[side]) for side in sides)...,
+                map(typed, names)..., map(typed, extra)...]
             selected = Any[:family, (bounds[side] for side in sides)..., names...]
-            density = Expr(:call, Symbol(nameof(producer), :_lpdf), :x, selected...)
-            draw = Expr(:call, !haskey(ends, :lower) ? StanBlocks.upper_conditioning_rng :
-                !haskey(ends, :upper) ? StanBlocks.lower_conditioning_rng : StanBlocks.conditioning_rng,
-                :family, (ends[side] for side in (:lower, :upper) if haskey(ends, side))..., names...)
-            definition(suffix, x, body) = _sb_anchor_slic_macrocalls!(
-                :($(Symbol(stem, suffix))($(x...), $(formals...))::real = $body))
+            density(suffix) = Expr(:call, Symbol(nameof(producer), suffix), :x, selected...)
+            cut = !haskey(ends, :lower) ? :upper_conditioning :
+                !haskey(ends, :upper) ? :lower_conditioning : :conditioning
+            drawn = Any[:family, (ends[side] for side in (:lower, :upper) if haskey(ends, side))...,
+                names...]
+            draw = vector ?
+                Expr(:call, :jbroadcasted, Symbol(cut, :_cell_rng), :(rep_vector(0.0, n)), drawn...) :
+                Expr(:call, getfield(StanBlocks, Symbol(cut, :_rng)), drawn...)
+            x, value, sized = vector ? (:(x::vector[n]), :(vector[n]), (:(vector[n]),)) :
+                (:(x::real), :real, ())
+            definition(suffix, x, body, type=:real) = _sb_anchor_slic_macrocalls!(
+                :($(Symbol(stem, suffix))($(x...), $(formals...))::$type = $body))
             # StanBlocks cuts a draw at a bound that is not a number once more, which
             # needs the law's tail probabilities. The draw is inside it already.
             tails = moving ? _sb_truncation_tails(sides, bounds, names) : nothing
-            generated = StanBlocks.ValueFamily(stem, :lpdf, definition(:_lpdf, (:(x::real),), density),
-                definition(:_lpdfs, (:(x::real),), density), definition(:_rng, (), draw), @__MODULE__;
+            generated = StanBlocks.ValueFamily(stem, :lpdf, definition(:_lpdf, (x,), density(:_lpdf)),
+                definition(:_lpdfs, (x,), density(vector ? :_lpdfs : :_lpdf), value),
+                definition(:_rng, sized, draw, value), @__MODULE__;
                 support=(; (side => ends[side] for side in (:lower, :upper)
                     if get(ends, side, nothing) isa Real)...),
                 (moving ? (; lcdf=definition(:_lcdf, (:(x::real),), tails.lcdf),

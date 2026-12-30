@@ -147,6 +147,21 @@ end
     end
 end
 
+# Also where every plate only observes, so the model has no output.
+observing(law) = :(@plate for i in eachindex(y)
+    y[i] ~ $law
+end)
+@stestset "a matrix with only the index of an observing plate is refused" begin
+    for (key, before) in (:D => (), :B => (:(B = a .* D),)), law in (:(Normal(sum($key[i]), 1.0)), :(Normal(a * $key[i], 1.0)))
+        model = () -> brm(Expr(:block, :(a ~ Normal(0.0, 1.0)), before..., observing(law));
+            mod=@__MODULE__)((; MATRIX..., y=[0.1, 0.2, 0.3]))
+        for backend in BACKENDS
+            message = try backend(model()); "" catch err; sprint(showerror, err) end
+            @test occursin("`$key[i, 1]` for a number or `$key[i, :]` for a row", message)
+        end
+    end
+end
+
 @stestset "one index on a matrix in a prior" begin
     model = brm(quote
         a ~ Normal(D[2], 1.0)
@@ -215,13 +230,92 @@ averages(cells) = [
 end
 for shape in (:numbers, :equal_width, :varying_width)
     cell, cells = SHAPES[shape]
-    lines = shape === :varying_width ? reads(cells) : [reads(cells); averages(cells)]
+    # The last one indexes a mean, which is a number where the cells are.
+    lines = shape === :varying_width ? reads(cells) :
+        [reads(cells); shape === :numbers ? averages(cells)[1:end-1] : averages(cells)]
     @stestset "length and mean read cells: $shape" begin
         for (name, backend) in pairs(BACKENDS)
             @testset "$name" begin
                 @test differences(backend, lines, plate(cell), PLATE) == String[]
             end
         end
+    end
+end
+
+# A component that a cell calls gets what Julia passes: a cell for `pred[2]`, the cells
+# for `pred` and `pred[idx]`, and a number for `length(pred)`.
+@brm function scaled(v, b)
+    out = b .* v
+    return out
+end
+@brm function sum_in(v, a)
+    out = a .* sum(v)
+    return out
+end
+@brm function times_in(n, a; plus)
+    out = n * a + plus
+    return out
+end
+calling(name, call, value) = :(@plate for i in eachindex(eta)
+    $value ~ $call
+    $name[i] = $value
+end)
+called_line(name, call, julia; location=name) = line(location, julia, calling(name, call, Symbol(:w_, name)))
+# The other factor reads `a`, so that every line depends on it.
+called(cells) = [
+    called_line(:counts, :(count_in(pred, a * eta[i])), of_cells(cells, (p, d, a) -> length(p) * a .* d.eta)),
+    called_line(:some, :(count_in(pred[idx], a * eta[i])), of_cells(cells, (p, d, a) -> length(p[d.idx]) * a .* d.eta)),
+    called_line(:range, :(count_in(pred[2:3], a * eta[i])), of_cells(cells, (p, d, a) -> length(p[2:3]) * a .* d.eta)),
+    called_line(:number, :(times_in(length(pred), a * eta[i]; plus=length(pred[idx]))),
+        of_cells(cells, (p, d, a) -> length(p) * a .* d.eta .+ length(p[d.idx]))),
+    called_line(:entries, :(sum_in(reduce(vcat, pred), eta[i])), of_cells(cells, (p, d, _) -> sum(reduce(vcat, p)) .* d.eta)),
+    called_line(:fixed, :(scaled(pred[2], eta[i])), of_cells(cells, (p, d, _) -> reduce(vcat, [e .* p[2] for e in d.eta]));
+        location=:(reduce(vcat, fixed))),
+    called_line(:chosen, :(scaled(pred[which[i]], eta[i])),
+        of_cells(cells, (p, d, _) -> reduce(vcat, [d.eta[i] .* p[d.which[i]] for i in 1:3])); location=:(reduce(vcat, chosen))),
+    called_line(:second, :(second_of(pred, eta[i])), of_cells(cells, (p, d, _) -> reduce(vcat, [e .* p[2] for e in d.eta]));
+        location=:(reduce(vcat, second))),
+]
+# Stan has no length of one number.
+called_cells(cells) = [
+    called_line(:inner, :(count_in(pred[2], a * eta[i])), of_cells(cells, (p, d, a) -> length(p[2]) * a .* d.eta)),
+    called_line(:own, :(count_in(pred[i], a * eta[i])), of_cells(cells, (p, d, a) -> length.(p) .* a .* d.eta)),
+]
+called_sums(cells) = [
+    called_line(:total, :(sum_in(pred, eta[i])), of_cells(cells, (p, d, _) -> reduce(vcat, [e .* sum(p) for e in d.eta]));
+        location=:(reduce(vcat, total))),
+    called_line(:average, :(mean_in(pred[idx])), of_cells(cells, (p, d, _) -> reduce(vcat, [mean(p[d.idx]) for _ in d.eta]));
+        location=:(reduce(vcat, average))),
+]
+for shape in (:numbers, :equal_width, :varying_width)
+    cell, cells = SHAPES[shape]
+    @stestset "a component called in a cell reads cells: $shape" begin
+        lines = [called(cells); shape === :numbers ? [] : called_cells(cells); shape === :varying_width ? [] : called_sums(cells)]
+        for (name, backend) in pairs(BACKENDS)
+            @testset "$name" begin
+                @test differences(backend, lines, plate(cell), (; PLATE..., which=[2, 3, 1])) == String[]
+            end
+        end
+    end
+end
+
+# Names that a cell binds itself, and the entries of matrix cells in Julia's order.
+half_sum(x; pred) = x + sum(sum, pred) / 2
+@stestset "a cell's own names, keywords and matrix cells" begin
+    cell, cells = SHAPES.equal_width
+    lines = [
+        cell_line(:shadowed, :(sum(pred * eta[i] for pred in eta)), :eta, (d, _) -> [sum(d.eta) * e for e in d.eta]),
+        cell_line(:keyword, :(half_sum(eta[i]; pred)), :eta,
+            of_cells(cells, (p, d, _) -> [half_sum(e; pred=p) for e in d.eta])),
+    ]
+    matrix_cell, matrices = SHAPES.matrices
+    third = cell_line(:third, :(reduce(vcat, pred)[3] + eta[i]), :eta,
+        of_cells(matrices, (p, d, _) -> reduce(vcat, p)[3] .+ d.eta))
+    @test differences(BACKENDS.RKBRMI, lines, plate(cell), PLATE) == String[]
+    @test agreement(BACKENDS.RKBRMI, [third], plate(matrix_cell), PLATE) === true
+    for (l, c) in ((lines[1], cell), (lines[2], cell), (third, matrix_cell))
+        result = agreement(BACKENDS.SBBRMI, [l], plate(c), PLATE)
+        @test result === true || startswith(result, "refused: ")
     end
 end
 
@@ -322,8 +416,9 @@ const MASK_LINES = [
     line(:(reduce(vcat, pred[mask])), (d, a) -> reduce(vcat, preds(d, a)[d.mask]));
     line(:(a .* D[entries]), (d, a) -> a .* d.D[d.entries]);
     line(:(D[mask, :] * [a, 1.0]), (d, a) -> d.D[d.mask, :] * [a, 1.0]);
-    line(:(a .* x[mask .& other]), (d, a) -> a .* d.x[d.mask .& d.other]);
-    line(:(a .* x[.!drop]), (d, a) -> a .* d.x[.!d.drop]);
+    line(:(a .* x[both]), (d, a) -> a .* d.x[d.mask .& d.other], :(both = mask .& other));
+    line(:(a .* x[kept]), (d, a) -> a .* d.x[.!d.drop], :(kept = .!drop));
+    line(:(a .* x[mask .== 1]), (d, a) -> a .* d.x[d.mask .== 1]);
     line(:(a .* x .* mask), (d, a) -> a .* d.x .* d.mask);
     cell_line(:counted, :(length(pred[mask]) * a + eta[i]), :eta, (d, a) -> count(d.mask) * a .+ d.eta);
     cell_line(:column, :(sum(D[mask, 2]) * a + eta[i]), :eta, (d, a) -> sum(d.D[d.mask, 2]) * a .+ d.eta)
@@ -336,6 +431,36 @@ for set in keys(MASKS)
         for backend in BACKENDS
             @test differences(backend, masked_lines(:(findall(mask))), MASKED_PLATES, data) == String[]
         end
+        # Combined inside the index, a mask is Julia's or refused.
+        for backend in BACKENDS, l in (line(:(a .* x[mask .& other]), (d, a) -> a .* d.x[d.mask .& d.other]),
+                line(:(a .* x[.!drop]), (d, a) -> a .* d.x[.!d.drop]),
+                line(:(a .* D[mask .== 1, 2]), (d, a) -> a .* d.D[d.mask .== 1, 2]))
+            result = agreement(backend, [l], (), data)
+            @test result === true || startswith(result, "refused: ")
+        end
+    end
+end
+
+# A column or a row of a true/false matrix, and a cell's part of a ragged column.
+const FLAG_LINES = [
+    line(:(a .* x[flags[:, 1]]), (d, a) -> a .* d.x[d.flags[:, 1]]),
+    line(:(sum(pred[flags[:, 2]])), (d, a) -> sum(preds(d, a)[d.flags[:, 2]])),
+    line(:(a .* D[flags[:, 1], 2]), (d, a) -> a .* d.D[d.flags[:, 1], 2]),
+    cell_line(:columns, :(sum(x[flags[:, k[i]]]) * a + eta[i]), :eta,
+        (d, a) -> [sum(d.x[d.flags[:, d.k[i]]]) * a + d.eta[i] for i in 1:3]),
+    cell_line(:rows, :(sum(z[flags[i, :]]) * a), :eta, (d, a) -> [sum(d.z[d.flags[i, :]]) * a for i in 1:3]),
+    cell_line(:kept, :(sum(t[i][keep[i]]) * a), :eta, (d, a) -> [sum(d.t[i][d.keep[i]]) * a for i in 1:3]),
+]
+for (set, flags, keep) in ((:every, trues(3, 2), [trues(3), trues(2), trues(2)]),
+        (:some, Bool[1 0; 0 1; 1 1], [Bool[1, 0, 1], Bool[0, 1], Bool[1, 1]]))
+    @stestset "a true/false matrix or ragged column selects the true entries: $set" begin
+        data = (; MASKED..., flags=Matrix(flags), keep=Vector{Bool}.(keep), k=[1, 2, 1], z=[3.0, -1.0])
+        for backend in BACKENDS, l in FLAG_LINES
+            result = agreement(backend, [l], MASKED_PLATES, data)
+            println(rpad("FLAG $set $(l.location)", 40), result === true ? "same" : replace(result, '\n' => ' '))
+            @test result === true || startswith(result, "refused: ")
+        end
+        @test differences(BACKENDS.SBBRMI, FLAG_LINES, MASKED_PLATES, data) == String[]
     end
 end
 

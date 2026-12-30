@@ -1423,6 +1423,8 @@ Base.@nospecializeinfer function _brm_check_julia_values(@nospecialize(brmi::BRM
         refused = filter(issue -> issue.kind === :refused || issue.kind === :law, state.issues)
         isempty(refused) || throw(ArgumentError(_brm_julia_message(refused, locations)))
     end
+    backend === :none || _brm_check_matrix_slices(
+        zip(first.(entries), resolved), state.cells, state.probe)
     if backend !== :none && !isnothing(state.cells)
         read = Any[key => op for ((key, _), op) in zip(entries, resolved)]
         marked = _brm_mark_cells(read, state.cells, state.probe, backend === :stan, returned)

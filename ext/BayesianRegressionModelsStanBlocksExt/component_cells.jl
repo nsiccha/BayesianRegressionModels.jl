@@ -2,8 +2,8 @@
 
 # One cell's call of a component, compiled with the enclosing model's scalar
 # data (`captures`) at its values and every other input symbolic.
-function _sb_component_cell_fit(component, call, scope::Module, captures)
-    rhs = _brm_component_cell_ir(component, call, scope, captures)
+function _sb_component_cell_fit(component, call, scope::Module, captures, outputs=())
+    rhs = _brm_component_cell_ir(component, call, scope, captures, outputs)
     instance, formals = _brm_separate_component_inputs(component,
         _brm_component_instance(component, rhs))
     compiled = SBBRMI(instance; mod=component.scope, total_groups=(),
@@ -18,7 +18,8 @@ end
 # itself has no name.
 function _sb_component_cell_call(component, call, scope::_SBCellScope, lhs)
     (; data, captures, plate) = scope
-    (; rhs, compiled, formals) = _sb_component_cell_fit(component, call, scope.mod, captures)
+    (; rhs, compiled, formals) = _sb_component_cell_fit(component, call, scope.mod, captures,
+        scope.outputs)
     body = Expr(:block, compiled.model.model.args..., _sb_component_return(component))
     read = _sb_component_reads(compiled, body)
     inputs = Any[Expr(:kw, input, _sb_scalar_expr(value, data))

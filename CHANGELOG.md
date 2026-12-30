@@ -17,12 +17,17 @@ instead of failing at run time.
 Several of these repairs change results that earlier versions gave without a message.
 Look for "Check" and "Repeat".
 
-- SBBRMI: a true/false data column as an index, `x[mask]`, selects the entries that
-  are `true`, as in Julia. Stan read `mask` as the positions 1 and 0. When every
-  entry was `true`, it silently used the first entry each time. With a `false`, the
-  model could stop with an error. **Check fits of a model with such an index,
-  above all when it left out no row.** `mask` needs one entry per entry or cell of
-  what it indexes, also in new data. A list of positions and `a .* mask` were right.
+- SBBRMI: a true/false index, `x[mask]`, selects the entries that are `true`, as in
+  Julia. This also holds for the cells of a plate output, `pred[mask]`, and for one
+  axis of a matrix, `D[mask, 2]`. Stan read `mask` as the positions 1 and 0. When
+  every entry was `true`, it silently used the first entry, cell or row each time.
+  With a `false`, `length(pred[mask])` counted every cell, `mean(pred[mask])` could
+  be wrong too, and most other models stopped with an error. **Check fits of a
+  model with such an index, above all when it left out no row.** `mask` needs one
+  entry per item of what it indexes, also in new data. It can be a data column, a
+  column or row of a matrix, `x[flags[:, 1]]`, or a cell's part of a ragged column,
+  `t[i][keep[i]]`. A list of positions and `a .* mask` were right. RKBRMI does not
+  take most of these lines. Both backends take `x[findall(mask)]`.
 - SBBRMI: a model without its response now has the same prior as the fitted model
   when a standard deviation's prior gives probability to values below zero and
   one of its arguments is a model parameter:
@@ -38,8 +43,9 @@ Look for "Check" and "Repeat".
 
   For a term with one standard deviation, such as `sd(mu, gp(x))`, prior draws from
   a `truncated` prior could even be negative, also when its arguments are constants
-  or data. They now stay above zero. Fits do not change. Repeat prior draws and
-  prior predictive checks of a model with such a prior.
+  or data. The same holds for a term with one length scale per axis (`iso=false`).
+  They now stay above zero. Fits do not change. Repeat prior draws and prior
+  predictive checks of a model with such a prior.
 - SBBRMI: `length(pred)` and `mean(pred)` of a `@plate` output count and average
   its cells, as in Julia and RKBRMI. When the cells were vectors, SBBRMI counted
   and averaged the numbers in all of them. This also holds for `pred[idx]` with a
@@ -57,6 +63,12 @@ Look for "Check" and "Repeat".
   them, here and for `sum(pred)`, `mean(pred)`, `maximum(pred)` and `size(pred, 1)`
   in RKBRMI. Check fits of a model that reads a whole plate output in a cell.
   `pred[i]` and `pred[2]` were right.
+
+  A component that the cell calls with such an output, `n ~ f(pred, a)`, or with
+  `length(pred)`, now gets the cells or their number too. Check these fits as well.
+- RKBRMI: `reduce(vcat, pred)[3]` in a cell reads Julia's entry when the cells of
+  `pred` are matrices. It took the entries of one cell after the other. Check fits
+  of a model with such a line.
 - SBBRMI refuses `std(pred)` and `prod(pred)` when the cells of the output are
   vectors. It applied them to the numbers of all cells together, so check fits of
   a model with such a line. For these and other Julia functions it has no code for,
@@ -67,8 +79,9 @@ Look for "Check" and "Repeat".
   computes gave rows 2 and 3, so check fits of a model with such a line.
 - RKBRMI and SBBRMI refuse `B[i]` in `@plate for i in …` when `B` is a matrix. In
   Julia that is one number, counted by column, and RKBRMI gave the cell row `i` of a
-  matrix that the model computes. Write `B[i, 1]` for a number or `B[i, :]` for a
-  row. Check fits of a model with such a line.
+  matrix that the model computes, as SBBRMI did where every plate only observes.
+  Write `B[i, 1]` for a number or `B[i, :]` for a row. Check fits of a model with
+  such a line.
 - **StanBlocks 0.2.168 is required** (from 0.2.133). StanBlocks 0.2.135 to 0.2.168
   also repair functions you write with `@deffun` that gave a wrong density without a
   message, among them functions that take or make closures and functions that write
