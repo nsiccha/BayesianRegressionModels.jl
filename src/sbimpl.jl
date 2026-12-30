@@ -75,7 +75,7 @@ function _sb_stable_fingerprint(s::AbstractString)
     string(h, base=16)
 end
 
-function _sb_vector_prior_parts(priors; positive::Bool=true)
+function _sb_vector_prior_parts(priors; positive::Bool=true, mod::Module=Main)
     isempty(priors) && error("sbimpl: a vector prior requires at least one element")
     calls, actuals, shape, argkinds = Any[], Any[], Any[], Symbol[]
     nextarg = 0
@@ -85,6 +85,9 @@ function _sb_vector_prior_parts(priors; positive::Bool=true)
         _sb_emit_prior!(emitted, :x, getf(prior), prior) || error(
             "sbimpl: vector prior `$(getf(prior))` has no Stan translation")
         rhs = only(emitted).args[3]
+        # A `truncated` law passes its family as an argument, which the generated
+        # family takes as a value: the caller's own family, not its name.
+        getf(prior) === truncated && (rhs = _sb_caller_prior_call(rhs, mod, "vector-prior"))
         parameters = findfirst(a -> a isa Expr && a.head === :parameters, rhs.args)
         bounds = Dict{Symbol,Float64}()
         if !isnothing(parameters)
@@ -129,12 +132,13 @@ function _sb_vector_prior_parts(priors; positive::Bool=true)
 end
 
 function _sb_vector_prior_selector(dist::Symbol, mod::Module)
-    # A Symbol head names a family TOKEN. StanBlocks builtins keep precedence;
+    # A Symbol head names a family TOKEN. StanBlocks builtins keep precedence,
+    # which its Julia functions do not have (`_sb_is_slic_builtin`);
     # a consumer-registered `@deffun` family resolves in the model module (the
     # same builtin -> mod -> Main chain `forward!` uses when the emitted model
     # is traced). Looking ONLY in StanBlocks made every custom family crash at
     # lowering time with `UndefVarError: <family> not defined`.
-    token = _brm_stan_token(dist)
+    token = _sb_is_slic_builtin(dist) ? _brm_stan_token(dist) : nothing
     token === nothing ? _sb_module_family(dist, mod, "vector-prior") : token
 end
 _sb_vector_prior_selector(dist, _mod) = dist
@@ -239,12 +243,12 @@ function _sb_vector_prior_statement(lhs, target::Symbol, priors, nvalue;
         if family isa Symbol &&
            _brm_distribution_shape(first(priors)) ==
                (Distributions.Univariate, Distributions.Continuous) &&
-           (_brm_stan_token(family) !== nothing || isdefined(scope, family))
+           (_sb_is_slic_builtin(family) || isdefined(scope, family))
             direct = _sb_direct_vector_prior(target, first(priors), nvalue; positive)
             isnothing(direct) || return direct
         end
     end
-    native = _sb_native_vector_prior(target, priors, nvalue; positive, declaration, matrix_inputs)
+    native = _sb_native_vector_prior(target, priors, nvalue; positive, mod, declaration, matrix_inputs)
     isnothing(native) || (!vcat && _sb_is_vcat_prior(native.statement)) || return native
     family, args = _sb_vector_prior_family(priors; positive, mod)
     # Intrinsic bounds belong to the value family, including when this
@@ -2260,12 +2264,16 @@ end
 
 # Emitted-RHS value references: the bare Symbols in argument positions, as
 # opposed to bare literals. Call heads and keyword names are skipped — only
-# argument positions count.
+# argument positions count. The family a `truncated` prior passes as its call's
+# first argument is no value either (`_sb_truncated_family_index`).
 _sb_plan_value_refs!(out, x::Symbol) = push!(out, x)
 _sb_plan_value_refs!(out, ::QuoteNode) = out
 function _sb_plan_value_refs!(out, x::Expr)
-    args = x.head === :call || x.head === :kw ? x.args[2:end] : x.args
-    foreach(a -> _sb_plan_value_refs!(out, a), args)
+    first_value = x.head === :call || x.head === :kw ? 2 : 1
+    family = _sb_truncated_family_index(x)
+    for i in first_value:length(x.args)
+        i === family || _sb_plan_value_refs!(out, x.args[i])
+    end
     out
 end
 _sb_plan_value_refs!(out, x::AbstractVector) =
@@ -2276,7 +2284,7 @@ _sb_plan_value_refs(x) = _sb_plan_value_refs!(Set{Symbol}(), x)
 _sb_plan_obs_shaped(rhs) = false
 _sb_plan_obs_shaped(rhs::Expr) =
     rhs.head === :call && length(rhs.args) >= 2 &&
-    !isempty(_sb_plan_value_refs(rhs.args[2:end]))
+    !isempty(_sb_plan_value_refs(rhs))
 
 # Formula keys whose unbound top-level `~` may classify as an observation.
 # Two shapes are parameter priors rather than omitted responses:
@@ -2358,7 +2366,9 @@ function _sb_plan_bounded_refs(rhs, varying)
     refs = Set{Symbol}()
     law = _sb_plan_unrestricted(rhs)
     Meta.isexpr(law, :call) || return _sb_plan_value_refs!(refs, law)
-    for arg in law.args[2:end], kw in (Meta.isexpr(arg, :parameters) ? arg.args : (arg,))
+    family = _sb_truncated_family_index(law)
+    for (i, arg) in enumerate(law.args), kw in (Meta.isexpr(arg, :parameters) ? arg.args : (arg,))
+        (i == 1 || i === family) && continue
         if Meta.isexpr(kw, :kw) && kw.args[1] in (:lower, :upper)
             union!(refs, setdiff!(_sb_plan_value_refs(kw.args[2]), varying))
         else
@@ -6791,7 +6801,7 @@ function _sb_linear_predictor!(stmts, data, target::Symbol, rhs;
                     brmi_key, nothing))
                 hs_spec = data[_SB_HS_PLANS_KEY][brmi_key]
                 _sb_emit_horseshoe_popefs!(stmts, data, brmi_key, X_name, pop_name,
-                    length(col_exprs), hs_spec, overrides)
+                    length(col_exprs), hs_spec, overrides; mod)
             elseif isnothing(overrides)
                 push!(stmts, :($pop_name ~ popefs(; X=$X_name)))
             else
@@ -7548,10 +7558,11 @@ function _sb_hyper_inputs!(data, plans, stem, group, idx_key)
     inputs
 end
 
-function _sb_hyper_prior_stmt(lhs, prior, spelling; positive)
+function _sb_hyper_prior_stmt(lhs, prior, plan; positive)
     spec = (; expression=prior, family=getf(prior), arguments=getargs(prior),
         keywords=getkwargs(prior))
-    _sb_gp_prior_stmt(lhs, _sb_gp_scale_prior(spec, spelling; positive))
+    _sb_gp_prior_stmt(lhs,
+        (; _sb_gp_scale_prior(spec, plan.spelling; positive)..., plan.mod))
 end
 
 function _sb_hyper_param_stmts!(body, hyper, plan)
@@ -7574,12 +7585,12 @@ function _sb_hyper_param_stmts!(body, hyper, plan)
         beta = _sb_hyper_slope(hyper, column)
         prior = get(plan.slope_priors, column, nothing)
         push!(body, isnothing(prior) ? :($beta ~ normal(0., 1.)) :
-            _sb_hyper_prior_stmt(beta, prior, plan.spelling; positive=false))
+            _sb_hyper_prior_stmt(beta, prior, plan; positive=false))
         push!(parts, :($beta * $(_sb_hyper_column(column))))
     end
     if !isempty(plan.ranefs)
         push!(body, isnothing(plan.sd_prior) ? :($(nm.sd) ~ normal(0., 1.; lower=0.)) :
-            _sb_hyper_prior_stmt(nm.sd, plan.sd_prior, plan.spelling; positive=true))
+            _sb_hyper_prior_stmt(nm.sd, plan.sd_prior, plan; positive=true))
         push!(body, :($(nm.z) ~ std_normal(; n=G)))
         push!(body, :($(nm.r) = $(nm.sd) * $(nm.z)))
         push!(parts, nm.r)
@@ -7702,13 +7713,12 @@ _sb_term_slot_config(::Val{:length_scale}, entry) = merge(
     (; spelling=_sb_term_prior_spelling(entry)))
 _sb_term_slot_config(::Val{:simplex}, entry) =
     (; spec=entry.spec, prior=entry.spec.expression)
-# The simplex prior of `mo`/`mo1` replaces a statement of a BRM-owned submodel,
-# which is traced in BRM's module. The configuration therefore carries the
-# model's module, where a caller's custom family is defined
-# (`_sb_caller_simplex_family`). It reaches every route a monotonic term takes:
-# the direct `mo1`, the population `mo` and the `mo` of a random-effects block.
-_sb_term_slot_config(slot::Val, entry, _mod::Module) = _sb_term_slot_config(slot, entry)
-_sb_term_slot_config(slot::Val{:simplex}, entry, mod::Module) =
+# A term prior replaces a statement of a BRM-owned submodel, which is traced in
+# BRM's module. The configuration therefore carries the model's module, where a
+# caller's custom family is defined (`_sb_caller_prior_call`). It reaches every
+# route a term takes, as the direct `mo1`, the population `mo` and the `mo` of a
+# random-effects block do.
+_sb_term_slot_config(slot::Val, entry, mod::Module) =
     (; _sb_term_slot_config(slot, entry)..., mod)
 _sb_term_slot_config(::Val{:latent}, entry) = (; prior=entry.spec.expression)
 
@@ -7742,7 +7752,7 @@ function _sb_term_entry_config(slot::Val, entry, hyper_intercept::Bool, mod::Mod
             derived=entry.spec.expression.expression, spelling, slot=_sb_slot_name(slot))
         return (; known=entry.spec.expression.value, spelling, slot=_sb_slot_name(slot))
     end
-    hyper_intercept ? _sb_hyper_intercept_scale_prior(entry) :
+    hyper_intercept ? (; _sb_hyper_intercept_scale_prior(entry)..., mod) :
         _sb_term_slot_config(slot, entry, mod)
 end
 
@@ -8108,7 +8118,9 @@ function _sb_gp_prior_stmt(lhs, cfg)
         "sbimpl: term prior `$(getf(cfg.prior))` has no Stan translation; " *
         "add a backend-local mapping or specialized `_sb_emit_prior!` method")
     stmt = _sb_apply_prior_bounds!(only(stmts), cfg.prior; lower=cfg.lower, upper=cfg.upper)
-    stmt.args[3] = _sb_bind_prior_references(stmt.args[3], _sb_prior_references(cfg.prior))
+    stmt.args[3] = _sb_bind_prior_references(
+        _sb_caller_prior_call(stmt.args[3], cfg.mod, "term-prior"),
+        _sb_prior_references(cfg.prior))
     _sb_restricted_prior!(stmt)
 end
 
@@ -10061,7 +10073,7 @@ end
 
 
 function _sb_emit_horseshoe_popefs!(stmts, data, target, X_name, pop_name,
-        n_cols, specs, overrides)
+        n_cols, specs, overrides; mod::Module)
     n_cols == length(specs.labels) || error(
         "sbimpl: internal horseshoe alignment error for `$target`: " *
         "$(length(specs.labels)) population labels for $n_cols design columns")
@@ -10069,7 +10081,7 @@ function _sb_emit_horseshoe_popefs!(stmts, data, target, X_name, pop_name,
         "sbimpl: internal horseshoe alignment error for `$target`: " *
         "$(length(overrides)) priors for $(length(specs.labels)) " *
         "population labels")
-    model = _sb_horseshoe_popefs_model(specs, overrides)
+    model = _sb_horseshoe_popefs_model(specs, overrides; mod)
     # A scale held in a data field is an input of the submodel.
     fields = Dict{Symbol,Any}(scale.name => scale.value
         for spec in specs.hs if !isnothing(spec) for scale in spec if scale isa NamedTuple)

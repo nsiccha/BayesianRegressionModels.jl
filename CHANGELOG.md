@@ -12,6 +12,39 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.200
+
+- `SBBRMI(brmi; mod)` takes a custom Stan family in these priors from `mod`,
+  the model's module:
+  - a parameter of a `gp`, `hsgp`, `rw`, `dar`, `cdar`, `car`, `gmrf` or `me`
+    term;
+  - the intercept, slope and group priors of a formula for a length scale or
+    standard deviation;
+  - the standard deviation of a smooth inside a group, as in `(1 + s(x) | g)`;
+  - a coefficient, when another coefficient of the same predictor has a
+    `Horseshoe` prior;
+  - a coefficient or a standard deviation of a group or smooth, when the family
+    has the name of a Julia function of StanBlocks, such as `stanc_check`.
+
+  Before BRM 0.3.200 the family was looked up in BRM and then in `Main`. If
+  `Main` had a family of the same name, SBBRMI silently used that one, and the
+  fit had the wrong prior. Otherwise the model failed to build. BRM 0.3.196
+  fixed the same fault for `mo` and `mo1`.
+  **Check past fits** that set such a prior from a module other than `Main`.
+  Refit if `Main` defined a different family with the same name.
+- `truncated(my_prior(...); lower, upper)` accepts a custom Stan family as the
+  prior of a parameter, a term, a coefficient or a group's standard deviation.
+  It stopped with `UndefVarError` before. A lower bound alone needs the
+  family's `_lccdf`. An upper bound, or both, needs its `_lcdf`.
+- A model without its response builds when a smooth term's or a group's
+  standard deviation has a custom Stan prior from a module other than `Main`.
+  It stopped with "Could not find _sb_lower_conditioning_rng". The same now
+  holds for a `truncated` prior on a coefficient or on one of these standard
+  deviations, whether its family is custom or one of Stan's. To draw a
+  bounded prior, which every prior on a scale is, StanBlocks needs the family's
+  `_lcdf`, or its `_lccdf` for a lower bound alone. If a function is missing,
+  building the Stan code stops with an error that names it.
+
 ## 0.3.199
 
 - **Breaking:** a dot on a `@plate` output whose cells hold vectors runs over

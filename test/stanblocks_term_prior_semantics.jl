@@ -4,6 +4,7 @@ using Distributions
 using LogDensityProblems
 using Statistics
 using StanBlocks
+import SelectedInversion  # builds the `car` term
 
 const BRM = BayesianRegressionModels
 const BS = StanBlocks.BridgeStan
@@ -300,6 +301,228 @@ end
             end
         end
     end
+end
+
+# Every other term prior also enters a submodel BRM owns: a length scale, a
+# standard deviation, an autocorrelation, a mixing weight, a latent covariate,
+# the slope and group priors of a hyper-predictor, and a coefficient beside a
+# `Horseshoe`. Two consumer modules define a family of one name at different
+# locations; each prior has its own argument, so the emitted code shows which
+# statement took which family. One more family is named as StanBlocks' Julia
+# function `stanc_check`, which is no builtin.
+scale_family(location) = quote
+    @deffun begin
+        @lpxf stanc_check_lpdf(y::real, a::real)::real = lognormal_lpdf(y, $location, a)
+        stanc_check_lccdf(y::real, a::real)::real = lognormal_lccdf(y, $location, a)
+        stanc_check_rng(a::real)::real = lognormal_rng($location, a)
+        @lpxf shared_scale_lpdf(y::real, a::real)::real = lognormal_lpdf(y, $location, a)
+        shared_scale_lcdf(y::real, a::real)::real = lognormal_lcdf(y, $location, a)
+        shared_scale_lccdf(y::real, a::real)::real = lognormal_lccdf(y, $location, a)
+        shared_scale_rng(a::real)::real = lognormal_rng($location, a)
+        shared_scale_lpdf(y::vector[n], a::real)::real = lognormal_lpdf(y, $location, a)
+        shared_scale_rng(vector[n], a::real)::vector[n] = begin
+            out::vector[n]
+            for i in 1:n
+                out[i] = lognormal_rng($location, a)
+            end
+            out
+        end
+    end
+end
+function scale_consumer(name, location)
+    consumer = Module(name)
+    Core.eval(consumer, :(using BayesianRegressionModels, Distributions))
+    Core.eval(consumer, :(import StanBlocks: @deffun, @lpxf))
+    Core.eval(consumer, scale_family(location))
+    Core.eval(consumer, quote
+        shared_scale_prior(a) = LogNormal(0, a)
+        BayesianRegressionModels.brm_distribution_type(::typeof(shared_scale_prior)) = LogNormal
+        BayesianRegressionModels._sb_stan_dist_name(::typeof(shared_scale_prior)) = :shared_scale
+        stanc_check_scale_prior(a) = LogNormal(0, a)
+        BayesianRegressionModels.brm_distribution_type(::typeof(stanc_check_scale_prior)) = LogNormal
+        BayesianRegressionModels._sb_stan_dist_name(::typeof(stanc_check_scale_prior)) = :stanc_check
+        unknown_scale_prior(a) = LogNormal(0, a)
+        BayesianRegressionModels.brm_distribution_type(::typeof(unknown_scale_prior)) = LogNormal
+        BayesianRegressionModels._sb_stan_dist_name(::typeof(unknown_scale_prior)) = :unknown_scale
+        smooth = @brm begin
+            y .~ Normal.(mu, tau)
+            tau ~ truncated(shared_scale_prior(1.01); lower=0.1)
+            mu ~ gp(x) + hsgp(u; k=4) + me(w, 0.5)
+            length_scale(mu, gp(x)) ~ shared_scale_prior(1.02)
+            sd(mu, gp(x)) ~ shared_scale_prior(1.03)
+            length_scale(mu, hsgp(u)) ~ shared_scale_prior(1.04)
+            sd(mu, hsgp(u)) ~ shared_scale_prior(1.05)
+            latent(mu, me(w, 0.5)) ~ shared_scale_prior(1.06)
+        end
+        hyper = @brm begin
+            y .~ Normal.(mu, 1)
+            mu ~ hsgp(u; k=4, by=g)
+            log(length_scale(mu, hsgp(u))) ~ 1 + z + (1 | g)
+            length_scale(mu, hsgp(u)) ~ shared_scale_prior(1.01)
+            effect(length_scale(mu, hsgp(u)), z) ~ shared_scale_prior(1.02)
+            sd(length_scale(mu, hsgp(u)), g) ~ shared_scale_prior(1.03)
+            sd(mu, hsgp(u)) ~ shared_scale_prior(1.04)
+        end
+        # Coefficients and the standard deviations of smooths and groups take a
+        # generated family, traced in the module of the family it calls.
+        vectors = @brm begin
+            y .~ Normal.(mu, 1)
+            mu ~ 1 + x + w + s(u) + s(t) + (1 | g) + (1 | shared | patch) + (1 | area)
+            effect(mu, x) ~ shared_scale_prior(1.01)
+            effect(mu, w) ~ truncated(shared_scale_prior(1.02); lower=0.1)
+            sd(mu, s(u)) ~ shared_scale_prior(1.03)
+            sd(mu, s(t)) ~ truncated(shared_scale_prior(1.04); lower=0.1)
+            sd(mu, g) ~ shared_scale_prior(1.05)
+            sd(:, shared) ~ truncated(shared_scale_prior(1.06); lower=0.1)
+            sd(mu, area) ~ truncated(Normal(0, 1.07); lower=0.1)
+            unread ~ truncated(shared_scale_prior(1.08); lower=0.1)
+        end
+        # The population's smooth and the group's take one prior.
+        grouped = @brm begin
+            y .~ Normal.(mu, 1)
+            mu ~ 1 + s(u) + (1 + s(u) | g)
+            sd(mu, s(u)) ~ shared_scale_prior(1.01)
+        end
+        horseshoe = @brm begin
+            y .~ Normal.(mu, 1)
+            mu ~ 1 + x + w
+            effect(mu, x) ~ Horseshoe()
+            effect(mu, w) ~ shared_scale_prior(1.01)
+        end
+        # A parameter named as the family, and a family named as a Julia
+        # function, passed by a `truncated` prior and called by a plain one.
+        names = @brm begin
+            shared_scale ~ Exponential(1)
+            y .~ Normal.(mu, 1)
+            mu ~ 1 + rw(t) + dar(t) + (1 | g)
+            sd(mu, rw(t)) ~ truncated(shared_scale_prior(shared_scale); lower=0.1)
+            sd(mu, dar(t)) ~ truncated(stanc_check_scale_prior(1.01); lower=0.1)
+            sd(mu, g) ~ stanc_check_scale_prior(1.02)
+        end
+        walks = @brm begin
+            y .~ Normal.(mu, 1)
+            mu ~ 1 + rw(t) + dar(t) + cdar(week; by=patch) +
+                car(area; edges=(from, to), type=:bym2) +
+                gmrf((east, north), time; mesh=(vertices=xy, cells=triangles))
+            sd(mu, rw(t)) ~ truncated(shared_scale_prior(1.01); lower=0.1)
+            sd(mu, dar(t)) ~ shared_scale_prior(1.02)
+            ar(mu, dar(t)) ~ shared_scale_prior(1.03)
+            sd(mu, cdar(week)) ~ shared_scale_prior(1.04)
+            ar(mu, cdar(week)) ~ shared_scale_prior(1.05)
+            sd(mu, car(area)) ~ shared_scale_prior(1.06)
+            mixing(mu, car(area)) ~ shared_scale_prior(1.07)
+            sd(mu, gmrf((east, north), time)) ~ shared_scale_prior(1.08)
+            length_scale(mu, gmrf((east, north), time), space) ~ shared_scale_prior(1.09)
+            length_scale(mu, gmrf((east, north), time), time) ~ shared_scale_prior(1.11)
+        end
+        walk = @brm begin
+            y .~ Normal.(mu, 1)
+            mu ~ 0 + x + rw(t)
+            effect(mu, x) ~ truncated(shared_scale_prior(0.5), 1.0, 3.0)
+            sd(mu, rw(t)) ~ shared_scale_prior(0.5)
+        end
+        unknown = @brm begin
+            y .~ Normal.(mu, 1)
+            mu ~ rw(t)
+            sd(mu, rw(t)) ~ unknown_scale_prior(0.5)
+        end
+        build(builder, data) = SBBRMI(builder(data); mod=@__MODULE__)
+    end)
+    consumer
+end
+const LOW_SCALE = scale_consumer(:BRMLowScale, 0.25)
+const HIGH_SCALE = scale_consumer(:BRMHighScale, 0.75)
+
+@testset "a custom scale family comes from the model's module" begin
+    n = 12
+    data = (; x=collect(range(-1.0, 1.0; length=n)), u=cos.(1:n), w=1 .+ sin.(1:n), t=1:n,
+        z=repeat([-1.0, 0.0, 1.0]; inner=4), g=repeat(1:3; inner=4),
+        week=repeat(1:4; inner=3), patch=repeat(["a", "b", "c"]; outer=4),
+        area=repeat(1:4; inner=3), from=[1, 2, 3], to=[2, 3, 4],
+        east=repeat([0.2, 0.7, 0.4]; outer=4), north=repeat([0.3, 0.6, 0.8]; outer=4),
+        time=repeat([0.0, 1.0]; inner=6),
+        xy=[0.0 0.0; 1.0 0.0; 1.0 1.0; 0.0 1.0], triangles=[1 2 3; 1 3 4])
+    fitted_data = merge(data, (; y=sin.(1:n)))
+    consumers = (LOW_SCALE => 0.25, HIGH_SCALE => 0.75)
+    # A family of the same name in `Main` changes nothing for these modules.
+    Core.eval(Main, :(import StanBlocks: @deffun, @lpxf))
+    Core.eval(Main, scale_family(99.0))
+    # The arguments in the statements that call the family, and the locations its
+    # functions pass to `lognormal`. No prior here keeps a `lognormal` default.
+    arguments(code) = Set(parse(Float64, m.match) for statement in eachsplit(code, ';')
+        if occursin(r"shared_scale|stanc_check|brm_vector_prior", statement)
+        for m in eachmatch(r"\b1\.\d\d\b", statement))
+    locations(code) = Set(parse(Float64, m[1]) for m in
+        eachmatch(r"lognormal_(?:lpdf|rng|lcdf|lccdf)\((?:y \| )?(\d+\.\d+)", code))
+    fitted_code(consumer, name) =
+        StanBlocks.stan_code(consumer.build(getfield(consumer, name), fitted_data))
+    prior_code(consumer, name) =
+        StanBlocks.stan_code(consumer.build(getfield(consumer, name), data))
+    models = (smooth=1.01:0.01:1.06, hyper=1.01:0.01:1.04, walks=[1.01:0.01:1.09; 1.11],
+        vectors=1.01:0.01:1.08, horseshoe=[1.01], names=[1.01, 1.02],
+        grouped=[1.01])
+    @testset "$name of $(nameof(consumer)), $code_of" for (consumer, location) in consumers,
+            (name, expected) in pairs(models), code_of in (fitted_code, prior_code)
+        code = code_of(consumer, name)
+        @test arguments(code) == Set(round.(expected; digits=2))
+        @test locations(code) == Set(location)
+        @test StanBlocks.stanc_check(code; warn_pedantic=false).ok
+    end
+    # A replay keeps the family, and so does the printed configuration. The
+    # submodel of a length-scale formula has no name to print, so `hyper` does
+    # not read back.
+    for name in (:smooth, :walks)
+        fitted_sb = LOW_SCALE.build(getfield(LOW_SCALE, name), fitted_data)
+        code = StanBlocks.stan_code(fitted_sb)
+        @test StanBlocks.stan_code(reprocess(fitted_sb, fitted_data)) == code
+        @test StanBlocks.stan_code(displayed_model(fitted_sb, LOW_SCALE)) == code
+    end
+    @test_throws "term-prior family `unknown_scale` is not defined in StanBlocks, the model module `$(LOW_SCALE)`" LOW_SCALE.build(
+        LOW_SCALE.unknown, fitted_data)
+
+    # `Main` serves a module that has no such family.
+    reader = Module(:BRMScaleReader)
+    @test locations(StanBlocks.stan_code(
+        SBBRMI(LOW_SCALE.walk(fitted_data); mod=reader))) == Set(99.0)
+
+    # The family a `truncated` prior passes is no value the prior reads, so a
+    # parameter nothing reads stays one: it is no omitted observation.
+    @test only(d.role for d in generative_plan(LOW_SCALE.build(
+        LOW_SCALE.vectors, fitted_data)).declarations if d.target === :unread) === :prior
+    @test BRM._sb_plan_value_refs(Expr(:call, StanBlocks.lower_conditioning,
+        Expr(:parameters, Expr(:kw, :lower, 0.1)), :shared_scale, 0.1, :tau)) == Set([:tau])
+
+    # One compiled program per module: the density of the first, the prior draws
+    # of the second.
+    fitted = instantiate_term_semantics(LOW_SCALE.build(LOW_SCALE.walk, fitted_data))
+    names = BS.param_names(fitted.model; include_tp=true, include_gq=true)
+    raw = collect(range(-0.4, 0.5; length=LogDensityProblems.dimension(fitted)))
+    values = BS.param_constrain(fitted.model, raw; include_tp=true, include_gq=true,
+        rng=BS.StanRNG(fitted.model, 1))
+    sigma = values[only(findall(endswith("_sigma"), names))]
+    steps = values[findall(contains(r"_z\.\d+$"), names)]
+    @test length(steps) == n - 1
+    slope = values[only(findall(startswith("pop_mu_beta"), names))]
+    mean_y = slope .* data.x .+ [0.0; cumsum(sigma .* steps)]
+    @test BS.log_density(fitted.model, raw; propto=false, jacobian=false) ≈
+        logpdf(LogNormal(0.25, 0.5), sigma) + sum(logpdf.(Normal(), steps)) +
+        logpdf(truncated(LogNormal(0.25, 0.5), 1.0, 3.0), slope) +
+        sum(logpdf.(Normal.(mean_y, 1.0), fitted_data.y)) atol=1e-10
+
+    prior = instantiate_term_semantics(HIGH_SCALE.build(HIGH_SCALE.walk, data))
+    prior_names = BS.param_names(prior.model; include_tp=true, include_gq=true)
+    draws = reduce(hcat, BS.param_constrain(prior.model,
+            zeros(LogDensityProblems.dimension(prior)); include_tp=true, include_gq=true,
+            rng=BS.StanRNG(prior.model, 30_000 + i)) for i in 1:1024)
+    log_sigma = log.(draws[only(findall(endswith("_sigma"), prior_names)), :])
+    @test mean(log_sigma) ≈ 0.75 atol=0.06
+    @test std(log_sigma) ≈ 0.5 atol=0.05
+    slopes = draws[only(findall(startswith("pop_mu_beta"), prior_names)), :]
+    @test all(1.0 .<= slopes .<= 3.0)
+    # Draws of a law take a uniform position in it.
+    positions = cdf.(truncated(LogNormal(0.75, 0.5), 1.0, 3.0), slopes)
+    @test mean(positions) ≈ 1 / 2 atol=0.04
+    @test std(positions) ≈ sqrt(1 / 12) atol=0.02
 end
 
 # The printed statement alone, read back in modules that name the family differently.

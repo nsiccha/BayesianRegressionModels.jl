@@ -23,6 +23,7 @@ function _brmd_submodel_priors! end
 function _generative_plan end
 function _ranef_blocks end
 function _ranef_raw_group end
+function _sb_caller_prior_call end
 function _sb_car_submodel_expr end
 function _sb_cat_prior_model end
 function _sb_cdar_redraw! end
@@ -79,6 +80,8 @@ function _sb_single_margin_ranef end
 function _sb_stratified_ranef_submodel end
 function _sb_student_t_ranef end
 function _sb_term_sd_submodel end
+function _sb_is_slic_builtin end
+function _sb_truncated_family_index end
 function _sb_unmarked_value end
 function _sb_vector_positive_priors end
 function _sb_vector_prior_family end
