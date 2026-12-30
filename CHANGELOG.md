@@ -15,7 +15,7 @@ instead of failing at run time.
 ## 0.3.199
 
 - **Breaking:** a dot on a `@plate` output whose cells hold vectors runs over
-  the cells, as in Julia, inline or under a name. Through 0.3.198, RKBRMI and
+  the cells, as in Julia, inline or under a name. Before BRM 0.3.199, RKBRMI and
   SBBRMI could silently read the entries of all cells end to end. For example,
   after `pred[i] = v` in a plate, the following rules apply.
   - On RKBRMI, `pred .* x` multiplies cell `i` by `x[i]`. If another plate
@@ -46,7 +46,7 @@ instead of failing at run time.
   now keeps its plate cells in `rk_draw_values`. For `return (; loc)` with
   one vector `loc[s]` per subject, `v.loc[j][s]` is subject `s`'s vector
   at draw `j`, including an empty vector for a subject with no readings.
-  Through 0.3.198, `v.loc[j]` joined the readings. To recover that order
+  Before BRM 0.3.199, `v.loc[j]` joined the readings. To recover that order
   even with zero subjects, use `reduce(vcat, v.loc[j]; init=Float64[])`.
   This applies to fitted and generated draws and to replay. Scalar cells
   and fields unrelated to plate outputs keep their shapes. The low-level
@@ -76,7 +76,7 @@ instead of failing at run time.
   nothing to compute, and is not told apart. Where BRM cannot tell what a cell
   holds, a component call is refused for old fits even if the cells hold
   numbers. Draws of an SBBRMI model carry no program, so nothing refuses them.
-- **Refit affected SBBRMI models.** Through BRM 0.3.198, Stan code could
+- **Refit affected SBBRMI models.** Before BRM 0.3.199, Stan code could
   silently apply a dotted reduction to all of `v` together when a component
   returned vectors or a likelihood or prior read them directly. With the
   pinned StanBlocks 0.2.134, `length.(v)` gave the number of vectors for
