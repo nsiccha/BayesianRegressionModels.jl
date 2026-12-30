@@ -42,7 +42,15 @@ instead of failing at run time.
   `y[i] .~ Normal.(pred[i] .- offset[i], s)`.
 
   Scalar cells, explicit concatenation and formulas keep their meaning.
-  Graph queries still give an output's entries.
+- **Breaking:** on RKBRMI, a named field returned by a keyed component
+  now keeps its plate cells in `rk_draw_values`. For `return (; loc)` with
+  one vector `loc[s]` per subject, `v.loc[j][s]` is subject `s`'s vector
+  at draw `j`, including an empty vector for a subject with no readings.
+  Through 0.3.198, `v.loc[j]` joined the readings. To recover that order
+  even with zero subjects, use `reduce(vcat, v.loc[j]; init=Float64[])`.
+  This applies to fitted and generated draws and to replay. Scalar cells
+  and fields defined outside the plate keep their shapes. The low-level
+  graph binding for the local plate output still holds the joined entries.
 - In an NLME model, `q = pred` preserves the cells and their units. With
   cell lengths 1, 2, 1 and 0, `q[3]` reads unit 3's cell. The third entry of
   `reduce(vcat, pred)` belongs to unit 2. A missing value requires a known
