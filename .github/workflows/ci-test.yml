@@ -119,10 +119,4 @@ jobs:
           else
             jl+=(-J "$BRM_SYSIMAGE" --project="$RUNNER_TEMP/models" -L .github/ci/check-enzyme.jl)
           fi
-          read -ra batches <<< "$TEST_BATCHES"
-          (( ${#batches[@]} > 0 ))
-          status=0
-          for batch in "${batches[@]}"; do
-            "${jl[@]}" test/run_group.jl "$batch" || status=1
-          done
-          exit "$status"
+          exec python3 -u .github/ci/run_batches.py "${jl[@]}" test/run_group.jl
