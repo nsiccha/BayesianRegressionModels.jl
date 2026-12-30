@@ -174,6 +174,9 @@ others(cells) = [
     line(:(maximum(pred)), of_cells(cells, (p, _, _a) -> maximum(p))),
     line(:(minimum(pred)), of_cells(cells, (p, _, _a) -> minimum(p))),
     line(:(maximum(pred[idx])), of_cells(cells, (p, d, _) -> maximum(p[d.idx]))),
+    line(:(prod(pred)), of_cells(cells, (p, _, _a) -> prod(p))),
+    line(:(std(pred)), of_cells(cells, (p, _, _a) -> std(p))),
+    line(:(var(pred)), of_cells(cells, (p, _, _a) -> var(p))),
     line(:(first(pred)), of_cells(cells, (p, _, _a) -> first(p))),
     line(:(last(pred)), of_cells(cells, (p, _, _a) -> last(p))),
     line(:(pred[end]), of_cells(cells, (p, _, _a) -> p[end])),
@@ -191,8 +194,11 @@ for shape in (:numbers, :equal_width, :varying_width, :matrices)
     @stestset "another function is Julia's or refused: $shape" begin
         lines = shape === :matrices ? [others(cells)[4:7]; reads(cells)] : others(cells)
         for (name, backend) in pairs(BACKENDS), l in lines
-            value = l.julia(PLATE, 1.0)
-            value isa Number || value isa AbstractVector{<:Number} || continue
+            # Where Julia gives no location, any density is wrong: the stand-in is
+            # never reached, so the line has to be refused.
+            value = try l.julia(PLATE, 1.0) catch; nothing end
+            value isa Number || value isa AbstractVector{<:Number} ||
+                (l = (; l..., julia=(_, _) -> [1e3, 1e3]))
             result = agreement(backend, [l], plate(cell), PLATE)
             println(rpad("OTHER $name $shape $(l.location)", 60), result === true ? "same" : replace(result, '\n' => ' '))
             @test result === true || startswith(result, "refused: ")

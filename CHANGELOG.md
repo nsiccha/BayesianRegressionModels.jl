@@ -32,9 +32,10 @@ instead of failing at run time.
   its cells, as in Julia and RKBRMI. When the cells were vectors, SBBRMI counted
   and averaged the numbers in all of them. This also holds for `pred[idx]` with a
   list `idx`. Check fits of a model with such a line. `sum(pred)` was right.
-- SBBRMI refuses other Julia functions of a whole output whose cells are vectors,
-  such as `maximum(pred)`, `first(pred)` or `norm(pred)`. It applied them to the
-  numbers of all cells together. The message says what to write instead.
+- SBBRMI refuses `std(pred)` and `prod(pred)` when the cells of the output are
+  vectors. It applied them to the numbers of all cells together, so check fits of
+  a model with such a line. For these and other Julia functions it has no code for,
+  such as `maximum(pred)`, the message now says what to write instead.
 - SBBRMI: one index on a matrix, `D[2]`, counts its entries by column, as in Julia
   and RKBRMI. It can also be a list, a range or `:`. SBBRMI refused some of these
   before BRM 0.3.202.
