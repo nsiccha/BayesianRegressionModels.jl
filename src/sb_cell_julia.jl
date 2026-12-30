@@ -42,11 +42,33 @@ struct _SBCellScope
     data::Dict{Symbol,Any}
     captures::Dict{Symbol,Any}
     plate::Symbol
+    # What the cell reads by name from outside it: plate outputs, and data vectors,
+    # whose index Stan reads as Julia does. `written`: the arrays it fills by index.
+    outputs::Set{Symbol}
+    vectors::Set{Symbol}
+    written::Set{Symbol}
 end
 function _SBCellScope(mod, data, names, params, plate, cell)
     indices = Set{Symbol}(param for (key, param) in zip(names, params)
         if get(data, key, nothing) isa AbstractVector{<:Integer})
-    _SBCellScope(mod, indices, data, _sb_cell_scalar_captures(data, cell), plate)
+    captured = _brm_operation_references!(Set{Symbol}(), cell)
+    _SBCellScope(mod, indices, data, _sb_cell_scalar_captures(data, cell), plate,
+        filter(key -> _sb_names_plate_output(key, data), captured),
+        filter(key -> get(data, key, nothing) isa AbstractVector, captured),
+        _sb_cell_written!(Set{Symbol}(), cell))
+end
+function _sb_names_plate_output(key, data)
+    key in get(data, _SB_KERNEL_OUTPUT_READS_KEY, ()) && return true
+    values = get(data, _SB_CELL_FORMULA_BINDINGS_KEY, nothing)
+    values !== nothing && haskey(values, key) && _sb_plate_output(values[key], data)
+end
+_sb_cell_written!(written, @nospecialize(_x)) = written
+_sb_cell_written!(written, x::_BRMInlineBody) = _sb_cell_written!(written, _brm_inline_expr(x))
+function _sb_cell_written!(written, x::Expr)
+    target = Meta.isexpr(x, :(=), 2) ? x.args[1] : isxcall(x, :~) ? x.args[2] : nothing
+    Meta.isexpr(target, :ref) && target.args[1] isa Symbol && push!(written, target.args[1])
+    foreach(arg -> _sb_cell_written!(written, arg), x.args)
+    written
 end
 
 # The scalar data fields and resolved constants the cell reads by name, as
@@ -240,7 +262,10 @@ function _sb_cell_value(x::Expr, scope)
         _brm_cell_is_list(x) && throw(_sb_array_list_error(_brm_cell_text(_brm_cell_unmarked(x))))
         head = first(x.args)
         callable = _sb_cell_binding(scope, head)
+        read = _sb_cell_output_read(callable, x.args[2:end], scope)
+        read === nothing || return read
         args = Any[_sb_cell_argument(a, scope) for a in x.args[2:end]]
+        _sb_cell_whole_outputs!(args, x.args[2:end], head, callable, scope)
         if callable isa _BRMCellODE
             # Keep the array-of-vectors return of the old Stan spelling.
             _brm_ode_stan_times(args) && return Expr(:call, nameof(callable), args...)
@@ -261,22 +286,103 @@ function _sb_cell_value(x::Expr, scope)
         end
         return Expr(:call, head, args...)
     elseif _brm_is_broadcast_call(x)
-        return _sb_cell_broadcast_call(first(x.args),
-            map(a -> _sb_cell_argument(a, scope), x.args[2].args), scope)
+        # `f.(out)` calls `f` with each cell, and Stan's `f` takes the stored numbers.
+        return _sb_cell_broadcast_call(first(x.args), map(x.args[2].args) do a
+            a isa Symbol && a in scope.outputs ? Expr(:call, brm_plate_scalars, a) :
+                _sb_cell_argument(a, scope)
+        end, scope)
     elseif x.head === :. && length(x.args) == 2 && x.args[2] isa QuoteNode
         return Expr(:., _sb_cell_value(x.args[1], scope), x.args[2])
-    elseif Meta.isexpr(x, :ref, 2) && get(scope.data, x.args[1], nothing) isa AbstractMatrix
-        # One index counts a matrix's entries by column (`brm_linear_read`).
-        matrix, index = x.args
-        index === :(:) && return Expr(:call, brm_linear_read, matrix)
-        return Expr(:call, brm_linear_read, matrix,
-            _sb_cell_value(_sb_cell_last_index(index, :(num_elements($matrix))), scope))
+    elseif Meta.isexpr(x, (:(=), :~), 2) && Meta.isexpr(x.args[1], :ref)
+        # The entry a statement writes, not one it reads.
+        target = x.args[1]
+        return Expr(x.head, Expr(:ref, target.args[1],
+                (_sb_cell_value(a, scope) for a in target.args[2:end])...),
+            _sb_cell_value(x.args[2], scope))
+    elseif Meta.isexpr(x, :(=), 2) && x.args[2] isa Symbol && x.args[2] in scope.outputs
+        # `for p in out` runs over the cells.
+        return Expr(:(=), x.args[1], Expr(:call, brm_plate_cells, x.args[2]))
+    elseif Meta.isexpr(x, :ref, 2)
+        return _sb_cell_index_read(x.args[1], x.args[2], scope)
     elseif Meta.isexpr(x, :ref, 3) && x.args[3] === :(:) &&
             _sb_cell_scalar_index(x.args[2], scope)
         # A single row is a vector in Julia and a row_vector in Stan.
         return Expr(:call, :transpose, Expr(:ref, _sb_cell_value(x.args[1], scope), x.args[2:3]...))
+    elseif x.head === :ref && length(x.args) > 2
+        object = _sb_cell_value(x.args[1], scope)
+        indices = Any[_sb_cell_value(index, scope) for index in x.args[2:end]]
+        return Expr(:ref, object, (_sb_cell_scalar_index(index, scope) ? index :
+            _sb_axis_indices(object, indices)[d] for (d, index) in enumerate(indices))...)
     end
     Expr(x.head, (_sb_cell_value(a, scope) for a in x.args)...)
+end
+
+# `x[index]` with one index. It counts a matrix's entries by column in Julia and
+# names a row in Stan. A cell's locals and inputs have shapes that only StanBlocks
+# knows, so `brm_linear_read` chooses. A plate output keeps its index, which
+# `_brm_plate_cell_refs` reads by cell.
+function _sb_cell_index_read(object, index, scope)
+    name = object isa Symbol ? object : nothing
+    if name in scope.outputs
+        index === :(:) && return Expr(:call, brm_plate_scalars, name)
+        return Expr(:ref, name, _sb_cell_value(_sb_cell_last_index(index,
+            Expr(:call, brm_plate_count, name)), scope))
+    end
+    if name in scope.vectors || name in scope.written
+        index === :end && return Expr(:call, brm_linear_last, name)
+        return Expr(:ref, name, _sb_cell_value(_sb_cell_last_index(index,
+            Expr(:call, brm_linear_count, name)), scope))
+    end
+    value = _sb_cell_value(object, scope)
+    index === :(:) && return Expr(:call, brm_linear_read, value)
+    index === :end && return Expr(:call, brm_linear_last, value)
+    Expr(:call, brm_linear_read, value,
+        _sb_cell_value(_sb_cell_last_index(index, Expr(:call, brm_linear_count, value)), scope))
+end
+
+# `out` or `out[idx]` of a plate output the cell captures: its name, and the index.
+_sb_cell_captured(@nospecialize(_x), _scope) = nothing
+_sb_cell_captured(x::Symbol, scope) = x in scope.outputs ? (x,) : nothing
+function _sb_cell_captured(x::Expr, scope)
+    Meta.isexpr(x, :ref, 2) && x.args[1] isa Symbol && x.args[1] in scope.outputs ||
+        return nothing
+    read = _sb_cell_index_read(x.args[1], x.args[2], scope)
+    Meta.isexpr(read, :ref) ? Tuple(read.args) : (x.args[1],)
+end
+_sb_cell_function(@nospecialize(f)) = f
+_sb_cell_function(call::_BRMJuliaCall) = call.f
+# The reads of a whole output that act on its cells, as at model scope
+# (`_sb_plate_output_read`).
+function _sb_cell_output_read(@nospecialize(callable), operands, scope)
+    f = _sb_cell_function(callable)
+    if f === eachindex && length(operands) == 1
+        cells = _sb_cell_captured(only(operands), scope)
+        return cells === nothing || length(cells) > 1 ? nothing :
+            Expr(:call, :(:), 1, Expr(:call, brm_plate_count, only(cells)))
+    end
+    reduction = _sb_plate_reduction_of(f)
+    flat = f === reduce && length(operands) == 2 &&
+        _sb_cell_binding(scope, first(operands)) === vcat
+    (flat || reduction !== nothing && length(operands) == 1) || return nothing
+    cells = _sb_cell_captured(last(operands), scope)
+    cells === nothing ? nothing : Expr(:call, flat ? brm_plate_flat : reduction, cells...)
+end
+# Any other Julia function of a whole output, and an operator, takes the cells,
+# where Stan has the numbers of all of them. The two agree where each cell holds
+# one number, which `brm_plate_scalars` asks for. A caller's function takes what
+# its Stan method declares.
+function _sb_cell_whole_outputs!(args, operands, head, @nospecialize(callable), scope)
+    f = _sb_cell_function(callable)
+    operator = head isa Symbol && Base.isoperator(head) || f !== callable ||
+        f isa Union{_BRMMatrixProduct,_BRMRowScale} || f === _brm_dotted_product
+    operator || _brm_is_julia_library(f) || return args
+    entrywise = operator || !isnothing(_brm_entrywise_callable(f))
+    for (i, operand) in enumerate(operands)
+        cells = _sb_cell_captured(operand, scope)
+        cells === nothing || entrywise && length(cells) > 1 ||
+            (args[i] = Expr(:call, brm_plate_scalars, cells...))
+    end
+    args
 end
 
 # An observation's law in StanBlocks spelling: a Distributions constructor

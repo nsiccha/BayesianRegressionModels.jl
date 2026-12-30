@@ -222,6 +222,9 @@ function brm_ordinal_range_lpmfs end
 function brm_ordinal_range_rng end
 function brm_ordinal_rng end
 function brm_periodic_cov end
+function brm_axis_index end
+function brm_linear_count end
+function brm_linear_last end
 function brm_plate_axis end
 function brm_plate_axis_entry end
 function brm_plate_cell end

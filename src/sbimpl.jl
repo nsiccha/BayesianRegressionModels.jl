@@ -1770,13 +1770,33 @@ end
 # in an observation's arguments (`_sb_scalar_expr`): Stan's `*`, `/` and `^` of
 # two matrices are not one value per entry.
 function _sb_prior_call(x::ExprColumn, args, kwargs)
+    # A plate output is read by cell, as in a likelihood (`sb_plate_outputs.jl`).
+    read = _sb_plate_output_read(x, _SB_NO_OUTPUT_READS, _sb_prior_arg)
+    read === nothing || return read
     getf(x) === getindex && return _sb_index_read(first(getargs(x)), first(args), args[2:end])
     f = getf(x)
+    if _brm_is_cell_call(f)
+        f.f === identity && return only(args)
+        f.head.scalars && (args = map(getargs(x), args) do arg, value
+            _sb_plate_output(arg, _SB_NO_OUTPUT_READS) ?
+                Expr(:call, brm_plate_scalars, value) : value
+        end)
+        return _sb_prior_call(_brm_dotted(f.f, getargs(x)...), args, kwargs)
+    end
+    if _brm_is_julia_library(f) && isnothing(_brm_entrywise_callable(f))
+        args = map(getargs(x), args) do arg, value
+            cells = _sb_plate_output_cells(arg, _SB_NO_OUTPUT_READS)
+            isnothing(cells) ? value :
+                Expr(:call, brm_plate_scalars, map(_sb_prior_arg, cells)...)
+        end
+    end
     call = _sb_prior_call(f, args, kwargs)
     _brm_is_dotted(x) && length(args) == 2 && f in (+, -, *, /, ^) &&
         Meta.isexpr(call, :call, 3) && first(call.args) === f || return call
     Expr(:call, Symbol(".", nameof(f)), call.args[2:end]...)
 end
+
+const _SB_NO_OUTPUT_READS = Dict{Symbol,Any}()
 
 function _sb_prior_call(call::_BRMBroadcastCall, args, kwargs)
     _brm_is_one_of(call.f, _brm_whole_reductions()) && throw(_sb_dotted_reduction_error(call.f))
@@ -15569,7 +15589,15 @@ end
 _sb_index_read(@nospecialize(x), object, indices) =
     length(indices) == 1 && !_sb_is_data_vector(x) ?
         Expr(:call, brm_linear_read, object, filter(!=(:(:)), collect(Any, indices))...) :
-        Expr(:ref, object, indices...)
+        Expr(:ref, object, _sb_axis_indices(object, indices)...)
+# Beside another index Stan reads a true/false vector as the positions 0 and 1, so
+# `brm_axis_index` asks for its true ones. StanBlocks knows which index is one.
+_sb_axis_indices(object, indices) = length(indices) == 1 ? indices :
+    Any[_sb_may_be_mask(index) ? Expr(:call, brm_axis_index, object, index, d) : index
+        for (d, index) in enumerate(indices)]
+_sb_may_be_mask(index) = index isa Symbol && index !== :(:) ||
+    index isa Expr && index.head !== :brm_plate_index && !Meta.isexpr(index, :vect) &&
+        !(Meta.isexpr(index, :call) && first(index.args) in (:(:), :+, :-, :*))
 _sb_is_data_vector(@nospecialize(_x)) = false
 _sb_is_data_vector(x::NamedColumn) =
     parent(x) isa DataColumn && parent(parent(x)) isa AbstractVector

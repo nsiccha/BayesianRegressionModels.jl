@@ -80,6 +80,12 @@ end
     out = length(v) .* a
     return out
 end
+@brm function count_in_cells(v, a, x)
+    @plate for i in eachindex(x)
+        out[i] = length(v) * a + x[i]
+    end
+    return out
+end
 @brm function mean_in(v)
     out = 1.0 .* mean(v)
     return out
@@ -100,16 +106,43 @@ const MATRIX_LINES = [
     line(:(a .* D[2, :]), (d, a) -> a .* d.D[2, :]),
     line(:(B[5]), (d, a) -> a * d.D[5], :(B = a .* D)),
     line(:(second), (d, a) -> a * d.D[2], :(second ~ second_of(D, a))),
-    line(:(cells), (d, a) -> a .* d.D[1:3] .+ d.x, :(cells ~ entries_in_cells(D, a, x))),
-    cell_line(:own, :(a * D[i]), :x, (d, a) -> a .* d.D[1:3]),
+    line(:(a .* K[:]), (d, a) -> a .* d.K[:]),
     cell_line(:whole, :(a * D[5] + x[i]), :x, (d, a) -> a * d.D[5] .+ d.x),
-    cell_line(:integer, :(a * K[i]), :x, (d, a) -> a .* d.K[1:3]),
     cell_line(:final, :(a * D[end] + x[i]), :x, (d, a) -> a * d.D[end] .+ d.x),
 ]
+# A matrix that the model computes, a cell's own matrix, and vectors, which keep
+# their meaning. `B` is `a .* D`.
+const COMPUTED_LINES = [
+    cell_line(:second, :(B[2] + x[i]), :x, (d, a) -> a * d.D[2] .+ d.x),
+    cell_line(:named, :(B[k] + x[i]), :x, (d, a) -> a * d.D[d.k] .+ d.x),
+    cell_line(:final, :(B[end] + x[i]), :x, (d, a) -> a * d.D[end] .+ d.x),
+    cell_line(:before, :(B[end - 1] + x[i]), :x, (d, a) -> a * d.D[end-1] .+ d.x),
+    cell_line(:between, :(sum(B[2:3]) + x[i]), :x, (d, a) -> a * sum(d.D[2:3]) .+ d.x),
+    cell_line(:both, :(B[2, 1] + x[i]), :x, (d, a) -> a * d.D[2, 1] .+ d.x),
+    cell_line(:inline, :((a .* D)[2] + x[i]), :x, (d, a) -> a * d.D[2] .+ d.x),
+    cell_line(:sliced, :(a * M[i][3]), :x, (d, a) -> [a * m[3] for m in d.M]),
+    cell_line(:vectors, :(v[i] + v[2] + v[end]), :x, (d, a) -> a .* (d.x .+ d.x[2] .+ d.x[end])),
+    cell_line(:ragged, :(a * t[i][end] + t[2][1]), :x, (d, a) -> [a * t[end] + d.t[2][1] for t in d.t]),
+]
+const COMPUTED = (; MATRIX..., M=[[1.0 2.0; 3.0 4.0], [5.0 1.0; 2.0 7.0], [2.0 0.5; 1.0 3.0]],
+    t=[[1.0, 3.0, 2.0], [2.0, 5.0], [4.0, 1.0]])
 @stestset "one index on a matrix counts entries by column" begin
     for (name, backend) in pairs(BACKENDS)
         @testset "$name" begin
             @test differences(backend, MATRIX_LINES, (), MATRIX) == String[]
+            @test differences(backend, COMPUTED_LINES, (:(B = a .* D), :(v = a .* x)), COMPUTED) == String[]
+        end
+    end
+end
+
+# The plate's own index on a matrix names no axis. Neither backend reads a cell's
+# input by column, and neither may give the cell a row.
+@stestset "a matrix with only the plate's index is refused" begin
+    for (key, before) in (:D => (), :K => (), :B => (:(B = a .* D),)), cell in (:(a * $key[i]), :(sum($key[i])))
+        model = () -> model_of([cell_line(:own, cell, :x, (d, a) -> a .* d.x)], before, MATRIX)
+        for (name, backend) in pairs(BACKENDS)
+            message = try backend(model()); "" catch err; sprint(showerror, err) end
+            @test occursin("`$key[i, 1]` for a number or `$key[i, :]` for a row", message)
         end
     end
 end
@@ -148,15 +181,38 @@ reads(cells) = [
     line(:(mean(pred[2])), of_cells(cells, (p, _, _a) -> mean(p[2]))),
     line(:(mean(pred[j])), of_cells(cells, (p, d, _) -> mean(p[d.j]))),
     line(:(counted), of_cells(cells, (p, _, a) -> length(p) * a), :(counted ~ count_in(pred, a))),
+    line(:(in_cells), of_cells(cells, (p, d, a) -> [length(p) * a + e for e in d.eta]),
+        :(in_cells ~ count_in_cells(pred, a, eta))),
+    # Another plate's cell reads the output by name.
     cell_line(:shares, :(length(pred) * a + eta[i]), :eta,
         of_cells(cells, (p, d, a) -> [length(p) * a + e for e in d.eta])),
+    cell_line(:chosen, :(length(pred[idx]) * a + eta[i]), :eta,
+        of_cells(cells, (p, d, a) -> [length(p[d.idx]) * a + e for e in d.eta])),
+    cell_line(:one, :(sum(pred[j]) + eta[i]), :eta,
+        of_cells(cells, (p, d, a) -> [sum(p[d.j]) + e for e in d.eta])),
+    cell_line(:final, :(sum(pred[end]) + eta[i]), :eta,
+        of_cells(cells, (p, d, a) -> [sum(p[end]) + e for e in d.eta])),
 ]
 # These add the cells, which have to agree in size.
 averages(cells) = [
     line(:(mean(pred)), of_cells(cells, (p, _, _a) -> mean(p))),
     line(:(mean(pred[idx])), of_cells(cells, (p, d, _) -> mean(p[d.idx]))),
     line(:(averaged), of_cells(cells, (p, _, _a) -> mean(p)), :(averaged ~ mean_in(pred))),
+    cell_line(:added, :(sum(sum(pred)) + eta[i]), :eta,
+        of_cells(cells, (p, d, a) -> [sum(sum(p)) + e for e in d.eta])),
+    cell_line(:first_mean, :(mean(pred)[1] + eta[i]), :eta,
+        of_cells(cells, (p, d, a) -> [mean(p)[1] + e for e in d.eta])),
 ]
+# Cells of one size that hold matrices or integers are stored as a Stan array.
+@stestset "length counts the cells of a Stan array" begin
+    lines(cells) = [reads(cells)[1:1]; reads(cells)[8:9]]
+    for (cell, cells) in ((:((a * eta[i]) .* S), (d, a) -> [(a * e) .* d.S for e in d.eta]),
+            (:([i, 2]), (d, a) -> [[i, 2] for i in 1:3])), (name, backend) in pairs(BACKENDS)
+        @testset "$name $cell" begin
+            @test differences(backend, lines(cells), plate(cell), (; PLATE..., S=[1.0 2.0; 3.0 4.0])) == String[]
+        end
+    end
+end
 for shape in (:numbers, :equal_width, :varying_width)
     cell, cells = SHAPES[shape]
     lines = shape === :varying_width ? reads(cells) : [reads(cells); averages(cells)]
@@ -188,11 +244,19 @@ others(cells) = [
     line(:(dot(pred, pred)), of_cells(cells, (p, _, _a) -> dot(p, p))),
     line(:(norm(pred)), of_cells(cells, (p, _, _a) -> norm(p))),
     line(:(sum(abs2, pred[2])), of_cells(cells, (p, _, _a) -> sum(abs2, p[2]))),
+    (cell_line(name, :($call + eta[i]), :eta, of_cells(cells, (p, d, a) -> f(p, a) .+ d.eta))
+        for (name, call, f) in (
+            (:most, :(maximum(pred)[1]), (p, _) -> maximum(p)[1]), (:sizes, :(size(pred, 1) * a), (p, a) -> size(p, 1) * a),
+            (:norms, :(norm(pred)), (p, _) -> norm(p)), (:products, :(prod(pred)[1]), (p, _) -> prod(p)[1]),
+            (:spread, :(std(pred)[1]), (p, _) -> std(p)[1]), (:doubled, :((2.0 .* pred)[1][1]), (p, _) -> 2p[1][1]),
+            (:totals, :(sum(2.0 .* pred)[1]), (p, _) -> sum(2.0 .* p)[1]),
+            (:largest, :(maximum(maximum.(pred))), (p, _) -> maximum(maximum.(p))),
+            (:through, :(sum(first(pred[j]) for j in eachindex(pred))), (p, _) -> sum(first, p))))...,
 ]
 for shape in (:numbers, :equal_width, :varying_width, :matrices)
     cell, cells = SHAPES[shape]
     @stestset "another function is Julia's or refused: $shape" begin
-        lines = shape === :matrices ? [others(cells)[4:7]; reads(cells)] : others(cells)
+        lines = shape === :matrices ? [others(cells)[4:7]; others(cells)[18:end]; reads(cells)] : others(cells)
         for (name, backend) in pairs(BACKENDS), l in lines
             # Where Julia gives no location, any density is wrong: the stand-in is
             # never reached, so the line has to be refused.
@@ -216,4 +280,80 @@ end
     end
     @test occursin("maximum(reduce(vcat, pred))", message)
     @test occursin("maximum(pred[i])", message)
+end
+
+# A true/false data vector as an index selects its true entries (StanBlocks 0.2.168).
+# Stan has no such index and reads the values as the positions 1 and 0: with every
+# entry true, a model silently repeats the first item. RKBRMI refuses the index and
+# asks for `findall(mask)`, which both backends read.
+@brm function chosen_of(v, keep, a)
+    out = a .* v[keep]
+    return out
+end
+const MASKED = (; eta=[1.0, 2.0, 0.5], x=[10.0, 20.0, 0.5], D=[1.0 2.0; 3.0 4.0; 5.0 6.0], n=[3, 1, 2],
+    t=[[1.0, 3.0, 2.0], [2.0, 5.0], [4.0, 1.0]])
+const MASKS = (
+    every=(; mask=[true, true, true], entries=trues(6), other=[true, true, true], drop=[false, false, false]),
+    some=(; mask=[true, false, true], entries=[true, false, true, true, false, true],
+        other=[true, true, true], drop=[false, true, false]))
+const MASKED_PLATES = (plate(:level, :(a * eta[i] + 1.0), :eta), plate(:pred, :([a * eta[i], 2.0 * a + eta[i]]), :eta))
+levels(d, a) = [a * e + 1.0 for e in d.eta]
+preds(d, a) = [[a * e, 2.0a + e] for e in d.eta]
+# The lines with the index written as `at`, `mask` or `findall(mask)`.
+masked_lines(at) = [
+    line(:(a .* x[$at]), (d, a) -> a .* d.x[d.mask]),
+    line(:(a .* n[$at]), (d, a) -> a .* d.n[d.mask]),
+    line(:(sum(x[$at]) .* a), (d, a) -> sum(d.x[d.mask]) * a),
+    line(:(level[$at]), (d, a) -> levels(d, a)[d.mask]),
+    line(:(sum(pred[$at])), (d, a) -> sum(preds(d, a)[d.mask])),
+    line(:(length(pred[$at]) .* a), (d, a) -> count(d.mask) * a),
+    line(:(a .* D[$at, 2]), (d, a) -> a .* d.D[d.mask, 2]),
+    cell_line(:inside, :(sum(x[$at]) * a + eta[i]), :eta, (d, a) -> sum(d.x[d.mask]) * a .+ d.eta),
+]
+const MASK_LINES = [
+    masked_lines(:mask);
+    line(:(u[mask]), (d, a) -> a .* d.x[d.mask], :(u = a .* x));
+    line(:(a .* t[mask][2]), (d, a) -> a .* d.t[d.mask][2]);
+    line(:(chosen), (d, a) -> a .* d.x[d.mask], :(chosen ~ chosen_of(x, mask, a)));
+    line(:(length(level[mask]) .* a), (d, a) -> count(d.mask) * a);
+    line(:(mean(level[mask])), (d, a) -> mean(levels(d, a)[d.mask]));
+    line(:(pred[mask][2]), (d, a) -> preds(d, a)[d.mask][2]);
+    line(:(mean(pred[mask])), (d, a) -> mean(preds(d, a)[d.mask]));
+    line(:(reduce(vcat, pred[mask])), (d, a) -> reduce(vcat, preds(d, a)[d.mask]));
+    line(:(a .* D[entries]), (d, a) -> a .* d.D[d.entries]);
+    line(:(D[mask, :] * [a, 1.0]), (d, a) -> d.D[d.mask, :] * [a, 1.0]);
+    line(:(a .* x[mask .& other]), (d, a) -> a .* d.x[d.mask .& d.other]);
+    line(:(a .* x[.!drop]), (d, a) -> a .* d.x[.!d.drop]);
+    line(:(a .* x .* mask), (d, a) -> a .* d.x .* d.mask);
+    cell_line(:counted, :(length(pred[mask]) * a + eta[i]), :eta, (d, a) -> count(d.mask) * a .+ d.eta);
+    cell_line(:column, :(sum(D[mask, 2]) * a + eta[i]), :eta, (d, a) -> sum(d.D[d.mask, 2]) * a .+ d.eta)
+]
+for set in keys(MASKS)
+    @stestset "a true/false index selects the true entries: $set" begin
+        data = (; MASKED..., MASKS[set]...)
+        @test differences(BACKENDS.SBBRMI, MASK_LINES, MASKED_PLATES, data) == String[]
+        @test !any(occursin("DIFFERENT"), differences(BACKENDS.RKBRMI, MASK_LINES, MASKED_PLATES, data))
+        for backend in BACKENDS
+            @test differences(backend, masked_lines(:(findall(mask))), MASKED_PLATES, data) == String[]
+        end
+    end
+end
+
+@stestset "a true/false index of a fit takes the mask of new data" begin
+    lines = masked_lines(:mask)
+    observed(mask) = (d = (; MASKED..., mask); (; d..., (Symbol(:y_, j) => response(l.julia(d, 1.0))
+        for (j, l) in enumerate(lines))...))
+    data = (; MASKED..., mask=MASKS.every.mask)
+    fitted = stan_backend(model_of(lines, MASKED_PLATES, data))
+    new = (; MASKED..., mask=[false, true, true])
+    stan = build_stan(reprocess(fitted, observed(new.mask)), "index_and_count_reads")
+    @test all(u -> isapprox(BridgeStan.log_density(stan.model, u; propto=false), oracle(lines, new)(u); rtol=1e-10), POINTS)
+    # A mask that does not fit what it indexes, also one whose extra entry selects nothing.
+    for l in lines, mask in ([true, true], [true, true, true, false])
+        kept = observed([true, true, length(mask) > 3])
+        one = stan_backend(model_of([l], MASKED_PLATES, data))
+        y = kept[Symbol(:y_, findfirst(==(l), lines))]
+        @test_throws Exception BridgeStan.log_density(
+            build_stan(reprocess(one, (; MASKED..., mask, y_1=y)), "index_and_count_reads").model, POINTS[2])
+    end
 end

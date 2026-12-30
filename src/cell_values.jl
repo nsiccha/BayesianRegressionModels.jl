@@ -402,7 +402,37 @@ _brm_mark_reads!(m::_BRMCellMarks, @nospecialize(x::Union{Tuple,AbstractArray}),
     (x isa AbstractArray{<:Number} ||
         foreach(value -> _brm_mark_reads!(m, value, formula), x isa Tuple ? _brm_operands(x) : x); m)
 # A cell or a closure reads a captured name by cell, `q[i]`.
-_brm_mark_reads!(m::_BRMCellMarks, x::_BRMInlineBody, ::Bool) = _brm_mark_names!(m, x)
+function _brm_mark_reads!(m::_BRMCellMarks, x::_BRMInlineBody, ::Bool)
+    _brm_mark_cell!(m, x)
+    _brm_mark_names!(m, x)
+end
+# A cell that reads a whole output takes its cells: RKBRMI's source names them
+# (`_brm_whole_cells`), and SBBRMI has its own reads for some functions.
+function _brm_mark_cell!(m::_BRMCellMarks, body::_BRMInlineBody)
+    if m.stan
+        _brm_stan_check_body(body, m)
+    else
+        m.inline[] |= _brm_whole_cells(body, m) !== body
+    end
+    m
+end
+# `B[i]` of a matrix in `@plate for i in …`: Julia counts its entries by column,
+# and a backend would give the cell a row.
+function _brm_check_matrix_slices(@nospecialize(x::ExprColumn), m::_BRMCellMarks)
+    body, inputs = first(getargs(x)), Base.tail(getargs(x))
+    body isa _BRMInlineBody && !isnothing(body.plate) && isnothing(body.plate.header) || return nothing
+    own_axis = _brm_kernel_first_axis(body, inputs)
+    for (j, input) in enumerate(inputs)
+        input isa NamedColumn && !(own_axis && j == 1) || continue
+        _brm_holds_cells(input, m.sources) && continue
+        _brm_quiet_cell_value(input, m.probe) isa AbstractMatrix || continue
+        key, i = name(input), body.plate.index
+        throw(ArgumentError("@brm: `$key[$i]` in `@plate for $i in $(_brm_cell_text(body.plate.range))` " *
+            "is one number of the matrix `$key`, which Julia counts by column, and BRM does not " *
+            "read a cell's input that way. Name the axis: `$key[$i, 1]` for a number or " *
+            "`$key[$i, :]` for a row"))
+    end
+end
 function _brm_mark_names!(m::_BRMCellMarks, @nospecialize(x))
     for key in _brm_operation_references!(Set{Symbol}(), x)
         declared = get(m.declarations, key, nothing)
@@ -413,7 +443,11 @@ end
 function _brm_mark_reads!(m::_BRMCellMarks, @nospecialize(x::ExprColumn), formula::Bool)
     f = getf(x)
     f === constant && return m
-    f === kernel && return _brm_mark_names!(m, x)
+    if f === kernel
+        _brm_check_matrix_slices(x, m)
+        foreach(arg -> arg isa _BRMInlineBody && _brm_mark_cell!(m, arg), getargs(x))
+        return _brm_mark_names!(m, x)
+    end
     children = _brm_cell_children(x)
     # A formula's own calls act on rows; only its reductions read a whole value.
     formula && !_brm_is_whole_read(f) &&
@@ -494,6 +528,48 @@ function _brm_rebind_value(x::ExprColumn{typeof(~)}, m::_BRMCellMarks)
     ExprColumn(~, lhs, _brm_julia_is_law(rhs) ? _brm_rebind_value(rhs, m) :
         _brm_rebind_value(rhs, _BRMCellNames(m)); getkwargs(x)...)
 end
+_brm_rebind_value(body::_BRMInlineBody, m::_BRMCellMarks) =
+    m.stan ? body : _brm_whole_cells(body, m)
+# RKBRMI's cell with each output that it reads whole, such as `length(pred)`,
+# as the output's cells. A name alone is the entries end to end there. An indexed
+# read `pred[j]` has its cell already, a component call states its own cells, and
+# `reduce(vcat, pred)` is the entries.
+function _brm_whole_cells(body::_BRMInlineBody, m::_BRMCellMarks)
+    captured = _brm_operation_references!(Set{Symbol}(), body)
+    held = Set{Symbol}(key for (key, op) in m.entries
+        if key in captured && op isa NamedColumn && _brm_cell_kind(op, m) !== :numbers)
+    isempty(held) && return body
+    read = Ref(false)
+    reads(x) = isnothing(x) ? nothing : Expr(:->, x.args[1],
+        _brm_whole_cells(x.args[2], held, body.scope, read))
+    expression, julia = reads(body.expression), reads(body.julia)
+    read[] || return body
+    _BRMInlineBody(expression, body.scope, body.source, body.outputs, body.plate,
+        body.follows_julia, julia)
+end
+_brm_whole_cells(@nospecialize(x), _held, _scope, _read) = x
+_brm_whole_cells(x::Symbol, held, _scope, read) =
+    x in held ? (read[] = true; Expr(:brm_component_cells, x)) : x
+function _brm_whole_cells(x::Expr, held, scope, read)
+    recur(value) = _brm_whole_cells(value, held, scope, read)
+    x.head in (:quote, :brm_component_cells) && return x
+    Meta.isexpr(x, :ref, 2) && x.args[1] isa Symbol &&
+        return Expr(:ref, x.args[1], recur(x.args[2]))
+    if Meta.isexpr(x, :.) && !_brm_is_broadcast_call(x)
+        return Expr(:., recur(x.args[1]), x.args[2:end]...)
+    elseif Meta.isexpr(x, :call)
+        f = _sb_cell_function(_sb_cell_binding(scope, first(x.args)))
+        f isa BRMComponent && return x
+        f === reduce && length(x.args) == 3 && x.args[3] isa Symbol &&
+            _sb_cell_binding(scope, x.args[2]) === vcat && return x
+        return Expr(:call, first(x.args), map(recur, x.args[2:end])...)
+    elseif x.head in (:kw, :(=)) || _brm_is_broadcast_call(x)
+        return Expr(x.head, first(x.args), map(recur, x.args[2:end])...)
+    elseif Meta.isexpr(x, :macrocall)
+        return Expr(:macrocall, x.args[1:2]..., map(recur, x.args[3:end])...)
+    end
+    Expr(x.head, map(recur, x.args)...)
+end
 # A formula keeps its calls. What its reads declare is model code, and so is a
 # whole value it reads (`offset(sum(2 .* pred))`).
 struct _BRMCellNames
@@ -501,6 +577,7 @@ struct _BRMCellNames
 end
 _brm_rebind_value(x::AbstractArray{<:Number}, ::_BRMCellNames) = x
 _brm_rebind_value(x::NamedColumn, names::_BRMCellNames) = _brm_rebind_value(x, names.marks)
+_brm_rebind_value(x::_BRMInlineBody, names::_BRMCellNames) = _brm_rebind_value(x, names.marks)
 _brm_rebind_value(x::ExprColumn{typeof(constant)}, ::_BRMCellNames) = x
 _brm_rebind_value(@nospecialize(x::ExprColumn), names::_BRMCellNames) =
     _brm_is_whole_read(getf(x)) ? _brm_rebind_value(x, names.marks) :
@@ -663,6 +740,35 @@ function _brm_stan_reads_cells(@nospecialize(x::ExprColumn))
     isempty(getkwargs(x)) || return false
     f === getindex || length(args) == 1 && (f === sum || f === length || f === mean) ||
         f === reduce && length(args) == 2 && _brm_is_vcat(first(args))
+end
+
+# The same in the source of another plate's cell, which reads `pred` by name.
+function _brm_stan_check_body(body::_BRMInlineBody, m::_BRMCellMarks)
+    captured = _brm_operation_references!(Set{Symbol}(), body)
+    held = Set{Symbol}(key for (key, op) in m.entries
+        if key in captured && op isa NamedColumn && _brm_cell_kind(op, m) === :cells)
+    isempty(held) || _brm_stan_check_body(_brm_inline_expr(body).args[2], held, _brm_inline_scope(body))
+    nothing
+end
+_brm_stan_check_body(@nospecialize(_x), _held, _scope) = nothing
+function _brm_stan_check_body(x::Expr, held, scope)
+    foreach(arg -> _brm_stan_check_body(arg, held, scope), x.args)
+    dotted = _brm_is_broadcast_call(x)
+    dotted || Meta.isexpr(x, :call) || return nothing
+    head = first(x.args)
+    operands = dotted ? x.args[2].args : x.args[2:end]
+    i = findfirst(operand -> operand isa Symbol && operand in held, operands)
+    i === nothing && return nothing
+    f = _sb_cell_function(_sb_cell_binding(scope, head))
+    operator = dotted || head isa Symbol && Base.isoperator(head)
+    operator || _brm_is_julia_library(f) || return nothing
+    !operator && (f === eachindex || length(operands) == 1 && _sb_plate_reduction_of(f) !== nothing ||
+        f === reduce && length(operands) == 2 && _sb_cell_binding(scope, first(operands)) === vcat) &&
+        return nothing
+    name = operands[i]
+    throw(ArgumentError("SBBRMI: `$(_brm_cell_text(x))` in a cell takes the cells of `$name`, and " *
+        "the Stan code BRM writes would take the numbers of all of them. For one cell, write " *
+        "`$name[i]` with an index. For all numbers together, write `reduce(vcat, $name)`"))
 end
 
 # RKBRMI runs Julia's own methods, and differentiates those it can.

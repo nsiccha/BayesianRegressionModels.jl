@@ -603,6 +603,52 @@ end
     end
 end
 
+# A term with one standard deviation declares it as a number, not as a vector.
+@testset "the one standard deviation of a term, cut at zero, $term" for term in (:(gp(x)), :(hsgp(x)))
+    data = (; x=[0.1, 0.4, 0.7, 1.0], u=2.0)
+    fitted_data = merge(data, (; y=[0.1, 0.2, 0.3, 0.4]))
+    built(prior, d) = CutScale.build(@eval(CutScale, @brm begin
+        m ~ Normal(0, 1)
+        mu ~ 1 + $term
+        sd(mu, $term) ~ $prior
+        y .~ Normal.(mu, 1)
+    end), d)
+    sampled(sb) = Set(k for (k, v) in pairs(BRM._traced_output_kinds(sb)) if v === :parameter)
+    entry(names) = only(findall(endswith("_sigma"), names))
+    # A bound that is data is cut at zero as well.
+    for prior in (:(truncated(Normal(m, 1); upper=2)), :(truncated(Normal(m, 1); upper=u)))
+        fitted = instantiate_term_semantics(built(prior, fitted_data))
+        names = BS.param_unc_names(fitted.model)
+        # Two values of `m`, which no other term of the density reads.
+        points = map((-0.3, 0.9)) do m
+            raw = fill(0.2, length(names)); raw[only(findall(==("m"), names))] = m
+            raw
+        end
+        sigma = BS.param_constrain(fitted.model, points[1])[entry(BS.param_names(fitted.model))]
+        @test 0 < sigma < 2
+        prior_density(m) = logpdf(Normal(), m) + logpdf(truncated(Normal(m, 1); upper=2), sigma)
+        @test -(reverse(BS.log_density.(Ref(fitted.model), points; propto=false, jacobian=false))...) ≈
+            prior_density(0.9) - prior_density(-0.3) atol=1e-9
+        drawn = built(prior, data)
+        @test :m in sampled(drawn)
+        @test StanBlocks.stan_code(reprocess(drawn, data)) == StanBlocks.stan_code(drawn)
+        @test StanBlocks.stan_code(displayed_model(drawn, CutScale)) == StanBlocks.stan_code(drawn)
+    end
+    # Constants and data: drawn directly, and never below zero.
+    for prior in (:(truncated(Normal(-0.5, 1); upper=2)), :(truncated(Normal(0, 1); upper=u)))
+        sb = built(prior, data)
+        @test isempty(filter(endswith("_sigma") ∘ string, sampled(sb)))
+        stan = instantiate_term_semantics(sb)
+        at = entry(BS.param_names(stan.model; include_tp=true, include_gq=true))
+        raw = zeros(LogDensityProblems.dimension(stan))
+        draws = [BS.param_constrain(stan.model, raw; include_tp=true, include_gq=true,
+            rng=BS.StanRNG(stan.model, 40_000 + i))[at] for i in 1:1024]
+        @test all(0 .<= draws .<= 2)
+        law = truncated(Normal(prior.args[2].args[2], 1), 0, 2)
+        @test mean(cdf.(law, draws)) ≈ 1 / 2 atol=0.04
+    end
+end
+
 @testset "a printed simplex family reads back as the same function" begin
     extension = Base.get_extension(BRM, :BayesianRegressionModelsStanBlocksExt)
     owner = Module(:BRMPriorOwner)

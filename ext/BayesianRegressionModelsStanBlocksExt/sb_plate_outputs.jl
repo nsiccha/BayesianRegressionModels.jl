@@ -29,6 +29,11 @@ StanBlocks.@deffun begin
     @inline brm_plate_axis(x::matrix[k, n]) = EachRow(x)
     @inline brm_plate_axis_entry(x) = x
     @inline brm_plate_axis_entry(x::row_vector[n]) = x[1]
+    # The cells that an index selects. A true/false vector selects its true
+    # positions and has one entry per cell. StanBlocks reads it so as the only index
+    # (0.2.168), and as positions 0 and 1 next to another one.
+    @inline brm_cell_positions(x, idx) = idx
+    @inline brm_cell_positions(x, idx::bool[m]) = findall(idx, brm_plate_count(x))
     @inline brm_plate_sum(x::vector[n]) = sum(x)
     @inline brm_plate_sum(x::int[n]) = sum(x)
     @inline brm_plate_sum(x::matrix[k, n]) = x * rep_vector(1.0, cols(x))
@@ -37,7 +42,8 @@ StanBlocks.@deffun begin
     @inline brm_plate_sum(x::RaggedVector) = sum(x)
     @inline brm_plate_sum(x::vector[n], idx::int[m]) = sum(x[idx])
     @inline brm_plate_sum(x::int[n], idx::int[m]) = sum(x[idx])
-    @inline brm_plate_sum(x::matrix[k, n], idx::int[m]) = x[:, idx] * rep_vector(1.0, size(idx))
+    @inline brm_plate_sum(x::matrix[k, n], idx::int[m]) =
+        x[:, brm_cell_positions(x, idx)] * rep_vector(1.0, brm_plate_count(x, idx))
     @inline brm_plate_sum(x::RaggedVector, idx::int[m]) = sum(x[idx])
     # `sum(out[g])` adds the entries of one cell.
     @inline brm_plate_sum(x::vector[n], i::int) = x[i]
@@ -48,14 +54,18 @@ StanBlocks.@deffun begin
     # `out[i]` is one cell, whose entries both take.
     @inline brm_plate_count(x) = length(x)
     @inline brm_plate_count(x::matrix[k, n]) = cols(x)
+    # Cells of one size that hold matrices or integers are a Stan array of cells.
+    @inline brm_plate_count(x::matrix[n, r, c]) = dims(x)[1]
+    @inline brm_plate_count(x::int[n, k]) = dims(x)[1]
     @inline brm_plate_count(x, idx::int[m]) = size(idx)
+    @inline brm_plate_count(x, idx::bool[m]) = size(brm_cell_positions(x, idx))
     @inline brm_plate_count(x, i::int) = num_elements(brm_plate_cell(x, i))
     @inline brm_plate_count(x::vector[n], i::int) = 1
     @inline brm_plate_count(x::int[n], i::int) = 1
     @inline brm_plate_mean(x) = brm_plate_sum(x) / brm_plate_count(x)
     @inline brm_plate_mean(x::vector[n]) = mean(x)
     @inline brm_plate_mean(x::int[n]) = mean(x)
-    @inline brm_plate_mean(x, idx::int[m]) = brm_plate_sum(x, idx) / size(idx)
+    @inline brm_plate_mean(x, idx::int[m]) = brm_plate_sum(x, idx) / brm_plate_count(x, idx)
     @inline brm_plate_mean(x, i::int) = mean(brm_plate_cell(x, i))
     @inline brm_plate_mean(x::vector[n], i::int) = x[i]
     @inline brm_plate_mean(x::int[n], i::int) = x[i]
@@ -68,7 +78,8 @@ StanBlocks.@deffun begin
     @inline brm_plate_flat(x::RaggedVector) = x.mem
     @inline brm_plate_flat(x::vector[n], idx::int[m]) = x[idx]
     @inline brm_plate_flat(x::int[n], idx::int[m]) = x[idx]
-    @inline brm_plate_flat(x::matrix[k, n], idx::int[m]) = to_vector(x[:, idx])
+    @inline brm_plate_flat(x::matrix[k, n], idx::int[m]) =
+        to_vector(x[:, brm_cell_positions(x, idx)])
     @inline brm_plate_flat(x::RaggedVector, idx::int[m]) = brm_plate_flat(x[idx])
     # Arithmetic that is Julia's only when each cell holds a number: vector
     # cells have no method, so their model does not compile.
@@ -81,7 +92,7 @@ StanBlocks.@deffun begin
     @inline brm_plate_cell(x::int[n], i) = x[i]
     @inline brm_plate_cell(x::matrix[k, n], i::int) = col(x, i)
     # Several selected vector cells remain a collection at helper boundaries.
-    @inline brm_plate_cell(x::matrix[k, n], idx::int[m]) = EachCol(x[:, idx])
+    @inline brm_plate_cell(x::matrix[k, n], idx::int[m]) = EachCol(x[:, brm_cell_positions(x, idx)])
     @inline brm_plate_cell(x::RaggedVector, i) = x[i]
     @inline brm_plate_cell(x::NestedRaggedVector, i) = x[i]
 
@@ -89,14 +100,33 @@ StanBlocks.@deffun begin
     # column, where Stan's `M[i]` is a row (StanBlocks 0.2.135).
     @inline brm_linear_read(x) = x
     @inline brm_linear_read(x::matrix[k, n]) = to_vector(x)
-    @inline brm_linear_read(x::int[k, n]) = to_vector(to_matrix(x))
+    @inline brm_linear_read(x::int[k, n]) = brm_integer_entries(x)
     @inline brm_linear_read(x, i) = x[i]
+    @inline brm_linear_read(x::matrix[k, n], i) = to_vector(x)[i]
+    @inline brm_linear_read(x::int[k, n], i) = brm_integer_entries(x)[i]
     @inline brm_linear_read(x::matrix[k, n], i::int) =
         x[i - ((i - 1) ÷ rows(x)) * rows(x), (i - 1) ÷ rows(x) + 1]
     @inline brm_linear_read(x::int[k, n], i::int) =
         x[i - ((i - 1) ÷ dims(x)[1]) * dims(x)[1], (i - 1) ÷ dims(x)[1] + 1]
-    @inline brm_linear_read(x::matrix[k, n], idx::int[m]) = to_vector(x)[idx]
-    @inline brm_linear_read(x::int[k, n], idx::int[m]) = to_vector(to_matrix(x))[idx]
+    brm_integer_entries(x::int[k, n])::vector[k * n] = begin
+        out::vector[k * n]
+        for j in 1:n
+            for i in 1:k
+                out[(j - 1) * k + i] = x[i, j]
+            end
+        end
+        out
+    end
+    # A true/false vector on axis `d` of `x`, as in `D[mask, 1]`: its true positions.
+    @inline brm_axis_index(x, idx, d) = idx
+    @inline brm_axis_index(x, idx::bool[m], d) = findall(idx, dims(x)[d])
+    # `x[end]`, and `end` inside a longer index.
+    @inline brm_linear_last(x) = x[length(x)]
+    @inline brm_linear_last(x::matrix[k, n]) = x[rows(x), cols(x)]
+    @inline brm_linear_last(x::int[k, n]) = x[dims(x)[1], dims(x)[2]]
+    @inline brm_linear_count(x) = length(x)
+    @inline brm_linear_count(x::matrix[k, n]) = num_elements(x)
+    @inline brm_linear_count(x::int[k, n]) = num_elements(x)
 
     # Preserve the member axis when concatenating declaration variants.
     # A fixed-width collection stores columns, a ragged one stores flat
