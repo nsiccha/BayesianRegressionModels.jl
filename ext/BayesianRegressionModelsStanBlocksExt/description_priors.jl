@@ -15,13 +15,13 @@ _brmd_support(::typeof(StanBlocks.stan.builtin.vcat),blocks,mod) = _brmd_shared_
     merge(_brmd_support(_brmd_binding(first(b.args),mod)),last(_sb_plan_call_parts(b)))
     for b in blocks)
 
-function _brmd_submodel_priors!(priors,d,model,values,path,anchors,notation,texts,stack=())
+function _brmd_submodel_priors!(priors,base,model,values,path,anchors,stack=())
     model isa StanBlocks.SlicModel || return
     model in stack && error("description: recursive SLIC submodel at $path")
     declarations = GenerativeDeclaration[]
     _sb_plan_collect!(declarations,model.model,Dict{Symbol,Symbol}(k=>k for k in keys(values)),(),Set{Symbol}(),Set{Symbol}(),Set())
-    _brmd_flat_priors!(priors,d,model,values,path,declarations,anchors,notation,texts)
-    _brmd_known_priors!(priors,d,model,values,path,anchors,notation,texts)
+    _brmd_flat_priors!(priors,base,model,values,path,declarations,anchors)
+    _brmd_known_priors!(priors,base,model,values,path,anchors)
     bindings=Tuple((;name=p.target,role=:parameter,path=(p.context...,p.target),
         value=BRMDescriptionReference(p.target,:scalar,(path...,p.context...,p.target)),prior_ids=())
         for p in declarations if p.role===:prior && p.family!==:plate)
@@ -39,22 +39,23 @@ function _brmd_submodel_priors!(priors,d,model,values,path,anchors,notation,text
         indices=lhs isa Expr && lhs.head===:ref ? Tuple(_brmd_snapshot(a) for a in lhs.args[2:end]) : ()
         logical=isempty(indices) ? binding_id : (binding_id...,:index,indices...)
         if f isa StanBlocks.SlicModel
-            _brmd_submodel_priors!(priors,d,f,nested_values,logical,anchors,notation,texts,(stack...,model))
+            _brmd_submodel_priors!(priors,base,f,nested_values,logical,anchors,(stack...,model))
         else
             raw = ExprColumn(f,args...;kwargs...)
             support = merge(_brmd_support(f,args,model.mod),map(x -> _brmd_substitute(x,values),p.constraints))
-            push!(priors,_brmd_prior(d,logical,raw,support,
+            push!(priors,_brmd_prior(base,logical,raw,support,
                 (; kind=:generated, family=f, dimension=_brmd_snapshot(map(a->_brmd_substitute(a,values),p.dimension)),binding_id),
-                anchors,notation,texts;bindings))
+                anchors;bindings))
         end
     end
 end
 
-function _brmd_priors(d, anchors, notation, texts;groups=_brmd_ranef_metadata(d), collections=())
+function _brmd_priors(base, anchors;groups, collections=())
+    d = base.descriptor
     priors = BRMPriorDescription[]
-    _brmd_population_priors!(priors,d,anchors,notation,texts)
-    _brmd_ranef_priors!(priors,d,groups,anchors,notation,texts)
-    _brmd_total_priors!(priors,d,groups,anchors,notation,texts)
+    _brmd_population_priors!(priors,base,anchors)
+    _brmd_ranef_priors!(priors,base,groups,anchors)
+    _brmd_total_priors!(priors,base,groups,anchors)
     categories=Set(cat.emitted for entry in _brm_population_effect_entries(d.plan.parent)
         for cat in _brm_categorical_effect_entries(d.plan,entry.logical,entry.link))
     # Carriers inventoried semantically above: exact totals, and a known-value
@@ -88,7 +89,7 @@ function _brmd_priors(d, anchors, notation, texts;groups=_brmd_ranef_metadata(d)
         if f isa StanBlocks.SlicModel
             values = Dict{Symbol,Any}(k => _brmd_substitute(v,d.plan.data)
                                      for (k,v) in pairs(declaration.keywords))
-            _brmd_submodel_priors!(priors,d,f,values,logical,anchors,notation,texts)
+            _brmd_submodel_priors!(priors,base,f,values,logical,anchors)
         else
             sampled=any(o->o.role===:parameter && !isnothing(o.declaration) &&
                 o.declaration.target===declaration.target &&
@@ -100,8 +101,8 @@ function _brmd_priors(d, anchors, notation, texts;groups=_brmd_ranef_metadata(d)
                 owner=only(declaration.context)
                 haskey(kernels,owner) && (cell=(;owner,column=kernels[owner]))
             end
-            push!(priors,_brmd_declared_prior(d,logical,declaration,anchors,notation,texts;cell))
+            push!(priors,_brmd_declared_prior(base,logical,declaration,anchors;cell))
         end
     end
-    Tuple(priors), groups
+    priors
 end

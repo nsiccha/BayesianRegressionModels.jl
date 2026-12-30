@@ -258,7 +258,7 @@ _rk_term_support(law, bounds) = getf(law) isa Type && getf(law) <: Uniform ? Nam
 # The priors of one term: improper ones, then values held fixed, then sampled
 # parameters, as the descriptor method lists them. A value computed from other
 # quantities (`sd(mu, s(x)) = 2 * tau`) is no parameter and has no prior.
-function _rk_description_term_priors!(priors, d, term, anchors, notation, texts)
+function _rk_description_term_priors!(priors, base, term, anchors)
     listed = filter(p -> !_brm_is_derived_term_value(p.law), term.parameters)
     known(p) = _brm_is_known_term_value(p.law)
     flat(p) = !known(p) && getf(p.law) === _brmd_flat_prior
@@ -277,12 +277,13 @@ function _rk_description_term_priors!(priors, d, term, anchors, notation, texts)
             p.law, _rk_term_support(p.law, p.bounds),
                 (; kind=:generated, family=getf(p.law), p.dimension, binding_id=id)
         end
-        push!(priors, _brmd_prior(d, id, law, support, source, anchors, notation, texts;
+        push!(priors, _brmd_prior(base, id, law, support, source, anchors;
             bindings))
     end
 end
 
-function _rk_description_priors(d, program, groups, anchors, notation, texts)
+function _rk_description_priors(base, program, groups, anchors)
+    d = base.descriptor
     priors = BRMPriorDescription[]
     for op in program.operations
         op.role === :predictor || continue
@@ -304,16 +305,16 @@ function _rk_description_priors(d, program, groups, anchors, notation, texts)
                 position = cellmeans ? p.const_.level : p.const_.level - 1
                 id = (:population, name, c.effect_block, :level, position)
             end
-            push!(priors, _brmd_prior(d, id, expression, _brmd_support(getf(expression)),
-                source, anchors, notation, texts))
+            push!(priors, _brmd_prior(base, id, expression, _brmd_support(getf(expression)),
+                source, anchors))
         end
     end
-    _brmd_ranef_priors!(priors, d, groups, anchors, notation, texts)
+    _brmd_ranef_priors!(priors, base, groups, anchors)
     for op in program.operations
         if op.role === :predictor
             name = something(_brm_lp_logical_name(d.plan.parent, op.name), op.name)
             for term in d.plan.bindings[name].terms
-                _rk_description_term_priors!(priors, d, term, anchors, notation, texts)
+                _rk_description_term_priors!(priors, base, term, anchors)
             end
         end
         op.role === :parameter || continue
@@ -321,10 +322,10 @@ function _rk_description_priors(d, program, groups, anchors, notation, texts)
         law isa ExprColumn && getf(law) in (_brm_vector_prior, _brm_matrix_prior) &&
             (law = last(getargs(law)))
         law isa ExprColumn || throw(ArgumentError("brm_description: unsupported RK prior for $(op.name)"))
-        push!(priors, _brmd_prior(d, (:parameter, op.name), law, _brmd_support(getf(law)),
-            (; kind=:declaration, family=getf(law)), anchors, notation, texts))
+        push!(priors, _brmd_prior(base, (:parameter, op.name), law, _brmd_support(getf(law)),
+            (; kind=:declaration, family=getf(law)), anchors))
     end
-    Tuple(priors)
+    priors
 end
 
 """
@@ -355,9 +356,10 @@ function brm_description(rk::RKBRMI; hooks=(), labels=Dict(), prior_anchors=Dict
     d = _rk_description_context(rk, brm_descriptor(rk), program)
     groups = _rk_description_groups(rk)
     notation = _brmd_block_notation(_brmd_notation(d, labels), groups, labels, texts)
-    constants = _brmd_constants(d.plan)
-    priors = _rk_description_priors(d, program, groups, prior_anchors, notation, texts)
-    roots = collect(_brmd_components(d, priors, constants, notation, texts; groups))
-    parts = _brmd_finish_parts!(roots, d, priors, constants, notation, texts, groups)
+    base = _brmd_base_environment(d, notation, texts)
+    priors = _rk_description_priors(base, program, groups, prior_anchors)
+    model = _brmd_with(base; priors=Tuple(priors))
+    roots = _brmd_components(model; groups)
+    parts = _brmd_finish_parts!(roots, model, priors, notation, groups)
     _brmd_render(d.id, brm_documentation(brmi), parts, hooks, texts)
 end

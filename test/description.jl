@@ -287,3 +287,54 @@ end
     # refused: claims must refer to this prepared semantic inventory.
     @test_throws ArgumentError brm_description(d;hooks=(curve=>c->BRMDescriptionFragment(covers=((:invented,),)),))
 end
+
+# Enter through invokelatest so this method is first compiled inside the dump.
+Base.@nospecializeinfer function description_compile_probe(@nospecialize(d))
+    brm_description(d)
+end
+
+@testset "a different model reuses the description walk" begin
+    small = @brm DESCRIPTION_DATA begin
+        scale ~ Exponential(1)
+        mu ~ 1 + x + (1 | g)
+        y .~ Normal.(mu, scale)
+    end
+    large = @brm DESCRIPTION_DATA begin
+        scale ~ Exponential(1)
+        shift ~ Normal(0, 1)
+        mu ~ 1 + x + (1 | g)
+        y .~ Normal.(mu .+ shift, scale)
+        z .~ Normal.(mu, scale)
+    end
+    first_descriptor = brm_descriptor(SBBRMI(small; total_groups=()))
+    second_descriptor = brm_descriptor(SBBRMI(large; total_groups=()))
+    warm = brm_description(first_descriptor)
+    # Check what gets compiled, independently of load and wall-clock time.
+    result, signatures = mktemp() do path, io
+        ccall(:jl_dump_compiles, Cvoid, (Ptr{Cvoid},), io.handle)
+        value = try
+            Base.invokelatest(description_compile_probe, second_descriptor)
+        finally
+            ccall(:jl_dump_compiles, Cvoid, (Ptr{Cvoid},), C_NULL)
+            close(io)
+        end
+        value, readlines(path)
+    end
+    @test any(s -> occursin("description_compile_probe", s), signatures)
+    @test !any(s -> occursin("references", s) && occursin("shape_probe", s), signatures)
+    @test length(first_descriptor.outputs) != length(second_descriptor.outputs)
+    @test length(warm.coverage) < length(result.coverage)
+    nodes = brm_description_components(result)
+    # Match the full inventory widths, allowing short tuples of child nodes.
+    for (operation, items) in (("Generator{", second_descriptor.outputs),
+            ("Generator{", nodes), ("Generator{", result.priors),
+            ("filter_rec", second_descriptor.plan.declarations))
+        item = nameof(eltype(items))
+        pattern = Regex("NTuple\\{$(length(items)), (?:\\w+\\.)*$item\\}")
+        @test !any(s -> occursin(operation, s) && occursin(pattern, s), signatures)
+    end
+    @test warm.complete && result.complete
+    @test nodes isa Tuple
+    @test map(c -> c.id, nodes) == map(c -> c.id, result.coverage)
+    @test any(p -> p.id == (:parameter, :shift), result.priors)
+end

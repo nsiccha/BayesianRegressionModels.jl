@@ -768,7 +768,7 @@ function _brmd_gp_fragment(c,approximate)
             level=c.keywords[:cor]
             push!(prose,_brmd_hsgp_level_prose(c,level))
             level isa BRMDescriptionComponent &&
-                append!(covers,(node.id for node in brm_description_components(level)))
+                append!(covers,(node.id for node in _brmd_inventory(level)))
         end
         orthogonal=get(c.keywords,:orthogonal_to,nothing)
         if orthogonal!==nothing
@@ -874,7 +874,7 @@ function _brmd_hsgp_chosen_fragment(c,choice,approximate)
     listed=join(("`"*string(kernel_name(k))*"`" for k in Base.tail(choice.arguments)),", ")
     code_text=code isa BRMDescriptionReference ? "`"*string(code.name)*"`" : string(code)
     chosen=_brmd_text(c,:chosen_covariance;code=code_text,kernels=listed)
-    covers=Any[c.id,(node.id for node in brm_description_components(choice))...]
+    covers=Any[c.id,(node.id for node in _brmd_inventory(choice))...]
     fitted=_brmd_hsgp_fitted(c)
     selected=isnothing(fitted) ? nothing : get(fitted,:cov,nothing)
     if selected isa Symbol
@@ -1394,8 +1394,9 @@ end
 function _brmd_notation(d,labels)
     # An exact-total scale carrier is rendered as its blocks' SDs, never by name.
     carriers=Set(t.binding.scale for t in _brmd_total_bindings(d))
-    names=unique((d.columns..., (o.logical for o in d.outputs if o.logical !== nothing && !(o.logical in carriers))...,
-        sort!(collect(keys(labels));by=string)...))
+    names=unique(Iterators.flatten((d.columns,
+        (o.logical for o in d.outputs if o.logical !== nothing && !(o.logical in carriers)),
+        sort!(collect(keys(labels));by=string))))
     result=NamedTuple[]
     for name in names
         label=get(labels,name,NamedTuple())
@@ -1404,12 +1405,12 @@ function _brmd_notation(d,labels)
         push!(result,merge((; name,meaning=string(name),axis=:declared,
             meaning_supplied=haskey(label,:meaning)),_brmd_snapshot(label)))
     end
-    Tuple(result)
+    result
 end
 
 _brmd_block_math(c,key)=brm_description_symbol(c,key)
 function _brmd_block_notation(notation,groups,labels,texts)
-    result=NamedTuple[notation...]
+    result=copy(notation)
     for (index,group) in enumerate(sort!(collect(groups);by=g->string(g.key)))
         supplied=get(labels,group.key,NamedTuple())
         supplied isa AbstractString && (supplied=(;meaning=String(supplied)))
@@ -1419,7 +1420,7 @@ function _brmd_block_notation(notation,groups,labels,texts)
         filter!(n->n.name!=group.key,result)
         push!(result,note)
     end
-    Tuple(result)
+    result
 end
 
 function _brmd_hook(c,hooks)
@@ -1430,26 +1431,35 @@ function _brmd_hook(c,hooks)
     fragment
 end
 
+struct _BRMDParts
+    roots::Vector{BRMDescriptionComponent}
+    constants::Tuple
+    priors::Vector{BRMPriorDescription}
+    notation::Vector{NamedTuple}
+end
+
 function _brmd_model_parts(d, labels, prior_anchors, texts)
     notation=_brmd_notation(d,labels)
     groups=_brmd_ranef_metadata(d)
     notation=_brmd_block_notation(notation,groups,labels,texts)
     notation=_brmd_allocation_notation(d,notation,labels,texts)
-    constants=_brmd_constants(d.plan)
+    base=_brmd_base_environment(d,notation,texts)
     collections=_brm_collection_axes(d.plan.parent)
-    priors,groups=_brmd_priors(d,prior_anchors,notation,texts;groups,
+    priors=_brmd_priors(base,prior_anchors;groups,
         collections=Set(axis.path for axis in collections))
-    members=_brmd_members(d,collections,labels,prior_anchors,texts,priors,constants,notation)
-    roots=collect(_brmd_components(d,priors,constants,notation,texts;groups,collections,members))
+    model=_brmd_with(base;priors=Tuple(priors))
+    members=_brmd_members(model,collections,labels,prior_anchors,texts)
+    roots=_brmd_components(model;groups,collections,members)
     # Inventory allocation semantics explicitly; a Gaussian conditional prior
     # alone must never establish coverage of an unexplained hierarchical scale.
-    append!(roots,_brmd_allocation_components(d,priors,constants,notation,texts,groups))
-    _brmd_finish_parts!(roots,d,priors,constants,notation,texts,groups)
+    append!(roots,_brmd_allocation_components(model,groups))
+    _brmd_finish_parts!(roots,model,priors,notation,groups)
 end
 
-function _brmd_finish_parts!(roots,d,priors,constants,notation,texts,groups)
+function _brmd_finish_parts!(roots,model,priors,notation,groups)
+    d = model.descriptor
     for group in groups
-        env=_brmd_environment(d,group.key,:random_effect,priors,constants,notation,texts)
+        env=_brmd_environment(model,group.key,:random_effect)
         b=group.block
         kwargs=(; group=b.group,id=b.id,n_terms=b.n_terms,n_groups=b.n_groups,
             levels=_brmd_snapshot(b.levels),margins=group.margins,
@@ -1462,7 +1472,7 @@ function _brmd_finish_parts!(roots,d,priors,constants,notation,texts,groups)
     end
     for t in _brmd_total_bindings(d)
         b=t.binding.total
-        env=_brmd_environment(d,b.predictor,:total_effect,priors,constants,notation,texts;groups)
+        env=_brmd_environment(model,b.predictor,:total_effect;groups)
         carriers=(b.binding,b.scales,b.population,b.deviations)
         outputs=Tuple((;name=o.name,logical=o.logical,role=o.role,kind=o.kind,
             segments=_brmd_snapshot(o.segments)) for o in d.outputs if o.name in carriers)
@@ -1476,10 +1486,14 @@ function _brmd_finish_parts!(roots,d,priors,constants,notation,texts,groups)
     for prior in priors
         prior.distribution isa BRMDescriptionComponent && push!(roots,prior.distribution)
     end
-    member_roots = filter(c -> haskey(c.provenance,:member), roots)
-    member_priors = Tuple(p for c in member_roots for p in c.priors if get(p.provenance,:member,nothing) == c.provenance.member)
-    member_notation = Tuple(n for c in member_roots for n in c.notation)
-    (; roots, constants, priors=(priors..., member_priors...), notation=Tuple(unique((notation...,member_notation...))))
+    # Each member has its own prior and notation snapshots. Only the final
+    # description includes all members together.
+    for c in roots
+        haskey(c.provenance,:member) || continue
+        append!(priors, (p for p in c.priors if get(p.provenance,:member,nothing) == c.provenance.member))
+        append!(notation, c.notation)
+    end
+    _BRMDParts(roots, model.constants, priors, unique!(notation))
 end
 
 """
@@ -1504,17 +1518,18 @@ rounded text from `brm_description_math(context, x)`. The names BRM generated
 for the groups of a record collection are written with the members' keys
 ([`brm_collections`](@ref)).
 """
-function brm_description(d::BRMDescriptor; hooks=(),labels=Dict(),prior_anchors=Dict(),
+Base.@nospecializeinfer function brm_description(@nospecialize(d::BRMDescriptor); hooks=(),labels=Dict(),prior_anchors=Dict(),
         texts::BRMDescriptionTexts=_BRMD_EN_TEXTS,digits=_BRMD_DIGITS)
     texts=_brmd_written_with(texts,digits,_brm_shown_names(d.plan.parent))
-    parts=_brmd_model_parts(d,labels,prior_anchors,texts)
+    parts=_brmd_model_parts(_BRMDStanDescription(d),labels,prior_anchors,texts)
     _brmd_render(d.id,brm_documentation(d),parts,hooks,texts)
 end
 
 function _brmd_render(model_id,documentation,parts,hooks,texts)
     (; roots,priors,notation)=parts
-    inventory=Tuple(node for root in roots for node in brm_description_components(root))
-    ids=Set(c.id for c in inventory)
+    ends=Int[]
+    inventory=_brmd_inventory(roots,ends)
+    ids=Dict{Tuple,Int}(c.id=>i for (i,c) in enumerate(inventory))
     length(ids)==length(inventory) || error("description: duplicate logical semantic component IDs")
     covered=Set{Tuple}()
     fragments=Dict{Tuple,BRMDescriptionFragment}()
@@ -1528,10 +1543,10 @@ function _brmd_render(model_id,documentation,parts,hooks,texts)
             fragment=_brmd_builtin_fragment(rendered)
         end
         isnothing(fragment) && continue
-        subtree=Set(node.id for node in brm_description_components(c))
         for id in fragment.covers
-            id in ids || throw(ArgumentError("description hook claimed nonexistent component $id"))
-            id in subtree || throw(ArgumentError("description hook claimed a component outside its subtree: $id"))
+            position=get(ids,id,0)
+            iszero(position) && throw(ArgumentError("description hook claimed nonexistent component $id"))
+            index <= position <= ends[index] || throw(ArgumentError("description hook claimed a component outside its subtree: $id"))
             push!(covered,id)
         end
         fragments[c.id]=fragment
@@ -1540,12 +1555,13 @@ function _brmd_render(model_id,documentation,parts,hooks,texts)
     sections=map(s->merge(s,(;prose=_brmd_shown_text(texts,s.prose),equations=_brmd_shown_text(texts,s.equations))),sections)
     prose=Tuple(p for section in sections for p in section.prose)
     equations=Tuple(e for section in sections for e in section.equations)
-    coverage=Tuple(BRMDescriptionCoverage(c.id,c.id in covered ? :covered : :unsupported,
+    coverage=BRMDescriptionCoverage[BRMDescriptionCoverage(c.id,c.id in covered ? :covered : :unsupported,
         c.id in covered ? "" : _brmd_text(texts,:coverage_gap;callable=_brmd_gap_name(c),id=c.id),
-        c.provenance) for c in inventory)
+        c.provenance) for c in inventory]
     diagnostics=Tuple(x.reason for x in coverage if x.status !== :covered)
     BRMDescription(model_id,Tuple(roots),prose,equations,
-        (notation...,added_notation...),priors,coverage,diagnostics,isempty(diagnostics),texts,sections,
+        Tuple(Iterators.flatten((notation,added_notation))),Tuple(priors),Tuple(coverage),
+        diagnostics,isempty(diagnostics),texts,Tuple(sections),
         documentation)
 end
 brm_description(prepared::Union{SBBRMI,GenerativePlan};kwargs...) =
@@ -1592,7 +1608,7 @@ function _brmd_notation_name(t,n)
     member=length(id)>=3 && first(id)===:member ? id[2:3] : ()
     _brmd_text(t,:expression_part;name=_brmd_path_markdown((member...,owner)))
 end
-_brmd_rounds(digits,d::BRMDescription)=any(c->_brmd_rounds(digits,c),brm_description_components(d)) ||
+_brmd_rounds(digits,d::BRMDescription)=any(c->_brmd_rounds(digits,c),_brmd_inventory(d.components)) ||
     any(p->_brmd_rounds(digits,p.support) || _brmd_rounds(digits,p.distribution),d.priors)
 
 # A gap is named by its callable; a component without one, by its kind.
@@ -1600,7 +1616,7 @@ _brmd_gap_name(c)=isnothing(c.callable) ? c.kind : _brmd_call_name(c)
 # The opening line of an incomplete description: how many components have no
 # scientific description, and their distinct names in inventory order.
 function _brmd_incomplete_line(description)
-    byid=Dict(c.id=>c for c in brm_description_components(description))
+    byid=Dict(c.id=>c for c in _brmd_inventory(description.components))
     gaps=[x for x in description.coverage if x.status!==:covered]
     callables=unique(haskey(byid,x.id) ? _brmd_gap_name(byid[x.id]) : :unknown for x in gaps)
     _brmd_text(description,length(gaps)==1 ? :incomplete_description_one : :incomplete_description;
