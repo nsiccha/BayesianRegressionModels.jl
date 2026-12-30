@@ -33,7 +33,7 @@ import PowerScaling
 import Treebars
 using Treebars: ProgressNode
 import FixedEffects
-using StatsBase: AbstractWeights, AnalyticWeights, FrequencyWeights, ProbabilityWeights, UnitWeights, Weights, aweights, fweights, pweights, uweights, weights
+using StatsBase: AbstractWeights, AnalyticWeights, FrequencyWeights, ProbabilityWeights, UnitWeights, Weights, aweights, fweights, inverse_rle, pweights, uweights, weights
 import CategoricalArrays as CA
 import StatsFuns
 using StatsFuns: normcdf, norminvcdf
