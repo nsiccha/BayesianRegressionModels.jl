@@ -38,6 +38,12 @@ BRM.@brm function shifted(x, flag, b)
     return m
 end
 
+BRM.@brm function two_state(nc, nd, k)
+    c = nc * exp(-k)
+    d = nd + nc * (1 - exp(-k))
+    return (; nc=c, nd=d)
+end
+
 # Each family reaches other passes of the builder and of the backends.
 const FAMILIES = (
     # The report's chain, over data alone.
@@ -115,6 +121,16 @@ end
     for n in (20, 40)
         bound = bind(declare(n))
         within(() -> SBBRMI(bound; mod=@__MODULE__), 2) || break
+    end
+end
+
+# Each component reads two returned fields of the one before.
+@testset "a chain over returned fields calls each component once" begin
+    step(i) = :($(a(i)) ~ two_state($(a(i - 1)).nc, $(a(i - 1)).nd, b))
+    for n in (20, 40)
+        bound = bind(model([COEFFICIENT, :(a0 ~ two_state(1.0, 0.5, b))], chain(n, step), observed(:($(a(n)).nc))))
+        within(() -> SBBRMI(bound; mod=@__MODULE__), 10) &&
+            within(() -> BRM._rk_emit_ast(BRM._brm_rk_plan(bound)), 10) || break
     end
 end
 

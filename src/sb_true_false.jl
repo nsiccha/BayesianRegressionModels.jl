@@ -132,6 +132,8 @@ _sb_flags(@nospecialize(x)) = _sb_data_flags(x)
 # statements read it, and the definitions its plates and `@scan` blocks read by name.
 struct _SBFlagNames
     held::_BRMDeclarationTable{Any}
+    # By the call of a component, what each field that is read of it holds.
+    returned::_BRMDeclarationTable{Dict{Symbol,Any}}
     blocks::_BRMDeclarationTable{Any}
     declared::Dict{Symbol,Any}
     writers::Dict{Symbol,Any}
@@ -143,6 +145,7 @@ function _sb_enter_flag_names!(entries)
     (; declarations, writers) = _brm_plate_shape_probe(entries; model=true)
     _brm_enter_task_local!(_SB_FLAG_NAMES, _SBFlagNames(
         isnothing(outer) ? _BRMDeclarationTable{Any}() : outer.held,
+        isnothing(outer) ? _BRMDeclarationTable{Dict{Symbol,Any}}() : outer.returned,
         isnothing(outer) ? _BRMDeclarationTable{Any}() : outer.blocks, declarations, writers))
 end
 _sb_leave_flag_names!(previous) = _brm_leave_task_local!(_SB_FLAG_NAMES, previous)
@@ -231,8 +234,11 @@ end
 # `x.field`: a returned field of a component, or a field of a record.
 function _sb_field_flags(@nospecialize(x))
     read = _brm_component_field_read(x)
-    isnothing(read) || return _sb_result_flags(read.component, read.call, read.result)
     object, field = getargs(x)
+    names = _sb_flag_names()
+    result() = _sb_result_flags(read.component, read.call, read.result)
+    isnothing(read) || return isnothing(names) ? result() :
+        get!(result, get!(Dict{Symbol,Any}, names.returned, object), read.result)
     _sb_record_field_flags(_sb_flags(object), field isa QuoteNode ? field.value : field)
 end
 function _sb_flags(@nospecialize(x::ExprColumn))

@@ -110,7 +110,9 @@ Look for "Check" and "Repeat".
   `f(D[:, 1:2])`. It stopped with a message about the name `:`.
 - Both backends: a chain of statements that each read the one before twice, as in
   `b = a .+ 0.5 .* a`, builds quickly again when it starts from a `@plate` output.
-  Since BRM 0.3.199, the build time doubled with each such statement.
+  Since BRM 0.3.199, the build time doubled with each such statement. A chain of
+  components that each read two returned fields of the one before, as in
+  `s2 ~ step(s1.a, s1.b, k)`, now builds quickly too.
 - The text that BRM prints for an SBBRMI model can again be pasted into a `@slic`
   model when a cell or a prior calls a function of BRM's, such as `brm_plate_cells`.
   The text now binds these functions by name above the model. It gave a module path,
