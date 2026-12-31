@@ -32,7 +32,8 @@ function build(data)
 end
 end
 
-const STAN = BRM._sb_cell_statements
+STAN(statements, mod) = BRM._sb_cell_statements(statements,
+    BRM._SBCellScope(mod, Dict{Symbol,Any}(), (), (), :cell, Expr(:block, statements...)))
 
 @stestset "cell callables take their Stan spelling by identity" begin
     scope = @__MODULE__

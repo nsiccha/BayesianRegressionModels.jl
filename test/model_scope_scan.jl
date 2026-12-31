@@ -287,6 +287,44 @@ scans_at_model_scope(backend) = count(e -> e.kind === :scan && e.depth == 0,
         end
     end
 
+    # A step reads by name what the model holds: data, true/false data, and the
+    # cells of a plate output, numbers or vectors.
+    @testset "reads of the model's values, against Julia" begin
+        data = (; y=[0.1, -0.2, 0.4, 0.3], x=[1.0, 2.0, 3.0, 4.0], keep=[true, false, true, true], n=4)
+        steps = (
+            (:(0.5 * h[t - 1] + x[t] * a), (h, t, a, p, v) -> 0.5 * h[t-1] + data.x[t] * a),
+            (:(keep[t] ? h[t - 1] + a : 0.5 * a), (h, t, a, p, v) -> data.keep[t] ? h[t-1] + a : 0.5 * a),
+            (:(0.5 * h[t - 1] + p[t]), (h, t, a, p, v) -> 0.5 * h[t-1] + p[t]),
+            (:(0.5 * h[t - 1] + sum(v[t])), (h, t, a, p, v) -> 0.5 * h[t-1] + sum(v[t])))
+        for (k, (step, julia)) in enumerate(steps)
+            model = brm(quote
+                a ~ Normal(0, 1)
+                @plate for i in eachindex(x)
+                    p[i] = a * x[i]
+                    v[i] = a .* x[i] .* [1.0, 2.0]
+                end
+                @scan begin
+                    h[1] = a
+                    for t in 2:n
+                        h[t] = $step
+                    end
+                end
+                y .~ Normal.(h, 1)
+            end; mod=@__MODULE__)(data)
+            _, problem = consumer_problem(model)
+            stan = consumer_stan(model, "model-scope-scan-reads-$k")
+            for a in (0.7, -0.4)
+                p, v = a .* data.x, [a .* x .* [1.0, 2.0] for x in data.x]
+                h = [a]
+                foreach(t -> push!(h, julia(h, t, a, p, v)), 2:data.n)
+                expected = logpdf(Normal(), a) + sum(logpdf.(Normal.(h, 1), data.y))
+                @test LogDensityProblems.logdensity(problem, [a]) ≈ expected rtol=1e-12
+                @test BridgeStan.log_density(stan.model, [a]; propto=false, jacobian=true) ≈
+                    expected rtol=1e-12
+            end
+        end
+    end
+
     # Each carried array is a named output of the fitted model.
     @testset "descriptor" begin
         outputs = [o.name for o in brm_descriptor(SBBRMI(flow_model(FLOWS); mod=@__MODULE__)).outputs]

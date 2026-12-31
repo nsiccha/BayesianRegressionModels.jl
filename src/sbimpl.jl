@@ -4160,7 +4160,9 @@ function _sb_push_assignment!(stmts, data, key, rhs)
 end
 function _sb_push_assignment!(stmts, data, key, rhs::ExprColumn{typeof(_brm_scan_block)})
     body = first(getargs(rhs))
-    push!(stmts, _sb_cell_statement(_brm_model_scan_source(body), _brm_inline_scope(body)))
+    # It reads the model's values by name, as a cell without inputs does.
+    scope = _SBCellScope(_brm_inline_scope(body), data, (), (), key, body)
+    push!(stmts, _sb_cell_statement(_brm_model_scan_source(body), scope))
 end
 _sb_push_assignment!(stmts, data, key, ::ExprColumn{typeof(_brm_scan_carried)}) = stmts
 
