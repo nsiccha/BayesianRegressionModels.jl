@@ -45,7 +45,7 @@ function _sb_submodel_rhs!(statements, data, target::Symbol,
         columns[key] = outer
         push!(inputs, key => outer)
     end
-    result = _sb_component_return(component)
+    result = _sb_component_return(component, compiled.parent)
     _sb_return_cells!(result, component, compiled)
     body = Expr(:block, compiled.model.model.args..., result)
     submodel = _sb_slic(body, Dict{Symbol,Any}(), compiled.model)

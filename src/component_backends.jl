@@ -154,7 +154,7 @@ function _rk_model_value_axis(value::ExprColumn{typeof(getproperty)}, context)
 end
 
 _sb_emit!(statements, data, key, ::_BRMComponentInput; kwargs...) = nothing
-_sb_prior_arg_named(value::NamedColumn, ::_BRMComponentInput) = name(value)
+_sb_prior_arg_named(value::NamedColumn, ::_BRMComponentInput) = _sb_stored_name(value)
 _sb_records_submodel_hook(::BRMComponent) = false
 
 # Follow a returned binding's aliases to a local plate output, or to a value
@@ -200,7 +200,8 @@ Base.deepcopy_internal(record::_BRMComponentReplay, ::IdDict) = record
 
 # A component call in a `@plate` cell whose body owns data: a declared
 # vector's length, or a value computed from literals and the enclosing model's
-# scalar data (`captures`). `columns` names each datum in the enclosing model.
+# scalar data (`captures`). `columns` names each datum in the enclosing model, and
+# `outputs` and `flags` what the call reads by cell and of true/false values.
 struct _BRMComponentCellReplay
     component::BRMComponent
     call::Expr
@@ -208,6 +209,8 @@ struct _BRMComponentCellReplay
     captures::Dict{Symbol,Any}
     fitted::SBBRMI
     columns::Dict{Symbol,Symbol}
+    outputs::Set{Symbol}
+    flags::Dict{Symbol,Any}
 end
 Base.deepcopy_internal(record::_BRMComponentCellReplay, ::IdDict) = record
 _brm_component_replay_key(target) = Symbol(:__brm_component__, target)
@@ -550,7 +553,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     used = filter(i -> !(formals[i] in completed), used)
     params = Symbol[formals[i] for i in used]
     written(i) = i <= length(getargs(call)) || haskey(getkwargs(call), component.inputs[i])
-    args = Any[_rk_component_argument!(bindings, arguments[i], _brm_call_cells(call).names, taken;
+    args = Any[_rk_component_argument!(bindings, arguments[i], _brm_call_cells(call), taken;
         written=written(i)) for i in used]
     columns = merge(_rk_source_data_columns(plan, emitted), Dict(_rk_extent_bindings(plan)))
     column_names = Dict{Symbol,Any}(input => arg for (input, arg) in zip(params, args))
@@ -649,27 +652,35 @@ end
 # which the parent program replaces with that value's own cells.
 function _rk_component_argument!(bindings, @nospecialize(argument), cells, taken; written=true)
     prepared = _brm_prepare_expr(argument)
-    isempty(cells) && return _rk_value_expr!(bindings, prepared, taken)
+    (; names, matrices) = cells
+    isempty(names) && return _rk_value_expr!(bindings, prepared, taken)
     stand_ins = Dict{Symbol,Symbol}(name =>
-        _rk_ast_fresh_name(string(name, "_component_cells"), taken) for name in sort!(collect(cells)))
-    expression = _rk_value_expr!(bindings, _rk_cell_operands(prepared, stand_ins, written), taken)
+        _rk_ast_fresh_name(string(name, "_component_cells"), taken) for name in sort!(collect(names)))
+    expression = _rk_value_expr!(bindings, _rk_cell_operands(prepared, stand_ins, matrices, written), taken)
     _rk_component_cells(expression, Dict(own => name for (name, own) in stand_ins))
 end
 _brm_is_vcat(x::_BRMPreparedRef) = x.name === :vcat
-_rk_cell_operands(@nospecialize(x), stand_ins, _written) = x
-_rk_cell_operands(x::_BRMPreparedRef, stand_ins, _written) =
+_rk_cell_operands(@nospecialize(x), stand_ins, _matrices, _written) = x
+_rk_cell_operands(x::_BRMPreparedRef, stand_ins, _matrices, _written) =
     haskey(stand_ins, x.name) ? _BRMPreparedRef(stand_ins[x.name], x.axis) : x
-_rk_cell_operands(@nospecialize(x::Tuple), stand_ins, written) =
-    _brm_map_operands((@nospecialize(value)) -> _rk_cell_operands(value, stand_ins, written), x)
-function _rk_cell_operands(@nospecialize(x::_BRMPreparedExpr), stand_ins, written)
-    # `reduce(vcat, pred)` is the value RKBRMI stores under the name already.
+_rk_cell_operands(@nospecialize(x::Tuple), stand_ins, matrices, written) =
+    _brm_map_operands((@nospecialize(value)) -> _rk_cell_operands(value, stand_ins, matrices, written), x)
+_rk_reads_any(@nospecialize(_x), _names) = false
+_rk_reads_any(x::_BRMPreparedRef, names) = x.name in names
+_rk_reads_any(@nospecialize(x::Tuple), names) = any(value -> _rk_reads_any(value, names), x)
+_rk_reads_any(@nospecialize(x::_BRMPreparedExpr), names) =
+    any(value -> _rk_reads_any(value, names), x.args) || any(value -> _rk_reads_any(value, names), values(x.kwargs))
+function _rk_cell_operands(@nospecialize(x::_BRMPreparedExpr), stand_ins, matrices, written)
+    # `reduce(vcat, pred)` is the value RKBRMI stores under the name already, unless
+    # its cells are matrices.
     # `_brm_mark_cells` has respelled a written operand whose entries differ.
-    if x.callable === reduce && length(x.args) == 2 && isempty(x.kwargs) && _brm_is_vcat(first(x.args))
+    if x.callable === reduce && length(x.args) == 2 && isempty(x.kwargs) && _brm_is_vcat(first(x.args)) &&
+            !_rk_reads_any(last(x.args), matrices)
         cells = last(x.args)
         (cells isa _BRMPreparedRef || written && cells isa _BRMPreparedExpr &&
             _rk_rowwise_callable(cells.callable)) && return x
     end
-    operands(@nospecialize(value)) = _rk_cell_operands(value, stand_ins, written)
+    operands(@nospecialize(value)) = _rk_cell_operands(value, stand_ins, matrices, written)
     _BRMPreparedExpr(x.callable, _brm_map_operands(operands, x.args),
         _brm_map_operands(operands, x.kwargs))
 end

@@ -192,7 +192,20 @@ function _sb_vector_prior_family(priors; positive::Bool=true, mod::Module=Main)
         generated
         end
     end
-    family, actuals
+    family, actuals, any(c -> c.cut, calls)
+end
+
+# The call of a generated family. Where a declared bound cuts mass off a law
+# that reads a name (`cut`), the call is `restricted` to the family's own
+# support. The fitted density stays the family's. Without a response, StanBlocks
+# keeps the vector and what it reads sampled if a parameter moves the missing
+# mass: a draw given those parameters would drop its weight on them. If every
+# argument is data, it draws as before.
+function _sb_vector_prior_call(family, args, nvalue, cut::Bool)
+    size = Expr(:kw, :n, nvalue)
+    cut || return Expr(:call, family, Expr(:parameters, size), args...)
+    support = (Expr(:kw, side, bound) for (side, bound) in pairs(family.support))
+    Expr(:call, StanBlocks.restricted, Expr(:parameters, size, support...), family, args...)
 end
 
 # The family and arguments a coordinate's draw conditions on its declared
@@ -3687,19 +3700,41 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
        resample_covariates=(), _frozen_preproc=nothing, _marginal_id_targets=nothing,
        _s2z_generated=nothing, _source::BRMI=brmi, _component_output=nothing,
        _member_cv_groups=nothing, _replay::Bool=false)
+    previous = _sb_enter_flag_names!(_brm_operation_entries(brmi))
+    try
+        return _sb_build(brmi; mod, cv_groups, centered_groups, total_groups, s2z_groups, s2z_rho,
+            s2z_coordinates, held_out, resample_covariates, _frozen_preproc, _marginal_id_targets,
+            _s2z_generated, _source, _component_output, _member_cv_groups, _replay)
+    finally
+        _sb_leave_flag_names!(previous)
+    end
+end
+Base.@nospecializeinfer function _sb_build(@nospecialize(brmi::BRMI); mod::Module, cv_groups,
+       centered_groups, total_groups, s2z_groups, s2z_rho, s2z_coordinates, held_out,
+       resample_covariates, _frozen_preproc, _marginal_id_targets, _s2z_generated, _source::BRMI,
+       _component_output, _member_cv_groups, _replay::Bool)
     # Every `name = constant(expr)` at its value before anything reads one:
     # replay restores the fitted value from its `:constant` record instead of
     # evaluating `expr` on the new data.
     fit_records = _sb_label_scratch(_frozen_preproc)
     brmi = _brm_evaluate_constants(brmi;
         fitted=(key, source) -> _sb_fitted_constant(fit_records, key, source))
-    # Model code follows Julia, also in a model no builder finalized.
-    brmi = _brm_resolve_prior_addresses(_brm_julia_values(brmi; final=true, backend=:stan,
-        returned=something(_component_output, ())))
+    # Model code follows Julia, also in a model no builder finalized. What reads the
+    # cells of a plate output is respelled for this backend, so the parent is the model
+    # before that, as RKBRMI's is. A component's caller reads the cells it returns.
+    authored = brmi
+    lowered = _brm_julia_values(brmi; final=true, backend=:stan,
+        returned=something(_component_output, ()))
+    brmi = _brm_resolve_prior_addresses(lowered)
     _brm_check_component_reads(brmi)
+    source_parent = lowered === authored || _component_output !== nothing ? brmi :
+        _brm_resolve_prior_addresses(authored)
     # A frozen re-emission codes releveled factors over their fitted levels.
-    isnothing(_frozen_preproc) || (brmi = _sb_fit_factor_levels(brmi, _frozen_preproc))
-    source_parent = brmi
+    if !isnothing(_frozen_preproc)
+        same = source_parent === brmi
+        brmi = _sb_fit_factor_levels(brmi, _frozen_preproc)
+        source_parent = same ? brmi : _sb_fit_factor_levels(source_parent, _frozen_preproc)
+    end
     fresh_covariates = _sb_covariate_selection(brmi,resample_covariates)
     isempty(fresh_covariates) || (brmi = _sb_covariate_brmi(brmi,fresh_covariates))
     cv_groups = cv_groups isa Set ? cv_groups : Set{Symbol}(cv_groups)
@@ -3751,6 +3786,7 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     brmi, assignments = _brm_resolve_data_assignments(brmi; prefix="sbimpl")
     data[_SB_STICK_CELLS_KEY] = _brm_stick_cells(brmi)
     data[_SB_CELL_FORMULA_BINDINGS_KEY] = Dict(_brm_operation_entries(brmi))
+    _sb_renew_flag_names!(_brm_operation_entries(brmi))
     # Predictors whose intercept an ordinal response's thresholds supply: their
     # categorical terms stay treatment-coded (see `_brm_cellmeans_block`).
     data[_SB_THRESHOLD_LOCATED_KEY] = _brm_threshold_located_predictors(brmi)
@@ -3943,7 +3979,8 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     # Captured indexed outputs in a cell need the same shape-aware selection
     # as a model-scope read (fixed-width cells are stored as matrix columns).
     plate_outputs = union(Set(keys(output_reads)), Set(key for (key, op) in
-        _brm_operation_entries(brmi) if _sb_kernel_producer(op) !== nothing || _sb_computes_cells(op)))
+        _brm_operation_entries(brmi) if _sb_plate_output(op, data)))
+    map!(stmt -> _sb_late_output_reads(stmt, plate_outputs), stmts, stmts)
     select_cell(name, index) = Expr(:call, brm_plate_cell, name, index)
     map!(stmt -> _brm_plate_cell_refs(select_cell, stmt, plate_outputs), stmts, stmts)
     # StanBlocks stores a cell's non-collected output `tot` as `<target>_tot`;
@@ -4233,7 +4270,22 @@ function _sb_display_name(f::Function)
     parentmodule(f) === builtin && isdefined(builtin, name) &&
         getfield(builtin, name) === f ? name : f
 end
-_sb_display_names(x) = _sb_display_name(x)
+# The family of a `truncated` prior that is cut again has no name. It prints as the
+# call that makes it.
+function _sb_display_name(f::StanBlocks.ValueFamily)
+    made = _sb_restricted_truncation_call(f)
+    isnothing(made) && return f
+    value(x) = x isa Symbol ? QuoteNode(x) : x
+    Expr(:$, Expr(:call, GlobalRef(BayesianRegressionModels, :_sb_restricted_truncation_family),
+        Expr(:parameters, (Expr(:kw, side, value(bound)) for (side, bound) in made[4:end])...),
+        map(value, made[1:3])...))
+end
+# In the body of a BRM submodel, which is read in this module, a function of BRM's has
+# its name.
+_sb_display_own_name(x) = x
+_sb_display_own_name(f::Function) = isdefined(@__MODULE__, nameof(f)) &&
+    getfield(@__MODULE__, nameof(f)) === f ? nameof(f) : f
+_sb_display_names(x) = _sb_display_own_name(_sb_display_name(x))
 _sb_display_names(x::Expr) = Expr(x.head, _sb_display_names.(x.args)...)
 
 # How text read back in the model's module `mod` names the function `f`: the
@@ -4325,11 +4377,7 @@ function _sb_display_parts(sb::SBBRMI)
     # The body of a submodel BRM assembled is read in BRM's module. So BRM's own
     # functions keep their names, and what the text or the model's module
     # defines is interpolated.
-    function assembled_node(x)
-        shown = display_node(x)
-        shown isa Function && isdefined(@__MODULE__, nameof(shown)) &&
-            getfield(@__MODULE__, nameof(shown)) === shown ? nameof(shown) : shown
-    end
+    assembled_node(x) = _sb_display_own_name(display_node(x))
     function assembled_node(x::StanBlocks.SlicModel)
         shown = display_node(x)
         shown isa Symbol && !(shown in own) ? Expr(:$, shown) : shown
@@ -4360,9 +4408,25 @@ function _sb_display_parts(sb::SBBRMI)
         definition(() -> constructor, config,
             Symbol(config.name, config.single_margin ? :_single_margin_ : :_configured_))
     end
-    body = display_node(sb.model.model)
-    cited = setdiff!(intersect!(_sb_display_symbols!(Set{Symbol}(), body), own), keys(sb.data))
+    # A function BRM splices into a cell, such as `brm_linear_read`, also prints by its
+    # module path, which a `@slic` body refuses. So the text binds it by name too.
+    helpers = Set{Symbol}()
+    named(x) = x
+    named(x::Expr) = Expr(x.head, named.(x.args)...)
+    function named(f::Function)
+        name = nameof(f)
+        parentmodule(f) === BayesianRegressionModels && !(name in used) &&
+            isdefined(BayesianRegressionModels, name) &&
+            getfield(BayesianRegressionModels, name) === f || return f
+        push!(helpers, name)
+        name
+    end
+    shown = display_node(sb.model.model)
+    cited = setdiff!(intersect!(_sb_display_symbols!(Set{Symbol}(), shown), own), keys(sb.data))
+    body = named(shown)
     submodels = Expr[Expr(:(=), name, _sb_display_submodel(name)) for name in sort!(collect(cited))]
+    append!(submodels, Expr(:(=), name, GlobalRef(BayesianRegressionModels, name))
+        for name in sort!(collect(helpers)))
     (; submodels, definitions, body)
 end
 
@@ -4370,7 +4434,11 @@ function _sb_plan_unrestricted(x::Expr)
     x.head === :call && length(x.args) >= 2 && x.args[1] === StanBlocks.restricted || return x
     parameters = filter(a -> Meta.isexpr(a, :parameters), x.args[2:end])
     rest = filter(a -> !Meta.isexpr(a, :parameters), x.args[2:end])
-    Expr(:call, first(rest), parameters..., rest[2:end]...)
+    # A `truncated` law that its declaration cuts again (`_sb_restricted_truncation`).
+    made = _sb_restricted_truncation_call(first(rest))
+    isnothing(made) && return Expr(:call, first(rest), parameters..., rest[2:end]...)
+    extra = count(((side, bound),) -> bound === Symbol(:declared_, side), made[4:end])
+    Expr(:call, getfield(StanBlocks, first(made)), parameters..., rest[2:end-extra]...)
 end
 
 _sb_plan_copy(x::Union{StanBlocks.ValueFamily,StanBlocks.ValueUDF}) = x
@@ -5120,9 +5188,9 @@ end
 # (user pick 0q18o98). StanBlocks reads `family(args...; lower, upper)` at a
 # sampling site as truncation, normalized whenever a bound or argument reads a
 # parameter; `restricted(family, args...; lower, upper)` is the plain kernel.
-# Applied once a site has assembled every keyword of `stmt`; a `truncated`
-# prior keeps its normalized conditioning call, and a value family, which
-# `restricted` does not take, keeps the keywords.
+# Applied once a site has assembled every keyword of `stmt`. A `truncated` prior
+# keeps its normalized conditioning call, unless the declaration cuts it again
+# (`_sb_restricted_truncation`). A value family keeps the keywords.
 function _sb_restricted_prior!(stmt)
     rhs = stmt.args[3]
     Meta.isexpr(rhs, :call) || return stmt
@@ -5133,10 +5201,134 @@ function _sb_restricted_prior!(stmt)
     family = rhs.args[1]
     family isa StanBlocks.ValueFamily && return stmt
     family in (StanBlocks.lower_conditioning, StanBlocks.upper_conditioning,
-               StanBlocks.conditioning) && return stmt
+               StanBlocks.conditioning) && return _sb_restricted_truncation(stmt, i)
     stmt.args[3] = Expr(:call, StanBlocks.restricted, rhs.args[i], family,
                         (a for (j, a) in enumerate(rhs.args) if j > 1 && j != i)...)
     stmt
+end
+
+# A scale is above zero, so `truncated(Normal(m, 1); upper=2)` on one is cut a
+# second time, at zero. The fitted density keeps the law's own normalization.
+# StanBlocks draws a `truncated` law by the law's bounds alone, so a prior draw
+# could be negative, and `m` would lose the weight that the missing mass gives it.
+# The call therefore becomes a family with the law's density that draws within the
+# declared bounds, `restricted` to them, as a vector of scales has
+# (`_sb_vector_prior_call`).
+function _sb_restricted_truncation(stmt, i)
+    rhs = stmt.args[3]
+    producer = rhs.args[1]
+    operands = Any[a for (j, a) in enumerate(rhs.args) if j > 1 && j != i]
+    sides = producer === StanBlocks.lower_conditioning ? (:lower,) :
+        producer === StanBlocks.upper_conditioning ? (:upper,) : (:lower, :upper)
+    law = Dict{Symbol,Any}(side => operands[1 + j] for (j, side) in enumerate(sides))
+    declared = Dict{Symbol,Any}(kw.args[1] => kw.args[2] for kw in rhs.args[i].args
+        if Meta.isexpr(kw, :kw) && kw.args[1] in (:lower, :upper))
+    # A side that the law's own bound or its family's support already ends is not
+    # cut: `truncated(LogNormal(m, 1); upper=2)` has no values below zero.
+    support = first(operands) isa Function ? StanBlocks.autokwargs(
+        StanBlocks.CanonicalExpr(first(operands), operands[2+length(sides):end]...)) : (;)
+    ended(side, bound) = isequal(get(law, side, nothing), bound) ||
+        (bound isa Real && get(support, side, nothing) isa Real &&
+            (side === :lower ? support.lower >= bound : support.upper <= bound)) ||
+        # The larger of two lower bounds cuts nothing where neither does.
+        Meta.isexpr(bound, :call) && first(bound.args) === (side === :lower ? :fmax : :fmin) &&
+            all(part -> ended(side, part), bound.args[2:end])
+    all(((side, bound),) -> ended(side, bound), declared) && return stmt
+    vector = Meta.isexpr(stmt.args[2], :(::), 2) && Meta.isexpr(stmt.args[2].args[2], :ref) ||
+        any(kw -> Meta.isexpr(kw, :kw) && first(kw.args) === :n, rhs.args[i].args)
+    # A declared bound that is neither a number nor the law's own is one more argument.
+    extra = Any[]
+    ends = map(sort!(collect(declared); by=first)) do (side, bound)
+        side => bound isa Real ? Float64(bound) :
+            isequal(get(law, side, nothing), bound) ? Symbol(:law_, side) :
+            (push!(extra, bound); Symbol(:declared_, side))
+    end
+    family = _sb_restricted_truncation_family(nameof(producer),
+        length(operands) - 1 - length(sides), vector; ends...)
+    stmt.args[3] = Expr(:call, StanBlocks.restricted, rhs.args[i], family, operands..., extra...)
+    stmt
+end
+
+# The generated families by the call that makes them, and that call for each.
+const _SB_RESTRICTED_TRUNCATIONS = Dict{Tuple,StanBlocks.ValueFamily}()
+const _SB_RESTRICTED_TRUNCATION_CALLS = IdDict{StanBlocks.ValueFamily,Tuple}()
+_sb_restricted_truncation_call(@nospecialize(_family)) = nothing
+_sb_restricted_truncation_call(family::StanBlocks.ValueFamily) = lock(_SB_GEN_LOCK) do
+    get(_SB_RESTRICTED_TRUNCATION_CALLS, family, nothing)
+end
+
+# The family with the density of the law that `producer` makes from a family with
+# `nargs` arguments, and draws between `lower` and `upper`. Each of these is a
+# number, the law's own bound `:law_lower` or `:law_upper`, or `:declared_lower` or
+# `:declared_upper` for an argument that follows the law's. `vector`: the prior is of
+# one value per axis, whose bounds and arguments may be one number or one per axis.
+# A printed model names the family by this call (`_sb_display_name`).
+function _sb_restricted_truncation_family(producer::Symbol, nargs::Integer, vector::Bool; bounds_drawn...)
+    ends = Dict{Symbol,Any}(side => bound isa Real ? Float64(bound) : bound
+        for (side, bound) in bounds_drawn)
+    sides = producer === :lower_conditioning ? (:lower,) :
+        producer === :upper_conditioning ? (:upper,) : (:lower, :upper)
+    names = [Symbol(:arg_, j) for j in 1:nargs]
+    bounds = Dict{Symbol,Any}(side => Symbol(:law_, side) for side in sides)
+    extra = Symbol[ends[side] for side in (:lower, :upper)
+        if get(ends, side, nothing) === Symbol(:declared_, side)]
+    moving = any(bound -> bound isa Symbol, values(ends))
+    key = (producer, nargs, vector, sort!(collect(ends); by=first)...)
+    lock(_SB_GEN_LOCK) do
+        get!(_SB_RESTRICTED_TRUNCATIONS, key) do
+            stem = Symbol(:brm_restricted_truncation_, _sb_stable_fingerprint(
+                repr(key)))
+            typed(name) = vector ? name : :($name::real)
+            formals = Any[:family, (typed(bounds[side]) for side in sides)...,
+                map(typed, names)..., map(typed, extra)...]
+            selected = Any[:family, (bounds[side] for side in sides)..., names...]
+            density(suffix) = Expr(:call, Symbol(producer, suffix), :x, selected...)
+            cut = !haskey(ends, :lower) ? :upper_conditioning :
+                !haskey(ends, :upper) ? :lower_conditioning : :conditioning
+            drawn = Any[:family, (ends[side] for side in (:lower, :upper) if haskey(ends, side))...,
+                names...]
+            draw = vector ?
+                Expr(:call, :jbroadcasted, Symbol(cut, :_cell_rng), :(rep_vector(0.0, n)), drawn...) :
+                Expr(:call, getfield(StanBlocks, Symbol(cut, :_rng)), drawn...)
+            x, value, sized = vector ? (:(x::vector[n]), :(vector[n]), (:(vector[n]),)) :
+                (:(x::real), :real, ())
+            definition(suffix, x, body, type=:real) = _sb_anchor_slic_macrocalls!(
+                :($(Symbol(stem, suffix))($(x...), $(formals...))::$type = $body))
+            # StanBlocks cuts a draw at a bound that is not a number once more, which
+            # needs the law's tail probabilities. The draw is inside it already.
+            tails = moving ? _sb_truncation_tails(sides, bounds, names) : nothing
+            draws = Any[definition(:_rng, sized, draw, value)]
+            # It then draws the values of a vector one by one.
+            vector && moving && push!(draws, _sb_anchor_slic_macrocalls!(
+                :($(Symbol(stem, :_rng))(family, $((:($name::real) for name in formals[2:end])...))::real =
+                    $(Expr(:call, getfield(StanBlocks, Symbol(cut, :_rng)), drawn...)))))
+            generated = StanBlocks.ValueFamily(stem, :lpdf, definition(:_lpdf, (x,), density(:_lpdf)),
+                definition(:_lpdfs, (x,), density(vector ? :_lpdfs : :_lpdf), value),
+                draws, @__MODULE__;
+                support=(; (side => ends[side] for side in (:lower, :upper)
+                    if get(ends, side, nothing) isa Real)...),
+                (moving ? (; lcdf=definition(:_lcdf, (:(x::real),), tails.lcdf),
+                    lccdf=definition(:_lccdf, (:(x::real),), tails.lccdf)) : (;))...)
+            _SB_RESTRICTED_TRUNCATION_CALLS[generated] = key
+            generated
+        end
+    end
+end
+
+# The log probabilities below and above `x` of a law cut at `bounds`, for `x`
+# between them.
+function _sb_truncation_tails(sides, bounds, names)
+    below(x) = :(logcdf(family, $x, $(names...)))
+    above(x) = :(logccdf(family, $x, $(names...)))
+    sides == (:lower,) && return (;
+        lcdf=:(log1m_exp($(above(:x)) - $(above(bounds[:lower])))),
+        lccdf=:($(above(:x)) - $(above(bounds[:lower]))))
+    sides == (:upper,) && return (;
+        lcdf=:($(below(:x)) - $(below(bounds[:upper]))),
+        lccdf=:(log1m_exp($(below(:x)) - $(below(bounds[:upper])))))
+    mass = :(log_diff_exp($(below(bounds[:upper])), $(below(bounds[:lower]))))
+    (; lcdf=:(log_diff_exp($(below(:x)), $(below(bounds[:lower]))) - $mass),
+        lccdf=:(log_diff_exp($(below(bounds[:upper])), $(below(:x))) - $mass))
 end
 
 # `mod` is the SBBRMI caller's module: the correlated-draws generics are

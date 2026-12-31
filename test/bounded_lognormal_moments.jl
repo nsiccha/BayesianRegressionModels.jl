@@ -11,7 +11,8 @@ var(x) = 3x
 end
 
 @stestset "distribution statistics preserve callable bindings" begin
-    spell(ex, scope=@__MODULE__) = BRM._sb_cell_value(ex, scope)
+    spell(ex, mod=@__MODULE__) = BRM._sb_cell_value(ex,
+        BRM._SBCellScope(mod, Dict{Symbol,Any}(), (), (), :cell, ex))
     # Array statistics and unrelated callables keep their established meaning.
     @test spell(:(mean(x))) == :(mean(x))
     @test spell(:(var(x))) == :(var(x))

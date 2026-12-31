@@ -294,7 +294,7 @@ end
 function _rk_draw_sources(rk::RKBRMI, names, submodel, recorded=())
     member, outputs = isnothing(submodel) ? (nothing, names) :
         _rk_member_outputs(rk, submodel, names)
-    cells = _rk_plate_output_cell_names(rk)
+    cells = _rk_read_cell_names(rk)
     roles = _rk_bound_roles(rk)
     generated = Set(roles.generated)
     graph = Dict{Symbol,Symbol}()
@@ -437,6 +437,30 @@ function _rk_plate_output_cell_names(plan::_RKValuePlan, statements)
     cells = Dict{Symbol,Symbol}()
     for kernel in _rk_plan_kernels(plan)
         _rk_plate_output_cells!(cells, statements, kernel, outputs[kernel.name])
+    end
+    cells
+end
+# With each assignment that holds one array per keyed member, such as
+# `values = channels.value`: the program has its arrays end to end under its name
+# and as they are under another (`_rk_emit_computed_cells!`). An assignment that
+# reads the cells of a `@plate` output keeps its entries end to end.
+_rk_read_cell_names(rk::RKBRMI) = _rk_read_cell_names(rk.plan, _rk_retained_program(rk).main.args)
+_rk_read_cell_names(plan, statements) = _rk_plate_output_cell_names(plan, statements)
+function _rk_read_cell_names(plan::_RKValuePlan, statements)
+    cells = _rk_plate_output_cell_names(plan, statements)
+    joined = Set{Symbol}(keys(cells))
+    for assignment in _brm_statements(plan.assignments)
+        _rk_computes_cells(assignment) || continue
+        name = assignment.name
+        if any(in(joined), assignment.dependencies)
+            push!(joined, name)
+            continue
+        end
+        i = findfirst(x -> Meta.isexpr(x, :(=), 2) && first(x.args) === name, statements)
+        isnothing(i) && continue
+        value = last(statements[i].args)
+        # A second name is written as the first one.
+        cells[name] = value isa Symbol ? get(cells, value, value) : last(value.args)
     end
     cells
 end

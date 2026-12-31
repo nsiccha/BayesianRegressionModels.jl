@@ -337,6 +337,7 @@ function _brm_probe_value(x::NamedColumn, cache)
     get!(cache, x) do
         if backing isa _BRMComponentInput
             isnothing(backing.cells) || return something(backing.cells)
+            isnothing(backing.shape) || return something(backing.shape)
             # A cell input represented by its name alone has no known value
             # yet. Its name cannot stand in for the vector that a member indexes.
             backing.value isa Symbol && return nothing
@@ -348,7 +349,7 @@ function _brm_probe_value(x::NamedColumn, cache)
             return _brm_probe_plate_output(name(x), x, cache)
         if backing isa ExprColumn{typeof(~)}
             call = last(getargs(backing))
-            call isa ExprColumn && getf(call) isa BRMComponent && return _brm_probe_component(call)
+            call isa ExprColumn && getf(call) isa BRMComponent && return _brm_probe_component(x, call)
         end
         # A sampled value or a formula predictor.
         shape = _brm_operand_shape(x)

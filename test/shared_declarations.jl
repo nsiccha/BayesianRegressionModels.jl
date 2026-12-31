@@ -21,7 +21,7 @@ using StanBlocks
 const BRM = BayesianRegressionModels
 
 const DATA = (; x=collect(1.0:5.0), y=collect(1.0:5.0), z=collect(1.0:3.0),
-    v=[1.0, missing, 3.0, 4.0, 5.5], M=[i + 0.1j for i in 1:5, j in 1:3])
+    v=[1.0, missing, 3.0, 4.0, 5.5], flag=[true, false, true, true, false], M=[i + 0.1j for i in 1:5, j in 1:3])
 
 a(i) = Symbol(:a, i)
 dotted_step(i) = :($(a(i)) = $(a(i - 1)) .+ 0.5 .* $(a(i - 1)))
@@ -32,6 +32,17 @@ const COEFFICIENT = :(b ~ Normal(0, 1))
 const PLATED = :(@plate for i in eachindex(x)
     a0[i] = b * x[i]
 end)
+
+BRM.@brm function shifted(x, flag, b)
+    m = b .* x .+ flag
+    return m
+end
+
+BRM.@brm function two_state(nc, nd, k)
+    c = nc * exp(-k)
+    d = nd + nc * (1 - exp(-k))
+    return (; nc=c, nd=d)
+end
 
 # Each family reaches other passes of the builder and of the backends.
 const FAMILIES = (
@@ -47,6 +58,9 @@ const FAMILIES = (
         observed(:m)),
     # A chain over a `@plate` output.
     plate = n -> model([COEFFICIENT, PLATED], chain(n), observed(a(n))),
+    # A chain over a component that is given true/false values: SBBRMI asks each name
+    # whether it holds some.
+    flags = n -> model([COEFFICIENT, :(a0 ~ shifted(x, flag, b))], chain(n), observed(a(n))),
     # A resolved constant at the bottom: each backend substitutes it.
     constant = n -> model([COEFFICIENT, :(k = constant(sum(x))), :(a0 = (b * k) .* x)],
         chain(n), observed(a(n))),
@@ -79,11 +93,13 @@ end
     @testset "the passes keep definitions shared" begin
         bound = bind(declare(12))
         expected = definitions(bound)
-        # 12 steps and a few statements around them, where a tree has 2^12 leaves.
-        @test expected < 30
-        @test definitions(BRM._brm_rebind_brmi(bound, DATA)) < 30
+        # 12 steps and a few statements around them, where a tree has 2^12 leaves. Over
+        # a component's result, each step adds three definitions instead of one.
+        limit = family === :flags ? 60 : 30
+        @test expected < limit
+        @test definitions(BRM._brm_rebind_brmi(bound, DATA)) < limit
         @test definitions(deepcopy(bound)) == expected
-        @test definitions(first(BRM._brm_resolve_constants(bound))) < 30
+        @test definitions(first(BRM._brm_resolve_constants(bound))) < limit
     end
     # 2^20 paths took every family above 0.5 s. 2^40 would not end, so the
     # longer chain runs only once the shorter one is fast.
@@ -105,6 +121,16 @@ end
     for n in (20, 40)
         bound = bind(declare(n))
         within(() -> SBBRMI(bound; mod=@__MODULE__), 2) || break
+    end
+end
+
+# Each component reads two returned fields of the one before.
+@testset "a chain over returned fields calls each component once" begin
+    step(i) = :($(a(i)) ~ two_state($(a(i - 1)).nc, $(a(i - 1)).nd, b))
+    for n in (20, 40)
+        bound = bind(model([COEFFICIENT, :(a0 ~ two_state(1.0, 0.5, b))], chain(n, step), observed(:($(a(n)).nc))))
+        within(() -> SBBRMI(bound; mod=@__MODULE__), 10) &&
+            within(() -> BRM._rk_emit_ast(BRM._brm_rk_plan(bound)), 10) || break
     end
 end
 

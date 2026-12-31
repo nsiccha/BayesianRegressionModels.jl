@@ -153,6 +153,50 @@ end
     @test !occursin("StanBlocks.builtin", text)
 end
 
+# A cell can call functions of BRM's, spliced as values. The display binds each by
+# its name, since a `@slic` body refuses the module path such a value prints as.
+@testset "a printed model binds the BRM functions its cells call" begin
+    df = (; x=[1.0, 2.0, 3.0, 4.0], y=[0.1, -0.2, 0.4, 0.3], g=["b", "a", "b", "a"],
+        level=["a", "b"], total=[0.3, 0.1])
+    gathered = @brm df begin
+        mu ~ 1 + x
+        rows = groups(g => level)
+        @plate for i in eachindex(total)
+            total[i] ~ Normal(sum(mu[rows[i]]), 1)
+        end
+        y .~ Normal.(mu, 1)
+    end
+    collected = @brm df begin
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(x)
+            v[i] = a .* x[i] .* [1.0, 2.0]
+        end
+        @plate for i in eachindex(y)
+            y[i] ~ Normal(sum(v[i]), 1)
+        end
+    end
+    for (model, name) in ((gathered, "brm_linear_read"), (collected, "brm_plate_cells"))
+        header, body = split(display_roundtrip(SBBRMI(model)), "emitted @slic body:\n")
+        @test occursin("\n$name = BayesianRegressionModels.$name\n", header)
+        @test occursin("$name(", body)
+        # The comments name this file, whose folder can be `BayesianRegressionModels.jl`.
+        @test !occursin("BayesianRegressionModels.", replace(body, r"#=.*?=#" => ""))
+    end
+end
+
+# The statements of a configured submodel are read in BRM's module, which has the names.
+@testset "a printed model names the BRM functions its priors call" begin
+    df = (; x=[1.0, 2.0, 3.0, 4.0], y=[0.1, -0.2, 0.4, 0.3], g=["b", "a", "b", "a"], rates=[1.0 2.0; 3.0 4.0])
+    model = @brm df begin
+        sd(mu, g) ~ Exponential(rates[2])
+        mu ~ 1 + x + (1 | g)
+        y .~ Normal.(mu, 1)
+    end
+    text = display_roundtrip(SBBRMI(model))
+    @test occursin("brm_linear_read(brm_prior_input_rates, 2)", text)
+    @test !occursin("BayesianRegressionModels.brm_linear_read", text)
+end
+
 # BRM assembles these submodels statement by statement, so none is a named
 # submodel with changed statements. The display defines each by its body.
 @testset "SBBRMI display of assembled submodels" begin

@@ -526,6 +526,180 @@ const HIGH_SCALE = scale_consumer(:BRMHighScale, 0.75)
 end
 
 # The printed statement alone, read back in modules that name the family differently.
+# A standard deviation's prior is declared at `lower=0`. The fitted density keeps
+# the law's own normalization, so a law with mass below zero loses a share of it
+# that depends on the law's parameters. A program without a response must have
+# that same prior: it samples those parameters instead of drawing them first.
+module CutScale
+using BayesianRegressionModels, Distributions
+import StanBlocks: @deffun, @lpxf
+@deffun begin
+    @lpxf cut_scale_lpdf(y::real, a::real)::real = normal_lpdf(y, a, 1)
+    cut_scale_lcdf(y::real, a::real)::real = normal_lcdf(y, a, 1)
+    cut_scale_lccdf(y::real, a::real)::real = normal_lccdf(y, a, 1)
+    cut_scale_rng(a::real)::real = normal_rng(a, 1)
+end
+cut_scale_prior(a) = Normal(a, 1)
+BayesianRegressionModels.brm_distribution_type(::typeof(cut_scale_prior)) = Normal
+BayesianRegressionModels._sb_stan_dist_name(::typeof(cut_scale_prior)) = :cut_scale
+group(prior) = @eval @brm begin
+    m ~ Normal(0, 1)
+    y .~ Normal.(mu, 1)
+    mu ~ 0 + (1 | g)
+    sd(mu, g) ~ $prior
+end
+build(builder, data) = SBBRMI(Base.invokelatest(builder, data); mod=@__MODULE__)
+end
+
+@testset "a scale prior cut at zero is the same prior with and without a response" begin
+    data = (; g=repeat(1:3; inner=4), m0=0.3)
+    fitted_data = merge(data, (; y=sin.(1:12)))
+    sampled(sb) = Set(k for (k, v) in pairs(BRM._traced_output_kinds(sb)) if v === :parameter)
+    restricted(sb) = BRM._sb_holds_restricted(sb.model.model)
+    kept = (:(truncated(Normal(m, 1); upper=2)), :(truncated(Normal(m, 1); lower=-1)),
+        :(cut_scale_prior(m)))
+    # No mass below zero, or none that a parameter moves.
+    drawn = (:(truncated(Normal(m, 1); lower=0.5)), :(truncated(LogNormal(m, 1); upper=2)),
+        :(truncated(Normal(0.3, 1); upper=2)), :(truncated(Normal(m0, 1); upper=2)),
+        :(cut_scale_prior(0.3)), :(cut_scale_prior(m0)))
+    @testset "$prior" for (priors, expected) in ((kept, 2), (drawn, 0)), prior in priors
+        builder = CutScale.group(prior)
+        sb = CutScale.build(builder, data)
+        @test length(sampled(sb)) == expected
+        @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+        @test :m in sampled(CutScale.build(builder, fitted_data)) || !occursin(r"\bm\b", string(prior))
+    end
+    @test !restricted(CutScale.build(CutScale.group(drawn[1]), data))
+    @test !restricted(CutScale.build(CutScale.group(drawn[2]), data))
+
+    # Two standard deviations of a group with different lower bounds. `m` moves the
+    # mass that only the first bound cuts off (StanBlocks 0.2.167).
+    @testset "different lower bounds, $law" for (law, expected) in (
+            (:(truncated(Normal(m, 1); upper=2)), 2), (:(truncated(Normal(m0, 1); upper=2)), 0))
+        builder = @eval CutScale @brm begin
+            m ~ Normal(0, 1)
+            y .~ Normal.(mu, 1)
+            mu ~ 0 + (1 + x | g)
+            sd(mu, g, Intercept) ~ $law
+            sd(mu, g, x) ~ truncated(Normal(0, 1); lower=0.2)
+        end
+        two = merge(data, (; x=cos.(1:12)))
+        for d in (two, merge(two, (; y=fitted_data.y)))
+            sb = CutScale.build(builder, d)
+            @test StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=false).ok
+            haskey(d, :y) || @test length(sampled(sb)) == expected
+        end
+    end
+
+    # The compiled program without a response: the prior a fit uses.
+    prior = instantiate_term_semantics(CutScale.build(CutScale.group(kept[1]), data))
+    @test LogDensityProblems.dimension(prior) == 2
+    @test first(BS.param_unc_names(prior.model)) == "m"
+    for raw in ([-1.0, -0.7], [-1.0, 0.2], [0.4, -0.7], [0.4, 0.2])
+        m, tau = BS.param_constrain(prior.model, raw)
+        @test 0 < tau < 2
+        @test BS.log_density(prior.model, raw; propto=false, jacobian=false) ≈
+            logpdf(Normal(), m) + logpdf(truncated(Normal(m, 1); upper=2), tau) atol=1e-10
+    end
+end
+
+# A term with one standard deviation declares it as a number, not as a vector.
+@testset "the one standard deviation of a term, cut at zero, $term" for term in (:(gp(x)), :(hsgp(x)))
+    data = (; x=[0.1, 0.4, 0.7, 1.0], u=2.0)
+    fitted_data = merge(data, (; y=[0.1, 0.2, 0.3, 0.4]))
+    built(prior, d) = CutScale.build(@eval(CutScale, @brm begin
+        m ~ Normal(0, 1)
+        mu ~ 1 + $term
+        sd(mu, $term) ~ $prior
+        y .~ Normal.(mu, 1)
+    end), d)
+    sampled(sb) = Set(k for (k, v) in pairs(BRM._traced_output_kinds(sb)) if v === :parameter)
+    entry(names) = only(findall(endswith("_sigma"), names))
+    # A bound that is data is cut at zero as well.
+    for (prior, law) in ((:(truncated(Normal(m, 1); upper=2)), m -> truncated(Normal(m, 1); upper=2)),
+            (:(truncated(Normal(m, 1); upper=u)), m -> truncated(Normal(m, 1); upper=2)),
+            (:(truncated(Normal(m, 1); lower=-1, upper=2)), m -> truncated(Normal(m, 1), -1, 2)))
+        fitted_sb = built(prior, fitted_data)
+        @test StanBlocks.stan_code(displayed_model(fitted_sb, CutScale)) == StanBlocks.stan_code(fitted_sb)
+        fitted = instantiate_term_semantics(fitted_sb)
+        names = BS.param_unc_names(fitted.model)
+        # Two values of `m`, which no other term of the density reads.
+        points = map((-0.3, 0.9)) do m
+            raw = fill(0.2, length(names)); raw[only(findall(==("m"), names))] = m
+            raw
+        end
+        sigma = BS.param_constrain(fitted.model, points[1])[entry(BS.param_names(fitted.model))]
+        @test 0 < sigma < 2
+        prior_density(m) = logpdf(Normal(), m) + logpdf(law(m), sigma)
+        @test -(reverse(BS.log_density.(Ref(fitted.model), points; propto=false, jacobian=false))...) ≈
+            prior_density(0.9) - prior_density(-0.3) atol=1e-9
+        drawn = built(prior, data)
+        @test :m in sampled(drawn)
+        @test StanBlocks.stan_code(reprocess(drawn, data)) == StanBlocks.stan_code(drawn)
+        # Any printed model without a response leaves out the copy `y_gen` of `y`.
+        without_copy(code) = replace(code, r"\n[^\n]* y_gen = y;" => "")
+        @test StanBlocks.stan_code(displayed_model(drawn, CutScale)) == without_copy(StanBlocks.stan_code(drawn))
+    end
+    # Constants and data: drawn directly, and never below zero.
+    for prior in (:(truncated(Normal(-0.5, 1); upper=2)), :(truncated(Normal(0, 1); upper=u)),
+            :(truncated(Normal(-0.5, 1); lower=-1, upper=2)))
+        sb = built(prior, data)
+        @test isempty(filter(endswith("_sigma") ∘ string, sampled(sb)))
+        stan = instantiate_term_semantics(sb)
+        at = entry(BS.param_names(stan.model; include_tp=true, include_gq=true))
+        raw = zeros(LogDensityProblems.dimension(stan))
+        draws = [BS.param_constrain(stan.model, raw; include_tp=true, include_gq=true,
+            rng=BS.StanRNG(stan.model, 40_000 + i))[at] for i in 1:1024]
+        @test all(0 .<= draws .<= 2)
+        law = truncated(Normal(prior.args[end].args[2], 1), 0, 2)
+        @test mean(cdf.(law, draws)) ≈ 1 / 2 atol=0.04
+    end
+end
+
+# With `iso=false` the term has one length scale per axis, declared as a vector.
+@testset "a length scale per axis, cut at zero, $term" for term in (:(gp(x, z; iso=false)), :(hsgp(x, z; k=(3, 3), iso=false)))
+    data = (; x=[0.1, 0.4, 0.7, 1.0], z=[0.9, 0.2, 0.5, 0.3], u=2.0)
+    fitted_data = merge(data, (; y=[0.1, 0.2, 0.3, 0.4]))
+    built(prior, d) = CutScale.build(@eval(CutScale, @brm begin
+        m ~ Normal(0, 1)
+        mu ~ 1 + $term
+        length_scale(mu, $(Expr(:call, filter(arg -> !Meta.isexpr(arg, :parameters), term.args)...))) ~ $prior
+        y .~ Normal.(mu, 1)
+    end), d)
+    scales(names) = findall(name -> occursin(r"_rho\.\d+$", name), names)
+    for prior in (:(truncated(Normal(m, 1); upper=2)), :(truncated(Normal(m, 1); upper=u)))
+        fitted = instantiate_term_semantics(built(prior, fitted_data))
+        names = BS.param_unc_names(fitted.model)
+        points = map((-0.3, 0.9)) do m
+            raw = fill(0.2, length(names)); raw[only(findall(==("m"), names))] = m
+            raw
+        end
+        rho = BS.param_constrain(fitted.model, points[1])[scales(BS.param_names(fitted.model))]
+        @test length(rho) == 2 && all(0 .< rho .< 2)
+        prior_density(m) = logpdf(Normal(), m) + sum(logpdf.(truncated(Normal(m, 1); upper=2), rho))
+        @test -(reverse(BS.log_density.(Ref(fitted.model), points; propto=false, jacobian=false))...) ≈
+            prior_density(0.9) - prior_density(-0.3) atol=1e-9
+        drawn = built(prior, data)
+        @test StanBlocks.stan_code(reprocess(drawn, data)) == StanBlocks.stan_code(drawn)
+    end
+    for prior in (:(truncated(Normal(-0.5, 1); upper=2)), :(truncated(Normal(0, 1); upper=u)))
+        stan = instantiate_term_semantics(built(prior, data))
+        at = scales(BS.param_names(stan.model; include_tp=true, include_gq=true))
+        raw = zeros(LogDensityProblems.dimension(stan))
+        draws = reduce(hcat, [BS.param_constrain(stan.model, raw; include_tp=true, include_gq=true,
+            rng=BS.StanRNG(stan.model, 50_000 + i))[at] for i in 1:512])
+        @test size(draws, 1) == 2 && all(0 .<= draws .<= 2)
+        law = truncated(Normal(prior.args[end].args[2], 1), 0, 2)
+        @test all(abs.(vec(mean(cdf.(law, draws); dims=2)) .- 1 / 2) .< 0.05)
+    end
+    # The floor of an `hsgp` length scale is never below zero, and these priors have no
+    # values there: the law is cut once and keeps its Stan code.
+    if first(term.args) === :hsgp
+        code = StanBlocks.stan_code(built(:(truncated(LogNormal(0, 4); lower=length_scale_floor)), fitted_data))
+        @test !occursin("brm_restricted_truncation", code)
+    end
+end
+
 @testset "a printed simplex family reads back as the same function" begin
     extension = Base.get_extension(BRM, :BayesianRegressionModelsStanBlocksExt)
     owner = Module(:BRMPriorOwner)

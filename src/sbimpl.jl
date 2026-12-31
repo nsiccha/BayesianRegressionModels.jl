@@ -115,6 +115,7 @@ function _sb_vector_prior_parts(priors; positive::Bool=true, mod::Module=Main)
             push!(argkinds, selector ? :selector : :real)
         end
         dist = rhs.args[1]
+        own = _sb_vector_prior_own_bounds(prior, bounds)
         lower = get(bounds, :lower, positive ? 0.0 : nothing)
         positive && (lower = max(0.0, lower))
         upper = get(bounds, :upper, nothing)
@@ -125,10 +126,32 @@ function _sb_vector_prior_parts(priors; positive::Bool=true, mod::Module=Main)
         end
         !isnothing(lower) && !isnothing(upper) && lower >= upper &&
             error("vector prior has empty support")
-        push!(calls, (; dist, names, lower, upper))
+        # The density keeps the law's own normalization, so the mass a tighter
+        # declared bound cuts off is missing from it. That is a constant unless
+        # the law reads a name (`_sb_vector_prior_call`).
+        reads = Set{Symbol}()
+        foreach(arg -> _sb_vector_prior_dependencies!(reads, arg), rawargs)
+        cut = !isempty(reads) && (something(lower, -Inf) > own.lower ||
+                                  something(upper, Inf) < own.upper)
+        push!(calls, (; dist, names, lower, upper, cut))
         push!(shape, (dist, Tuple(argkinds[end-length(names)+1:end]), lower, upper))
     end
     calls, actuals, shape, argkinds
+end
+
+# The bounds a margin's law is normalized for: its family's support, and a
+# `truncated` law's `bounds`. Distributions defines `minimum` and `maximum` of a
+# family's type when no parameter moves them. Any other support counts as
+# unbounded here.
+function _sb_vector_prior_own_bounds(prior, bounds)
+    truncation = getf(prior) === truncated
+    law = truncation ? _as_expr_column(first(getargs(prior))) : prior
+    T = isnothing(law) ? nothing : _as_distribution_type(getf(law))
+    fixed(extreme) = T isa Type && parentmodule(which(extreme, Tuple{Type{T}})) === Distributions
+    lower = fixed(minimum) ? Float64(minimum(T)) : -Inf
+    upper = fixed(maximum) ? Float64(maximum(T)) : Inf
+    truncation || return (; lower, upper)
+    (; lower=max(lower, get(bounds, :lower, -Inf)), upper=min(upper, get(bounds, :upper, Inf)))
 end
 
 function _sb_vector_prior_selector(dist::Symbol, mod::Module)
@@ -250,10 +273,10 @@ function _sb_vector_prior_statement(lhs, target::Symbol, priors, nvalue;
     end
     native = _sb_native_vector_prior(target, priors, nvalue; positive, mod, declaration, matrix_inputs)
     isnothing(native) || (!vcat && _sb_is_vcat_prior(native.statement)) || return native
-    family, args = _sb_vector_prior_family(priors; positive, mod)
+    family, args, cut = _sb_vector_prior_family(priors; positive, mod)
     # Intrinsic bounds belong to the value family, including when this
     # parameter is redrawn in generated quantities.
-    rhs = Expr(:call, family, Expr(:parameters, Expr(:kw, :n, nvalue)), args...)
+    rhs = _sb_vector_prior_call(family, args, nvalue, cut)
     dependencies = Set{Symbol}()
     foreach(arg -> _sb_vector_prior_dependencies!(dependencies, arg), args)
     (; statement=Expr(:call, :~, lhs, rhs), dependencies=sort!(collect(dependencies)))
@@ -1747,12 +1770,33 @@ end
 # in an observation's arguments (`_sb_scalar_expr`): Stan's `*`, `/` and `^` of
 # two matrices are not one value per entry.
 function _sb_prior_call(x::ExprColumn, args, kwargs)
+    # A plate output is read by cell, as in a likelihood (`sb_plate_outputs.jl`).
+    read = _sb_plate_output_read(x, _SB_NO_OUTPUT_READS, _sb_prior_arg)
+    read === nothing || return read
+    getf(x) === getindex && return _sb_index_read(x, first(args), args[2:end])
     f = getf(x)
+    if _brm_is_cell_call(f)
+        f.f === identity && return only(args)
+        f.head.scalars && (args = map(getargs(x), args) do arg, value
+            _sb_plate_output(arg, _SB_NO_OUTPUT_READS) ?
+                Expr(:call, brm_plate_scalars, value) : value
+        end)
+        return _sb_prior_call(_brm_dotted(f.f, getargs(x)...), args, kwargs)
+    end
+    if _brm_is_julia_library(f) && isnothing(_brm_entrywise_callable(f))
+        args = map(getargs(x), args) do arg, value
+            cells = _sb_plate_output_cells(arg, _SB_NO_OUTPUT_READS)
+            isnothing(cells) ? value :
+                Expr(:call, brm_plate_scalars, map(_sb_prior_arg, cells)...)
+        end
+    end
     call = _sb_prior_call(f, args, kwargs)
     _brm_is_dotted(x) && length(args) == 2 && f in (+, -, *, /, ^) &&
         Meta.isexpr(call, :call, 3) && first(call.args) === f || return call
     Expr(:call, Symbol(".", nameof(f)), call.args[2:end]...)
 end
+
+const _SB_NO_OUTPUT_READS = Dict{Symbol,Any}()
 
 function _sb_prior_call(call::_BRMBroadcastCall, args, kwargs)
     _brm_is_one_of(call.f, _brm_whole_reductions()) && throw(_sb_dotted_reduction_error(call.f))
@@ -4109,11 +4153,16 @@ end
 # block itself, in StanBlocks spelling, which binds every array it carries as
 # a model-scope value of that name (stanblocks-use §35). Its further arrays
 # are bound by that statement and add none of their own.
-_sb_push_assignment!(stmts, data, key, rhs) =
-    push!(stmts, :($key = $(_sb_scalar_expr(rhs, data))))
+# A name for a true/false array stores numbers, and `_sb_stored_name` says what it is.
+function _sb_push_assignment!(stmts, data, key, rhs)
+    value = _sb_scalar_expr(rhs, data)
+    push!(stmts, :($key = $(_sb_is_mask(_sb_flags(rhs)) ? _sb_mask_numbers(value) : value)))
+end
 function _sb_push_assignment!(stmts, data, key, rhs::ExprColumn{typeof(_brm_scan_block)})
     body = first(getargs(rhs))
-    push!(stmts, _sb_cell_statement(_brm_model_scan_source(body), _brm_inline_scope(body)))
+    # It reads the model's values by name, as a cell without inputs does.
+    scope = _SBCellScope(_brm_inline_scope(body), data, (), (), key, body)
+    push!(stmts, _sb_cell_statement(_brm_model_scan_source(body), scope))
 end
 _sb_push_assignment!(stmts, data, key, ::ExprColumn{typeof(_brm_scan_carried)}) = stmts
 
@@ -5029,8 +5078,12 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
     # formula cell's prepared inputs and removed the positionals it consumed,
     # so an output is recognised by its name, not by its authored position.
     outputs = Set(dcol_names[j] for j in kept if _sb_plate_output(dcols[j + 1], data))
+    # `B[i]` of a matrix is no row in Julia (`_brm_check_matrix_slices`). StanBlocks' types
+    # show one that a component is given, or a default or cell local computes.
+    entries = lam isa _BRMInlineBody && !isnothing(lam.plate) && isnothing(lam.plate.header)
     plate_inputs = Any[input in outputs ? Expr(:call, brm_plate_cells, input) :
-        input === first_axis ? Expr(:call, brm_plate_axis, input) : input
+        input === first_axis ? Expr(:call, brm_plate_axis, input) :
+        entries && !haskey(data, input) ? Expr(:call, brm_plate_entries, input) : input
         for input in kept_names]
     if first_axis !== nothing
         # A direct M[i] reads the first entry of row i. Rewrite it before
@@ -6167,7 +6220,7 @@ _sb_prior_arg(x::NamedColumn) = _sb_prior_arg_named(x, parent(x))
 # renders as Stan's infinity; a bare name would resolve to a Main Float64.
 _sb_prior_arg_named(x, ::MissingColumn) = name(x) === :Inf ? Inf : name(x)
 _sb_prior_arg_named(x, ::DataColumn) = name(x)
-_sb_prior_arg_named(x, ::ExprColumn{typeof(assign)}) = name(x)
+_sb_prior_arg_named(x, ::ExprColumn{typeof(assign)}) = _sb_stored_name(x)
 # After a formula-local prior has been parsed, later references carry that
 # declaration as their backing expression rather than a MissingColumn.
 # Keep its identity; the consuming expression owns scalar/vector shape checks.
@@ -15503,8 +15556,11 @@ _sb_array_list_error(list::AbstractString) = ArgumentError(
     "`MixtureModel(laws, [1 - w, w])`. `RKBRMI` runs the list as written.")
 _sb_scalar_expr(x::NamedColumn, data) = begin
     _record_scalar_data!(data, name(x), parent(x))
-    name(x)
+    _sb_stored_name(x)
 end
+# A name can hold true/false values that Stan stores as numbers. The data have their type.
+_sb_stored_name(x::NamedColumn) =
+    parent(x) isa DataColumn ? name(x) : _sb_flag_read(name(x), _sb_flags(x))
 _record_scalar_data!(data, sym, d::DataColumn) = (data[sym] = parent(d); nothing)
 _record_scalar_data!(args...) = nothing
 function _sb_scalar_expr(x::ExprColumn{<:_BRMBroadcastCall}, data)
@@ -15539,6 +15595,29 @@ function _sb_scalar_expr(x::ExprColumn{F}, data) where {F<:Union{_BRMMatrixProdu
     end
     _sb_julia_stan_call(getf(x), (left, right))
 end
+# One index on a matrix counts its entries by column in Julia and names a row in
+# Stan. Only StanBlocks knows the shape of a model value, so `brm_linear_read`
+# chooses. A data vector keeps Stan's plain index.
+function _sb_index_read(@nospecialize(x::ExprColumn), object, indices)
+    columns = Base.tail(getargs(x))
+    indices = Any[(flags = _sb_flags(column); _sb_check_index(flags, () -> _sb_index_text(column));
+        _sb_index_value(index, flags)) for (column, index) in zip(columns, indices)]
+    read = length(indices) == 1 && !_sb_is_data_vector(first(getargs(x))) ?
+        Expr(:call, brm_linear_read, object, filter(!=(:(:)), collect(Any, indices))...) :
+        Expr(:ref, object, _sb_axis_indices(object, indices)...)
+    _sb_flag_read(read, _sb_flags(x))
+end
+# Beside another index Stan reads a true/false vector as the positions 0 and 1, so
+# `brm_axis_index` asks for its true ones. StanBlocks knows which index is one.
+_sb_axis_indices(object, indices) = length(indices) == 1 ? indices :
+    Any[_sb_may_be_mask(index) ? Expr(:call, brm_axis_index, object, index, d) : index
+        for (d, index) in enumerate(indices)]
+_sb_may_be_mask(index) = index isa Symbol && index !== :(:) ||
+    index isa Expr && index.head !== :brm_plate_index && !Meta.isexpr(index, :vect) &&
+        !(Meta.isexpr(index, :call) && first(index.args) in (:(:), :+, :-, :*))
+_sb_is_data_vector(@nospecialize(_x)) = false
+_sb_is_data_vector(x::NamedColumn) =
+    parent(x) isa DataColumn && parent(parent(x)) isa AbstractVector
 # The Julia syntax pass separates whole-array calls and matrix products.
 # Only scalar scaling and explicit entrywise products reach the elementwise
 # multiply below. In particular `v * w` for two vectors fails at model build.
@@ -15560,8 +15639,8 @@ _sb_scalar_expr(x::ExprColumn, data) = begin
     elseif f === getindex
         obj = first(getargs(x))
         idxs = getargs(x)[2:end]
-        return Expr(:ref, _sb_scalar_expr(obj, data),
-                    (_sb_scalar_expr(a, data) for a in idxs)...)
+        object = _sb_scalar_expr(obj, data)
+        return _sb_index_read(x, object, Any[_sb_scalar_expr(a, data) for a in idxs])
     end
     # `1 - p` over a probability that is the logistic of `x` is `inv_logit(-x)`.
     if isempty(getkwargs(x))
@@ -15569,6 +15648,15 @@ _sb_scalar_expr(x::ExprColumn, data) = begin
         complement === nothing || return complement
     end
     args = Any[_sb_scalar_expr(a, data) for a in getargs(x)]
+    # Where BRM does not know what the cells hold, Stan's types do: a Julia
+    # function of a whole output needs a number in each (`_brm_stan_check_whole`).
+    if _brm_is_julia_library(f) && isnothing(_brm_entrywise_callable(f))
+        for (i, arg) in enumerate(getargs(x))
+            cells = _sb_plate_output_cells(arg, data)
+            isnothing(cells) || (args[i] = Expr(:call, brm_plate_scalars,
+                (_sb_scalar_expr(cell, data) for cell in cells)...))
+        end
+    end
     # A Julia callable Stan spells differently (`vcat` -> nested `append_row`,
     # `cumsum` -> `cumulative_sum`, ...) takes the kernel cells' spelling.
     if isempty(getkwargs(x))

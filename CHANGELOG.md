@@ -12,6 +12,119 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.202
+
+Several of these repairs change results that earlier versions gave without a message.
+Look for "Check" and "Repeat".
+
+- SBBRMI: a true/false index, `x[mask]`, selects the entries that are `true`, as in
+  Julia. This also holds for the cells of a plate output, `pred[mask]`, and for one axis
+  of a matrix, `D[mask, 2]`. Stan read `mask` as the positions 1 and 0. When every entry
+  was `true`, it silently used the first entry, cell or row each time. With a `false`,
+  `length(pred[mask])` counted every cell, `mean(pred[mask])` could be wrong too, and
+  most other models stopped with an error. **Check fits of a model with such an index,
+  above all when it left out no row.** `mask` needs one entry per item of what it
+  indexes, also in new data. It can be a data column, also a true/false response, a
+  column or row of a matrix, `x[flags[:, 1]]`, a cell's part of a ragged column,
+  `t[i][keep[i]]`, or a column of a cell's own matrix, `W[i][:, 1]`. It can come from a
+  field of a record, `x[nt.F[:, 1]]`, or from a list of lists, `x[pairs[i][2]]`. A
+  `@plate` or a `@scan` can fill it, `on[i] = mask[i]`. It can have a name in the cell,
+  be an argument, the result or a returned field of a component, also of one that is
+  called for each record, or be selected itself, `x[mask[idx]]`. It can also come from a
+  function of yours with a `@deffun`, when its Julia method gives true/false values.
+  `getindex(x, mask)` is read in the same way. A list of positions and `a .* mask` were
+  right. RKBRMI does not take most of these lines. Both backends take
+  `x[findall(mask)]`.
+
+  SBBRMI refuses true/false rows of an observation, `y[rows[i]] ~ …`, which were
+  wrong in the same way: give `findall.(rows)` as data. Rows that such values select,
+  `y[obs[i][keep[i]]] ~ …`, were wrong too and are now right. SBBRMI also refuses an
+  index that may hold true/false values or positions, such as
+  `x[k[i] > 1 ? keep[i] : obs[i]]`, and asks for positions. It stops with an error for
+  a list over masks in a cell, `[sum(x[m]) for m in keep]`.
+- SBBRMI: a model without its response now has the same prior as the fitted model
+  when a standard deviation's prior gives probability to values below zero and
+  one of its arguments is a model parameter:
+
+  ```julia
+  m ~ Normal(0, 1)
+  sd(mu, g) ~ truncated(Normal(m, 1); upper=2)   # a standard deviation is above 0
+  ```
+
+  The fit gives a value of `m` less weight when `Normal(m, 1)` puts more
+  probability below zero. Prior draws ignored that. Such a model now samples `m`
+  and the standard deviation instead of drawing them directly.
+
+  For a term with one standard deviation, such as `sd(mu, gp(x))`, prior draws from
+  a `truncated` prior could even be negative, also when its arguments are constants
+  or data. The same holds for a term with one length scale per axis (`iso=false`).
+  They now stay above zero. Fits do not change. Repeat prior draws and prior
+  predictive checks of a model with such a prior.
+- SBBRMI: `length(pred)` and `mean(pred)` of a `@plate` output count and average
+  its cells, as in Julia and RKBRMI. When the cells were vectors, SBBRMI counted
+  and averaged the numbers in all of them. This also holds for `pred[idx]` with a
+  list `idx`. Check fits of a model with such a line. `sum(pred)` was right.
+- Both backends: the same reads inside a cell of another `@plate` use the output's
+  cells, as in Julia:
+
+  ```julia
+  @plate for i in eachindex(eta)
+      out[i] = length(pred) * a + eta[i]   # the number of cells of `pred`
+  end
+  ```
+
+  When the cells of `pred` were vectors, both backends used the numbers in all of
+  them, here and for `sum(pred)`, `mean(pred)`, `maximum(pred)` and `size(pred, 1)`
+  in RKBRMI. Check fits of a model that reads a whole plate output in a cell.
+  `pred[i]` and `pred[2]` were right.
+
+  A component that the cell calls with such an output, `n ~ f(pred, a)`, or with
+  `length(pred)`, now gets the cells or their number too, also through a default such
+  as `w=v` or `w=2 .* v` in `@brm function f(v; w=v)`. Check these fits as well.
+  SBBRMI refuses a default whose value would differ from Julia's, such as
+  `n=length(2 .* v)`, and asks for an array that a `@plate` fills with these values.
+- RKBRMI: `reduce(vcat, pred)[3]` reads Julia's entry when the cells of `pred` are
+  matrices: in a cell, as an argument of a component, and under a name, as in
+  `q = 2 .* pred; v = reduce(vcat, q)`. It took the entries of one cell after the
+  other. Check fits of a model with such a line.
+- SBBRMI refuses `std(pred)` and `prod(pred)` when the cells of the output are
+  vectors. It applied them to the numbers of all cells together, so check fits of
+  a model with such a line. For these and other Julia functions it has no code for,
+  such as `maximum(pred)`, the message now says what to write instead.
+- SBBRMI: one index on a matrix, `D[2]`, counts its entries by column, as in Julia
+  and RKBRMI. It can also be a named list, a range or `:`. SBBRMI refused some of
+  these before BRM 0.3.202. In a cell, `B[2:3]` of a matrix `B` that the model
+  computes gave rows 2 and 3, so check fits of a model with such a line.
+- RKBRMI and SBBRMI refuse `B[i]` in `@plate for i in …` when `B` is a matrix. In
+  Julia that is one number, counted by column, and RKBRMI gave the cell row `i` of a
+  matrix that the model computes, as SBBRMI did where every plate only observes.
+  Write `B[i, 1]` for a number or `B[i, :]` for a row. SBBRMI also refuses it in the
+  plate of a component that a cell calls, where it took a row, also when the call or
+  a default computes the matrix, `f(2 .* D, x)`. Check fits of a model with such a
+  line.
+- RKBRMI: `rk_draw_values(rk, U, (:values,))` for `values = channels.value` gives one
+  vector per keyed member again. BRM 0.3.199 to 0.3.201 returned the members' vectors
+  end to end when the field was a vector for every member. Fits were right. Repeat
+  what you computed from such draws. A name for another expression, such as
+  `twice = 2 .* values`, still gives the numbers end to end, unless the model reads
+  it by member, `twice[j]`.
+- SBBRMI: a component that a cell calls takes a range beside a `:`, as in
+  `f(D[:, 1:2])`. It stopped with a message about the name `:`.
+- Both backends: a chain of statements that each read the one before twice, as in
+  `b = a .+ 0.5 .* a`, builds quickly again when it starts from a `@plate` output.
+  Since BRM 0.3.199, the build time doubled with each such statement. A chain of
+  components that each read two returned fields of the one before, as in
+  `s2 ~ step(s1.a, s1.b, k)`, now builds quickly too.
+- The text that BRM prints for an SBBRMI model can again be pasted into a `@slic`
+  model when a cell or a prior calls a function of BRM's, such as `brm_plate_cells`.
+  The text now binds these functions by name above the model. It gave a module path,
+  which StanBlocks refuses.
+- **StanBlocks 0.2.168 is required** (from 0.2.133). StanBlocks 0.2.135 to 0.2.168
+  also repair functions you write with `@deffun` that gave a wrong density without a
+  message, among them functions that take or make closures and functions that write
+  into an argument. If your model calls such a function, look for "Check" and
+  "Recheck" in the StanBlocks changelog.
+
 ## 0.3.201
 
 - A printed `SBBRMI` reads back as the same model when the length scale or

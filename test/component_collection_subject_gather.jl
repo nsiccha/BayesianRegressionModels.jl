@@ -136,6 +136,33 @@ let vector_b = (; id=:b, series=true, grid=[.5, 1.2, -.3], level=0.),
     end
 end
 
+# A name that the model reads by member holds the members' vectors in a draw too.
+const renamed_gather = @brm begin
+    for entry in records
+        channels[entry.id] ~ reading(entry)
+    end
+    values = channels.value
+    again = values
+    twice = 2 .* values
+    n_members = constant(length(records))
+    @plate for i in eachindex(y)
+        selected = [brm_subject_value(again[j], i) + brm_subject_value(twice[j], i)
+            for j in 1:n_members]
+        pred[i] = sum(selected) .* [1.0, 2.0]
+        y[i] ~ Normal(sum(pred[i]), 1)
+    end
+end
+@stestset "Draws keep the members' vectors under further names" begin
+    grids = [[.5, 1.2, -.3], [1.1, -.2, .7]]
+    rk = RKBRMI(renamed_gather((; y=[.2, -.1, .3],
+        records=[(; id, series=true, grid, level=0.) for (id, grid) in zip((:b, :a), grids)])))
+    draws = rk_draw_values(rk, zeros(2, 1), (:values, :again, :twice, :pred))
+    @test only(draws.values) == grids
+    @test only(draws.again) == grids
+    @test only(draws.twice) == 2 .* grids
+    @test only(draws.pred) ≈ [3 * sum(grid[i] for grid in grids) .* [1., 2.] for i in 1:3]
+end
+
 @stestset "Subject gathering prepares under strict type stability" begin
     vector_b = (; id=:b, series=true, grid=[.5, 1.2, -.3], level=0.)
     vector_a = (; id=:a, series=true, grid=[1.1, -.2, .7], level=0.)

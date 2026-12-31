@@ -255,6 +255,16 @@ end
 # Component outputs have the shape of the returned expression. A component
 # may reduce its input, return several different shapes, or call another
 # component. Resolve its local names in its own scope at backend construction.
+# While a finished model is checked: the value of each declared component call. A
+# component that reads two fields of the one before reaches it on two paths, and so on
+# down a chain.
+const _BRM_COMPONENT_VALUES = gensym(:brm_component_values)
+function _brm_probe_component(x::NamedColumn, call::ExprColumn)
+    storage = task_local_storage()
+    values = get(storage, _BRM_COMPONENT_VALUES, nothing)
+    isnothing(values) || get(storage, _BRM_BINDING_SYNTAX, true) ? _brm_probe_component(call) :
+        get!(() -> _brm_probe_component(call), values, x)
+end
 function _brm_probe_component(call::ExprColumn)
     get(task_local_storage(), _BRM_BINDING_SYNTAX, true) && return nothing
     component = getf(call)
@@ -1394,9 +1404,12 @@ Base.@nospecializeinfer function _brm_julia_values(@nospecialize(brmi::BRMI); lo
         backend::Symbol=:none, returned=())
     _brm_julia_values_reads(locations)
     previous = _brm_enter_task_local!(_BRM_BINDING_SYNTAX, !final)
+    values = _brm_enter_task_local!(_BRM_COMPONENT_VALUES,
+        get(_BRMDeclarationTable{Any}, task_local_storage(), _BRM_COMPONENT_VALUES))
     try
         return _brm_check_julia_values(brmi, locations, final, restricted, backend, returned)
     finally
+        _brm_leave_task_local!(_BRM_COMPONENT_VALUES, values)
         _brm_leave_task_local!(_BRM_BINDING_SYNTAX, previous)
     end
 end
@@ -1423,6 +1436,8 @@ Base.@nospecializeinfer function _brm_check_julia_values(@nospecialize(brmi::BRM
         refused = filter(issue -> issue.kind === :refused || issue.kind === :law, state.issues)
         isempty(refused) || throw(ArgumentError(_brm_julia_message(refused, locations)))
     end
+    backend === :none || _brm_check_matrix_slices(
+        zip(first.(entries), resolved), state.cells, state.probe)
     if backend !== :none && !isnothing(state.cells)
         read = Any[key => op for ((key, _), op) in zip(entries, resolved)]
         marked = _brm_mark_cells(read, state.cells, state.probe, backend === :stan, returned)

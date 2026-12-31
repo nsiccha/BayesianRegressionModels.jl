@@ -353,7 +353,8 @@ const EXPECTED_DIMENSIONS = Dict(
                 @test stanc_accepts(prior_only_simplex_plate)
                 code = StanBlocks.stan_code(prior_only_simplex_plate)
                 @test occursin(r"parameters\s*\{\s*\}", code)
-                @test occursin("dirichlet_vector_rng", code)
+                # StanBlocks chooses the name of the draw's function.
+                @test occursin(r"dirichlet_\w*rng\(", split(code, "generated quantities {")[2])
             end
         end
     end

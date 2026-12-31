@@ -7,9 +7,12 @@ function _sb_collection_cell!(body, data, axis, names, params, scope)
     component = _brm_component_cell_head(call, scope)
     inputs = Dict(param => source for (param, source) in zip(params, names) if haskey(data, source))
     columns = Dict(param => data[source] for (param, source) in inputs)
-    rhs = _brm_component_cell_ir(component, call, scope)
+    read = _brm_cell_value_refs!(Set{Symbol}(), call)
+    rhs = _brm_component_cell_ir(component, call, scope, (;), filter(key -> _sb_names_plate_output(key, data), read),
+        _sb_cell_flags(read, names, params, data))
     calls = _brm_collection_cell_calls(component, rhs, columns, length(axis))
     isnothing(calls) && return body
+    _sb_check_cell_defaults(component, rhs, _sb_cell_singles(names, params, data))
     _brm_check_member_budgets(axis, component, first(calls))
     # A frozen parent re-emission must also freeze each keyed member's
     # preprocessing. Collection replay has already checked the member layout;
@@ -43,7 +46,7 @@ function _sb_collection_cell!(body, data, axis, names, params, scope)
     # does not read is still an input of it: a vector that reads record data alone
     # (`curve = entry.no_curve`) is resolved into a data field of each member,
     # which only that return reads.
-    result = _sb_component_return(component)
+    result = _sb_component_return(component, first(fits).parent)
     reads = _sb_component_reads(first(fits), Expr(:block, model.model.args..., result))
     args = _brm_component_arguments(component, rhs)
     arguments = Any[Expr(:kw, formal, _sb_scalar_expr(arg, data))

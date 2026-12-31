@@ -54,7 +54,7 @@ end
             code = StanBlocks.stan_code(sb)
             display = sprint(show, sb; context = :limit => false)
             @test !occursin(r"\blocal_log\b", display)
-            @test occursin("item_log[kernel_rows_local_log]", display)
+            @test occursin("brm_linear_read(item_log, kernel_rows_local_log)", display)
             @test !haskey(sb.data, :item_log)
             @test sb.data == ordinary.data
             @test sb.data[:kernel_pred_item_log_ragged] == [[1, 3], Int[], [2, 4, 5]]

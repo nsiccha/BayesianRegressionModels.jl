@@ -16,6 +16,7 @@ function _brm_collection_cell_calls(component, symbolic, columns, count)
         return nothing
     end
     arguments = _brm_component_arguments(component, symbolic)
+    cells = _brm_call_cells(symbolic)
     map(1:count) do i
         values = map(arguments) do arg
             if arg isa NamedColumn && haskey(columns, name(arg))
@@ -23,7 +24,8 @@ function _brm_collection_cell_calls(component, symbolic, columns, count)
             end
             arg
         end
-        ExprColumn(component, values...)
+        member = ExprColumn(component, values...)
+        isempty(cells.names) && isempty(cells.inputs) && isempty(cells.shapes) ? member : _brm_with_component_cells(member, cells)
     end
 end
 

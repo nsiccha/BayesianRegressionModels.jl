@@ -53,13 +53,203 @@ function _brm_cell_component_reads(statements, scope, field_expr)
     Any[rewrite(statement) for statement in statements]
 end
 
-function _brm_component_cell_ir(component, call, scope, captures=(;))
+# `outputs` names the plate outputs that the arguments read by cell, and `flags` what
+# they read of true/false values (`_sb_flags`).
+function _brm_component_cell_ir(component, call, scope, captures=(;), outputs=(), flags=(;))
+    cells = _BRMCallCells()
+    call = _brm_cell_call_arguments!(cells, component, call)
     locals = _BRMScope(scope)
-    refs = _brm_cell_value_refs!(Set{Symbol}(), call)
+    # The `:` of `D[:, 1:2]` is no name.
+    refs = delete!(_brm_cell_value_refs!(Set{Symbol}(), call), :(:))
     for name in refs
-        locals.vars[name] = get(captures, name, NamedColumn(name, _BRMComponentInput(name)))
+        held = name in outputs || name in cells.names ? Some(nothing) : nothing
+        locals.vars[name] = get(captures, name, NamedColumn(name, _BRMComponentInput(name, held; flags=Some(get(flags, name, nothing)))))
     end
-    _brm_interpret(_brm_expand(_x(call), scope), locals)
+    rhs = _brm_interpret(_brm_expand(_x(call), scope), locals)
+    isempty(cells.names) && isempty(cells.inputs) && isempty(cells.shapes) && return rhs
+    # A default that is another input holds its cells too, and so does an entrywise call of one.
+    arguments = _brm_component_arguments(component, rhs)
+    for values in (cells.inputs, cells.shapes), (i, input) in enumerate(component.inputs)
+        haskey(values, input) && continue
+        held = _brm_default_cells(arguments[i], Any[arguments[j] => Some(values[name])
+            for (j, name) in enumerate(component.inputs) if haskey(values, name)])
+        isnothing(held) || (values[input] = something(held))
+    end
+    _brm_with_component_cells(rhs, cells)
+end
+function _brm_default_cells(@nospecialize(x), held)
+    for (argument, cells) in held
+        argument === x && return cells
+    end
+    x isa ExprColumn && !isnothing(_brm_entrywise_callable(getf(x))) || return nothing
+    for operand in getargs(x)
+        cells = _brm_default_cells(operand, held)
+        isnothing(cells) || return cells
+    end
+    nothing
+end
+# A default that computes from cells holding arrays acts on their numbers end to end in
+# Stan. An argument of the call is respelled by cell; a default stands in the component.
+# It is taken where these numbers are Julia's, and refused where they are not or BRM
+# cannot tell.
+function _sb_check_cell_defaults(component, @nospecialize(call), single=Dict{Symbol,Bool}())
+    cells = _brm_call_cells(call)
+    isempty(cells.inputs) && return call
+    arguments = _brm_component_arguments(component, call)
+    given(i) = i <= length(getargs(call)) || haskey(getkwargs(call), component.inputs[i])
+    held = Any[arguments[i] => Some(cells.inputs[input]) for (i, input) in enumerate(component.inputs)
+        if given(i) && haskey(cells.inputs, input)]
+    for (i, input) in enumerate(component.inputs)
+        given(i) || _sb_check_cell_default(arguments[i], input, held, single, true)
+    end
+    call
+end
+_sb_check_cell_default(@nospecialize(_x), _input, _held, _single, _whole) = nothing
+function _sb_check_cell_default(@nospecialize(x::ExprColumn), input, held, single, whole)
+    f = _brm_entrywise_callable(getf(x))
+    isnothing(f) || isnothing(_brm_default_cells(x, held)) || whole && _sb_default_entries_agree(x, f, held, single) ||
+        _brm_unsupported_cells("SBBRMI", x, "it is the default of the component input `$input`, which " *
+            "the Stan code BRM writes would compute from the numbers of all cells together",
+            "Fill an array with these values by cell in a `@plate`, and pass it as `$input`")
+    foreach(child -> _sb_check_cell_default(child, input, held, single, whole && !isnothing(f)), _brm_cell_children(x))
+end
+function _sb_default_entries_agree(@nospecialize(x::ExprColumn), f, held, single)
+    operands = _brm_operands(getargs(x))
+    cells = Any[_brm_default_cells(arg, held) for arg in operands]
+    all(i -> !isnothing(cells[i]) || _sb_is_one_number(operands[i], held, single), eachindex(operands)) || return false
+    values = Any[isnothing(held) ? 1.0 : something(held) for held in cells]
+    # Scaling by a number acts on entries whatever the cells hold.
+    any(isnothing, values) && return count(!isnothing, cells) == 1 && (f === (*) || f === (/) && !isnothing(first(cells)))
+    _brm_cells_align(Any[values[i] for i in eachindex(cells) if !isnothing(cells[i])]) &&
+        first(_brm_cell_meaning(f, values)) === :entrywise
+end
+# Whether a value that a cell gives a component is one number. `single` tells it of the
+# cell's own names, which hide the model's, and `held` has the inputs that hold cells.
+_sb_is_one_number(@nospecialize(x), _held, _single) = x isa Number
+function _sb_is_one_number(x::NamedColumn, _held, single)
+    given = parent(x) isa _BRMComponentInput && parent(x).value isa Symbol ? parent(x).value : nothing
+    haskey(single, given) && return single[given]
+    names = _sb_flag_names()
+    _brm_quiet_operand_shape(isnothing(given) || isnothing(names) ? x : get(names.declared, given, x)) === ()
+end
+function _sb_is_one_number(@nospecialize(x::ExprColumn), held, single)
+    f, args = _sb_cell_function(getf(x)), getargs(x)
+    f === length && return true
+    cells = isempty(args) ? nothing : _brm_default_cells(first(args), held)
+    if !isempty(args) && (isnothing(cells) ? _sb_names_numbers(first(args), single) : something(cells) isa AbstractVector{<:Real})
+        (f in (sum, mean, maximum, minimum) || f === getindex && length(args) == 2 && last(args) isa Integer) && return true
+    end
+    isnothing(cells) || return false
+    _sb_number_of_numbers(f, length(args)) && all(arg -> _sb_is_one_number(arg, held, single), args) ||
+        f === getindex && _brm_quiet_operand_shape(x) === ()
+end
+# A name of the model for a list of numbers: data, or an array that a plate fills. One
+# whose cells hold arrays is among the inputs that hold cells.
+_sb_names_numbers(@nospecialize(_x), _single) = false
+function _sb_names_numbers(x::NamedColumn, single)
+    names = _sb_flag_names()
+    given = parent(x) isa _BRMComponentInput ? parent(x).value : nothing
+    given isa Symbol && !haskey(single, given) && !isnothing(names) || return false
+    haskey(names.writers, given) && return true
+    column = get(names.declared, given, nothing)
+    column isa NamedColumn && (_brm_is_plate_declaration(parent(column)) || _sb_is_number_list(column))
+end
+# A function of Julia's libraries that gives one number for numbers.
+_sb_number_of_numbers(@nospecialize(f), n) = f isa Function && _brm_is_julia_library(f) &&
+    (T = Base.promote_op(f, ntuple(_ -> Float64, n)...); T !== Union{} && T <: Real)
+# The same for a cell's source: its parameters at first, then each name it gives a value.
+_sb_cell_singles(names, params, data) = Dict{Symbol,Bool}(
+    param => _sb_lists_numbers(key, data) for (key, param) in zip(names, params))
+function _sb_lists_numbers(key, data)
+    haskey(data, key) && return data[key] isa AbstractVector{<:Real}
+    names = _sb_flag_names()
+    !isnothing(names) && haskey(names.declared, key) && !_sb_names_plate_output(key, data) &&
+        !haskey(names.writers, key) && _sb_is_number_list(names.declared[key])
+end
+# Whether each entry is a number, and not an array: data, a drawn vector, or a call that
+# computes its entries from such lists.
+_sb_is_number_list(@nospecialize(x)) = x isa AbstractVector{<:Real}
+_sb_is_number_list(x::NamedColumn) = _sb_is_number_list(parent(x), x)
+_sb_is_number_list(@nospecialize(_backing), _column) = false
+_sb_is_number_list(x::DataColumn, _column) = parent(x) isa AbstractVector{<:Real}
+_sb_is_number_list(x::ExprColumn{typeof(assign)}, _column) = _sb_is_number_list(last(getargs(x)))
+function _sb_is_number_list(x::ExprColumn{typeof(~)}, column)
+    law = last(getargs(x))
+    !_brm_is_plate_declaration(x) && !(law isa ExprColumn && getf(law) isa BRMComponent) &&
+        _brm_quiet_operand_shape(column) isa Tuple{Any}
+end
+_sb_is_number_list(@nospecialize(x::ExprColumn)) = !isnothing(_brm_entrywise_callable(getf(x))) &&
+    any(_sb_is_number_list, getargs(x)) &&
+    all(arg -> arg isa Number || _sb_is_number_list(arg) || _brm_quiet_operand_shape(arg) === (), getargs(x))
+function _sb_note_single!(scope::_SBCellScope, @nospecialize(statement))
+    x = _sb_cell_unwrap_local(statement)
+    if Meta.isexpr(x, :(=), 2) && x.args[1] isa Symbol
+        scope.single[x.args[1]] = _sb_is_single(x.args[2], scope)
+    elseif isxcall(x, :~) && x.args[2] isa Symbol
+        law = x.args[3]
+        get!(scope.single, x.args[2], Meta.isexpr(law, :call) &&
+            _sb_draws_one_number(_sb_cell_binding(scope, first(law.args))) &&
+            all(arg -> _sb_is_single(arg, scope), law.args[2:end]))
+    else
+        # A name that a `@scan` or another block gives is not followed.
+        foreach(name -> scope.single[name] = false, _sb_given_names!(Set{Symbol}(), x))
+    end
+    scope
+end
+_sb_draws_one_number(@nospecialize(_f)) = false
+_sb_draws_one_number(::Type{<:Distribution{Univariate}}) = true
+_sb_given_names!(names, @nospecialize(_x)) = names
+function _sb_given_names!(names, x::Expr)
+    target = Meta.isexpr(x, :(=), 2) ? x.args[1] : isxcall(x, :~) ? x.args[2] : nothing
+    isnothing(target) || Meta.isexpr(target, :ref) || _brm_bound_symbols!(names, target)
+    foreach(arg -> _sb_given_names!(names, arg), x.args)
+    names
+end
+_sb_is_single(@nospecialize(x), _scope) = x isa Number
+function _sb_is_single(x::Symbol, scope::_SBCellScope)
+    names = _sb_flag_names()
+    get(scope.single, x) do
+        !isnothing(names) && haskey(names.declared, x) && _brm_quiet_operand_shape(names.declared[x]) === ()
+    end
+end
+function _sb_is_single(x::Expr, scope::_SBCellScope)
+    if Meta.isexpr(x, :ref) && x.args[1] isa Symbol && !haskey(scope.single, x.args[1])
+        return all(index -> _sb_cell_scalar_index(index, scope), x.args[2:end]) &&
+            get(scope.data, x.args[1], nothing) isa AbstractArray{<:Real,length(x.args)-1}
+    end
+    Meta.isexpr(x, :call) || return false
+    f = first(x.args) isa Function ? first(x.args) : _sb_cell_function(_sb_cell_binding(scope, first(x.args)))
+    _sb_number_of_numbers(f, length(x.args) - 1) && all(arg -> _sb_is_single(arg, scope), x.args[2:end])
+end
+
+# The call without the marks of its arguments that hold cells or are a matrix
+# (`_brm_cell_component_call`), which go to `cells`.
+function _brm_cell_call_arguments!(cells::_BRMCallCells, component, call)
+    plain(@nospecialize(x)) = x
+    function plain(x::Expr)
+        Meta.isexpr(x, :brm_component_cells, 1) || return Expr(x.head, map(plain, x.args)...)
+        push!(cells.names, only(x.args))
+        push!(cells.matrices, only(x.args))
+        only(x.args)
+    end
+    function argument(input, x)
+        if Meta.isexpr(x, :brm_matrix_argument, 2)
+            cells.shapes[input] = something(x.args[2])
+            return plain(x.args[1])
+        end
+        Meta.isexpr(x, :brm_cell_argument, 2) || return plain(x)
+        cells.inputs[input] = something(x.args[2])
+        plain(x.args[1])
+    end
+    keyword(x) = Meta.isexpr(x, :kw, 2) ? Expr(:kw, x.args[1], argument(x.args[1], x.args[2])) : x
+    position = 0
+    args = map(call.args[2:end]) do arg
+        Meta.isexpr(arg, :parameters) && return Expr(:parameters, map(keyword, arg.args)...)
+        Meta.isexpr(arg, :kw) && return keyword(arg)
+        position += 1
+        position <= length(component.inputs) ? argument(component.inputs[position], arg) : plain(arg)
+    end
+    Expr(:call, first(call.args), args...)
 end
 
 # Preserve the enclosing model's named scalar data, including resolved fitted

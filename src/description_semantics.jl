@@ -21,9 +21,19 @@ Base.@nospecializeinfer function _brmd_vector(::Type{T}, @nospecialize(xs::Tuple
 end
 
 Base.@nospecializeinfer function _BRMDStanDescription(@nospecialize(d::BRMDescriptor))
-    _BRMDStanDescription(d.id, d.plan, d.stan, d.columns,
+    plan = _brmd_julia_plan(d.plan)
+    _BRMDStanDescription(d.id, plan, d.stan, d.columns,
         _brmd_vector(BRMInput, d.inputs), _brmd_vector(BRMOutput, d.outputs), d.submodels,
-        _brmd_by_target(d.plan))
+        _brmd_by_target(plan))
+end
+# The plan with its whole-array calls named. SBBRMI keeps the model as written as
+# its parent, where the `exp(M)` of a cell does not say that it is the matrix
+# exponential (`_brm_julia_values`). The backend took the model already, perhaps as
+# the replay of an older fit, so nothing is refused as in a new one.
+function _brmd_julia_plan(plan::GenerativePlan)
+    parent = _brm_with_stan_replay(() -> _brm_julia_values(plan.parent; final=true))
+    parent === plan.parent ? plan : GenerativePlan(parent, plan.model, plan.data, plan.preproc,
+        plan.declarations, plan.builder, plan.cv_groups, plan.held_out, plan.bindings)
 end
 
 # A target can have several sites, including declarations in nested cells.

@@ -27,6 +27,7 @@ function _sb_assembled_submodel end
 function _sb_caller_prior_call end
 function _sb_car_submodel_expr end
 function _sb_cat_prior_model end
+function _brmd_written_read end
 function _sb_cdar_redraw! end
 function _sb_cdar_submodel_expr end
 function _sb_cell_ar1_normal_calls end
@@ -74,6 +75,7 @@ function _sb_population_ranef end
 function _sb_reprocess_covariates end
 function _sb_reprocess_resample end
 function _sb_restricted_prior! end
+function _sb_restricted_truncation_family end
 function _sb_rw_submodel_expr end
 function _sb_shares_total_evidence end
 function _sb_single_margin_family end
@@ -85,6 +87,7 @@ function _sb_is_slic_builtin end
 function _sb_truncated_family_index end
 function _sb_unmarked_value end
 function _sb_vector_positive_priors end
+function _sb_vector_prior_call end
 function _sb_vector_prior_family end
 function _sb_family_by_family end
 function _sb_family_by_restricted end
@@ -169,6 +172,7 @@ function brm_joint_observed end
 function brm_joint_observed_lpdf end
 function brm_joint_observed_lpdfs end
 function brm_joint_observed_rng end
+function brm_linear_read end
 function brm_lower_cell end
 function brm_lower_cell_from_excess end
 function brm_lower_cell_lpdf end
@@ -220,11 +224,20 @@ function brm_ordinal_range_lpmfs end
 function brm_ordinal_range_rng end
 function brm_ordinal_rng end
 function brm_periodic_cov end
+function brm_axis_index end
+function brm_mask end
+function brm_mask_numbers end
+function brm_one_position end
+function brm_linear_count end
+function brm_linear_last end
 function brm_plate_axis end
 function brm_plate_axis_entry end
 function brm_plate_cell end
 function brm_plate_cells end
+function brm_plate_count end
+function brm_plate_entries end
 function brm_plate_flat end
+function brm_plate_mean end
 function brm_plate_scalars end
 function brm_plate_sum end
 function brm_r2d2_scale end

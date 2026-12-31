@@ -262,6 +262,26 @@ end
         "Unvollständige Modellbeschreibung: 3 Teile haben keine wissenschaftliche Beschreibung (`AR1Normal`, `length`); sie sind unten unter „Abdeckungslücken“ aufgeführt.\n")
     one = describe(model; hooks=(AR1Normal => c -> BRMDescriptionFragment(covers=(c.id,)),))
     @test startswith(brm_description_markdown(one), "Incomplete model description: 1 part has no scientific description (`length`); it is listed under “Coverage gaps” below.\n")
+    # The emitted model spells these reads by functions of its own (`brm_linear_read`,
+    # `brm_plate_mean`, ...). A page names what the model wrote.
+    reads = @brm data begin
+        phi ~ Uniform(-1, 1)
+        sigma ~ Exponential(1)
+        mu ~ 1 + x
+        @plate for i in eachindex(x)
+            e[i] = 2 * mu[i]
+        end
+        @plate for p in groups(probe; order = day)
+            y[p] ~ AR1Normal(mu[p] .- mu[p][end] .- mean(e) ./ length(e), sigma, phi; time = day[p])
+        end
+    end
+    law = c -> BRMDescriptionFragment(covers=(c.id,))
+    page = brm_description_markdown(describe(reads; hooks=(AR1Normal => law,)))
+    @test startswith(page, r"Incomplete model description: \d parts have no scientific description \(`mean`, `length`\)")
+    @test !occursin("brm_", replace(page, "\\_" => "_"))
+    # In the cell and in the prior definition these are the same functions.
+    slic = StanBlocks.stan.builtin
+    @test describe(reads; hooks=(AR1Normal => law, slic.mean => law, slic.length => law)).complete
 end
 
 @testset "a description built without sections keeps prose, then equations" begin
