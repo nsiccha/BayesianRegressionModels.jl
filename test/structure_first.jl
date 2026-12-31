@@ -148,7 +148,7 @@ end
                     h[t] ~ Normal(h[t - 1], 0.2)
                 end
             end
-            y[i] ~ Normal(h, 0.5)
+            y[i] .~ Normal.(h, 0.5)
             theta ~ Normal(0, 1)
         end
     end
