@@ -179,7 +179,8 @@ end
         header, body = split(display_roundtrip(SBBRMI(model)), "emitted @slic body:\n")
         @test occursin("\n$name = BayesianRegressionModels.$name\n", header)
         @test occursin("$name(", body)
-        @test !occursin("BayesianRegressionModels.", body)
+        # The comments name this file, whose folder can be `BayesianRegressionModels.jl`.
+        @test !occursin("BayesianRegressionModels.", replace(body, r"#=.*?=#" => ""))
     end
 end
 
