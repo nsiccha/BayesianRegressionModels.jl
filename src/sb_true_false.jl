@@ -110,10 +110,23 @@ end
 # ---- Model values
 _sb_flags(@nospecialize(_x)) = nothing
 _sb_flags(::Bool) = Bool
-_sb_flags(x::NamedColumn) = _sb_source_flags(parent(x))
+# A build follows each definition once, however many statements read it.
+const _SB_FLAG_TABLE = :BayesianRegressionModels_sb_flags
+_sb_enter_flag_table!() = _brm_enter_task_local!(_SB_FLAG_TABLE,
+    get(_BRMDeclarationTable{Any}, task_local_storage(), _SB_FLAG_TABLE))
+function _sb_flags(x::NamedColumn)
+    table = get(task_local_storage(), _SB_FLAG_TABLE, nothing)
+    isnothing(table) || return get!(() -> _sb_source_flags(parent(x)), table, x)
+    previous = _sb_enter_flag_table!()
+    try
+        return _sb_flags(x)
+    finally
+        _brm_leave_task_local!(_SB_FLAG_TABLE, previous)
+    end
+end
 _sb_source_flags(@nospecialize(_x)) = nothing
 _sb_source_flags(x::DataColumn) = _sb_data_flags(parent(x))
-_sb_source_flags(x::_BRMComponentInput) = x.flags
+_sb_source_flags(x::_BRMComponentInput) = something(x.flags, Some(_sb_flags(x.value)))
 _sb_source_flags(x::ExprColumn{typeof(assign)}) = _sb_flags(last(getargs(x)))
 _sb_source_flags(x::ExprColumn{typeof(~)}) = _sb_result_flags(last(getargs(x)))
 # A component that is given true/false values may return some.

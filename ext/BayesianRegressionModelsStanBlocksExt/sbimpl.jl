@@ -3700,6 +3700,19 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
        resample_covariates=(), _frozen_preproc=nothing, _marginal_id_targets=nothing,
        _s2z_generated=nothing, _source::BRMI=brmi, _component_output=nothing,
        _member_cv_groups=nothing, _replay::Bool=false)
+    previous = _sb_enter_flag_table!()
+    try
+        return _sb_build(brmi; mod, cv_groups, centered_groups, total_groups, s2z_groups, s2z_rho,
+            s2z_coordinates, held_out, resample_covariates, _frozen_preproc, _marginal_id_targets,
+            _s2z_generated, _source, _component_output, _member_cv_groups, _replay)
+    finally
+        _brm_leave_task_local!(_SB_FLAG_TABLE, previous)
+    end
+end
+Base.@nospecializeinfer function _sb_build(@nospecialize(brmi::BRMI); mod::Module, cv_groups,
+       centered_groups, total_groups, s2z_groups, s2z_rho, s2z_coordinates, held_out,
+       resample_covariates, _frozen_preproc, _marginal_id_targets, _s2z_generated, _source::BRMI,
+       _component_output, _member_cv_groups, _replay::Bool)
     # Every `name = constant(expr)` at its value before anything reads one:
     # replay restores the fitted value from its `:constant` record instead of
     # evaluating `expr` on the new data.

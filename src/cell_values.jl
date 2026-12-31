@@ -226,7 +226,7 @@ struct _BRMCellMarks
     # The probe of the model with a row in each empty column (`_BRMFirstRows`),
     # made when a value that is read holds no cell.
     first_rows::Base.RefValue{Union{Nothing,_BRMShapeProbe}}
-    values::IdDict{Any,Any}
+    values::_BRMDeclarationTable{Any}
     # Stan reads every stored shape through a helper of its own, also for
     # `reduce(vcat, q)`; an RK value is its entries already.
     stan::Bool
@@ -275,9 +275,10 @@ function _brm_quiet_cell_value(@nospecialize(x), probe::_BRMShapeProbe)
     ismissing(value) ? nothing : value
 end
 # The value of `x` at the placeholders, asked for only where a reader needs to
-# know what the cells of `x` hold, and once.
-function _brm_cell_value(@nospecialize(x), m::_BRMCellMarks)
-    haskey(m.values, x) && return m.values[x]
+# know what the cells of `x` hold, and once for a name.
+_brm_cell_value(x::NamedColumn, m::_BRMCellMarks) = get!(() -> _brm_find_cell_value(x, m), m.values, x)
+_brm_cell_value(@nospecialize(x), m::_BRMCellMarks) = _brm_find_cell_value(x, m)
+function _brm_find_cell_value(@nospecialize(x), m::_BRMCellMarks)
     value = _brm_quiet_cell_value(x, m.probe)
     if value isa AbstractArray && isempty(value)
         # A read holds its own columns, so it is probed with their first rows too.
@@ -285,7 +286,7 @@ function _brm_cell_value(@nospecialize(x), m::_BRMCellMarks)
             _BRMFirstRows(_BRMRebuiltDeclarations())), _brm_first_rows_probe(m))
         isnothing(first_row) || (value = first_row)
     end
-    m.values[x] = value
+    value
 end
 # `:cells` when `x` holds an array in some cell, `:unknown` when the probe
 # cannot tell, `:numbers` otherwise.
@@ -497,7 +498,7 @@ function _brm_mark_cells(entries, sources::_BRMCellSources, probe::_BRMShapeProb
         op isa NamedColumn && parent(op) isa ExprColumn{typeof(assign)} && (declarations[key] = op)
     end
     m = _BRMCellMarks(sources, probe, collect(Any, entries), Ref{Union{Nothing,_BRMShapeProbe}}(nothing),
-        IdDict{Any,Any}(), stan, declarations, Dict{Symbol,Symbol}(), Set{Symbol}(),
+        _BRMDeclarationTable{Any}(), stan, declarations, Dict{Symbol,Symbol}(), Set{Symbol}(),
         Ref(false), _BRMRebuiltDeclarations())
     for (key, op) in entries
         op isa NamedColumn && parent(op) isa ExprColumn || continue
