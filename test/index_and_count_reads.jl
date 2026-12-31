@@ -206,11 +206,6 @@ const SHAPES = (
     matrices=(:((a * eta[i]) .* M[i]), (d, a) -> [(a * d.eta[i]) .* d.M[i] for i in eachindex(d.eta)]))
 plate(cell) = (plate(:pred, cell, :eta),)
 of_cells(cells, f) = (d, a) -> f(cells(d, a), d, a)
-# A cell that gives the output another name.
-const NAMED_OUTPUT = :(@plate for i in eachindex(eta)
-    q = pred
-    whole[i] = length(q) * a + eta[i]
-end)
 reads(cells) = [
     line(:(length(pred) .* a), of_cells(cells, (p, _, a) -> length(p) * a)),
     line(:(length(pred[idx]) .* a), of_cells(cells, (p, d, a) -> length(p[d.idx]) * a)),
@@ -230,7 +225,6 @@ reads(cells) = [
         of_cells(cells, (p, d, a) -> [sum(p[d.j]) + e for e in d.eta])),
     cell_line(:final, :(sum(pred[end]) + eta[i]), :eta,
         of_cells(cells, (p, d, a) -> [sum(p[end]) + e for e in d.eta])),
-    line(:whole, of_cells(cells, (p, d, a) -> [length(p) * a + e for e in d.eta]), NAMED_OUTPUT),
 ]
 # These add the cells, which have to agree in size.
 averages(cells) = [
@@ -468,6 +462,11 @@ half_sum(x; pred) = x + sum(sum, pred) / 2
     end
 end
 
+# A cell that gives the output another name.
+const NAMED_OUTPUT = :(@plate for i in eachindex(eta)
+    q = pred
+    whole[i] = length(q) * a + eta[i]
+end)
 # What a backend has no code for it refuses. It never gives another number.
 others(cells) = [
     line(:(maximum(pred)), of_cells(cells, (p, _, _a) -> maximum(p))),
@@ -495,6 +494,7 @@ others(cells) = [
             (:totals, :(sum(2.0 .* pred)[1]), (p, _) -> sum(2.0 .* p)[1]),
             (:largest, :(maximum(maximum.(pred))), (p, _) -> maximum(maximum.(p))),
             (:through, :(sum(first(pred[j]) for j in eachindex(pred))), (p, _) -> sum(first, p))))...,
+    line(:whole, of_cells(cells, (p, d, a) -> [length(p) * a + e for e in d.eta]), NAMED_OUTPUT),
 ]
 for shape in (:numbers, :equal_width, :varying_width, :matrices)
     cell, cells = SHAPES[shape]

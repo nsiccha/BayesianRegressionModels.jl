@@ -102,10 +102,12 @@ Look for "Check" and "Repeat".
   what you computed from such draws. A name for another expression, such as
   `twice = 2 .* values`, still gives the numbers end to end, unless the model reads
   it by member, `twice[j]`.
+- SBBRMI: a component that a cell calls takes a range beside a `:`, as in
+  `f(D[:, 1:2])`. It stopped with a message about the name `:`.
 - The text that BRM prints for an SBBRMI model can again be pasted into a `@slic`
-  model when a cell calls a function of BRM's, such as `brm_plate_cells`. The text
-  now binds these functions by name above the model. It gave a module path, which
-  StanBlocks refuses.
+  model when a cell or a prior calls a function of BRM's, such as `brm_plate_cells`.
+  The text now binds these functions by name above the model. It gave a module path,
+  which StanBlocks refuses.
 - **StanBlocks 0.2.168 is required** (from 0.2.133). StanBlocks 0.2.135 to 0.2.168
   also repair functions you write with `@deffun` that gave a wrong density without a
   message, among them functions that take or make closures and functions that write

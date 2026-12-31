@@ -53,6 +53,10 @@ end
     out = sum(r)
     return out
 end
+@brm function matrix_total(M, b)
+    out = b * sum(M[:, 1]) + sum(M[2, :])
+    return out
+end
 StanBlocks.@deffun begin
     @inline picked_sum(v::vector[n], m::int[k]) = sum(v[m])
 end
@@ -183,6 +187,7 @@ const OTHERS = [
     # A function that the model's author wrote for Stan.
     (:own_function, [], :(a * picked_sum(t[i], keep[i]) + picked_sum(x, mask)),
         :([a * sum(t[i][keep[i]]) + sum(x[mask]) for i in 1:3])),
+    (:columns, [:(w ~ matrix_total(D[:, 1:2], a * eta[i]))], :w, :([a * e * sum(D[:, 1]) + sum(D[2, :]) for e in eta])),
     (:as_numbers, [:(q = keep[i])], :(sum(a .* q .* t[i]) + sum(q) + mask[i]),
         :([sum(a .* keep[i] .* t[i]) + sum(keep[i]) + mask[i] for i in 1:3])),
 ]

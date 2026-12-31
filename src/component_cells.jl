@@ -59,7 +59,8 @@ function _brm_component_cell_ir(component, call, scope, captures=(;), outputs=()
     cells = _BRMCallCells()
     call = _brm_cell_call_arguments!(cells, component, call)
     locals = _BRMScope(scope)
-    refs = _brm_cell_value_refs!(Set{Symbol}(), call)
+    # The `:` of `D[:, 1:2]` is no name.
+    refs = delete!(_brm_cell_value_refs!(Set{Symbol}(), call), :(:))
     for name in refs
         held = name in outputs || name in cells.names ? Some(nothing) : nothing
         locals.vars[name] = get(captures, name, NamedColumn(name, _BRMComponentInput(name, held; flags=get(flags, name, nothing))))
