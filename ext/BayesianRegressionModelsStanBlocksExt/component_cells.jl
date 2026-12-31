@@ -18,8 +18,9 @@ end
 # itself has no name.
 function _sb_component_cell_call(component, call, scope::_SBCellScope, lhs)
     (; data, captures, plate) = scope
+    outputs, true_false = copy(scope.outputs), union(scope.masks, scope.true_false)
     (; rhs, compiled, formals) = _sb_component_cell_fit(component, call, scope.mod, captures,
-        scope.outputs, union(scope.masks, scope.true_false))
+        outputs, true_false)
     # StanBlocks stores no true/false array in a cell.
     result = _sb_component_return(component, compiled.parent)
     if lhs isa Symbol && _sb_unmasked(only(result.args)) !== only(result.args)
@@ -48,7 +49,7 @@ function _sb_component_cell_call(component, call, scope::_SBCellScope, lhs)
     isempty(columns) || _sb_record_preproc!(data,
         _brm_component_replay_key(_rk_ast_fresh_name(string(stem, "call"), taken)),
         PreprocEntry(:component_cell, _BRMComponentCellReplay(component, call, scope.mod,
-            captures, compiled, columns), nothing, true))
+            captures, compiled, columns, outputs, true_false), nothing, true))
     model = _sb_slic(body, Dict{Symbol,Any}(), compiled.model)
     Expr(:call, model, Expr(:parameters, inputs...))
 end
@@ -71,7 +72,7 @@ function _sb_replay_component_cell!(new_data, new_preproc, handled, key, entry, 
     if any(name -> !isequal(_brm_data_value(captures[name]),
             _brm_data_value(record.captures[name])), keys(captures))
         fitted = _sb_component_cell_fit(record.component, record.call, record.scope,
-            captures).compiled
+            captures, record.outputs, record.true_false).compiled
         _sb_cell_formula_syntax(fitted.model.model) ==
             _sb_cell_formula_syntax(record.fitted.model.model) || throw(ArgumentError(
             "component `$(record.component.name)` has different declarations for these " *
@@ -82,7 +83,8 @@ function _sb_replay_component_cell!(new_data, new_preproc, handled, key, entry, 
         push!(handled, outer)
     end
     new_preproc[key] = PreprocEntry(:component_cell, _BRMComponentCellReplay(record.component,
-        record.call, record.scope, captures, fitted, record.columns), entry.raw_ref,
+        record.call, record.scope, captures, fitted, record.columns, record.outputs,
+        record.true_false), entry.raw_ref,
         entry.dim_coupled)
     nothing
 end

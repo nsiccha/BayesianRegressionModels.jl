@@ -202,8 +202,8 @@ const PLATE = (; eta=[1.0, 2.0, 0.5], t=[[1.0, 3.0, 2.0], [2.0, 5.0], [4.0, 1.0]
 const SHAPES = (
     numbers=(:(2.0 * a + eta[i]), (d, a) -> [2.0a + e for e in d.eta]),
     equal_width=(:([a * eta[i], 2.0 * a + eta[i]]), (d, a) -> [[a * e, 2.0a + e] for e in d.eta]),
-    varying_width=(:((a * eta[i]) .* t[i]), (d, a) -> [(a * d.eta[i]) .* d.t[i] for i in 1:3]),
-    matrices=(:((a * eta[i]) .* M[i]), (d, a) -> [(a * d.eta[i]) .* d.M[i] for i in 1:3]))
+    varying_width=(:((a * eta[i]) .* t[i]), (d, a) -> [(a * d.eta[i]) .* d.t[i] for i in eachindex(d.eta)]),
+    matrices=(:((a * eta[i]) .* M[i]), (d, a) -> [(a * d.eta[i]) .* d.M[i] for i in eachindex(d.eta)]))
 plate(cell) = (plate(:pred, cell, :eta),)
 of_cells(cells, f) = (d, a) -> f(cells(d, a), d, a)
 reads(cells) = [
@@ -319,11 +319,16 @@ end
 
 # Each backend respells such reads for itself. Both keep the model they were built from,
 # which a coordinate transport compares, and a replay reads the cells of its own data.
+@brm function scaled_count(v, s, b)
+    doubled = 2.0 * s
+    out = b * doubled * length(v)
+    return out
+end
 @stestset "both backends keep the same model, and replays count their own cells" begin
-    replayed = (RKBRMI=(fit, d) -> let p = rk_logdensity_problem(reprocess(fit, d); ad_backend=nothing)
+    replayed = (RKBRMI=(fit, d; kw...) -> let p = rk_logdensity_problem(reprocess(fit, d; kw...); ad_backend=nothing)
             u -> LogDensityProblems.logdensity(p, u)
         end,
-        SBBRMI=(fit, d) -> let stan = build_stan(reprocess(fit, d), "index_and_count_reads")
+        SBBRMI=(fit, d; kw...) -> let stan = build_stan(reprocess(fit, d; kw...), "index_and_count_reads")
             u -> BridgeStan.log_density(stan.model, u; propto=false)
         end)
     for shape in (:equal_width, :varying_width)
@@ -339,6 +344,16 @@ end
         for (name, fit) in pairs((RKBRMI=rk, SBBRMI=sb))
             density = replayed[name](fit, observed)
             @test all(u -> isapprox(density(u), oracle(lines, more)(u); rtol=1e-10), POINTS)
+        end
+        # A called component that computes a number of its own from scalar data.
+        own = called_line(:own, :(scaled_count(pred, j, a * eta[i])),
+            of_cells(cells, (p, d, a) -> 2.0 * d.j * length(p) * a .* d.eta))
+        wider = (; more..., j=3)
+        refit = (; wider..., y_1=response(own.julia(wider, 1.0)))
+        for name in keys(BACKENDS)
+            fit = (RKBRMI=RKBRMI, SBBRMI=stan_backend)[name](model_of([own], plate(cell), PLATE))
+            density = replayed[name](fit, refit; freeze_constants=false)
+            @test all(u -> isapprox(density(u), oracle([own], wider)(u); rtol=1e-10), POINTS)
         end
     end
 end
