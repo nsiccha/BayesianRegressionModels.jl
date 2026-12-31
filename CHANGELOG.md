@@ -26,8 +26,11 @@ Look for "Check" and "Repeat".
   model with such an index, above all when it left out no row.** `mask` needs one
   entry per item of what it indexes, also in new data. It can be a data column, a
   column or row of a matrix, `x[flags[:, 1]]`, or a cell's part of a ragged column,
-  `t[i][keep[i]]`. A list of positions and `a .* mask` were right. RKBRMI does not
-  take most of these lines. Both backends take `x[findall(mask)]`.
+  `t[i][keep[i]]`. It can have a name in the cell, be an argument or the result of a
+  component, or be selected itself, `x[mask[idx]]`. A list of positions and
+  `a .* mask` were right. SBBRMI refuses true/false rows of an observation,
+  `y[rows[i]] ~ …`, which were wrong in the same way: give `findall.(rows)` as data.
+  RKBRMI does not take most of these lines. Both backends take `x[findall(mask)]`.
 - SBBRMI: a model without its response now has the same prior as the fitted model
   when a standard deviation's prior gives probability to values below zero and
   one of its arguments is a model parameter:
@@ -65,10 +68,12 @@ Look for "Check" and "Repeat".
   `pred[i]` and `pred[2]` were right.
 
   A component that the cell calls with such an output, `n ~ f(pred, a)`, or with
-  `length(pred)`, now gets the cells or their number too. Check these fits as well.
-- RKBRMI: `reduce(vcat, pred)[3]` in a cell reads Julia's entry when the cells of
-  `pred` are matrices. It took the entries of one cell after the other. Check fits
-  of a model with such a line.
+  `length(pred)`, now gets the cells or their number too, also through a default such
+  as `w=v` in `@brm function f(v; w=v)`. Check these fits as well.
+- RKBRMI: `reduce(vcat, pred)[3]` reads Julia's entry when the cells of `pred` are
+  matrices: in a cell, as an argument of a component, and under a name, as in
+  `q = 2 .* pred; v = reduce(vcat, q)`. It took the entries of one cell after the
+  other. Check fits of a model with such a line.
 - SBBRMI refuses `std(pred)` and `prod(pred)` when the cells of the output are
   vectors. It applied them to the numbers of all cells together, so check fits of
   a model with such a line. For these and other Julia functions it has no code for,
@@ -80,8 +85,9 @@ Look for "Check" and "Repeat".
 - RKBRMI and SBBRMI refuse `B[i]` in `@plate for i in …` when `B` is a matrix. In
   Julia that is one number, counted by column, and RKBRMI gave the cell row `i` of a
   matrix that the model computes, as SBBRMI did where every plate only observes.
-  Write `B[i, 1]` for a number or `B[i, :]` for a row. Check fits of a model with
-  such a line.
+  Write `B[i, 1]` for a number or `B[i, :]` for a row. SBBRMI also refuses it in the
+  plate of a component that a cell calls, where it took a row. Check fits of a model
+  with such a line.
 - **StanBlocks 0.2.168 is required** (from 0.2.133). StanBlocks 0.2.135 to 0.2.168
   also repair functions you write with `@deffun` that gave a wrong density without a
   message, among them functions that take or make closures and functions that write

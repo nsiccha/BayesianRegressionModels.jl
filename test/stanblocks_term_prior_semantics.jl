@@ -692,10 +692,12 @@ end
         law = truncated(Normal(prior.args[end].args[2], 1), 0, 2)
         @test all(abs.(vec(mean(cdf.(law, draws); dims=2)) .- 1 / 2) .< 0.05)
     end
-    # The floor of a length scale is never below zero, and these priors have no
+    # The floor of an `hsgp` length scale is never below zero, and these priors have no
     # values there: the law is cut once and keeps its Stan code.
-    code = StanBlocks.stan_code(built(:(truncated(LogNormal(0, 4); lower=length_scale_floor)), fitted_data))
-    @test !occursin("brm_restricted_truncation", code)
+    if first(term.args) === :hsgp
+        code = StanBlocks.stan_code(built(:(truncated(LogNormal(0, 4); lower=length_scale_floor)), fitted_data))
+        @test !occursin("brm_restricted_truncation", code)
+    end
 end
 
 @testset "a printed simplex family reads back as the same function" begin

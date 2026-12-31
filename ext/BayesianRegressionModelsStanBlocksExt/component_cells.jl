@@ -2,8 +2,8 @@
 
 # One cell's call of a component, compiled with the enclosing model's scalar
 # data (`captures`) at its values and every other input symbolic.
-function _sb_component_cell_fit(component, call, scope::Module, captures, outputs=())
-    rhs = _brm_component_cell_ir(component, call, scope, captures, outputs)
+function _sb_component_cell_fit(component, call, scope::Module, captures, outputs=(), true_false=())
+    rhs = _brm_component_cell_ir(component, call, scope, captures, outputs, true_false)
     instance, formals = _brm_separate_component_inputs(component,
         _brm_component_instance(component, rhs))
     compiled = SBBRMI(instance; mod=component.scope, total_groups=(),
@@ -19,10 +19,20 @@ end
 function _sb_component_cell_call(component, call, scope::_SBCellScope, lhs)
     (; data, captures, plate) = scope
     (; rhs, compiled, formals) = _sb_component_cell_fit(component, call, scope.mod, captures,
-        scope.outputs)
-    body = Expr(:block, compiled.model.model.args..., _sb_component_return(component))
+        scope.outputs, union(scope.masks, scope.true_false))
+    # StanBlocks stores no true/false array in a cell.
+    result = _sb_component_return(component, compiled.parent)
+    if lhs isa Symbol && _sb_unmasked(only(result.args)) !== only(result.args)
+        push!(scope.masks, lhs)
+        result = Expr(:return, _sb_mask_numbers(only(result.args)))
+    elseif _sb_returns_mask(result) || _sb_returns_mask(compiled.model)
+        throw(ArgumentError("SBBRMI: component `$(component.name)`, or one it calls, returns a " *
+            "true/false array in a cell, which the Stan code BRM writes does not keep. Return " *
+            "the positions, `findall(mask)`"))
+    end
+    body = Expr(:block, compiled.model.model.args..., result)
     read = _sb_component_reads(compiled, body)
-    inputs = Any[Expr(:kw, input, _sb_scalar_expr(value, data))
+    inputs = Any[Expr(:kw, input, _sb_unmasked(_sb_scalar_expr(value, data)))
         for (input, value) in zip(formals, _brm_component_arguments(component, rhs))
         if input in read]
     columns = Dict{Symbol,Symbol}()
@@ -42,6 +52,12 @@ function _sb_component_cell_call(component, call, scope::_SBCellScope, lhs)
     model = _sb_slic(body, Dict{Symbol,Any}(), compiled.model)
     Expr(:call, model, Expr(:parameters, inputs...))
 end
+
+_sb_returns_mask(@nospecialize(_x)) = false
+_sb_returns_mask(x::StanBlocks.SlicModel) = _sb_returns_mask(x.model)
+_sb_returns_mask(x::Expr) = x.head === :return ? _sb_holds_mask(x) : any(_sb_returns_mask, x.args)
+_sb_holds_mask(@nospecialize(x)) = x === brm_mask
+_sb_holds_mask(x::Expr) = any(_sb_holds_mask, x.args)
 
 # A frozen replay keeps the fitted values. A refit replay takes the scalar
 # data the new frame supplies, and computes the component's data from them.

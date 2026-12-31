@@ -63,6 +63,15 @@ StanBlocks.@deffun begin
         brm_mvnormal_lpdfs(value, location, covariance)
 end
 
+# Stan would take true/false rows of an observation, `y[rows[i]]`, as positions.
+_sb_check_observed_rows(@nospecialize(_lhs), _scope) = nothing
+function _sb_check_observed_rows(lhs::Expr, scope)
+    Meta.isexpr(lhs, :ref) && any(index -> _sb_cell_true_false(index, scope), lhs.args[2:end]) || return nothing
+    name = first(lhs.args)
+    throw(ArgumentError("SBBRMI: the rows of `$name` that a cell observes are true/false values, and " *
+        "the Stan code BRM writes needs their positions. Give the data as positions: " *
+        "`findall.(rows)` instead of a list `rows` of true/false vectors"))
+end
 function _sb_cell_statement(x::Expr, scope)
     Meta.isexpr(x, :local, 1) &&
         return Expr(:local, _sb_cell_statement(only(x.args), scope))
@@ -72,6 +81,7 @@ function _sb_cell_statement(x::Expr, scope)
     Meta.isexpr(x, :for) &&
         return Expr(:for, _sb_cell_value(x.args[1], scope), _sb_cell_block(x.args[2], scope))
     Meta.isexpr(x, :call, 3) && x.args[1] === :~ || return _sb_cell_value(x, scope)
+    _sb_check_observed_rows(x.args[2], scope)
     law = x.args[3]
     if Meta.isexpr(law, :call) && first(law.args) === :weighted
         law = _brm_cell_typed_weight(head -> _sb_cell_family_binding(scope, head),

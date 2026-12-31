@@ -3706,13 +3706,22 @@ Base.@nospecializeinfer function SBBRMI(@nospecialize(brmi::BRMI);
     fit_records = _sb_label_scratch(_frozen_preproc)
     brmi = _brm_evaluate_constants(brmi;
         fitted=(key, source) -> _sb_fitted_constant(fit_records, key, source))
-    # Model code follows Julia, also in a model no builder finalized.
-    brmi = _brm_resolve_prior_addresses(_brm_julia_values(brmi; final=true, backend=:stan,
-        returned=something(_component_output, ())))
+    # Model code follows Julia, also in a model no builder finalized. What reads the
+    # cells of a plate output is respelled for this backend, so the parent is the model
+    # before that, as RKBRMI's is. A component's caller reads the cells it returns.
+    authored = brmi
+    lowered = _brm_julia_values(brmi; final=true, backend=:stan,
+        returned=something(_component_output, ()))
+    brmi = _brm_resolve_prior_addresses(lowered)
     _brm_check_component_reads(brmi)
+    source_parent = lowered === authored || _component_output !== nothing ? brmi :
+        _brm_resolve_prior_addresses(authored)
     # A frozen re-emission codes releveled factors over their fitted levels.
-    isnothing(_frozen_preproc) || (brmi = _sb_fit_factor_levels(brmi, _frozen_preproc))
-    source_parent = brmi
+    if !isnothing(_frozen_preproc)
+        same = source_parent === brmi
+        brmi = _sb_fit_factor_levels(brmi, _frozen_preproc)
+        source_parent = same ? brmi : _sb_fit_factor_levels(source_parent, _frozen_preproc)
+    end
     fresh_covariates = _sb_covariate_selection(brmi,resample_covariates)
     isempty(fresh_covariates) || (brmi = _sb_covariate_brmi(brmi,fresh_covariates))
     cv_groups = cv_groups isa Set ? cv_groups : Set{Symbol}(cv_groups)
@@ -5257,9 +5266,14 @@ function _sb_restricted_truncation_family(producer::Symbol, nargs::Integer, vect
             # StanBlocks cuts a draw at a bound that is not a number once more, which
             # needs the law's tail probabilities. The draw is inside it already.
             tails = moving ? _sb_truncation_tails(sides, bounds, names) : nothing
+            draws = Any[definition(:_rng, sized, draw, value)]
+            # It then draws the values of a vector one by one.
+            vector && moving && push!(draws, _sb_anchor_slic_macrocalls!(
+                :($(Symbol(stem, :_rng))(family, $((:($name::real) for name in formals[2:end])...))::real =
+                    $(Expr(:call, getfield(StanBlocks, Symbol(cut, :_rng)), drawn...)))))
             generated = StanBlocks.ValueFamily(stem, :lpdf, definition(:_lpdf, (x,), density(:_lpdf)),
                 definition(:_lpdfs, (x,), density(vector ? :_lpdfs : :_lpdf), value),
-                definition(:_rng, sized, draw, value), @__MODULE__;
+                draws, @__MODULE__;
                 support=(; (side => ends[side] for side in (:lower, :upper)
                     if get(ends, side, nothing) isa Real)...),
                 (moving ? (; lcdf=definition(:_lcdf, (:(x::real),), tails.lcdf),

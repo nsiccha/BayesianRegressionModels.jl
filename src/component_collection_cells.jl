@@ -25,7 +25,7 @@ function _brm_collection_cell_calls(component, symbolic, columns, count)
             arg
         end
         member = ExprColumn(component, values...)
-        isempty(cells.names) && isempty(cells.inputs) ? member : _brm_with_component_cells(member, cells)
+        isempty(cells.names) && isempty(cells.inputs) && isempty(cells.shapes) ? member : _brm_with_component_cells(member, cells)
     end
 end
 

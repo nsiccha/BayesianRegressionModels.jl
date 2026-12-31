@@ -337,6 +337,7 @@ function _brm_probe_value(x::NamedColumn, cache)
     get!(cache, x) do
         if backing isa _BRMComponentInput
             isnothing(backing.cells) || return something(backing.cells)
+            isnothing(backing.shape) || return something(backing.shape)
             # A cell input represented by its name alone has no known value
             # yet. Its name cannot stand in for the vector that a member indexes.
             backing.value isa Symbol && return nothing

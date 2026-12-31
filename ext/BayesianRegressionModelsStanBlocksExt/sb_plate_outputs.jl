@@ -121,6 +121,14 @@ StanBlocks.@deffun begin
         end
         out
     end
+    # A true/false vector read out of true/false values, as such (`_sb_is_true_false`).
+    @inline brm_mask(x) = x
+    @inline brm_mask(x::bool[n]) = x
+    brm_mask(x::int[n])::bool[n] = x
+    # The same values as the numbers 0 and 1, which a cell can store.
+    @inline brm_mask_numbers(x) = x
+    brm_mask_numbers(x::bool[n])::int[n] = x
+    @inline brm_linear_read(x::bool[n], i::int[m]) = brm_mask(x[i])
     # A true/false vector on axis `d` of `x`, as in `D[mask, 1]`: its true positions.
     @inline brm_axis_index(x, idx, d) = idx
     @inline brm_axis_index(x, idx::bool[m], d) = findall(idx, dims(x)[d])

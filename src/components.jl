@@ -77,10 +77,15 @@ end
 # because Stan tuples need at least two fields. RKPPL reads a call's local directly
 # (`kin.component_result_recovery`, rkppl-use §12), so its submodel returns one
 # value and every field stays a local of the call.
-function _sb_component_return(component::BRMComponent)
+#
+# `parent`: the component's own model. A true/false value it returns is stored as
+# numbers, and the return says what it is (`_sb_is_true_false`).
+function _sb_component_return(component::BRMComponent, parent::BRMI)
     results = _brm_component_results(component)
-    length(results) == 1 && return Expr(:return, only(results))
-    fields = (Expr(:kw, name, name) for name in results)
+    value(name) = _brm_has_operation(parent, name) && _sb_true_false(_brm_operation(parent, name)) ?
+        Expr(:call, brm_mask, name) : name
+    length(results) == 1 && return Expr(:return, value(only(results)))
+    fields = (Expr(:kw, name, value(name)) for name in results)
     Expr(:return, Expr(:tuple, Expr(:parameters, fields...)))
 end
 _rk_component_return(component::BRMComponent) =
@@ -371,26 +376,37 @@ struct _BRMComponentInput <: AbstractColumn
     # probe makes of it, which is `nothing` where it cannot tell. The component
     # has no declaration of what the cells read.
     cells::Union{Nothing,Some}
+    # A cell's name of true/false data (`_sb_is_true_false`).
+    true_false::Bool
+    # The placeholder value of a matrix that a cell passes, as `Some`.
+    shape::Union{Nothing,Some}
 end
-_BRMComponentInput(value) = _BRMComponentInput(value, nothing)
+_BRMComponentInput(value, cells=nothing; true_false=false, shape=nothing) =
+    _BRMComponentInput(value, cells, true_false, shape)
 _brm_input_cells(@nospecialize(_x)) = nothing
 _brm_input_cells(x::NamedColumn) = _brm_input_cells(parent(x))
 _brm_input_cells(x::_BRMComponentInput) = x.cells
 
-function _brm_component_input(input::Symbol, value, cells=nothing)
+function _brm_component_input(input::Symbol, value, cells=nothing, shape=nothing)
     backing = value isa NamedColumn ? parent(value) : value
     NamedColumn(input, backing isa DataColumn ? backing :
-        value isa AbstractColumn ? _BRMComponentInput(value, cells) : DataColumn(value))
+        value isa AbstractColumn ? _BRMComponentInput(value, cells; shape, true_false=_sb_true_false(value)) :
+        DataColumn(value))
 end
 
 # What a component's call reads by `@plate` cell, found while a backend is built
 # (`_brm_component_cells`): the caller's `names` that hold such cells, and the
 # `inputs` that receive them, each with its value at the caller's placeholders.
+# `matrices`: the names among them whose cells may be matrices. RKBRMI stores their
+# entries in another order than `reduce(vcat, cells)`. `shapes`: that value of an
+# input that a cell passes as a whole matrix.
 struct _BRMCallCells
     names::Set{Symbol}
     inputs::Dict{Symbol,Any}
+    matrices::Set{Symbol}
+    shapes::Dict{Symbol,Any}
 end
-_BRMCallCells() = _BRMCallCells(Set{Symbol}(), Dict{Symbol,Any}())
+_BRMCallCells() = _BRMCallCells(Set{Symbol}(), Dict{Symbol,Any}(), Set{Symbol}(), Dict{Symbol,Any}())
 
 # One named call on a bound model. The first backend to bind its arguments
 # evaluates the constants, even if both backends are built concurrently.
@@ -440,9 +456,10 @@ _brm_respelled(x::ExprColumn{_BRMComponentCall}, @nospecialize(args...); kwargs.
 function _brm_component_instance(component::BRMComponent, call::ExprColumn; prepare=true)
     _brm_check_component_recursion(component)
     args = _brm_component_arguments(component, call)
-    cells = _brm_call_cells(call).inputs
+    (; inputs, shapes) = _brm_call_cells(call)
+    known(values, input) = haskey(values, input) ? Some(values[input]) : nothing
     bindings = Dict{Symbol,Any}(input => _brm_component_input(input, value,
-            haskey(cells, input) ? Some(cells[input]) : nothing)
+            known(inputs, input), known(shapes, input))
         for (input, value) in zip(component.inputs, args))
     model = component.builder(_BRMCellFormulaInputs((;), bindings))
     # The component's module resolves functions; all model inputs come from

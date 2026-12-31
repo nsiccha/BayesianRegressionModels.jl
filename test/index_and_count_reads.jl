@@ -317,6 +317,89 @@ for shape in (:numbers, :equal_width, :varying_width)
     end
 end
 
+# Each backend respells such reads for itself. Both keep the model they were built from,
+# which a coordinate transport compares, and a replay reads the cells of its own data.
+@stestset "both backends keep the same model, and replays count their own cells" begin
+    replayed = (RKBRMI=(fit, d) -> let p = rk_logdensity_problem(reprocess(fit, d); ad_backend=nothing)
+            u -> LogDensityProblems.logdensity(p, u)
+        end,
+        SBBRMI=(fit, d) -> let stan = build_stan(reprocess(fit, d), "index_and_count_reads")
+            u -> BridgeStan.log_density(stan.model, u; propto=false)
+        end)
+    for shape in (:equal_width, :varying_width)
+        cell, cells = SHAPES[shape]
+        lines = [called_line(:counts, :(count_in(pred, a * eta[i])), of_cells(cells, (p, d, a) -> length(p) * a .* d.eta)),
+            cell_line(:own_count, :(length(pred) * a + eta[i]), :eta, of_cells(cells, (p, d, a) -> length(p) * a .+ d.eta))]
+        model = model_of(lines, plate(cell), PLATE)
+        rk, sb = RKBRMI(model), stan_backend(model)
+        @test parent(rk) === parent(sb)
+        @test brm_source(rk) === brm_source(sb) === model
+        more = map(v -> v isa AbstractVector && length(v) == 3 ? [v; v[1:1]] : v, PLATE)
+        observed = (; more..., (Symbol(:y_, j) => response(l.julia(more, 1.0)) for (j, l) in enumerate(lines))...)
+        for (name, fit) in pairs((RKBRMI=rk, SBBRMI=sb))
+            density = replayed[name](fit, observed)
+            @test all(u -> isapprox(density(u), oracle(lines, more)(u); rtol=1e-10), POINTS)
+        end
+    end
+end
+
+# `M[i]` in the own plate of a component that a cell calls: RKBRMI runs it in Julia.
+@brm function sum_of_rows(M, x, b)
+    r ~ rows_of(M, x, b)
+    out = sum(r)
+    return out
+end
+@stestset "a matrix with only the index of a plate in a called component" begin
+    data = (; MATRIX..., eta=[1.0, 2.0, 0.5])
+    for (key, before, value) in ((:D, (), (d, _) -> d.D), (:B, (:(B = a .* D),), (d, a) -> a .* d.D))
+        lines = [called_line(:nested, :(sum_of_rows($key, x, a * eta[i])),
+            (d, a) -> [sum(a * e .* value(d, a)[1:3] .+ d.x) for e in d.eta])]
+        for backend in BACKENDS
+            result = agreement(backend, lines, before, data)
+            @test result === true || startswith(result, "refused: ")
+        end
+    end
+end
+
+# A default of a called component is what the call gives another input.
+@brm function counts_twice(v, a; w=v)
+    out = a * length(v) + length(w)
+    return out
+end
+@stestset "a default of a component called in a cell reads cells" begin
+    for shape in (:numbers, :equal_width, :varying_width)
+        cell, cells = SHAPES[shape]
+        lines = [called_line(:both, :(counts_twice(pred, a * eta[i])), of_cells(cells, (p, d, a) -> length(p) .* (a .* d.eta .+ 1))),
+            called_line(:listed, :(counts_twice(pred[idx], a * eta[i])), of_cells(cells, (p, d, a) -> 2 .* (a .* d.eta .+ 1)))]
+        for backend in BACKENDS
+            @test differences(backend, lines, plate(cell), PLATE) == String[]
+        end
+    end
+end
+
+# RKBRMI stores the entries of a matrix cell by column, and `reduce(vcat, pred)` stacks
+# the matrices.
+@brm function third_of(v, a)
+    out = a * v[3]
+    return out
+end
+@stestset "matrix cells end to end are the stacked matrices" begin
+    cell, cells = SHAPES.matrices
+    twice(f) = of_cells(cells, (p, _, a) -> f(reduce(vcat, 2 .* p), a) .* [1.0, 1.0])
+    lines = [
+        line(:(reduce(vcat, pred)[3] .* [1.0, 1.0]), of_cells(cells, (p, _, _a) -> reduce(vcat, p)[3] .* [1.0, 1.0])),
+        line(:(reduce(vcat, 2 .* pred)[3] .* [1.0, 1.0]), twice((v, _) -> v[3])),
+        line(:(stacked[3] .* [1.0, 1.0]), twice((v, _) -> v[3]), :(double = 2 .* pred), :(stacked = reduce(vcat, double))),
+        line(:(third .* [1.0, 1.0]), twice((v, a) -> a * v[3]), :(third ~ third_of(reduce(vcat, 2 .* pred), a))),
+        called_line(:in_cell, :(third_of(reduce(vcat, pred), eta[i])), of_cells(cells, (p, d, _) -> reduce(vcat, p)[3] .* d.eta)),
+    ]
+    @test differences(BACKENDS.RKBRMI, lines, plate(cell), PLATE) == String[]
+    for l in lines
+        result = agreement(BACKENDS.SBBRMI, [l], plate(cell), PLATE)
+        @test result === true || startswith(result, "refused: ")
+    end
+end
+
 # Names that a cell binds itself, and the entries of matrix cells in Julia's order.
 half_sum(x; pred) = x + sum(sum, pred) / 2
 @stestset "a cell's own names, keywords and matrix cells" begin
@@ -460,7 +543,34 @@ for set in keys(MASKS)
     end
 end
 
-# A column or a row of a true/false matrix, and a cell's part of a ragged column.
+# A column or a row of a true/false matrix, and a cell's part of a ragged column, also
+# under a name, as an argument of a component, and by a list of positions.
+@brm function sum_chosen(v, keep, a)
+    m = keep
+    out = a * sum(v[m])
+    return out
+end
+@brm function passes_mask(v, keep, a)
+    w ~ sum_chosen(v, keep, a)
+    out = 1.0 * w
+    return out
+end
+@brm function first_column(keep)
+    out = keep[:, 1]
+    return out
+end
+@brm function by_column(v, keep, a)
+    out = a * sum(v[keep[:, 1]])
+    return out
+end
+named_mask(name, mask, cell) = :(@plate for i in eachindex(eta)
+    m = $mask
+    $name[i] = $cell
+end)
+returned_mask(name, call, cell) = :(@plate for i in eachindex(eta)
+    r ~ $call
+    $name[i] = $cell
+end)
 const FLAG_LINES = [
     line(:(a .* x[flags[:, 1]]), (d, a) -> a .* d.x[d.flags[:, 1]]),
     line(:(sum(pred[flags[:, 2]])), (d, a) -> sum(preds(d, a)[d.flags[:, 2]])),
@@ -469,11 +579,32 @@ const FLAG_LINES = [
         (d, a) -> [sum(d.x[d.flags[:, d.k[i]]]) * a + d.eta[i] for i in 1:3]),
     cell_line(:rows, :(sum(z[flags[i, :]]) * a), :eta, (d, a) -> [sum(d.z[d.flags[i, :]]) * a for i in 1:3]),
     cell_line(:kept, :(sum(t[i][keep[i]]) * a), :eta, (d, a) -> [sum(d.t[i][d.keep[i]]) * a for i in 1:3]),
+    line(:passed, (d, a) -> a .* d.x[d.flags[:, 1]], :(passed ~ chosen_of(x, flags[:, 1], a))),
+    line(:(total .* [1.0, 1.0]), (d, a) -> a * sum(d.x[d.flags[:, 1]]) .* [1.0, 1.0],
+        :(total ~ passes_mask(x, flags[:, 1], a))),
+    line(:(whole .* [1.0, 1.0]), (d, a) -> a * sum(d.x[d.flags[:, 1]]) .* [1.0, 1.0],
+        :(whole ~ by_column(x, flags, a))),
+    called_line(:part, :(passes_mask(t[i], keep[i], a)), (d, a) -> [a * sum(d.t[i][d.keep[i]]) for i in 1:3]),
+    called_line(:side, :(sum_chosen(x, flags[:, k[i]], a)), (d, a) -> [a * sum(d.x[d.flags[:, d.k[i]]]) for i in 1:3]),
+    line(:named, (d, a) -> [sum(d.t[i][d.keep[i]]) * a for i in 1:3], named_mask(:named, :(keep[i]), :(sum(t[i][m]) * a))),
+    line(:of_two, (d, a) -> [sum(d.z[d.keep[i][1:2]]) * a for i in 1:3], named_mask(:of_two, :(keep[i]), :(sum(z[m[1:2]]) * a))),
+    line(:(a .* z[mask[pair]]), (d, a) -> a .* d.z[d.mask[d.pair]]),
+    line(:(a .* z[flags[pair, 1]]), (d, a) -> a .* d.z[d.flags[d.pair, 1]]),
+    line(:(a .* x[flags[1:3, 1]]), (d, a) -> a .* d.x[d.flags[1:3, 1]]),
+    cell_line(:listed, :(sum(x[picks[i]][mask[picks[i]]]) * a), :eta, (d, a) -> [sum(d.x[r][d.mask[r]]) * a for r in d.picks]),
+    line(:(a .* x[chosen]), (d, a) -> a .* d.x[d.flags[:, 1]], :(chosen ~ first_column(flags))),
+    line(:whole_mask, (d, a) -> [sum(d.x[d.mask]) * a for i in 1:3], named_mask(:whole_mask, :mask, :(sum(x[m]) * a))),
+    called_line(:whole_side, :(sum_chosen(x, mask, a)), (d, a) -> [a * sum(d.x[d.mask]) for i in 1:3]),
+    line(:returned, (d, a) -> [sum(d.x[d.flags[:, 1]]) * a for i in 1:3],
+        returned_mask(:returned, :(first_column(flags)), :(sum(x[r]) * a))),
+    cell_line(:numbers, :(sum(t[i] .* keep[i]) * a + mask[i] * flags[i, 2]), :eta,
+        (d, a) -> [sum(d.t[i] .* d.keep[i]) * a + d.mask[i] * d.flags[i, 2] for i in 1:3]),
 ]
 for (set, flags, keep) in ((:every, trues(3, 2), [trues(3), trues(2), trues(2)]),
         (:some, Bool[1 0; 0 1; 1 1], [Bool[1, 0, 1], Bool[0, 1], Bool[1, 1]]))
     @stestset "a true/false matrix or ragged column selects the true entries: $set" begin
-        data = (; MASKED..., flags=Matrix(flags), keep=Vector{Bool}.(keep), k=[1, 2, 1], z=[3.0, -1.0])
+        data = (; MASKED..., flags=Matrix(flags), keep=Vector{Bool}.(keep), k=[1, 2, 1], z=[3.0, -1.0],
+            mask=flags[:, 2] .| (set === :every), pair=[3, 1], picks=[[1, 2], [2, 3], [1, 3]])
         for backend in BACKENDS, l in FLAG_LINES
             result = agreement(backend, [l], MASKED_PLATES, data)
             println(rpad("FLAG $set $(l.location)", 40), result === true ? "same" : replace(result, '\n' => ' '))
@@ -481,6 +612,18 @@ for (set, flags, keep) in ((:every, trues(3, 2), [trues(3), trues(2), trues(2)])
         end
         @test differences(BACKENDS.SBBRMI, FLAG_LINES, MASKED_PLATES, data) == String[]
     end
+end
+
+# RKBRMI has no code for a cell's true/false rows of a response either.
+@stestset "true/false rows of an observation are refused" begin
+    model = brm(quote
+        a ~ Normal(0.0, 1.0)
+        @plate for i in eachindex(eta)
+            y[rows[i]] ~ Normal(a * eta[i], 1.0)
+        end
+    end; mod=@__MODULE__)((; eta=[1.0, 2.0], y=[0.1, 0.9, 0.4], rows=[[true, true, true], [true, true, true]]))
+    @test_throws "`findall.(rows)`" BACKENDS.SBBRMI(model)
+    @test_throws Exception BACKENDS.RKBRMI(model)
 end
 
 @stestset "a true/false index of a fit takes the mask of new data" begin

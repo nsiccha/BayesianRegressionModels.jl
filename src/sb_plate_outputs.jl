@@ -36,17 +36,13 @@ function _sb_plate_output_read(f, x, data, lower)
     args = getargs(x)
     (reduction !== nothing && length(args) == 1 && isempty(getkwargs(x))) || return nothing
     cells = _sb_plate_output_cells(only(args), data)
-    cells === nothing ? nothing : Expr(:call, reduction, _sb_lower_cells(cells, lower)...)
+    cells === nothing ? nothing : Expr(:call, reduction, map(lower, cells)...)
 end
 function _sb_plate_output_read(::typeof(getindex), x, data, lower)
     args = getargs(x)
     (length(args) == 2 && isempty(getkwargs(x)) &&
         _sb_plate_output(first(args), data)) || return nothing
-    Expr(:call, brm_plate_cell, _sb_lower_cells(args, lower)...)
-end
-function _sb_lower_cells(cells, lower)
-    object = lower(first(cells))
-    (object, _sb_index_values(object, cells[2:end], lower, brm_plate_count)...)
+    Expr(:call, brm_plate_cell, map(lower, args)...)
 end
 _sb_plate_reduction_of(@nospecialize(_f)) = nothing
 _sb_plate_reduction_of(::typeof(sum)) = brm_plate_sum
@@ -61,7 +57,7 @@ function _sb_plate_output_read(::typeof(reduce), x, data, lower)
         return nothing
     cells = _sb_plate_output_cells(last(args), data)
     cells === nothing && return nothing
-    Expr(:call, brm_plate_flat, _sb_lower_cells(cells, lower)...)
+    Expr(:call, brm_plate_flat, map(lower, cells)...)
 end
 # A second output of a plate is a bare name to a prior, which does not know the
 # model's plates. Its reads are written once the statements are complete. A cell
