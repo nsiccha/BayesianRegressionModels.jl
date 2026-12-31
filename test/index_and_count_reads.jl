@@ -381,11 +381,16 @@ end
     out = a * length(v) + length(w)
     return out
 end
+@brm function counts_scaled(v, a; w=2.0 .* v, u=w)
+    out = a * length(w) + length(u)
+    return out
+end
 @stestset "a default of a component called in a cell reads cells" begin
     for shape in (:numbers, :equal_width, :varying_width)
         cell, cells = SHAPES[shape]
         lines = [called_line(:both, :(counts_twice(pred, a * eta[i])), of_cells(cells, (p, d, a) -> length(p) .* (a .* d.eta .+ 1))),
-            called_line(:listed, :(counts_twice(pred[idx], a * eta[i])), of_cells(cells, (p, d, a) -> 2 .* (a .* d.eta .+ 1)))]
+            called_line(:listed, :(counts_twice(pred[idx], a * eta[i])), of_cells(cells, (p, d, a) -> 2 .* (a .* d.eta .+ 1))),
+            called_line(:computed, :(counts_scaled(pred, a * eta[i])), of_cells(cells, (p, d, a) -> length(p) .* (a .* d.eta .+ 1)))]
         for backend in BACKENDS
             @test differences(backend, lines, plate(cell), PLATE) == String[]
         end

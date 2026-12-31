@@ -79,11 +79,10 @@ end
 # value and every field stays a local of the call.
 #
 # `parent`: the component's own model. A true/false value it returns is stored as
-# numbers, and the return says what it is (`_sb_is_true_false`).
+# numbers, and the return says what it is (`_sb_flags`).
 function _sb_component_return(component::BRMComponent, parent::BRMI)
     results = _brm_component_results(component)
-    value(name) = _brm_has_operation(parent, name) && _sb_true_false(_brm_operation(parent, name)) ?
-        Expr(:call, brm_mask, name) : name
+    value(name) = _sb_flag_read(name, _sb_flags(parent, name))
     length(results) == 1 && return Expr(:return, value(only(results)))
     fields = (Expr(:kw, name, value(name)) for name in results)
     Expr(:return, Expr(:tuple, Expr(:parameters, fields...)))
@@ -376,13 +375,13 @@ struct _BRMComponentInput <: AbstractColumn
     # probe makes of it, which is `nothing` where it cannot tell. The component
     # has no declaration of what the cells read.
     cells::Union{Nothing,Some}
-    # A cell's name of true/false data (`_sb_is_true_false`).
-    true_false::Bool
+    # What it holds of true/false values (`_sb_flags`).
+    flags::Any
     # The placeholder value of a matrix that a cell passes, as `Some`.
     shape::Union{Nothing,Some}
 end
-_BRMComponentInput(value, cells=nothing; true_false=false, shape=nothing) =
-    _BRMComponentInput(value, cells, true_false, shape)
+_BRMComponentInput(value, cells=nothing; flags=nothing, shape=nothing) =
+    _BRMComponentInput(value, cells, flags, shape)
 _brm_input_cells(@nospecialize(_x)) = nothing
 _brm_input_cells(x::NamedColumn) = _brm_input_cells(parent(x))
 _brm_input_cells(x::_BRMComponentInput) = x.cells
@@ -390,7 +389,7 @@ _brm_input_cells(x::_BRMComponentInput) = x.cells
 function _brm_component_input(input::Symbol, value, cells=nothing, shape=nothing)
     backing = value isa NamedColumn ? parent(value) : value
     NamedColumn(input, backing isa DataColumn ? backing :
-        value isa AbstractColumn ? _BRMComponentInput(value, cells; shape, true_false=_sb_true_false(value)) :
+        value isa AbstractColumn ? _BRMComponentInput(value, cells; shape, flags=_sb_flags(value)) :
         DataColumn(value))
 end
 

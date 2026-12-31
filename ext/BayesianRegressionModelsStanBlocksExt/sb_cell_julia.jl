@@ -64,9 +64,12 @@ StanBlocks.@deffun begin
 end
 
 # Stan would take true/false rows of an observation, `y[rows[i]]`, as positions.
-_sb_check_observed_rows(@nospecialize(_lhs), _scope) = nothing
-function _sb_check_observed_rows(lhs::Expr, scope)
-    Meta.isexpr(lhs, :ref) && any(index -> _sb_cell_true_false(index, scope), lhs.args[2:end]) || return nothing
+# Any other index of the response is read as Julia reads it.
+_sb_observed_rows(@nospecialize(lhs), _scope) = lhs
+function _sb_observed_rows(lhs::Expr, scope)
+    Meta.isexpr(lhs, :ref) || return lhs
+    all(index -> isnothing(_sb_flags(index, scope)), lhs.args[2:end]) && return Expr(:ref, first(lhs.args),
+        (_sb_cell_value(index, scope) for index in lhs.args[2:end])...)
     name = first(lhs.args)
     throw(ArgumentError("SBBRMI: the rows of `$name` that a cell observes are true/false values, and " *
         "the Stan code BRM writes needs their positions. Give the data as positions: " *
@@ -81,13 +84,13 @@ function _sb_cell_statement(x::Expr, scope)
     Meta.isexpr(x, :for) &&
         return Expr(:for, _sb_cell_value(x.args[1], scope), _sb_cell_block(x.args[2], scope))
     Meta.isexpr(x, :call, 3) && x.args[1] === :~ || return _sb_cell_value(x, scope)
-    _sb_check_observed_rows(x.args[2], scope)
+    observed = _sb_observed_rows(x.args[2], scope)
     law = x.args[3]
     if Meta.isexpr(law, :call) && first(law.args) === :weighted
         law = _brm_cell_typed_weight(head -> _sb_cell_family_binding(scope, head),
             law, "sbimpl"; normal=c -> c === Normal || c === StanBlocks.normal)
     end
-    Expr(:call, :~, x.args[2],
+    Expr(:call, :~, observed,
         _sb_cell_logit_law(_sb_cell_family(law, scope; lhs=x.args[2])))
 end
 

@@ -53,27 +53,39 @@ function _brm_cell_component_reads(statements, scope, field_expr)
     Any[rewrite(statement) for statement in statements]
 end
 
-# `outputs` names the plate outputs that the arguments read by cell.
-function _brm_component_cell_ir(component, call, scope, captures=(;), outputs=(), true_false=())
+# `outputs` names the plate outputs that the arguments read by cell, and `flags` what
+# they read of true/false values (`_sb_flags`).
+function _brm_component_cell_ir(component, call, scope, captures=(;), outputs=(), flags=(;))
     cells = _BRMCallCells()
     call = _brm_cell_call_arguments!(cells, component, call)
     locals = _BRMScope(scope)
     refs = _brm_cell_value_refs!(Set{Symbol}(), call)
     for name in refs
         held = name in outputs || name in cells.names ? Some(nothing) : nothing
-        locals.vars[name] = get(captures, name, NamedColumn(name, _BRMComponentInput(name, held; true_false=name in true_false)))
+        locals.vars[name] = get(captures, name, NamedColumn(name, _BRMComponentInput(name, held; flags=get(flags, name, nothing))))
     end
     rhs = _brm_interpret(_brm_expand(_x(call), scope), locals)
     isempty(cells.names) && isempty(cells.inputs) && isempty(cells.shapes) && return rhs
-    # A default that is another input holds its cells too.
+    # A default that is another input holds its cells too, and so does an entrywise call of one.
     arguments = _brm_component_arguments(component, rhs)
     for values in (cells.inputs, cells.shapes), (i, input) in enumerate(component.inputs)
         haskey(values, input) && continue
-        j = findfirst(j -> haskey(values, component.inputs[j]) && arguments[j] === arguments[i],
-            eachindex(arguments))
-        isnothing(j) || (values[input] = values[component.inputs[j]])
+        held = _brm_default_cells(arguments[i], Any[arguments[j] => Some(values[name])
+            for (j, name) in enumerate(component.inputs) if haskey(values, name)])
+        isnothing(held) || (values[input] = something(held))
     end
     _brm_with_component_cells(rhs, cells)
+end
+function _brm_default_cells(@nospecialize(x), held)
+    for (argument, cells) in held
+        argument === x && return cells
+    end
+    x isa ExprColumn && !isnothing(_brm_entrywise_callable(getf(x))) || return nothing
+    for operand in getargs(x)
+        cells = _brm_default_cells(operand, held)
+        isnothing(cells) || return cells
+    end
+    nothing
 end
 # The call without the marks of its arguments that hold cells or are a matrix
 # (`_brm_cell_component_call`), which go to `cells`.

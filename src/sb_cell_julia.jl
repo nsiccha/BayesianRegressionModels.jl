@@ -47,40 +47,37 @@ struct _SBCellScope
     outputs::Set{Symbol}
     vectors::Set{Symbol}
     written::Set{Symbol}
-    # The names for a true/false array that Stan stores as numbers: parameters, the cell's
-    # own names, and names outside it. And the true/false data it reads by name.
+    # The names of true/false vectors that Stan stores as numbers, and what each name
+    # holds of true/false values (`_sb_flags`).
     masks::Set{Symbol}
-    true_false::Set{Symbol}
+    flags::Dict{Symbol,Any}
 end
 function _SBCellScope(mod, data, names, params, plate, cell)
     indices = Set{Symbol}(param for (key, param) in zip(names, params)
         if get(data, key, nothing) isa AbstractVector{<:Integer})
     captured = _brm_operation_references!(Set{Symbol}(), cell)
+    flags = _sb_cell_flags(captured, names, params, data)
     _SBCellScope(mod, indices, data, _sb_cell_scalar_captures(data, cell), plate,
         filter(key -> _sb_names_plate_output(key, data), captured),
         filter(key -> get(data, key, nothing) isa AbstractVector, captured),
         _sb_cell_written!(Set{Symbol}(), cell),
-        union!(Set{Symbol}(param for (key, param) in zip(names, params) if _sb_names_true_false(key, data) &&
-                !(get(data, key, nothing) isa AbstractVector{Bool})),
-            filter(key -> !haskey(data, key) && _sb_names_true_false(key, data), captured)),
-        filter(key -> _sb_names_true_false(key, data), captured))
+        Set{Symbol}(name for (name, held) in flags if _sb_is_mask(held) && !haskey(data, name)), flags)
+end
+# What the names a cell reads hold of true/false values. A parameter is one entry of its
+# column, or one row of a matrix.
+function _sb_cell_flags(captured, names, params, data)
+    flags = Dict{Symbol,Any}(key => _sb_name_flags(key, data) for key in captured)
+    for (key, param) in zip(names, params)
+        held = _sb_name_flags(key, data)
+        flags[param] = _sb_holds_flags(held) && held <: Matrix ? Vector{Bool} : _sb_item_flags(held)
+    end
+    filter!(entry -> !isnothing(last(entry)), flags)
 end
 # In a component the data can be its input.
-function _sb_names_true_false(key, data)
-    haskey(data, key) && return _sb_is_true_false(data[key])
+function _sb_name_flags(key, data)
+    haskey(data, key) && return _sb_data_flags(data[key])
     values = get(data, _SB_CELL_FORMULA_BINDINGS_KEY, nothing)
-    values !== nothing && haskey(values, key) && _sb_true_false(values[key])
-end
-# Inside a generator its own names hide what the cell reads from outside.
-function _sb_without_names(scope::_SBCellScope, x::Expr)
-    hidden = Set{Symbol}()
-    names!(spec) = Meta.isexpr(spec, :(=), 2) ? _brm_bound_symbols!(hidden, spec.args[1]) :
-        Meta.isexpr(spec, :filter) ? foreach(names!, spec.args[2:end]) : nothing
-    foreach(names!, x.args[2:end])
-    isdisjoint(hidden, union(scope.outputs, scope.masks, scope.true_false)) && return scope
-    _SBCellScope(scope.mod, scope.integer_params, scope.data, scope.captures, scope.plate,
-        setdiff(scope.outputs, hidden), setdiff(scope.vectors, hidden), scope.written,
-        setdiff(scope.masks, hidden), setdiff(scope.true_false, hidden))
+    values !== nothing && haskey(values, key) ? _sb_flags(values[key]) : nothing
 end
 function _sb_names_plate_output(key, data)
     key in get(data, _SB_KERNEL_OUTPUT_READS_KEY, ()) && return true
@@ -320,7 +317,7 @@ function _sb_cell_value(x::Expr, scope)
     elseif x.head === :. && length(x.args) == 2 && x.args[2] isa QuoteNode
         return Expr(:., _sb_cell_value(x.args[1], scope), x.args[2])
     elseif Meta.isexpr(x, :generator)
-        inner = _sb_without_names(scope, x)
+        inner = _sb_generator_scope(scope, x)
         return Expr(:generator, _sb_cell_value(x.args[1], inner),
             (_sb_cell_value(spec, scope) for spec in x.args[2:end])...)
     elseif Meta.isexpr(x, (:(=), :~), 2) && Meta.isexpr(x.args[1], :ref)
@@ -328,7 +325,7 @@ function _sb_cell_value(x::Expr, scope)
         target = x.args[1]
         return Expr(x.head, Expr(:ref, target.args[1],
                 (_sb_cell_value(a, scope) for a in target.args[2:end])...),
-            _sb_cell_value(x.args[2], scope))
+            _sb_cell_entry_value!(scope, x, target))
     elseif Meta.isexpr(x, :(=), 2) && x.args[2] isa Symbol && x.args[2] in scope.outputs
         # `for p in out` runs over the cells.
         return Expr(:(=), x.args[1], Expr(:call, brm_plate_cells, x.args[2]))
@@ -336,22 +333,22 @@ function _sb_cell_value(x::Expr, scope)
         # The name a statement or a keyword gives. A cell stores a true/false array as
         # numbers, and each read of its name says what it is.
         value = _sb_cell_value(x.args[2], scope)
-        x.head === :(=) && _sb_cell_true_false(x.args[2], scope) || return Expr(x.head, x.args[1], value)
-        push!(scope.masks, x.args[1])
-        return Expr(:(=), x.args[1], _sb_mask_numbers(value))
+        x.head === :(=) || return Expr(x.head, x.args[1], value)
+        flags = _sb_flags(x.args[2], scope)
+        _sb_name_flags!(scope, x.args[1], flags)
+        return Expr(:(=), x.args[1], _sb_is_mask(flags) ? _sb_mask_numbers(value) : value)
     elseif Meta.isexpr(x, :ref, 2)
-        read = _sb_cell_index_read(x.args[1], x.args[2], scope)
-        return _sb_cell_true_false(x.args[1], scope) ? Expr(:call, brm_mask, read) : read
+        return _sb_flag_read(_sb_cell_index_read(x.args[1], x.args[2], scope), _sb_flags(x, scope))
     elseif Meta.isexpr(x, :ref, 3) && x.args[3] === :(:) &&
-            _sb_cell_scalar_index(x.args[2], scope) && !_sb_cell_true_false(x.args[1], scope)
+            _sb_cell_scalar_index(x.args[2], scope) && isnothing(_sb_flags(x.args[1], scope))
         # A single row is a vector in Julia and a row_vector in Stan.
         return Expr(:call, :transpose, Expr(:ref, _sb_cell_value(x.args[1], scope), x.args[2:3]...))
     elseif x.head === :ref && length(x.args) > 2
         object = _sb_cell_value(x.args[1], scope)
-        indices = Any[_sb_cell_value(index, scope) for index in x.args[2:end]]
+        indices = Any[_sb_cell_index(index, index, scope) for index in x.args[2:end]]
         read = Expr(:ref, object, (_sb_cell_scalar_index(index, scope) ? index :
             _sb_axis_indices(object, indices)[d] for (d, index) in enumerate(indices))...)
-        return _sb_cell_true_false(x.args[1], scope) ? Expr(:call, brm_mask, read) : read
+        return _sb_flag_read(read, _sb_flags(x, scope))
     end
     Expr(x.head, (_sb_cell_value(a, scope) for a in x.args)...)
 end
@@ -364,32 +361,39 @@ function _sb_cell_index_read(object, index, scope)
     name = object isa Symbol ? object : nothing
     if name in scope.outputs
         index === :(:) && return Expr(:call, brm_plate_scalars, name)
-        return Expr(:ref, name, _sb_cell_value(_sb_cell_last_index(index,
+        return Expr(:ref, name, _sb_cell_index(index, _sb_cell_last_index(index,
             Expr(:call, brm_plate_count, name)), scope))
     end
     if name in scope.vectors || name in scope.written
         index === :end && return Expr(:call, brm_linear_last, name)
-        return Expr(:ref, name, _sb_cell_value(_sb_cell_last_index(index,
+        return Expr(:ref, name, _sb_cell_index(index, _sb_cell_last_index(index,
             Expr(:call, brm_linear_count, name)), scope))
     end
     value = _sb_cell_value(object, scope)
     index === :(:) && return Expr(:call, brm_linear_read, value)
     index === :end && return Expr(:call, brm_linear_last, value)
     Expr(:call, brm_linear_read, value,
-        _sb_cell_value(_sb_cell_last_index(index, Expr(:call, brm_linear_count, value)), scope))
+        _sb_cell_index(index, _sb_cell_last_index(index, Expr(:call, brm_linear_count, value)), scope))
 end
 
-# StanBlocks selects the true entries where an index is a plain true/false vector. It
-# gives a column or row of such a matrix, one cell's part of a ragged column, and
-# selected entries as the numbers 0 and 1. `brm_mask` makes these true/false again.
-_sb_is_true_false(@nospecialize(_values)) = false
-_sb_is_true_false(::Union{AbstractArray{Bool},AbstractVector{<:AbstractVector{Bool}}}) = true
+# An index as the cell writes it, `index`, and with `end` replaced, `value`.
+function _sb_cell_index(@nospecialize(index), @nospecialize(value), scope)
+    flags = _sb_flags(index, scope)
+    _sb_check_index(flags, () -> _sb_index_text(index))
+    _sb_flag_read(_sb_cell_value(value, scope), flags)
+end
+# `brm_mask` says that the numbers Stan has are true/false (`sb_true_false.jl`).
+_sb_flag_read(@nospecialize(read), @nospecialize(flags)) = _sb_is_mask(flags) ?
+    Expr(:call, brm_mask, _sb_unmasked(read)) : read
 _sb_unmasked(@nospecialize(x)) = x
 _sb_unmasked(x::Expr) = Meta.isexpr(x, :call, 2) && first(x.args) === brm_mask ? last(x.args) : x
 _sb_mask_numbers(@nospecialize(x)) = Expr(:call, brm_mask_numbers, _sb_unmasked(x))
-_sb_cell_true_false(@nospecialize(_object), _scope) = false
-_sb_cell_true_false(x::Symbol, scope) = x in scope.masks || x in scope.true_false
-_sb_cell_true_false(x::Expr, scope) = Meta.isexpr(x, :ref) && _sb_cell_true_false(x.args[1], scope)
+# The value of `x[i] = value`. BRM does not follow what the other entries hold.
+function _sb_cell_entry_value!(scope, x, target)
+    target.args[1] isa Symbol && !isnothing(_sb_flags(x.args[2], scope)) &&
+        _sb_name_flags!(scope, target.args[1], Any)
+    _sb_cell_value(x.args[2], scope)
+end
 
 # `out` or `out[idx]` of a plate output the cell captures: its name, and the index.
 _sb_cell_captured(@nospecialize(_x), _scope) = nothing

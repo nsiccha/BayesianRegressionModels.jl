@@ -1773,7 +1773,7 @@ function _sb_prior_call(x::ExprColumn, args, kwargs)
     # A plate output is read by cell, as in a likelihood (`sb_plate_outputs.jl`).
     read = _sb_plate_output_read(x, _SB_NO_OUTPUT_READS, _sb_prior_arg)
     read === nothing || return read
-    getf(x) === getindex && return _sb_index_read(first(getargs(x)), first(args), args[2:end])
+    getf(x) === getindex && return _sb_index_read(x, first(args), args[2:end])
     f = getf(x)
     if _brm_is_cell_call(f)
         f.f === identity && return only(args)
@@ -4156,7 +4156,7 @@ end
 # A name for a true/false array stores numbers, and `_sb_stored_name` says what it is.
 function _sb_push_assignment!(stmts, data, key, rhs)
     value = _sb_scalar_expr(rhs, data)
-    push!(stmts, :($key = $(_sb_true_false(rhs) ? _sb_mask_numbers(value) : value)))
+    push!(stmts, :($key = $(_sb_is_mask(_sb_flags(rhs)) ? _sb_mask_numbers(value) : value)))
 end
 function _sb_push_assignment!(stmts, data, key, rhs::ExprColumn{typeof(_brm_scan_block)})
     body = first(getargs(rhs))
@@ -5078,8 +5078,12 @@ function _sb_kernel_doblock!(stmts, data, target::Symbol, dcols, kw)
     # formula cell's prepared inputs and removed the positionals it consumed,
     # so an output is recognised by its name, not by its authored position.
     outputs = Set(dcol_names[j] for j in kept if _sb_plate_output(dcols[j + 1], data))
+    # `B[i]` of a matrix is no row in Julia (`_brm_check_matrix_slices`). StanBlocks' types
+    # show one that a component is given, or a default or cell local computes.
+    entries = lam isa _BRMInlineBody && !isnothing(lam.plate) && isnothing(lam.plate.header)
     plate_inputs = Any[input in outputs ? Expr(:call, brm_plate_cells, input) :
-        input === first_axis ? Expr(:call, brm_plate_axis, input) : input
+        input === first_axis ? Expr(:call, brm_plate_axis, input) :
+        entries && !haskey(data, input) ? Expr(:call, brm_plate_entries, input) : input
         for input in kept_names]
     if first_axis !== nothing
         # A direct M[i] reads the first entry of row i. Rewrite it before
@@ -15556,8 +15560,8 @@ _sb_scalar_expr(x::NamedColumn, data) = begin
 end
 # A name can hold true/false values that Stan stores as numbers. The data have their type.
 _sb_stored_name(x::NamedColumn) =
-    parent(x) isa Union{_BRMComponentInput,ExprColumn{typeof(assign)}} && _sb_true_false(x) ?
-        Expr(:call, brm_mask, name(x)) : name(x)
+    parent(x) isa Union{_BRMComponentInput,ExprColumn{typeof(assign)}} ?
+        _sb_flag_read(name(x), _sb_flags(x)) : name(x)
 _record_scalar_data!(data, sym, d::DataColumn) = (data[sym] = parent(d); nothing)
 _record_scalar_data!(args...) = nothing
 function _sb_scalar_expr(x::ExprColumn{<:_BRMBroadcastCall}, data)
@@ -15595,11 +15599,14 @@ end
 # One index on a matrix counts its entries by column in Julia and names a row in
 # Stan. Only StanBlocks knows the shape of a model value, so `brm_linear_read`
 # chooses. A data vector keeps Stan's plain index.
-function _sb_index_read(@nospecialize(x), object, indices)
-    read = length(indices) == 1 && !_sb_is_data_vector(x) ?
+function _sb_index_read(@nospecialize(x::ExprColumn), object, indices)
+    columns = Base.tail(getargs(x))
+    indices = Any[(flags = _sb_flags(column); _sb_check_index(flags, () -> _sb_index_text(column));
+        _sb_flag_read(index, flags)) for (column, index) in zip(columns, indices)]
+    read = length(indices) == 1 && !_sb_is_data_vector(first(getargs(x))) ?
         Expr(:call, brm_linear_read, object, filter(!=(:(:)), collect(Any, indices))...) :
         Expr(:ref, object, _sb_axis_indices(object, indices)...)
-    _sb_true_false(x) ? Expr(:call, brm_mask, read) : read
+    _sb_flag_read(read, _sb_flags(x))
 end
 # Beside another index Stan reads a true/false vector as the positions 0 and 1, so
 # `brm_axis_index` asks for its true ones. StanBlocks knows which index is one.
@@ -15609,15 +15616,6 @@ _sb_axis_indices(object, indices) = length(indices) == 1 ? indices :
 _sb_may_be_mask(index) = index isa Symbol && index !== :(:) ||
     index isa Expr && index.head !== :brm_plate_index && !Meta.isexpr(index, :vect) &&
         !(Meta.isexpr(index, :call) && first(index.args) in (:(:), :+, :-, :*))
-# Whether `x` is true/false data or a read of it (`_sb_is_true_false`).
-_sb_true_false(@nospecialize(_x)) = false
-_sb_true_false(x::NamedColumn) = _sb_true_false_source(parent(x))
-_sb_true_false(@nospecialize(x::ExprColumn)) =
-    getf(x) === getindex && _sb_true_false(first(getargs(x)))
-_sb_true_false_source(@nospecialize(_x)) = false
-_sb_true_false_source(x::DataColumn) = _sb_is_true_false(parent(x))
-_sb_true_false_source(x::_BRMComponentInput) = x.true_false
-_sb_true_false_source(x::ExprColumn{typeof(assign)}) = _sb_true_false(last(getargs(x)))
 _sb_is_data_vector(@nospecialize(_x)) = false
 _sb_is_data_vector(x::NamedColumn) =
     parent(x) isa DataColumn && parent(parent(x)) isa AbstractVector
@@ -15643,7 +15641,7 @@ _sb_scalar_expr(x::ExprColumn, data) = begin
         obj = first(getargs(x))
         idxs = getargs(x)[2:end]
         object = _sb_scalar_expr(obj, data)
-        return _sb_index_read(obj, object, Any[_sb_scalar_expr(a, data) for a in idxs])
+        return _sb_index_read(x, object, Any[_sb_scalar_expr(a, data) for a in idxs])
     end
     # `1 - p` over a probability that is the logistic of `x` is `inv_logit(-x)`.
     if isempty(getkwargs(x))

@@ -233,6 +233,7 @@ function brm_plate_axis_entry end
 function brm_plate_cell end
 function brm_plate_cells end
 function brm_plate_count end
+function brm_plate_entries end
 function brm_plate_flat end
 function brm_plate_mean end
 function brm_plate_scalars end

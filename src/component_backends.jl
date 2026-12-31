@@ -201,7 +201,7 @@ Base.deepcopy_internal(record::_BRMComponentReplay, ::IdDict) = record
 # A component call in a `@plate` cell whose body owns data: a declared
 # vector's length, or a value computed from literals and the enclosing model's
 # scalar data (`captures`). `columns` names each datum in the enclosing model, and
-# `outputs` and `true_false` what the call reads by cell and as true/false.
+# `outputs` and `flags` what the call reads by cell and of true/false values.
 struct _BRMComponentCellReplay
     component::BRMComponent
     call::Expr
@@ -210,7 +210,7 @@ struct _BRMComponentCellReplay
     fitted::SBBRMI
     columns::Dict{Symbol,Symbol}
     outputs::Set{Symbol}
-    true_false::Set{Symbol}
+    flags::Dict{Symbol,Any}
 end
 Base.deepcopy_internal(record::_BRMComponentCellReplay, ::IdDict) = record
 _brm_component_replay_key(target) = Symbol(:__brm_component__, target)

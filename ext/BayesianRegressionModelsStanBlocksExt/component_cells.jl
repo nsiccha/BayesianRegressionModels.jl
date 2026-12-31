@@ -2,8 +2,8 @@
 
 # One cell's call of a component, compiled with the enclosing model's scalar
 # data (`captures`) at its values and every other input symbolic.
-function _sb_component_cell_fit(component, call, scope::Module, captures, outputs=(), true_false=())
-    rhs = _brm_component_cell_ir(component, call, scope, captures, outputs, true_false)
+function _sb_component_cell_fit(component, call, scope::Module, captures, outputs=(), flags=(;))
+    rhs = _brm_component_cell_ir(component, call, scope, captures, outputs, flags)
     instance, formals = _brm_separate_component_inputs(component,
         _brm_component_instance(component, rhs))
     compiled = SBBRMI(instance; mod=component.scope, total_groups=(),
@@ -18,15 +18,12 @@ end
 # itself has no name.
 function _sb_component_cell_call(component, call, scope::_SBCellScope, lhs)
     (; data, captures, plate) = scope
-    outputs, true_false = copy(scope.outputs), union(scope.masks, scope.true_false)
+    outputs, flags = copy(scope.outputs), copy(scope.flags)
     (; rhs, compiled, formals) = _sb_component_cell_fit(component, call, scope.mod, captures,
-        outputs, true_false)
+        outputs, flags)
+    result = _sb_component_cell_return!(scope, component, compiled.parent, lhs)
     # StanBlocks stores no true/false array in a cell.
-    result = _sb_component_return(component, compiled.parent)
-    if lhs isa Symbol && _sb_unmasked(only(result.args)) !== only(result.args)
-        push!(scope.masks, lhs)
-        result = Expr(:return, _sb_mask_numbers(only(result.args)))
-    elseif _sb_returns_mask(result) || _sb_returns_mask(compiled.model)
+    if _sb_returns_mask(result) || _sb_returns_mask(compiled.model)
         throw(ArgumentError("SBBRMI: component `$(component.name)`, or one it calls, returns a " *
             "true/false array in a cell, which the Stan code BRM writes does not keep. Return " *
             "the positions, `findall(mask)`"))
@@ -49,11 +46,27 @@ function _sb_component_cell_call(component, call, scope::_SBCellScope, lhs)
     isempty(columns) || _sb_record_preproc!(data,
         _brm_component_replay_key(_rk_ast_fresh_name(string(stem, "call"), taken)),
         PreprocEntry(:component_cell, _BRMComponentCellReplay(component, call, scope.mod,
-            captures, compiled, columns, outputs, true_false), nothing, true))
+            captures, compiled, columns, outputs, flags), nothing, true))
     model = _sb_slic(body, Dict{Symbol,Any}(), compiled.model)
     Expr(:call, model, Expr(:parameters, inputs...))
 end
 
+# The cell stores what it names as numbers, and `scope` keeps what each one holds: the
+# value of `lhs`, or its fields by the private names of the component's results.
+function _sb_component_cell_return!(scope, component, parent, lhs)
+    result = _sb_component_return(component, parent)
+    lhs isa Symbol || return result
+    names = _brm_component_results(component)
+    single = length(names) == 1
+    for name in names
+        _sb_name_flags!(scope, single ? lhs : name, _sb_flags(parent, name))
+    end
+    single && return Expr(:return, _sb_stored_numbers(only(result.args)))
+    fields = only(only(result.args).args).args
+    Expr(:return, Expr(:tuple, Expr(:parameters,
+        (Expr(:kw, field.args[1], _sb_stored_numbers(field.args[2])) for field in fields)...)))
+end
+_sb_stored_numbers(@nospecialize(x)) = _sb_unmasked(x) === x ? x : _sb_mask_numbers(x)
 _sb_returns_mask(@nospecialize(_x)) = false
 _sb_returns_mask(x::StanBlocks.SlicModel) = _sb_returns_mask(x.model)
 _sb_returns_mask(x::Expr) = x.head === :return ? _sb_holds_mask(x) : any(_sb_returns_mask, x.args)
@@ -72,7 +85,7 @@ function _sb_replay_component_cell!(new_data, new_preproc, handled, key, entry, 
     if any(name -> !isequal(_brm_data_value(captures[name]),
             _brm_data_value(record.captures[name])), keys(captures))
         fitted = _sb_component_cell_fit(record.component, record.call, record.scope,
-            captures, record.outputs, record.true_false).compiled
+            captures, record.outputs, record.flags).compiled
         _sb_cell_formula_syntax(fitted.model.model) ==
             _sb_cell_formula_syntax(record.fitted.model.model) || throw(ArgumentError(
             "component `$(record.component.name)` has different declarations for these " *
@@ -84,7 +97,7 @@ function _sb_replay_component_cell!(new_data, new_preproc, handled, key, entry, 
     end
     new_preproc[key] = PreprocEntry(:component_cell, _BRMComponentCellReplay(record.component,
         record.call, record.scope, captures, fitted, record.columns, record.outputs,
-        record.true_false), entry.raw_ref,
+        record.flags), entry.raw_ref,
         entry.dim_coupled)
     nothing
 end

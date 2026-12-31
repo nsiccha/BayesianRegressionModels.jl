@@ -25,12 +25,18 @@ Look for "Check" and "Repeat".
   be wrong too, and most other models stopped with an error. **Check fits of a
   model with such an index, above all when it left out no row.** `mask` needs one
   entry per item of what it indexes, also in new data. It can be a data column, a
-  column or row of a matrix, `x[flags[:, 1]]`, or a cell's part of a ragged column,
-  `t[i][keep[i]]`. It can have a name in the cell, be an argument or the result of a
-  component, or be selected itself, `x[mask[idx]]`. A list of positions and
-  `a .* mask` were right. SBBRMI refuses true/false rows of an observation,
-  `y[rows[i]] ~ …`, which were wrong in the same way: give `findall.(rows)` as data.
+  column or row of a matrix, `x[flags[:, 1]]`, a cell's part of a ragged column,
+  `t[i][keep[i]]`, or a column of a cell's own matrix, `W[i][:, 1]`. It can have a
+  name in the cell, be an argument or the result of a component, also of one that is
+  called for each record, be selected itself, `x[mask[idx]]`, or come from a list, as
+  in `[sum(x[m]) for m in keep]`. A list of positions and `a .* mask` were right.
   RKBRMI does not take most of these lines. Both backends take `x[findall(mask)]`.
+
+  SBBRMI refuses true/false rows of an observation, `y[rows[i]] ~ …`, which were
+  wrong in the same way: give `findall.(rows)` as data. Rows that such values select,
+  `y[obs[i][keep[i]]] ~ …`, were wrong too and are now right. SBBRMI also refuses an
+  index that may hold true/false values or positions, such as
+  `x[k[i] > 1 ? keep[i] : obs[i]]`, and asks for positions.
 - SBBRMI: a model without its response now has the same prior as the fitted model
   when a standard deviation's prior gives probability to values below zero and
   one of its arguments is a model parameter:
@@ -69,7 +75,7 @@ Look for "Check" and "Repeat".
 
   A component that the cell calls with such an output, `n ~ f(pred, a)`, or with
   `length(pred)`, now gets the cells or their number too, also through a default such
-  as `w=v` in `@brm function f(v; w=v)`. Check these fits as well.
+  as `w=v` or `w=2 .* v` in `@brm function f(v; w=v)`. Check these fits as well.
 - RKBRMI: `reduce(vcat, pred)[3]` reads Julia's entry when the cells of `pred` are
   matrices: in a cell, as an argument of a component, and under a name, as in
   `q = 2 .* pred; v = reduce(vcat, q)`. It took the entries of one cell after the
@@ -86,8 +92,9 @@ Look for "Check" and "Repeat".
   Julia that is one number, counted by column, and RKBRMI gave the cell row `i` of a
   matrix that the model computes, as SBBRMI did where every plate only observes.
   Write `B[i, 1]` for a number or `B[i, :]` for a row. SBBRMI also refuses it in the
-  plate of a component that a cell calls, where it took a row. Check fits of a model
-  with such a line.
+  plate of a component that a cell calls, where it took a row, also when the call or
+  a default computes the matrix, `f(2 .* D, x)`. Check fits of a model with such a
+  line.
 - RKBRMI: `rk_draw_values(rk, U, (:values,))` for `values = channels.value` gives one
   vector per keyed member again. BRM 0.3.199 to 0.3.201 returned the members' vectors
   end to end when the field was a vector for every member. Fits were right. Repeat

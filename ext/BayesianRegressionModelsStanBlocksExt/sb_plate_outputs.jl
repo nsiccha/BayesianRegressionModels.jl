@@ -1,5 +1,12 @@
 # Moved from src/sb_plate_outputs.jl: the definitions that use StanBlocks.
 
+# Julia counts the entries of a matrix `B[i]` by column, and Stan gives a plate its rows.
+StanBlocks.expand_inline_or_trace(x::StanBlocks.CanonicalExpr{typeof(brm_plate_entries),
+        <:Tuple{<:StanBlocks.StanExpr2{<:StanBlocks.types.matrix}}}; info) = throw(ArgumentError(
+    "SBBRMI: a `@plate for i in …` reads a matrix with only its index, `B[i]`. That is one number " *
+    "of the matrix, which Julia counts by column, and BRM does not read a cell's input that way. " *
+    "Name the axis: `B[i, 1]` for a number or `B[i, :]` for a row"))
+
 # A plate output read at model scope, as the Julia loop leaves it: after
 # `@plate for s in … ; cnt[s] = v; end`, `cnt` holds one value per cell, so
 # `cnt[g]` is cell `g`'s value, `cnt[idx]` the cells `idx`, and `sum(cnt)` /
@@ -24,6 +31,8 @@ StanBlocks.@deffun begin
     # carriers already iterate one value per cell. EachCol is a compiler view.
     @inline brm_plate_cells(x) = x
     @inline brm_plate_cells(x::matrix[k, n]) = EachCol(x)
+    # `x[i]` of an array that is no output of a plate.
+    @inline brm_plate_entries(x) = x
     # axes(x, 1) iterates the actual first axis of a model or data array.
     @inline brm_plate_axis(x) = x
     @inline brm_plate_axis(x::matrix[k, n]) = EachRow(x)
@@ -121,7 +130,7 @@ StanBlocks.@deffun begin
         end
         out
     end
-    # A true/false vector read out of true/false values, as such (`_sb_is_true_false`).
+    # A true/false vector read out of true/false values, as such (`_sb_flags`).
     @inline brm_mask(x) = x
     @inline brm_mask(x::bool[n]) = x
     brm_mask(x::int[n])::bool[n] = x
