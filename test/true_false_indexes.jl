@@ -59,6 +59,14 @@ end
 end
 StanBlocks.@deffun begin
     @inline picked_sum(v::vector[n], m::int[k]) = sum(v[m])
+    above(v::vector[n], c::real)::int[n] = begin
+        r::int[n]
+        for i in 1:n
+            r[i] = v[i] > c
+        end
+        return r
+    end
+    or_first(v::vector[n], i::int)::int = v[i] > 0 ? i : 1
     first_true(m::int[n])::int = begin
         for i in 1:n
             if m[i] == 1
@@ -67,6 +75,17 @@ StanBlocks.@deffun begin
         end
         return n
     end
+end
+# In Julia the first gives true/false values, and the second a position.
+above(v, c) = v .> c
+or_first(v, i) = v[i] > 0 ? i : 1
+@brm function above_sum(v, a)
+    out = a * sum(v[above(v, 0.1)])
+    return out
+end
+@brm function one_flag(m)
+    out = m
+    return out
 end
 @brm function chosen_by_name(v; m, a)
     out = a * sum(v[m])
@@ -105,9 +124,11 @@ chosen_value(v, m, a) = a * sum(v[m])
 plate_value(v, m, a) = length(v) * a * sum(v[m]) + sum(v)
 
 all_true(x::AbstractArray{Bool}) = fill(true, size(x))
+all_true(x::Union{Number,AbstractArray{<:Real}}) = x
 all_true(x) = map(all_true, x)
-const SOME = (; mask=[true, false, true], flags=Bool[1 0; 0 1; 1 1], keep=[Bool[1, 0, 1], Bool[0, 1, 1], Bool[1, 1, 0]],
+const SOME = (; mask=[true, false, true], seen=[true, false, true], watched=[false, true, true], flags=Bool[1 0; 0 1; 1 1], keep=[Bool[1, 0, 1], Bool[0, 1, 1], Bool[1, 1, 0]],
     W=[Bool[1 0; 0 1; 1 1], Bool[0 1; 1 1; 1 0], Bool[1 1; 1 1; 0 1]], nt=(; m=Bool[0, 1, 1], F=Bool[1 0; 0 1; 1 1]),
+    mixed=(; m=Bool[1, 1, 0], z=2.0),
     pairs=[[Bool[1, 0, 1], Bool[0, 1, 1]], [Bool[1, 1, 0], Bool[1, 0, 0]], [Bool[0, 0, 1], Bool[1, 1, 1]]])
 const FLAGS = (every=map(all_true, SOME), some=SOME)
 const NUMBERS = (; eta=[1.0, 2.0, 0.5], x=[10.0, 20.0, 0.5], D=[1.0 2.0; 3.0 4.0; 5.0 6.0],
@@ -192,7 +213,7 @@ end
 
 # Indexes that read the same data in every cell, and indexes of one cell.
 const SHARED = [:mask, :(flags[:, 1]), :(flags[1:3, 1]), :(flags[idx, 1]), :(W[2][:, 2]), :(mask[idx]), :(keep[2]),
-    :(flags[mask, 1]), :(keep[2][idx]), :idx, :(findall(mask)), :(idx[mask])]
+    :(keep[2][idx]), :idx, :(findall(mask)), :(idx[mask])]
 const OF_CELL = [:(keep[i]), :(flags[:, k[i]]), :(W[i][:, 1]), :(W[i][:, k[i]]), :(W[i][idx, 1]), :(keep[i][idx]),
     :(mask[obs[i]]), :(obs[i][keep[i]]), :(obs[i][mask[obs[i]]]), :(findall(keep[i])), :(keep[k[i]]), :(W[k[i]][:, 1])]
 # Forms that only a cell has: SBBRMI has no code for them elsewhere.
@@ -204,8 +225,8 @@ const TAKEN = (
     cell=[(:cell, m) for m in [SHARED; OF_CELL; CELL_ONLY]],
     in_cells=[(place, m) for place in (:ragged, :axis, :count, :repeated, :named, :renamed) for m in KINDS],
     components=[(place, m) for place in (:called, :called_named, :called_nested, :called_plate) for m in KINDS],
-    arrays=[],
-    model=[(place, m) for place in (:model, :model_named, :model_called, :member) for m in SHARED[1:9]])
+    arrays=[], sources=[],
+    model=[(place, m) for place in (:model, :model_named, :model_called, :member) for m in SHARED[1:8]])
 # Lines of another shape: the statements before `name[i] = value`, and Julia's cells.
 const OTHERS = [
     (:getindex, [:(m = getindex(W, i))], :(a * sum(getindex(t[i], keep[i])) + a * sum(x[m[:, 1]]) + getindex(D, 5)),
@@ -234,6 +255,7 @@ const OTHERS = [
     (:record_column, [], :(a * sum(x[nt.F[:, 1]]) + sum(x[nt.m])), :([a * sum(x[nt.F[:, 1]]) + sum(x[nt.m]) for i in 1:3])),
     (:list_of_lists, [], :(a * sum(x[pairs[i][2]])), :([a * sum(x[pairs[i][2]]) for i in 1:3])),
     # Positions that a call finds in true/false values.
+    (:masked_rows, [:(q = x[mask])], :(a * sum(q[flags[mask, 1]])), :([a * sum(x[mask][flags[mask, 1]]) for i in 1:3])),
     (:own_position, [:(p = first_true(mask))], :(a * t[i][first_true(keep[i])] + x[p]),
         :([a * t[i][findfirst(keep[i])] + x[findfirst(mask)] for i in 1:3])),
     (:counted, [], :(a * sum([m * x[j] for (j, m) in enumerate(mask)])), :(fill(a * sum(x[mask]), 3))),
@@ -271,7 +293,32 @@ const OF_ARRAYS = [
             end
         end)], :(a * sum(x[on10]) .+ eta), :(a * sum(x[accumulate(&, mask)]) .+ eta)),
     (:record, [], :(a * sum(x[nt.F[:, 1]]) + sum(x[nt.m]) .+ eta), :(a * sum(x[nt.F[:, 1]]) + sum(x[nt.m]) .+ eta)),
+    (:mixed_record, [], :(a * sum(x[mixed.m]) .+ mixed.z .+ eta), :(a * sum(x[mixed.m]) .+ mixed.z .+ eta)),
     (:list_of_lists, [], :(a * sum(x[pairs[1][2]]) .+ eta), :(a * sum(x[pairs[1][2]]) .+ eta)),
+]
+# Values that a response, a statement further down or a function of the author gives.
+of_response(name, value) = [:(seen .~ BernoulliLogit.(a .* x)), filled(name, :eta, value)]
+const OF_SOURCES = [
+    (:response, of_response(:s1, :(a * sum(x[seen]) + sum(D[seen, 1]) + a * sum(t[i][seen]) + sum(x[seen[idx]]))), :(1.0 .* s1),
+        :([a * sum(x[seen]) + sum(D[seen, 1]) + a * sum(t[i][seen]) + sum(x[seen[idx]]) for i in 1:3])),
+    (:response_given, [Expr(:macrocall, Symbol("@plate"), LineNumberNode(1, :test), :(for i in eachindex(eta)
+            w ~ chosen_sum(x, seen, a * eta[i])
+            s2[i] = w
+        end))], :(1.0 .* s2), :([a * e * sum(x[seen]) for e in eta])),
+    (:response_copied, [Expr(:macrocall, Symbol("@plate"), LineNumberNode(1, :test), :(for i in eachindex(watched)
+            watched[i] ~ BernoulliLogit(a)
+            on20[i] = watched[i]
+        end))], :(a * sum(x[on20]) .+ eta), :(a * sum(x[watched]) .+ eta)),
+    (:given_below, [Expr(:macrocall, Symbol("@plate"), LineNumberNode(1, :test), :(for i in eachindex(mask)
+            on21[i] = q
+            s3[i] = a * sum(t[i][p])
+            q ~ one_flag(mask[i])
+            p ~ one_flag(keep[i])
+        end))], :(a * sum(x[on21]) .+ s3), :([a * sum(x[mask]) + a * sum(t[i][keep[i]]) for i in 1:3])),
+    (:own_test, [filled(:s4, :eta, :(a * sum(x[above(x, 0.1)]) + a * sum(x[above(t[i], 1.5)]) + eta[i]))],
+        :(a * sum(x[above(x, 0.6)]) .+ s4), :([a * sum(x) + a * sum(x[t[i] .> 1.5]) + eta[i] + 30a for i in 1:3])),
+    (:own_test_given, [:(s5 ~ above_sum(x, a))], :(s5 .+ eta), :(a * sum(x) .+ eta)),
+    (:own_position, [filled(:s6, :eta, :(a * x[or_first(x, i)] + eta[i]))], :(1.0 .* s6), :(a .* x .+ eta)),
 ]
 array_case((title, statements, value, julia), j) =
     IndexCase(string(title), Symbol(:r, j), Any[statements..., :($(Symbol(:r, j)) = $value)], julia_value(julia))
@@ -284,6 +331,7 @@ for group in keys(TAKEN)
     @stestset "an index of true/false values selects the true entries: $group" begin
         cases = [index_case(place, m, j) for (j, (place, m)) in enumerate(TAKEN[group])]
         group === :model && append!(cases, [[other_case(line, j) for (j, line) in enumerate(OTHERS)]; OF_RECORDS])
+        group === :sources && append!(cases, [array_case(line, 100 + j) for (j, line) in enumerate(OF_SOURCES)])
         group === :arrays && append!(cases, [array_case(line, j) for (j, line) in enumerate(OF_ARRAYS)])
         for set in keys(FLAGS)
             d = (; NUMBERS..., FLAGS[set]...)
@@ -321,6 +369,8 @@ unknown_entry(m, v) = Any[m, v][1]
     @test held(*, true, mask, mask) === held(>, true, nothing, nothing) === Union{Bool,mask}
     @test held(unknown_entry, false, mask, nothing) === held(nothing, false, mask) === Any
     @test held(nothing, false, nothing) === nothing
+    @test held(above, false, nothing, nothing) === held(ifelse, true, mask, Bool, Bool) === Union{Bool,mask}
+    @test held(or_first, false, nothing, nothing) === held(first_true, false, nothing) === nothing
     # Only StanBlocks knows what it gives.
     @test held(first_true, false, mask) === BayesianRegressionModels._SBStanResult
     data = BayesianRegressionModels._sb_data_flags
@@ -339,6 +389,10 @@ end
     out = a * sum(w[1])
     return out
 end
+@brm function scaled_defaults(u, v, a; n=length(v) .* v, s=v ./ sum(u), f=u[1] .* v)
+    out = a * sum(n[1]) + 10.0 * sum(s[1]) + 100.0 * sum(f[1])
+    return out
+end
 @brm function plain_defaults(v, a; n=length(v), w=2.0 .* v)
     out = a * n + sum(w[1])
     return out
@@ -353,8 +407,52 @@ end
     for call in (:(counts_default(pw, a)), :(product_default(ps, pw, a)), :(product_default(pw, ps, a)))
         @test occursin("default of the component input", refusal(() -> stan_of([case(call, :eta)], d)))
     end
-    right = case(:(plain_defaults(pw, a)), :([3a + 2 * (a * eta[1] + 2.0) for e in eta]))
-    @test differing(build_stan(stan_of([right], d), "true_false_defaults"), [right], d, 0.7) == String[]
+    # Vectors with names of the cell, one of them drawn.
+    for (name, given) in ((:s8, :(q = t[i])), (:s9, :(q ~ Dirichlet(2, 1.0))))
+        line = IndexCase(string(given), name, Any[cells, plate_of(name, [given, :(w ~ product_default(q, pw, a))], :w)], julia_value(:eta))
+        @test occursin("default of the component input", refusal(() -> stan_of([line], d)))
+    end
+    right = [case(:(plain_defaults(pw, a)), :([3a + 2 * (a * eta[1] + 2.0) for e in eta]))]
+    # One number that the inputs give scales them too.
+    cells2 = Expr(:macrocall, Symbol("@plate"), LineNumberNode(1, :test), :(for i in eachindex(eta)
+        qw[i] = [a * eta[i], 2.0]
+        qs[i] = a * eta[i] + 3.0
+    end))
+    push!(right, IndexCase("scaled by a number of the inputs", :s7,
+        Any[cells2, plate_of(:s7, [:(w ~ scaled_defaults(qs, qw, a))], :w)],
+        julia_value(:(begin
+            qw = [[a * e, 2.0] for e in eta]; qs = a .* eta .+ 3.0
+            fill(a * sum(length(qw) .* qw[1]) + 10.0 * sum(qw[1] ./ sum(qs)) + 100.0 * sum(qs[1] .* qw[1]), 3)
+        end))))
+    # One number of the cell scales the vectors, as one of the model does.
+    for (j, scale) in enumerate((:(eta[i]), :(a * eta[i]), :q))
+        name = Symbol(:s, 1 + j)
+        push!(right, IndexCase("scaled by $scale", name,
+            Any[plate_of(name, [:(q = exp(eta[i])), :(w ~ product_default($scale, pw, a))], :w)],
+            julia_value(:([(q = exp(eta[i]); a * sum($scale .* [a * eta[1], 2.0])) for i in 1:3]))))
+    end
+    @test differing(build_stan(stan_of(right, d), "true_false_defaults"), right, d, 0.7) == String[]
+end
+
+@stestset "a default scaled by a number of the data follows new data" begin
+    model = brm(quote
+        a ~ Normal(0.0, 1.0)
+        @plate for i in eachindex(eta)
+            pw[i] = [a * eta[i], 2.0]
+        end
+        @plate for i in eachindex(eta)
+            w ~ product_default(scale, pw, a)
+            out[i] = w
+        end
+        y .~ Normal.(out, 1.0)
+    end; mod=@__MODULE__)
+    old, new = (; eta=[1.0, 2.0], scale=1.5, y=[0.1, 0.2]), (; eta=[1.0, 2.0], scale=2.5, y=[0.3, 0.2])
+    law(d, a) = logpdf(Normal(), a) + sum(logpdf.(Normal(a * d.scale * (a * d.eta[1] + 2.0), 1.0), d.y))
+    fit = SBBRMI(model(old); mod=@__MODULE__, total_groups=())
+    for (sb, d) in ((fit, old), (reprocess(fit, new; freeze_constants=false), new))
+        stan = build_stan(sb, "true_false_default_refit")
+        @test BridgeStan.log_density(stan.model, [0.7]; propto=false) ≈ law(d, 0.7)
+    end
 end
 
 # The rows of an observation that true/false values select.

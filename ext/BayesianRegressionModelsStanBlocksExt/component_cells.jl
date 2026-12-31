@@ -2,9 +2,11 @@
 
 # One cell's call of a component, compiled with the enclosing model's scalar
 # data (`captures`) at its values and every other input symbolic.
-function _sb_component_cell_fit(component, call, scope::Module, captures, outputs=(), flags=(;))
-    rhs = _sb_check_cell_defaults(component,
-        _brm_component_cell_ir(component, call, scope, captures, outputs, flags))
+function _sb_component_cell_fit(component, call, scope::Module, captures, outputs=(), flags=(;),
+        single=nothing)
+    rhs = _brm_component_cell_ir(component, call, scope, captures, outputs, flags)
+    # A replay with new data has the call that the build has checked.
+    isnothing(single) || _sb_check_cell_defaults(component, rhs, single)
     instance, formals = _brm_separate_component_inputs(component,
         _brm_component_instance(component, rhs))
     compiled = SBBRMI(instance; mod=component.scope, total_groups=(),
@@ -21,7 +23,7 @@ function _sb_component_cell_call(component, call, scope::_SBCellScope, lhs)
     (; data, captures, plate) = scope
     outputs, flags = copy(scope.outputs), copy(scope.flags)
     (; rhs, compiled, formals) = _sb_component_cell_fit(component, call, scope.mod, captures,
-        outputs, flags)
+        outputs, flags, scope.single)
     result = _sb_component_cell_return!(scope, component, compiled.parent, lhs)
     # StanBlocks stores no true/false array in a cell.
     if _sb_returns_mask(result) || _sb_returns_mask(compiled.model)

@@ -51,33 +51,36 @@ struct _SBCellScope
     # holds of true/false values (`_sb_flags`).
     masks::Set{Symbol}
     flags::Dict{Symbol,Any}
+    # Whether each of the cell's own names holds one number (`_sb_is_one_number`).
+    single::Dict{Symbol,Bool}
 end
 function _SBCellScope(mod, data, names, params, plate, cell)
     indices = Set{Symbol}(param for (key, param) in zip(names, params)
         if get(data, key, nothing) isa AbstractVector{<:Integer})
     captured = _brm_operation_references!(Set{Symbol}(), cell)
     flags = _sb_cell_flags(captured, names, params, data)
-    _SBCellScope(mod, indices, data, _sb_cell_scalar_captures(data, cell), plate,
+    scope = _SBCellScope(mod, indices, data, _sb_cell_scalar_captures(data, cell), plate,
         filter(key -> _sb_names_plate_output(key, data), captured),
         filter(key -> get(data, key, nothing) isa AbstractVector, captured),
         _sb_cell_written!(Set{Symbol}(), cell),
         Set{Symbol}(name for (name, held) in flags
-            if _sb_is_mask(held) && (name in params || !haskey(data, name))), flags)
+            if _sb_is_mask(held) && (name in params || isnothing(_sb_data_flags(get(data, name, nothing))))), flags,
+        _sb_cell_singles(names, params, data))
+    _sb_name_ahead!(scope, cell)
 end
-# What the names a cell reads hold of true/false values. A parameter is one entry of its
-# column, or one row of a matrix.
+# What the names a cell reads hold of true/false values. A parameter is one cell's part.
 function _sb_cell_flags(captured, names, params, data)
     flags = Dict{Symbol,Any}(key => _sb_name_flags(key, data) for key in captured)
     for (key, param) in zip(names, params)
-        held = _sb_name_flags(key, data)
-        flags[param] = _sb_holds_flags(held) && held <: Matrix ? Vector{Bool} : _sb_item_flags(held)
+        flags[param] = _sb_part_flags(_sb_name_flags(key, data))
     end
     filter!(entry -> !isnothing(last(entry)), flags)
 end
-# In a component the data can be its input.
+# The model's definition comes first: the build stores a true/false response as numbers,
+# and a record as a list for a while. In a component the data can be its input.
 function _sb_name_flags(key, data)
-    haskey(data, key) && return _sb_data_flags(data[key])
-    _sb_named_flags(key)
+    held = _sb_named_flags(key)
+    isnothing(held) ? _sb_data_flags(get(data, key, nothing)) : held
 end
 function _sb_names_plate_output(key, data)
     key in get(data, _SB_KERNEL_OUTPUT_READS_KEY, ()) && return true
@@ -747,6 +750,7 @@ _sb_cell_statement(x, scope) = _sb_cell_value(x, scope)
 function _sb_cell_statements(statements, scope)
     out = Any[]
     for statement in statements
+        _sb_note_single!(scope, statement)
         # A hidden Markov observation is its emission locals and the
         # forward-algorithm family (sb_hidden_markov.jl).
         if _sb_is_cell_hidden_markov(statement, scope)

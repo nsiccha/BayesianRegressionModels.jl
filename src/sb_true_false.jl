@@ -61,6 +61,9 @@ _sb_list_flags(@nospecialize(T)) = !_sb_holds_flags(T) ? T :
 # One entry of a list, one value of an array.
 _sb_item_flags(@nospecialize(T)) = !_sb_holds_flags(T) ? T : T === _SBFlagRead ? Bool :
     !(T <: AbstractArray) ? Any : eltype(T)
+# One cell's part of a plate's input: a row of a matrix, and a record as it is.
+_sb_part_flags(@nospecialize(T)) = !_sb_holds_flags(T) || T <: Union{Bool,NamedTuple} ? T :
+    T <: Matrix ? Vector{Bool} : _sb_item_flags(T)
 # What `value[indices...]` holds. Each index reads `:one` entry or `:many`, and is
 # `nothing` where BRM cannot tell.
 function _sb_read_flags(@nospecialize(T), reads)
@@ -77,7 +80,7 @@ end
 
 # Calls whose value is true/false, whatever they read.
 const _SB_FLAG_TESTS = (==, !=, <, <=, >, >=, ===, !==, isequal, isless, !, xor, in, iszero,
-    isone, isfinite, isinf, isnan, isodd, iseven, isinteger, signbit, any, all, isempty)
+    isone, isfinite, isinf, isnan, isodd, iseven, isinteger, isapprox, signbit, any, all, isempty, Bool)
 # Calls of whole arrays that give numbers for true/false values.
 const _SB_FLAG_COUNTS = (findall, findfirst, findlast, sum, count, length, size, ndims, axes,
     eachindex, firstindex, lastindex, argmax, argmin, sortperm, cumsum, mean, var, std, dot,
@@ -86,15 +89,20 @@ const _SB_FLAG_COUNTS = (findall, findfirst, findlast, sum, count, length, size,
 # above, Julia's inference tells, also for one that the model's author wrote.
 function _sb_call_flags(@nospecialize(f), dotted::Bool, flags)
     f in _SB_FLAG_TESTS && return dotted ? _SBFlagRead : Bool
-    all(isnothing, flags) && return nothing
-    _SBStanResult in flags && return all(T -> isnothing(T) || T === _SBStanResult, flags) ? _SBStanResult : Any
-    f === ifelse && length(flags) == 3 && return _sb_same_flags(flags[2:3])
+    all(isnothing, flags) && return _sb_is_authors(f) ? _sb_authors_flags(f, dotted, flags) : nothing
     !dotted && f in _SB_FLAG_COUNTS && return nothing
+    _SBStanResult in flags && return all(T -> isnothing(T) || T === _SBStanResult, flags) ? _SBStanResult : Any
+    if f === ifelse && length(flags) == 3
+        held = _sb_same_flags(flags[2:3])
+        # `ifelse.(mask, true, false)` has the entries of `mask`.
+        return dotted && held === Bool && flags[1] !== Bool ? _SBFlagRead : held
+    end
     entrywise = _brm_entrywise_callable(f)
     if !dotted && isnothing(entrywise)
         f isa Function || return Any
         types = Any[isnothing(T) ? Any : T for T in flags]
-        return isempty(methods(f, Tuple{types...})) ? _SBStanResult : _sb_type_flags(Base.promote_op(f, types...))
+        isempty(methods(f, Tuple{types...})) && return _SBStanResult
+        return _sb_is_authors(f) ? _sb_authors_flags(f, false, flags) : _sb_type_flags(Base.promote_op(f, types...))
     end
     f = something(entrywise, Some(f))
     (isnothing(f) || any(T -> T === Any || !isnothing(T) && !(T <: Union{Bool,AbstractArray{Bool}}), flags)) && return Any
@@ -103,6 +111,31 @@ function _sb_call_flags(@nospecialize(f), dotted::Bool, flags)
         for number in (Float64, Int))
     length(results) == 1 || return Any
     only(results) === Bool && !all(==(Bool), flags) ? _SBFlagRead : only(results)
+end
+# A function that the model's author wrote in Julia can make true/false values from
+# numbers. Its inferred result tells, for numbers, vectors and matrices where its
+# signature leaves the arguments open. One that only Stan has gives what Stan gives.
+_sb_is_authors(@nospecialize(f)) = f isa Function && !_brm_is_julia_library(f) && !(f isa _BRMJuliaCall) &&
+    !(nameof(Base.moduleroot(parentmodule(f))) in (:BayesianRegressionModels, :StanBlocks))
+function _sb_authors_flags(@nospecialize(f), dotted, flags)
+    infer(types) = _sb_type_flags(Base.promote_op(f, types...))
+    open = Any[isnothing(T) ? (dotted ? Real : Any) : dotted ? Bool : T for T in flags]
+    isempty(methods(f, Tuple{open...})) && return nothing
+    held = infer(open)
+    if held === Any && length(flags) <= 4
+        found = Set{Any}()
+        for number in (Float64, Int)
+            kinds = dotted ? (number,) : (number, Vector{number}, Matrix{number})
+            for types in Iterators.product((isnothing(T) ? kinds : (dotted ? Bool : T,) for T in flags)...)
+                result = Base.promote_op(f, types...)
+                result === Union{} || push!(found, _sb_type_flags(result))
+            end
+        end
+        held = length(found) == 1 ? only(found) :
+            Vector{Bool} in found && all(T -> _sb_holds_flags(T) && T <: AbstractArray{Bool} || T === Bool, found) ?
+            _SBFlagRead : Any
+    end
+    dotted && held === Bool ? _SBFlagRead : held
 end
 function _sb_type_flags(@nospecialize(T))
     T === Union{} && return Any
@@ -226,7 +259,7 @@ function _sb_makes_flags(x::Expr, scope)
         head = first(x.args)
         head isa Symbol && startswith(string(head), '.') && (head = Symbol(string(head)[2:end]))
         f = _sb_cell_binding(scope, head)
-        (f in _SB_FLAG_TESTS || f isa BRMComponent && _sb_makes_flags(f)) && return true
+        (f in _SB_FLAG_TESTS || f isa BRMComponent && _sb_makes_flags(f) || _sb_is_authors(f)) && return true
     end
     any(arg -> _sb_makes_flags(arg, scope), x.args)
 end
@@ -347,7 +380,7 @@ function _sb_follow_block(@nospecialize(x::ExprColumn{typeof(assign)}))
     value = last(getargs(x))
     value isa ExprColumn{typeof(_brm_scan_block)} || return Dict{Symbol,Any}()
     body = first(getargs(value))
-    scope = _sb_block_scope(body, ())
+    scope = _sb_name_ahead!(_sb_block_scope(body, ()), body)
     _sb_follow_flags!(scope, _brm_inline_expr(body).args[2])
     scope.flags
 end
@@ -355,7 +388,7 @@ function _sb_follow_block(@nospecialize(x::ExprColumn{typeof(~)}))
     target, law = getargs(x, 2)
     _brm_is_plate_declaration(x) || return Dict{Symbol,Any}()
     body = first(getargs(law))
-    scope = _sb_block_scope(body, Base.tail(getargs(law)))
+    scope = _sb_name_ahead!(_sb_block_scope(body, Base.tail(getargs(law))), body)
     held = _sb_follow_flags!(scope, _brm_inline_expr(body).args[2])
     outputs = _brm_inline_outputs(body)
     filled = Dict{Symbol,Any}(output => _sb_list_flags(get(scope.flags, output, nothing)) for output in outputs)
@@ -376,14 +409,13 @@ function _sb_block_scope(body::_BRMInlineBody, inputs)
     end
     signature = first(_brm_inline_expr(body).args)
     for (param, input) in zip(signature isa Symbol ? (signature,) : signature.args, inputs)
-        held = _sb_flags(input)
-        held = _sb_holds_flags(held) && held <: Matrix ? Vector{Bool} : _sb_item_flags(held)
+        held = _sb_part_flags(_sb_flags(input))
         isnothing(held) ? delete!(flags, param) : (flags[param] = held)
         input isa NamedColumn && parent(input) isa DataColumn &&
             parent(parent(input)) isa AbstractVector{<:Integer} && push!(integers, param)
     end
     _SBCellScope(_brm_inline_scope(body), integers, Dict{Symbol,Any}(), captures, :flags, Set{Symbol}(),
-        vectors, Set{Symbol}(), Set{Symbol}(), flags)
+        vectors, Set{Symbol}(), Set{Symbol}(), flags, Dict{Symbol,Bool}())
 end
 # Goes through the statements and gives what the last one holds.
 _sb_follow_flags!(scope, @nospecialize(x)) = _sb_flags(x, scope)
@@ -405,6 +437,8 @@ function _sb_follow_flags!(scope, x::Expr)
     drawn = isxcall(x, :~)
     drawn || Meta.isexpr(x, :(=), 2) || return _sb_flags(x, scope)
     target, value = drawn ? x.args[2:3] : x.args
+    # A response keeps what its data hold.
+    drawn && isnothing(_brm_component_cell_head(value, scope)) && return _sb_flags(target, scope)
     held = drawn ? _sb_drawn_flags(value, scope) : _sb_flags(value, scope)
     if target isa Symbol
         _sb_name_flags!(scope, target, held)
@@ -416,6 +450,35 @@ function _sb_follow_flags!(scope, x::Expr)
         _sb_name_flags!(scope, array, filled)
     end
     held
+end
+# A statement can read a name that one below it gives. What such names hold is known
+# before the statements are followed in their order.
+function _sb_name_ahead!(scope::_SBCellScope, cell)
+    statements = _sb_statement_list(cell)
+    ahead = _sb_names_ahead(statements)
+    for _ in ahead
+        trial = _SBCellScope(scope.mod, copy(scope.integer_params), scope.data, scope.captures, scope.plate,
+            scope.outputs, scope.vectors, Set{Symbol}(), copy(scope.masks), copy(scope.flags), scope.single)
+        foreach(statement -> _sb_follow_flags!(trial, statement), statements)
+        new = [name for name in ahead if get(trial.flags, name, nothing) !== get(scope.flags, name, nothing)]
+        isempty(new) && break
+        foreach(name -> _sb_name_flags!(scope, name, get(trial.flags, name, nothing)), new)
+    end
+    scope
+end
+_sb_statement_list(cell::_BRMInlineBody) = _sb_statement_list(_brm_inline_expr(cell).args[2])
+_sb_statement_list(@nospecialize(cell)) = Any[cell]
+_sb_statement_list(cell::Expr) = cell.head === :block ?
+    reduce(vcat, map(_sb_statement_list, filter(x -> !(x isa LineNumberNode), cell.args)); init=Any[]) : Any[cell]
+function _sb_names_ahead(statements)
+    given(x) = (isxcall(x, :~) ? x.args[2] : Meta.isexpr(x, :(=), 2) ? x.args[1] : nothing)
+    names = map(given, statements)
+    ahead = Set{Symbol}()
+    for (i, statement) in enumerate(statements)
+        later = Set{Symbol}(name for name in names[i+1:end] if name isa Symbol && !(name in names[1:i]))
+        isempty(later) || union!(ahead, intersect!(later, _brm_cell_value_refs!(Set{Symbol}(), statement)))
+    end
+    ahead
 end
 # What a cell's `name ~ component(...)` gives, by the names of its returned fields.
 function _sb_drawn_flags(@nospecialize(law), scope)
@@ -433,7 +496,7 @@ function _sb_generator_scope(scope::_SBCellScope, x::Expr)
     hidden = Set{Symbol}(first.(items))
     inner = _SBCellScope(scope.mod, setdiff(scope.integer_params, hidden), scope.data, scope.captures,
         scope.plate, setdiff(scope.outputs, hidden), setdiff(scope.vectors, hidden), scope.written,
-        copy(scope.masks), copy(scope.flags))
+        copy(scope.masks), copy(scope.flags), scope.single)
     foreach(((name, held),) -> _sb_name_flags!(inner, name, held), items)
     inner
 end
