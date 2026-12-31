@@ -67,6 +67,21 @@ StanBlocks.@deffun begin
         return r
     end
     or_first(v::vector[n], i::int)::int = v[i] > 0 ? i : 1
+    above_by(v::vector[n]; c::real)::int[n] = begin
+        r::int[n]
+        for i in 1:n
+            r[i] = v[i] > c
+        end
+        return r
+    end
+    first_above(v::vector[n], c::real)::int = begin
+        for i in 1:n
+            if v[i] > c
+                return i
+            end
+        end
+        return 0
+    end
     first_true(m::int[n])::int = begin
         for i in 1:n
             if m[i] == 1
@@ -76,7 +91,21 @@ StanBlocks.@deffun begin
         return n
     end
 end
-# In Julia the first gives true/false values, and the second a position.
+# In Julia the first two give true/false values, and the others a position.
+above_by(v; c=0.0) = v .> c
+first_above(v, c) = findfirst(>(c), v)
+# Positions of a vector, and true/false values of a list.
+by_kind(v::Vector{Float64}) = [1, 2]
+by_kind(v::Vector{Vector{Float64}}) = [true, true, false]
+entry_of(v::Vector{Float64}, i::Integer) = v[i] > 0 ? i : one(i)
+# Positions, also for a list, a text and a call that always throws.
+first_of(v::Vector{Float64}) = 1
+first_of(v::Vector{<:Vector}) = length(first(v))
+first_of(name::String) = length(name)
+first_of(_) = error("no first entry")
+of_five(v, i, j, k, l) = min(i + j + k + l, length(v))
+has_large(v::Vector{Float64}) = any(>(1.5), v)
+true_only(v::Vector{Float64}) = [entry > 0 for entry in v]
 above(v, c) = v .> c
 or_first(v, i) = v[i] > 0 ? i : 1
 @brm function above_sum(v, a)
@@ -317,6 +346,9 @@ const OF_SOURCES = [
         end))], :(a * sum(x[on21]) .+ s3), :([a * sum(x[mask]) + a * sum(t[i][keep[i]]) for i in 1:3])),
     (:own_test, [filled(:s4, :eta, :(a * sum(x[above(x, 0.1)]) + a * sum(x[above(t[i], 1.5)]) + eta[i]))],
         :(a * sum(x[above(x, 0.6)]) .+ s4), :([a * sum(x) + a * sum(x[t[i] .> 1.5]) + eta[i] + 30a for i in 1:3])),
+    (:own_keyword, [filled(:s10, :eta, :(a * sum(x[above_by(x; c=0.6)]) + a * sum(t[i][above_by(t[i], c=1.5)]) + eta[i]))],
+        :(1.0 .* s10), :([30a + a * sum(t[i][t[i] .> 1.5]) + eta[i] for i in 1:3])),
+    (:own_first, [filled(:s11, :eta, :(a * x[first_above(x, 15.0)] + eta[i]))], :(1.0 .* s11), :(20a .+ eta)),
     (:own_test_given, [:(s5 ~ above_sum(x, a))], :(s5 .+ eta), :(a * sum(x) .+ eta)),
     (:own_position, [filled(:s6, :eta, :(a * x[or_first(x, i)] + eta[i]))], :(1.0 .* s6), :(a .* x .+ eta)),
 ]
@@ -370,7 +402,19 @@ unknown_entry(m, v) = Any[m, v][1]
     @test held(unknown_entry, false, mask, nothing) === held(nothing, false, mask) === Any
     @test held(nothing, false, nothing) === nothing
     @test held(above, false, nothing, nothing) === held(ifelse, true, mask, Bool, Bool) === Union{Bool,mask}
-    @test held(or_first, false, nothing, nothing) === held(first_true, false, nothing) === nothing
+    @test held(or_first, false, nothing, nothing) === held(first_true, false, nothing) === held(first_above, false, nothing, nothing) ===
+        held(entry_of, false, nothing, nothing) === nothing
+    named(f, names, flags...) = BayesianRegressionModels._sb_call_flags(f, false, Any[flags...], names)
+    @test named(above_by, (:c,), nothing, nothing) === held(above_by, false, nothing) === Union{Bool,mask}
+    # It depends on the argument, so BRM cannot tell.
+    @test held(by_kind, false, nothing) === Any
+    @test held(first_of, false, nothing) === held(of_five, false, fill(nothing, 5)...) === nothing
+    # One value for each vector of a list; and a list of true/false vectors.
+    @test held(has_large, true, nothing) === Union{Bool,mask}
+    @test held(true_only, true, nothing) === Any
+    cell = BayesianRegressionModels._SBCellScope(@__MODULE__, Set{Symbol}(), Dict{Symbol,Any}(), Dict{Symbol,Any}(), :i,
+        Set{Symbol}(), Set{Symbol}(), Set{Symbol}(), Set([:keep]), Dict{Symbol,Any}(:keep => mask), Dict{Symbol,Bool}())
+    @test all(call -> BayesianRegressionModels._sb_flags(call, cell) === mask, (:(sort(keep; rev=true)), :(sort(keep, rev=true))))
     # Only StanBlocks knows what it gives.
     @test held(first_true, false, mask) === BayesianRegressionModels._SBStanResult
     data = BayesianRegressionModels._sb_data_flags
@@ -407,6 +451,9 @@ end
     for call in (:(counts_default(pw, a)), :(product_default(ps, pw, a)), :(product_default(pw, ps, a)))
         @test occursin("default of the component input", refusal(() -> stan_of([case(call, :eta)], d)))
     end
+    # An entry of a computed list of vectors is a vector.
+    listed = IndexCase("entry of a list", :s12, Any[cells, :(tt = a .* t), plate_of(:s12, [:(w ~ product_default(tt[i], pw, a))], :w)], julia_value(:eta))
+    @test occursin("default of the component input", refusal(() -> stan_of([listed], d)))
     # Vectors with names of the cell, one of them drawn.
     for (name, given) in ((:s8, :(q = t[i])), (:s9, :(q ~ Dirichlet(2, 1.0))))
         line = IndexCase(string(given), name, Any[cells, plate_of(name, [given, :(w ~ product_default(q, pw, a))], :w)], julia_value(:eta))

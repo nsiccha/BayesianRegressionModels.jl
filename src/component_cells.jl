@@ -152,8 +152,7 @@ function _sb_names_numbers(x::NamedColumn, single)
     given isa Symbol && !haskey(single, given) && !isnothing(names) || return false
     haskey(names.writers, given) && return true
     column = get(names.declared, given, nothing)
-    column isa NamedColumn && (_brm_is_plate_declaration(parent(column)) ||
-        parent(column) isa DataColumn && parent(parent(column)) isa AbstractVector{<:Real})
+    column isa NamedColumn && (_brm_is_plate_declaration(parent(column)) || _sb_is_number_list(column))
 end
 # A function of Julia's libraries that gives one number for numbers.
 _sb_number_of_numbers(@nospecialize(f), n) = f isa Function && _brm_is_julia_library(f) &&
@@ -165,8 +164,23 @@ function _sb_lists_numbers(key, data)
     haskey(data, key) && return data[key] isa AbstractVector{<:Real}
     names = _sb_flag_names()
     !isnothing(names) && haskey(names.declared, key) && !_sb_names_plate_output(key, data) &&
-        !haskey(names.writers, key) && _brm_quiet_operand_shape(names.declared[key]) isa Tuple{Any}
+        !haskey(names.writers, key) && _sb_is_number_list(names.declared[key])
 end
+# Whether each entry is a number, and not an array: data, a drawn vector, or a call that
+# computes its entries from such lists.
+_sb_is_number_list(@nospecialize(x)) = x isa AbstractVector{<:Real}
+_sb_is_number_list(x::NamedColumn) = _sb_is_number_list(parent(x), x)
+_sb_is_number_list(@nospecialize(_backing), _column) = false
+_sb_is_number_list(x::DataColumn, _column) = parent(x) isa AbstractVector{<:Real}
+_sb_is_number_list(x::ExprColumn{typeof(assign)}, _column) = _sb_is_number_list(last(getargs(x)))
+function _sb_is_number_list(x::ExprColumn{typeof(~)}, column)
+    law = last(getargs(x))
+    !_brm_is_plate_declaration(x) && !(law isa ExprColumn && getf(law) isa BRMComponent) &&
+        _brm_quiet_operand_shape(column) isa Tuple{Any}
+end
+_sb_is_number_list(@nospecialize(x::ExprColumn)) = !isnothing(_brm_entrywise_callable(getf(x))) &&
+    any(_sb_is_number_list, getargs(x)) &&
+    all(arg -> arg isa Number || _sb_is_number_list(arg) || _brm_quiet_operand_shape(arg) === (), getargs(x))
 function _sb_note_single!(scope::_SBCellScope, @nospecialize(statement))
     x = _sb_cell_unwrap_local(statement)
     if Meta.isexpr(x, :(=), 2) && x.args[1] isa Symbol

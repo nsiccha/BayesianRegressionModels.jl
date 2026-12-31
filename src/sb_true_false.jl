@@ -87,11 +87,12 @@ const _SB_FLAG_COUNTS = (findall, findfirst, findlast, sum, count, length, size,
     Base.Colon(), range, _brm_julia_product)
 # What a call holds for the `flags` of its arguments. For a function that is not named
 # above, Julia's inference tells, also for one that the model's author wrote.
-function _sb_call_flags(@nospecialize(f), dotted::Bool, flags)
+function _sb_call_flags(@nospecialize(f), dotted::Bool, flags, names=())
     f in _SB_FLAG_TESTS && return dotted ? _SBFlagRead : Bool
-    all(isnothing, flags) && return _sb_is_authors(f) ? _sb_authors_flags(f, dotted, flags) : nothing
+    all(isnothing, flags) && !_sb_is_authors(f) && return nothing
     !dotted && f in _SB_FLAG_COUNTS && return nothing
     _SBStanResult in flags && return all(T -> isnothing(T) || T === _SBStanResult, flags) ? _SBStanResult : Any
+    _sb_is_authors(f) && return _sb_authors_flags(f, dotted, flags, names)
     if f === ifelse && length(flags) == 3
         held = _sb_same_flags(flags[2:3])
         # `ifelse.(mask, true, false)` has the entries of `mask`.
@@ -101,8 +102,7 @@ function _sb_call_flags(@nospecialize(f), dotted::Bool, flags)
     if !dotted && isnothing(entrywise)
         f isa Function || return Any
         types = Any[isnothing(T) ? Any : T for T in flags]
-        isempty(methods(f, Tuple{types...})) && return _SBStanResult
-        return _sb_is_authors(f) ? _sb_authors_flags(f, false, flags) : _sb_type_flags(Base.promote_op(f, types...))
+        return isempty(methods(f, Tuple{types...})) ? _SBStanResult : _sb_type_flags(Base.promote_op(f, types...))
     end
     f = something(entrywise, Some(f))
     (isnothing(f) || any(T -> T === Any || !isnothing(T) && !(T <: Union{Bool,AbstractArray{Bool}}), flags)) && return Any
@@ -117,33 +117,62 @@ end
 # signature leaves the arguments open. One that only Stan has gives what Stan gives.
 _sb_is_authors(@nospecialize(f)) = f isa Function && !_brm_is_julia_library(f) && !(f isa _BRMJuliaCall) &&
     !(nameof(Base.moduleroot(parentmodule(f))) in (:BayesianRegressionModels, :StanBlocks))
-function _sb_authors_flags(@nospecialize(f), dotted, flags)
-    infer(types) = _sb_type_flags(Base.promote_op(f, types...))
-    open = Any[isnothing(T) ? (dotted ? Real : Any) : dotted ? Bool : T for T in flags]
-    isempty(methods(f, Tuple{open...})) && return nothing
-    held = infer(open)
-    if held === Any && length(flags) <= 4
+# `flags` has the arguments, and after them the keywords, `names`.
+function _sb_authors_flags(@nospecialize(f), dotted, flags, names=())
+    isempty(methods(f)) && return all(isnothing, flags) ? nothing : _SBStanResult
+    dotted && any(T -> T === Any || !isnothing(T) && !(T <: Union{Bool,AbstractArray{Bool}}), flags) && return Any
+    n = length(flags) - length(names)
+    result(types) = isempty(names) ? Base.promote_op(f, types...) :
+        Base.promote_op(Core.kwcall, NamedTuple{Tuple(names),Tuple{types[n+1:end]...}}, typeof(f), types[1:n]...)
+    open = Any[isnothing(T) ? Any : dotted ? Bool : T for T in flags]
+    # The methods that the call can reach.
+    left = Set{Method}(methods(f, Tuple{open[1:n]...}))
+    isempty(left) && return Any
+    held = _sb_type_flags(result(open))
+    if held === Any
         found = Set{Any}()
         for number in (Float64, Int)
-            kinds = dotted ? (number,) : (number, Vector{number}, Matrix{number})
-            for types in Iterators.product((isnothing(T) ? kinds : (dotted ? Bool : T,) for T in flags)...)
-                result = Base.promote_op(f, types...)
-                result === Union{} || push!(found, _sb_type_flags(result))
+            tried = dotted ? (number,) : (number, Vector{number}, Matrix{number})
+            length(tried)^count(isnothing, flags) <= 256 || continue
+            for types in Iterators.product((isnothing(T) ? tried : (dotted ? Bool : T,) for T in flags)...)
+                T = result(types)
+                # It throws, or gives nothing for no entries: this trial tells nothing.
+                T <: Nothing && continue
+                push!(found, _sb_type_flags(T))
+                setdiff!(left, methods(f, Tuple{types[1:n]...}))
             end
         end
+        # The others by their own signatures, such as one for a list of vectors, or for a
+        # vector of `Float64` and an `Int`.
+        for method in left
+            signature = Base.unwrap_unionall(method.sig).parameters[2:end]
+            length(signature) == n && !any(Base.isvarargtype, signature) || return Any
+            own = Any[typeintersect(T, Base.rewrap_unionall(S, method.sig)) for (T, S) in zip(open, signature)]
+            tried = map(own) do T
+                fit = filter(S -> S <: T, Any[Float64, Int, Vector{Float64}, Vector{Int}])
+                isempty(fit) ? Any[T] : fit
+            end
+            given = prod(length, tried; init=1) > 256 ? Any[] :
+                Any[result(Any[types...; open[n+1:end]]) for types in Iterators.product(tried...)]
+            all(T -> T <: Nothing, given) && (given = Any[result(Any[own; open[n+1:end]])])
+            foreach(T -> T <: Nothing || push!(found, _sb_type_flags(T)), given)
+        end
         held = length(found) == 1 ? only(found) :
-            Vector{Bool} in found && all(T -> _sb_holds_flags(T) && T <: AbstractArray{Bool} || T === Bool, found) ?
+            Vector{Bool} in found && all(T -> _sb_holds_flags(T) && T <: Union{Bool,AbstractArray{Bool}}, found) ?
             _SBFlagRead : Any
     end
-    dotted && held === Bool ? _SBFlagRead : held
+    # Dotted, an array for each entry is a list of them.
+    dotted && !isnothing(held) ? (held === Bool ? _SBFlagRead : Any) : held
 end
 function _sb_type_flags(@nospecialize(T))
+    # `findfirst` gives a position or nothing.
+    T = Base.typesplit(T, Nothing)
     T === Union{} && return Any
     T === Bool && return Bool
     T <: AbstractVector{Bool} && return Vector{Bool}
     T <: AbstractMatrix{Bool} && return Matrix{Bool}
     held = T <: AbstractArray ? eltype(T) : T
-    held <: Number && typeintersect(held, Bool) === Union{} ? nothing : Any
+    held <: Union{Number,CartesianIndex} && typeintersect(held, Bool) === Union{} ? nothing : Any
 end
 # One of several values, as a ternary gives it.
 _sb_same_flags(flags) = allequal(flags) ? first(flags) :
@@ -279,8 +308,11 @@ function _sb_flags(@nospecialize(x::ExprColumn))
     f === getindex && return _sb_read_flags(_sb_flags(first(args)), map(_sb_index_reads, Base.tail(args)))
     f === getproperty && return _sb_field_flags(x)
     f isa BRMComponent && return _sb_result_flags(x)
-    f isa _BRMBroadcastCall && return _sb_call_flags(f.f, true, map(_sb_flags, args))
-    _sb_call_flags(_sb_cell_function(f), _brm_is_dotted(x), map(_sb_flags, args))
+    dotted = f isa _BRMBroadcastCall || _brm_is_dotted(x)
+    f = f isa _BRMBroadcastCall ? f.f : _sb_cell_function(f)
+    keywords = getkwargs(x)
+    _sb_is_authors(f) && !isempty(keywords) || return _sb_call_flags(f, dotted, map(_sb_flags, args))
+    _sb_call_flags(f, dotted, Any[map(_sb_flags, args)..., map(_sb_flags, values(keywords))...], keys(keywords))
 end
 _sb_index_reads(@nospecialize(_x)) = nothing
 _sb_index_reads(::Integer) = :one
@@ -309,10 +341,10 @@ function _sb_flags(x::Expr, scope::_SBCellScope)
         isnothing(written) || return _sb_flags(written, scope)
         f === getindex && return _sb_flags(Expr(:ref, x.args[2:end]...), scope)
         f isa BRMComponent && return Any
-        return _sb_call_flags(f isa Base.Broadcast.BroadcastFunction ? f.f : f,
-            dotted || f isa Base.Broadcast.BroadcastFunction, each(x.args[2:end]))
+        return _sb_cell_call_flags(f isa Base.Broadcast.BroadcastFunction ? f.f : f,
+            dotted || f isa Base.Broadcast.BroadcastFunction, x.args[2:end], scope)
     elseif _brm_is_broadcast_call(x)
-        return _sb_call_flags(_sb_flags_function(first(x.args), scope), true, each(x.args[2].args))
+        return _sb_cell_call_flags(_sb_flags_function(first(x.args), scope), true, x.args[2].args, scope)
     elseif x.head === :. && length(x.args) == 2 && x.args[2] isa QuoteNode
         return _sb_record_field_flags(_sb_flags(x.args[1], scope), x.args[2].value)
     elseif x.head in (:if, :elseif)
@@ -338,6 +370,21 @@ function _sb_flags(x::Expr, scope::_SBCellScope)
     _sb_any_flags(each(x.args))
 end
 _sb_any_flags(flags) = all(isnothing, flags) ? nothing : Any
+# `f(x, c=1.0; d)` in a cell. As at model scope, only a function of the author's is asked
+# with its keywords.
+function _sb_cell_call_flags(@nospecialize(f), dotted, args, scope)
+    is_keywords(arg) = Meta.isexpr(arg, (:parameters, :kw))
+    given = filter(!is_keywords, args)
+    flags(values) = Any[_sb_flags(value, scope) for value in values]
+    _sb_is_authors(f) || return _sb_call_flags(f, dotted, flags(given))
+    keywords = reduce(vcat, (Meta.isexpr(arg, :parameters) ? arg.args : Any[arg] for arg in filter(is_keywords, args)); init=Any[])
+    # `f(xs...)`: BRM does not know the arguments.
+    any(arg -> Meta.isexpr(arg, :...), given) && return Any
+    all(arg -> arg isa Symbol || Meta.isexpr(arg, :kw, 2), keywords) || return Any
+    named(arg) = arg isa Symbol ? arg => arg : arg.args[1] => arg.args[2]
+    pairs = map(named, keywords)
+    _sb_call_flags(f, dotted, flags(Any[given; last.(pairs)]), Tuple(first.(pairs)))
+end
 # An argument that the model gives a component is lowered before the cell reads it.
 _sb_flags_function(@nospecialize(head), scope) =
     head isa Function ? head : _sb_cell_function(_sb_cell_binding(scope, head))
