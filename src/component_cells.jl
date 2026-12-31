@@ -63,7 +63,7 @@ function _brm_component_cell_ir(component, call, scope, captures=(;), outputs=()
     refs = delete!(_brm_cell_value_refs!(Set{Symbol}(), call), :(:))
     for name in refs
         held = name in outputs || name in cells.names ? Some(nothing) : nothing
-        locals.vars[name] = get(captures, name, NamedColumn(name, _BRMComponentInput(name, held; flags=get(flags, name, nothing))))
+        locals.vars[name] = get(captures, name, NamedColumn(name, _BRMComponentInput(name, held; flags=Some(get(flags, name, nothing)))))
     end
     rhs = _brm_interpret(_brm_expand(_x(call), scope), locals)
     isempty(cells.names) && isempty(cells.inputs) && isempty(cells.shapes) && return rhs
@@ -88,6 +88,48 @@ function _brm_default_cells(@nospecialize(x), held)
     end
     nothing
 end
+# A default that computes from cells holding arrays acts on their numbers end to end in
+# Stan. An argument of the call is respelled by cell; a default stands in the component.
+# It is taken where these numbers are Julia's, and refused where they are not or BRM
+# cannot tell.
+function _sb_check_cell_defaults(component, @nospecialize(call))
+    cells = _brm_call_cells(call)
+    isempty(cells.inputs) && return call
+    arguments = _brm_component_arguments(component, call)
+    given(i) = i <= length(getargs(call)) || haskey(getkwargs(call), component.inputs[i])
+    held = Any[arguments[i] => Some(cells.inputs[input]) for (i, input) in enumerate(component.inputs)
+        if given(i) && haskey(cells.inputs, input)]
+    for (i, input) in enumerate(component.inputs)
+        given(i) || _sb_check_cell_default(arguments[i], input, held, true)
+    end
+    call
+end
+_sb_check_cell_default(@nospecialize(_x), _input, _held, _whole) = nothing
+function _sb_check_cell_default(@nospecialize(x::ExprColumn), input, held, whole)
+    f = _brm_entrywise_callable(getf(x))
+    isnothing(f) || isnothing(_brm_default_cells(x, held)) || whole && _sb_default_entries_agree(x, f, held) ||
+        _brm_unsupported_cells("SBBRMI", x, "it is the default of the component input `$input`, which " *
+            "the Stan code BRM writes would compute from the numbers of all cells together",
+            "Pass `$input` in the call")
+    foreach(child -> _sb_check_cell_default(child, input, held, whole && !isnothing(f)), _brm_cell_children(x))
+end
+function _sb_default_entries_agree(@nospecialize(x::ExprColumn), f, held)
+    operands = _brm_operands(getargs(x))
+    cells = Any[_brm_default_cells(arg, held) for arg in operands]
+    all(i -> !isnothing(cells[i]) || _sb_is_one_number(operands[i]), eachindex(operands)) || return false
+    values = Any[isnothing(held) ? 1.0 : something(held) for held in cells]
+    # Scaling by a number acts on entries whatever the cells hold.
+    any(isnothing, values) && return count(!isnothing, cells) == 1 && (f === (*) || f === (/) && !isnothing(first(cells)))
+    _brm_cells_align(Any[values[i] for i in eachindex(cells) if !isnothing(cells[i])]) &&
+        first(_brm_cell_meaning(f, values)) === :entrywise
+end
+_sb_is_one_number(@nospecialize(x)) = x isa Number
+_sb_is_one_number(x::NamedColumn) = _brm_quiet_operand_shape(
+    parent(x) isa _BRMComponentInput && parent(x).value isa Symbol && !isnothing(_sb_flag_names()) ?
+        get(_sb_flag_names().declared, parent(x).value, x) : x) === ()
+_sb_is_one_number(@nospecialize(x::ExprColumn)) = getf(x) in (+, -, *, /) && all(_sb_is_one_number, getargs(x)) ||
+    getf(x) === getindex && _brm_quiet_operand_shape(x) === ()
+
 # The call without the marks of its arguments that hold cells or are a matrix
 # (`_brm_cell_component_call`), which go to `cells`.
 function _brm_cell_call_arguments!(cells::_BRMCallCells, component, call)

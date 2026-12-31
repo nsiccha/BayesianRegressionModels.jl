@@ -26,10 +26,12 @@ Look for "Check" and "Repeat".
   model with such an index, above all when it left out no row.** `mask` needs one
   entry per item of what it indexes, also in new data. It can be a data column, a
   column or row of a matrix, `x[flags[:, 1]]`, a cell's part of a ragged column,
-  `t[i][keep[i]]`, or a column of a cell's own matrix, `W[i][:, 1]`. It can have a
-  name in the cell, be an argument or the result of a component, also of one that is
-  called for each record, or be selected itself, `x[mask[idx]]`. `getindex(x, mask)`
-  is read in the same way. A list of positions and `a .* mask` were right. RKBRMI does
+  `t[i][keep[i]]`, or a column of a cell's own matrix, `W[i][:, 1]`. It can come from
+  a field of a record, `x[nt.F[:, 1]]`, or from a list of lists, `x[pairs[i][2]]`. A
+  `@plate` or a `@scan` can fill it, `on[i] = mask[i]`. It can have a name in the
+  cell, be an argument, the result or a returned field of a component, also of one
+  that is called for each record, or be selected itself, `x[mask[idx]]`.
+  `getindex(x, mask)` is read in the same way. A list of positions and `a .* mask` were right. RKBRMI does
   not take most of these lines. Both backends take `x[findall(mask)]`.
 
   SBBRMI refuses true/false rows of an observation, `y[rows[i]] ~ …`, which were
@@ -77,6 +79,8 @@ Look for "Check" and "Repeat".
   A component that the cell calls with such an output, `n ~ f(pred, a)`, or with
   `length(pred)`, now gets the cells or their number too, also through a default such
   as `w=v` or `w=2 .* v` in `@brm function f(v; w=v)`. Check these fits as well.
+  SBBRMI refuses a default whose value would differ from Julia's, such as
+  `n=length(2 .* v)`, and asks for it in the call.
 - RKBRMI: `reduce(vcat, pred)[3]` reads Julia's entry when the cells of `pred` are
   matrices: in a cell, as an argument of a component, and under a name, as in
   `q = 2 .* pred; v = reduce(vcat, q)`. It took the entries of one cell after the

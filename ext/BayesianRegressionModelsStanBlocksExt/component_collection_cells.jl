@@ -12,6 +12,7 @@ function _sb_collection_cell!(body, data, axis, names, params, scope)
         _sb_cell_flags(read, names, params, data))
     calls = _brm_collection_cell_calls(component, rhs, columns, length(axis))
     isnothing(calls) && return body
+    _sb_check_cell_defaults(component, rhs)
     _brm_check_member_budgets(axis, component, first(calls))
     # A frozen parent re-emission must also freeze each keyed member's
     # preprocessing. Collection replay has already checked the member layout;

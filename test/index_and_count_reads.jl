@@ -317,6 +317,26 @@ for shape in (:numbers, :equal_width, :varying_width)
     end
 end
 
+# `pred` is the first of two arrays that one plate fills.
+for shape in (:equal_width, :varying_width)
+    cell, cells = SHAPES[shape]
+    both = (:(@plate for i in eachindex(eta)
+        pred[i] = $cell
+        after[i] = a * eta[i]
+    end),)
+    sets = (reads=[reads(cells); shape === :varying_width ? [] : averages(cells)],
+        calls=[called(cells); called_cells(cells); shape === :varying_width ? [] : called_sums(cells)])
+    for (set, lines) in pairs(sets)
+        @stestset "the first of two arrays of a plate reads by cell: $shape, $set" begin
+            for (name, backend) in pairs(BACKENDS)
+                @testset "$name" begin
+                    @test differences(backend, lines, both, (; PLATE..., which=[2, 3, 1])) == String[]
+                end
+            end
+        end
+    end
+end
+
 # Each backend respells such reads for itself. Both keep the model they were built from,
 # which a coordinate transport compares, and a replay reads the cells of its own data.
 @brm function scaled_count(v, s, b)

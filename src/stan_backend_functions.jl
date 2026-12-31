@@ -227,6 +227,7 @@ function brm_periodic_cov end
 function brm_axis_index end
 function brm_mask end
 function brm_mask_numbers end
+function brm_one_position end
 function brm_linear_count end
 function brm_linear_last end
 function brm_plate_axis end

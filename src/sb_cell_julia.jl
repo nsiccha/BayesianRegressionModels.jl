@@ -77,8 +77,7 @@ end
 # In a component the data can be its input.
 function _sb_name_flags(key, data)
     haskey(data, key) && return _sb_data_flags(data[key])
-    values = get(data, _SB_CELL_FORMULA_BINDINGS_KEY, nothing)
-    values !== nothing && haskey(values, key) ? _sb_flags(values[key]) : nothing
+    _sb_named_flags(key)
 end
 function _sb_names_plate_output(key, data)
     key in get(data, _SB_KERNEL_OUTPUT_READS_KEY, ()) && return true
@@ -380,8 +379,10 @@ end
 function _sb_cell_index(@nospecialize(index), @nospecialize(value), scope)
     flags = _sb_flags(index, scope)
     _sb_check_index(flags, () -> _sb_index_text(index))
-    _sb_flag_read(_sb_cell_value(value, scope), flags)
+    _sb_index_value(_sb_cell_value(value, scope), flags)
 end
+_sb_index_value(@nospecialize(value), @nospecialize(flags)) = flags === _SBStanResult ?
+    Expr(:call, brm_one_position, value) : _sb_flag_read(value, flags)
 # `brm_mask` says that the numbers Stan has are true/false (`sb_true_false.jl`).
 _sb_flag_read(@nospecialize(read), @nospecialize(flags)) = _sb_is_mask(flags) ?
     Expr(:call, brm_mask, _sb_unmasked(read)) : read

@@ -375,8 +375,8 @@ struct _BRMComponentInput <: AbstractColumn
     # probe makes of it, which is `nothing` where it cannot tell. The component
     # has no declaration of what the cells read.
     cells::Union{Nothing,Some}
-    # What a cell's name holds of true/false values. `value` tells for a column (`_sb_flags`).
-    flags::Any
+    # What it holds of true/false values (`_sb_flags`), as `Some` where the caller told.
+    flags::Union{Nothing,Some}
     # The placeholder value of a matrix that a cell passes, as `Some`.
     shape::Union{Nothing,Some}
 end
@@ -389,7 +389,7 @@ _brm_input_cells(x::_BRMComponentInput) = x.cells
 function _brm_component_input(input::Symbol, value, cells=nothing, shape=nothing)
     backing = value isa NamedColumn ? parent(value) : value
     NamedColumn(input, backing isa DataColumn ? backing :
-        value isa AbstractColumn ? _BRMComponentInput(value, cells; shape) :
+        value isa AbstractColumn ? _BRMComponentInput(value, cells; shape, flags=_sb_input_flags(value)) :
         DataColumn(value))
 end
 

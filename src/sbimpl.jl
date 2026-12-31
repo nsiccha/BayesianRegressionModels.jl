@@ -15560,8 +15560,7 @@ _sb_scalar_expr(x::NamedColumn, data) = begin
 end
 # A name can hold true/false values that Stan stores as numbers. The data have their type.
 _sb_stored_name(x::NamedColumn) =
-    parent(x) isa Union{_BRMComponentInput,ExprColumn{typeof(assign)}} ?
-        _sb_flag_read(name(x), _sb_flags(x)) : name(x)
+    parent(x) isa DataColumn ? name(x) : _sb_flag_read(name(x), _sb_flags(x))
 _record_scalar_data!(data, sym, d::DataColumn) = (data[sym] = parent(d); nothing)
 _record_scalar_data!(args...) = nothing
 function _sb_scalar_expr(x::ExprColumn{<:_BRMBroadcastCall}, data)
@@ -15602,7 +15601,7 @@ end
 function _sb_index_read(@nospecialize(x::ExprColumn), object, indices)
     columns = Base.tail(getargs(x))
     indices = Any[(flags = _sb_flags(column); _sb_check_index(flags, () -> _sb_index_text(column));
-        _sb_flag_read(index, flags)) for (column, index) in zip(columns, indices)]
+        _sb_index_value(index, flags)) for (column, index) in zip(columns, indices)]
     read = length(indices) == 1 && !_sb_is_data_vector(first(getargs(x))) ?
         Expr(:call, brm_linear_read, object, filter(!=(:(:)), collect(Any, indices))...) :
         Expr(:ref, object, _sb_axis_indices(object, indices)...)

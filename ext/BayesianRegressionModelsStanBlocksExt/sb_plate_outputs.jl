@@ -138,6 +138,8 @@ StanBlocks.@deffun begin
     @inline brm_mask_numbers(x) = x
     brm_mask_numbers(x::bool[n])::int[n] = x
     @inline brm_linear_read(x::bool[n], i::int[m]) = brm_mask(x[i])
+    # An index that only StanBlocks knows the type of (`_SBStanResult`): one position.
+    @inline brm_one_position(i::int) = i
     # A true/false vector on axis `d` of `x`, as in `D[mask, 1]`: its true positions.
     @inline brm_axis_index(x, idx, d) = idx
     @inline brm_axis_index(x, idx::bool[m], d) = findall(idx, dims(x)[d])

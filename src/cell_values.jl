@@ -557,10 +557,18 @@ struct _BRMCellOutputReads
     scope::Module
     read::Base.RefValue{Bool}
 end
+# The model values that a cell reads by name. Only the last array that a plate fills has
+# a declaration of its own.
+function _brm_captured_columns(captured, m::_BRMCellMarks)
+    declared = Pair{Symbol,NamedColumn}[key => op for (key, op) in m.entries
+        if key in captured && op isa NamedColumn]
+    others = setdiff(intersect(captured, m.sources.outputs), first.(m.entries))
+    append!(declared, [key => NamedColumn(key, MissingColumn()) for key in sort!(collect(others))])
+end
 function _brm_whole_cells(body::_BRMInlineBody, m::_BRMCellMarks)
     captured = _brm_operation_references!(Set{Symbol}(), body)
-    held = Dict{Symbol,NamedColumn}(key => op for (key, op) in m.entries
-        if key in captured && op isa NamedColumn && _brm_cell_kind(op, m) !== :numbers)
+    held = Dict{Symbol,NamedColumn}(key => op for (key, op) in _brm_captured_columns(captured, m)
+        if _brm_cell_kind(op, m) !== :numbers)
     matrices = Dict{Symbol,Any}()
     if m.stan
         for (key, op) in m.entries
@@ -896,8 +904,8 @@ end
 # The same in the source of another plate's cell, which reads `pred` by name.
 function _brm_stan_check_body(body::_BRMInlineBody, m::_BRMCellMarks)
     captured = _brm_operation_references!(Set{Symbol}(), body)
-    held = Set{Symbol}(key for (key, op) in m.entries
-        if key in captured && op isa NamedColumn && _brm_cell_kind(op, m) === :cells)
+    held = Set{Symbol}(key for (key, op) in _brm_captured_columns(captured, m)
+        if _brm_cell_kind(op, m) === :cells)
     isempty(held) || _brm_stan_check_body(_brm_inline_expr(body).args[2], held, _brm_inline_scope(body))
     nothing
 end
