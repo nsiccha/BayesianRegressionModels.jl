@@ -105,7 +105,26 @@ function _brmd_call_binding(env, head, args, distribution; broadcast=false)
     isnothing(first(_sb_julia_stan_builtin(bound,args))) ? callable : bound
 end
 
+# An emitted model reads arrays through helpers of its own, which follow Julia where
+# Stan does not (`_sb_index_read`, `_sb_plate_output_read`). The prior definitions
+# are taken from it, and a page writes the read that the model wrote. The functions
+# are named, to be the ones that the same call in the model is described as.
+_brmd_written_read(x::Expr) = x.head===:call ? _brmd_written_read(x.args...) : nothing
+_brmd_written_read(_f,_args...) = nothing
+_brmd_written_read(::Union{typeof(brm_linear_read),typeof(brm_plate_cell)},x,i) = Expr(:ref,x,i)
+_brmd_written_read(::Union{typeof(brm_linear_read),typeof(brm_plate_scalars)},x) = Expr(:ref,x,:(:))
+_brmd_written_read(::typeof(brm_linear_last),x) = Expr(:ref,x,:end)
+_brmd_written_read(::typeof(brm_linear_count),x) = Expr(:call,:length,x)
+_brmd_written_read(::typeof(brm_axis_index),_x,i,_d) = i
+_brmd_written_read(::Union{typeof(brm_mask),typeof(brm_mask_numbers)},x) = x
+for (helper,f) in (brm_plate_sum=>:sum,brm_plate_count=>:length,brm_plate_mean=>:mean)
+    @eval _brmd_written_read(::$(typeof(helper)),x) = Expr(:call,$(QuoteNode(f)),x)
+    @eval _brmd_written_read(::$(typeof(helper)),x,i) = Expr(:call,$(QuoteNode(f)),Expr(:ref,x,i))
+end
+
 function _brmd_value(x::Expr, env, id)
+    written=_brmd_written_read(x)
+    isnothing(written) || return _brmd_value(written,env,id)
     if x.head === :brm_plate_index
         # A local subscript or an arithmetic expression uses the ordinal
         # directly. It shares the index of the plate's input reads.
