@@ -239,8 +239,15 @@ data_row_at_index(data) = @brm data begin
         y[i] ~ Normal(b * sum(X[idx[i], :] .* wts), 1.0)
     end
 end
-# A cell slice `M[i]` beside `M[i, :]`: the slice takes its own cell name, so
-# `M[i, :]` still reads the matrix.
+# An entry beside the row of the same cell. `M[i]` names no axis and is refused.
+# `M[idx[i]]` counts by column, so with `idx = 1:4` it is `M[i, 1]`.
+entry_and_row_at_cell(data) = @brm data begin
+    z[1:n12] .~ Normal.(0.0, 1.0)
+    M = reshape(exp.(z), n4, n3)
+    @plate for i in eachindex(y)
+        y[i] ~ Normal(c[i] * (M[i, 1] + sum(M[i, :])), 1.0)
+    end
+end
 slice_and_row_at_cell(data) = @brm data begin
     z[1:n12] .~ Normal.(0.0, 1.0)
     M = reshape(exp.(z), n4, n3)
@@ -248,7 +255,7 @@ slice_and_row_at_cell(data) = @brm data begin
         y[i] ~ Normal(c[i] * (M[i] + sum(M[i, :])), 1.0)
     end
 end
-slice_and_row_at_index(data) = @brm data begin
+entry_and_row_at_index(data) = @brm data begin
     z[1:n12] .~ Normal.(0.0, 1.0)
     M = reshape(exp.(z), n4, n3)
     @plate for i in eachindex(y)
@@ -344,8 +351,10 @@ end
     spell(x) = BRM._sb_cell_value(x, scope)
     @test spell(:(M[2, :])) == :(transpose(M[2, :]))
     @test spell(:(M[j, :])) == :(transpose(M[j, :]))
-    @test spell(:(M[idx, :])) == :(M[idx, :])
-    @test spell(:(M[ks, :])) == :(M[ks, :])
+    # StanBlocks learns there whether a named index is true/false.
+    rows(index) = :(M[$(BRM.brm_axis_index)(M, $index, 1), :])
+    @test spell(:(M[idx, :])) == rows(:idx)
+    @test spell(:(M[ks, :])) == rows(:ks)
     @test spell(:(M[1:2, :])) == :(M[1:2, :])
 end
 
@@ -379,8 +388,12 @@ end
     check_same(cells, reference, "row_only")
 end
 
-@stestset "a cell slice M[i] beside M[i, :] takes its own name" begin
-    check_same_rk(slice_and_row_at_cell(P), slice_and_row_at_index(P))
+@stestset "an entry beside M[i, :], and M[i] is refused" begin
+    @test P.idx == eachindex(P.y)
+    check_same_rk(entry_and_row_at_cell(P), entry_and_row_at_index(P))
+    refused = "`M[i, 1]` for a number or `M[i, :]` for a row"
+    @test_throws refused RKBRMI(slice_and_row_at_cell(P))
+    @test_throws refused SBBRMI(slice_and_row_at_cell(P); mod=@__MODULE__)
 end
 
 @stestset "refusals name the spelling" begin

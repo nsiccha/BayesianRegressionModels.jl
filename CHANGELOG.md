@@ -88,6 +88,12 @@ Look for "Check" and "Repeat".
   Write `B[i, 1]` for a number or `B[i, :]` for a row. SBBRMI also refuses it in the
   plate of a component that a cell calls, where it took a row. Check fits of a model
   with such a line.
+- RKBRMI: `rk_draw_values(rk, U, (:values,))` for `values = channels.value` gives one
+  vector per keyed member again. BRM 0.3.199 to 0.3.201 returned the members' vectors
+  end to end when the field was a vector for every member. Fits were right. Repeat
+  what you computed from such draws. A name for another expression, such as
+  `twice = 2 .* values`, still gives the numbers end to end, unless the model reads
+  it by member, `twice[j]`.
 - **StanBlocks 0.2.168 is required** (from 0.2.133). StanBlocks 0.2.135 to 0.2.168
   also repair functions you write with `@deffun` that gave a wrong density without a
   message, among them functions that take or make closures and functions that write
