@@ -260,8 +260,8 @@ function _sb_source_flags(x::ExprColumn{typeof(~)}, column)
     _brm_is_plate_declaration(x) && return _sb_block_flags(column, name(column))
     target, law = getargs(x, 2)
     law isa ExprColumn && getf(law) isa BRMComponent && return _sb_result_flags(law)
-    # A response is data, a parameter a number.
-    target isa NamedColumn && parent(target) isa DataColumn ? _sb_flags(target) : nothing
+    # A response is data, also the input of a component that a cell calls. A parameter is a number.
+    target isa NamedColumn && parent(target) isa Union{DataColumn,_BRMComponentInput} ? _sb_flags(target) : nothing
 end
 # What a component input holds, from the names of its caller, which is being built.
 _sb_input_flags(@nospecialize(value)) = isnothing(_sb_flag_names()) ? nothing : Some(_sb_flags(value))

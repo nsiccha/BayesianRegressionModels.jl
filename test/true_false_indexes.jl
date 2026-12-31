@@ -142,6 +142,35 @@ end
     chosen = k .== 1
     return chosen
 end
+# Components that observe a true/false response and then select by it.
+@brm function observed_sum(v, y, a)
+    y .~ BernoulliLogit.(a .* v)
+    out = a * sum(v[y])
+    return out
+end
+@brm function observed_given(v, y, a)
+    y .~ BernoulliLogit.(a .* v)
+    w ~ chosen_sum(v, y, a)
+    out = 1.0 * w
+    return out
+end
+@brm function observed_returned(v, y)
+    y .~ BernoulliLogit.(v)
+    m = y
+    return m
+end
+@brm function observed_by_plate(v, y, a)
+    @plate for j in eachindex(v)
+        y[j] ~ BernoulliLogit(a * v[j])
+    end
+    out = a * sum(v[y])
+    return out
+end
+@brm function observed_member(entry, a)
+    entry.seen .~ BernoulliLogit.(a .* entry.v)
+    out = a * sum(entry.v[entry.seen])
+    return out
+end
 @brm function flag_beside(v, flags, keep, a)
     out = a * sum(v)
     kind = flags[2, 1]
@@ -154,11 +183,15 @@ plate_value(v, m, a) = length(v) * a * sum(v[m]) + sum(v)
 
 all_true(x::AbstractArray{Bool}) = fill(true, size(x))
 all_true(x::Union{Number,AbstractArray{<:Real}}) = x
+all_true(x::Symbol) = x
 all_true(x) = map(all_true, x)
 const SOME = (; mask=[true, false, true], seen=[true, false, true], watched=[false, true, true], flags=Bool[1 0; 0 1; 1 1], keep=[Bool[1, 0, 1], Bool[0, 1, 1], Bool[1, 1, 0]],
     W=[Bool[1 0; 0 1; 1 1], Bool[0 1; 1 1; 1 0], Bool[1 1; 1 1; 0 1]], nt=(; m=Bool[0, 1, 1], F=Bool[1 0; 0 1; 1 1]),
     mixed=(; m=Bool[1, 1, 0], z=2.0),
-    pairs=[[Bool[1, 0, 1], Bool[0, 1, 1]], [Bool[1, 1, 0], Bool[1, 0, 0]], [Bool[0, 0, 1], Bool[1, 1, 1]]])
+    pairs=[[Bool[1, 0, 1], Bool[0, 1, 1]], [Bool[1, 1, 0], Bool[1, 0, 0]], [Bool[0, 0, 1], Bool[1, 1, 1]]],
+    # A response of its own for each component that observes one.
+    (Symbol(:heard, j) => [Bool[1, 0, 1], Bool[0, 1, 1], Bool[1, 1, 0]] for j in 1:4)...,
+    answers=[(; id=:p, v=[1.0, 3.0, 2.0], seen=Bool[0, 1, 1]), (; id=:q, v=[4.0, -1.0, 0.5], seen=Bool[1, 0, 1])])
 const FLAGS = (every=map(all_true, SOME), some=SOME)
 const NUMBERS = (; eta=[1.0, 2.0, 0.5], x=[10.0, 20.0, 0.5], D=[1.0 2.0; 3.0 4.0; 5.0 6.0],
     t=[[1.0, 3.0, 2.0], [4.0, 1.0, 0.5], [2.0, 2.5, 6.0]], k=[1, 2, 1], idx=[3, 1, 2], kint=[1, 0, 1],
@@ -325,6 +358,7 @@ const OF_ARRAYS = [
     (:mixed_record, [], :(a * sum(x[mixed.m]) .+ mixed.z .+ eta), :(a * sum(x[mixed.m]) .+ mixed.z .+ eta)),
     (:list_of_lists, [], :(a * sum(x[pairs[1][2]]) .+ eta), :(a * sum(x[pairs[1][2]]) .+ eta)),
 ]
+in_a_cell(name, call, value) = plate_of(name, [:(w ~ $call)], value)
 # Values that a response, a statement further down or a function of the author gives.
 of_response(name, value) = [:(seen .~ BernoulliLogit.(a .* x)), filled(name, :eta, value)]
 const OF_SOURCES = [
@@ -351,6 +385,18 @@ const OF_SOURCES = [
     (:own_first, [filled(:s11, :eta, :(a * x[first_above(x, 15.0)] + eta[i]))], :(1.0 .* s11), :(20a .+ eta)),
     (:own_test_given, [:(s5 ~ above_sum(x, a))], :(s5 .+ eta), :(a * sum(x) .+ eta)),
     (:own_position, [filled(:s6, :eta, :(a * x[or_first(x, i)] + eta[i]))], :(1.0 .* s6), :(a .* x .+ eta)),
+    # A component that a cell calls observes the response.
+    (:response_inside, [in_a_cell(:s12, :(observed_sum(t[i], heard1[i], a)), :(w + eta[i]))], :(1.0 .* s12),
+        :([a * sum(t[i][heard1[i]]) + eta[i] for i in 1:3])),
+    (:response_inside_given, [in_a_cell(:s13, :(observed_given(t[i], heard2[i], a)), :(w + eta[i]))], :(1.0 .* s13),
+        :([a * sum(t[i][heard2[i]]) + eta[i] for i in 1:3])),
+    (:response_inside_returned, [in_a_cell(:s14, :(observed_returned(t[i], heard3[i])), :(a * sum(t[i][w]) + eta[i]))],
+        :(1.0 .* s14), :([a * sum(t[i][heard3[i]]) + eta[i] for i in 1:3])),
+    (:response_inside_plate, [in_a_cell(:s15, :(observed_by_plate(t[i], heard4[i], a)), :(w + eta[i]))], :(1.0 .* s15),
+        :([a * sum(t[i][heard4[i]]) + eta[i] for i in 1:3])),
+    (:response_of_member, [:(for entry in answers
+            s16[entry.id] ~ observed_member(entry, a)
+        end)], :(1.0 .* s16), :([a * sum(r.v[r.seen]) for r in answers])),
 ]
 array_case((title, statements, value, julia), j) =
     IndexCase(string(title), Symbol(:r, j), Any[statements..., :($(Symbol(:r, j)) = $value)], julia_value(julia))
