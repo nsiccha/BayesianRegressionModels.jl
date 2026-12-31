@@ -4393,9 +4393,25 @@ function _sb_display_parts(sb::SBBRMI)
         definition(() -> constructor, config,
             Symbol(config.name, config.single_margin ? :_single_margin_ : :_configured_))
     end
-    body = display_node(sb.model.model)
-    cited = setdiff!(intersect!(_sb_display_symbols!(Set{Symbol}(), body), own), keys(sb.data))
+    # A function BRM splices into a cell, such as `brm_linear_read`, also prints by its
+    # module path, which a `@slic` body refuses. So the text binds it by name too.
+    helpers = Set{Symbol}()
+    named(x) = x
+    named(x::Expr) = Expr(x.head, named.(x.args)...)
+    function named(f::Function)
+        name = nameof(f)
+        parentmodule(f) === BayesianRegressionModels && !(name in used) &&
+            isdefined(BayesianRegressionModels, name) &&
+            getfield(BayesianRegressionModels, name) === f || return f
+        push!(helpers, name)
+        name
+    end
+    shown = display_node(sb.model.model)
+    cited = setdiff!(intersect!(_sb_display_symbols!(Set{Symbol}(), shown), own), keys(sb.data))
+    body = named(shown)
     submodels = Expr[Expr(:(=), name, _sb_display_submodel(name)) for name in sort!(collect(cited))]
+    append!(submodels, Expr(:(=), name, GlobalRef(BayesianRegressionModels, name))
+        for name in sort!(collect(helpers)))
     (; submodels, definitions, body)
 end
 
