@@ -183,6 +183,19 @@ end
     end
 end
 
+# The statements of a configured submodel are read in BRM's module, which has the names.
+@testset "a printed model names the BRM functions its priors call" begin
+    df = (; x=[1.0, 2.0, 3.0, 4.0], y=[0.1, -0.2, 0.4, 0.3], g=["b", "a", "b", "a"], rates=[1.0 2.0; 3.0 4.0])
+    model = @brm df begin
+        sd(mu, g) ~ Exponential(rates[2])
+        mu ~ 1 + x + (1 | g)
+        y .~ Normal.(mu, 1)
+    end
+    text = display_roundtrip(SBBRMI(model))
+    @test occursin("brm_linear_read(brm_prior_input_rates, 2)", text)
+    @test !occursin("BayesianRegressionModels.brm_linear_read", text)
+end
+
 # BRM assembles these submodels statement by statement, so none is a named
 # submodel with changed statements. The display defines each by its body.
 @testset "SBBRMI display of assembled submodels" begin

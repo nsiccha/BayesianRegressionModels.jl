@@ -27,6 +27,7 @@ function _sb_assembled_submodel end
 function _sb_caller_prior_call end
 function _sb_car_submodel_expr end
 function _sb_cat_prior_model end
+function _brmd_written_read end
 function _sb_cdar_redraw! end
 function _sb_cdar_submodel_expr end
 function _sb_cell_ar1_normal_calls end

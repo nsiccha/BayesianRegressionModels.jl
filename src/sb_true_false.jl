@@ -12,12 +12,23 @@
 # - `nothing`: it holds no true/false values;
 # - `Bool`, `Vector{Bool}`, `Matrix{Bool}`, or a list of such arrays;
 # - `_SBFlagRead`: one of them or a vector, which StanBlocks' types tell apart;
+# - a `NamedTuple` type: what each value that a component returned holds, with `Nothing`
+#   for one that holds none;
 # - `Any`: it is made from true/false values, and BRM cannot tell what it holds.
 #
 # Only a vector of them is an index. BRM refuses the others (`_sb_check_index`).
 const _SBFlagRead = Union{Bool,Vector{Bool}}
 _sb_holds_flags(@nospecialize(T)) = !isnothing(T) && T !== Any
 _sb_is_mask(@nospecialize(T)) = _sb_holds_flags(T) && T <: _SBFlagRead && T !== Bool
+
+_sb_record_flags(names, flags) = all(isnothing, flags) ? nothing :
+    NamedTuple{Tuple(names),Tuple{(something(T, Nothing) for T in flags)...}}
+function _sb_record_field_flags(@nospecialize(T), field)
+    _sb_holds_flags(T) || return T
+    T <: NamedTuple && hasfield(T, field) || return Any
+    held = fieldtype(T, field)
+    held === Nothing ? nothing : held
+end
 
 _sb_data_flags(@nospecialize(_x)) = nothing
 _sb_data_flags(::Bool) = Bool
@@ -86,7 +97,7 @@ end
 _sb_same_flags(flags) = allequal(flags) ? first(flags) :
     all(T -> _sb_holds_flags(T) && T <: _SBFlagRead, flags) ? _SBFlagRead : Any
 
-_sb_index_text(@nospecialize(x)) = _brm_cell_text(x)
+_sb_index_text(@nospecialize(x)) = _brm_cell_text(_sb_written_call(x))
 _sb_index_text(@nospecialize(x::AbstractColumn)) = sprint(_show_bare, x)
 function _sb_check_index(@nospecialize(T), text)
     isnothing(T) || _sb_is_mask(T) || throw(ArgumentError("SBBRMI: the index `$(text())` is made " *
@@ -150,16 +161,18 @@ function _sb_flags(x::Expr, scope::_SBCellScope)
     elseif x.head === :call
         head = first(x.args)
         dotted = head isa Symbol && startswith(string(head), '.') && !startswith(string(head), "..")
-        f = _sb_cell_function(_sb_cell_binding(scope, dotted ? Symbol(string(head)[2:end]) : head))
+        f = _sb_flags_function(dotted ? Symbol(string(head)[2:end]) : head, scope)
+        f === brm_mask && return Vector{Bool}
+        written = _brmd_written_read(f, x.args[2:end]...)
+        isnothing(written) || return _sb_flags(written, scope)
         f === getindex && return _sb_flags(Expr(:ref, x.args[2:end]...), scope)
         f isa BRMComponent && return Any
         return _sb_call_flags(f isa Base.Broadcast.BroadcastFunction ? f.f : f,
             dotted || f isa Base.Broadcast.BroadcastFunction, each(x.args[2:end]))
     elseif _brm_is_broadcast_call(x)
-        f = _sb_cell_function(_sb_cell_binding(scope, first(x.args)))
-        return _sb_call_flags(f, true, each(x.args[2].args))
+        return _sb_call_flags(_sb_flags_function(first(x.args), scope), true, each(x.args[2].args))
     elseif x.head === :. && length(x.args) == 2 && x.args[2] isa QuoteNode
-        return get(scope.flags, x.args[2].value, _sb_any_flags(each(x.args[1:1])))
+        return _sb_record_field_flags(_sb_flags(x.args[1], scope), x.args[2].value)
     elseif x.head in (:if, :elseif)
         return _sb_same_flags(each(x.args[2:end]))
     elseif x.head in (:&&, :||)
@@ -183,30 +196,41 @@ function _sb_flags(x::Expr, scope::_SBCellScope)
     _sb_any_flags(each(x.args))
 end
 _sb_any_flags(flags) = all(isnothing, flags) ? nothing : Any
+# An argument that the model gives a component is lowered before the cell reads it.
+_sb_flags_function(@nospecialize(head), scope) =
+    head isa Function ? head : _sb_cell_function(_sb_cell_binding(scope, head))
+_sb_written_call(@nospecialize(x)) = x
+function _sb_written_call(x::Expr)
+    x = Expr(x.head, map(_sb_written_call, x.args)...)
+    Meta.isexpr(x, :call) && first(x.args) isa Function || return x
+    written = _brmd_written_read(x)
+    isnothing(written) ? Expr(:call, nameof(first(x.args)), x.args[2:end]...) : written
+end
 function _sb_cell_index_reads(@nospecialize(index), scope)
-    index === :(:) && return :many
+    index = _sb_written_call(index)
+    index in (:(:), :Colon) && return :many
     (index === :end || _sb_cell_scalar_index(index, scope)) && return :one
-    Meta.isexpr(index, :vect) || Meta.isexpr(index, :call) && first(index.args) in (:(:), :findall) ||
+    Meta.isexpr(index, :vect) || Meta.isexpr(index, :call) && first(index.args) in (:(:), :Colon, :findall) ||
         index isa Symbol && index in scope.vectors ? :many : nothing
 end
-# Inside a generator its own names hide what the cell reads from outside, and one that
-# runs over true/false values holds them.
+# The names that a loop or generator over `spec` gives, with what each holds.
+function _sb_item_names(@nospecialize(spec), scope)
+    Meta.isexpr(spec, :block) && return reduce(vcat, (_sb_item_names(s, scope) for s in spec.args); init=Pair{Symbol,Any}[])
+    Meta.isexpr(spec, :filter) && return reduce(vcat, (_sb_item_names(s, scope) for s in spec.args[2:end]); init=Pair{Symbol,Any}[])
+    Meta.isexpr(spec, :(=), 2) || return Pair{Symbol,Any}[]
+    target, over = spec.args
+    held = _sb_item_flags(_sb_flags(over, scope))
+    Pair{Symbol,Any}[name => target isa Symbol || isnothing(held) ? held : Any
+        for name in _brm_bound_symbols!(Set{Symbol}(), target)]
+end
+# Inside a generator its own names hide what the cell reads from outside.
 function _sb_generator_scope(scope::_SBCellScope, x::Expr)
-    items = Pair{Any,Any}[]
-    names!(spec) = Meta.isexpr(spec, :(=), 2) ?
-        push!(items, spec.args[1] => _sb_item_flags(_sb_flags(spec.args[2], scope))) :
-        Meta.isexpr(spec, :filter) ? foreach(names!, spec.args[2:end]) : nothing
-    foreach(names!, x.args[2:end])
-    hidden = foldl((names, item) -> _brm_bound_symbols!(names, first(item)), items; init=Set{Symbol}())
-    all(item -> isnothing(last(item)), items) &&
-        isdisjoint(hidden, union(scope.outputs, scope.vectors, keys(scope.flags))) && return scope
+    items = reduce(vcat, (_sb_item_names(spec, scope) for spec in x.args[2:end]); init=Pair{Symbol,Any}[])
+    hidden = Set{Symbol}(first.(items))
     inner = _SBCellScope(scope.mod, setdiff(scope.integer_params, hidden), scope.data, scope.captures,
         scope.plate, setdiff(scope.outputs, hidden), setdiff(scope.vectors, hidden), scope.written,
-        setdiff(scope.masks, hidden), filter(entry -> !(first(entry) in hidden), scope.flags))
-    for (pattern, flags) in items
-        isnothing(flags) || foreach(name -> _sb_name_flags!(inner, name, pattern isa Symbol ? flags : Any),
-            _brm_bound_symbols!(Set{Symbol}(), pattern))
-    end
+        copy(scope.masks), copy(scope.flags))
+    foreach(((name, held),) -> _sb_name_flags!(inner, name, held), items)
     inner
 end
 # The cell gives `name` a value. It stores a true/false vector as numbers.

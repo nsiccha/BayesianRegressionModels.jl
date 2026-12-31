@@ -28,15 +28,16 @@ Look for "Check" and "Repeat".
   column or row of a matrix, `x[flags[:, 1]]`, a cell's part of a ragged column,
   `t[i][keep[i]]`, or a column of a cell's own matrix, `W[i][:, 1]`. It can have a
   name in the cell, be an argument or the result of a component, also of one that is
-  called for each record, be selected itself, `x[mask[idx]]`, or come from a list, as
-  in `[sum(x[m]) for m in keep]`. A list of positions and `a .* mask` were right.
-  RKBRMI does not take most of these lines. Both backends take `x[findall(mask)]`.
+  called for each record, or be selected itself, `x[mask[idx]]`. `getindex(x, mask)`
+  is read in the same way. A list of positions and `a .* mask` were right. RKBRMI does
+  not take most of these lines. Both backends take `x[findall(mask)]`.
 
   SBBRMI refuses true/false rows of an observation, `y[rows[i]] ~ …`, which were
   wrong in the same way: give `findall.(rows)` as data. Rows that such values select,
   `y[obs[i][keep[i]]] ~ …`, were wrong too and are now right. SBBRMI also refuses an
   index that may hold true/false values or positions, such as
-  `x[k[i] > 1 ? keep[i] : obs[i]]`, and asks for positions.
+  `x[k[i] > 1 ? keep[i] : obs[i]]`, and asks for positions. It stops with an error for
+  a list over masks in a cell, `[sum(x[m]) for m in keep]`.
 - SBBRMI: a model without its response now has the same prior as the fitted model
   when a standard deviation's prior gives probability to values below zero and
   one of its arguments is a model parameter:

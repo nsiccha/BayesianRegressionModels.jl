@@ -52,15 +52,15 @@ function _sb_component_cell_call(component, call, scope::_SBCellScope, lhs)
 end
 
 # The cell stores what it names as numbers, and `scope` keeps what each one holds: the
-# value of `lhs`, or its fields by the private names of the component's results.
+# value of `lhs`, or its fields by the private names of the component's results, by which
+# the cell reads them (`_brm_cell_component_reads`).
 function _sb_component_cell_return!(scope, component, parent, lhs)
     result = _sb_component_return(component, parent)
     lhs isa Symbol || return result
     names = _brm_component_results(component)
     single = length(names) == 1
-    for name in names
-        _sb_name_flags!(scope, single ? lhs : name, _sb_flags(parent, name))
-    end
+    held = [_sb_flags(parent, name) for name in names]
+    _sb_name_flags!(scope, lhs, single ? only(held) : _sb_record_flags(names, held))
     single && return Expr(:return, _sb_stored_numbers(only(result.args)))
     fields = only(only(result.args).args).args
     Expr(:return, Expr(:tuple, Expr(:parameters,

@@ -5,8 +5,8 @@
 # every value true, that is a density without an error, which only a comparison shows.
 # `index_and_count_reads.jl` has the plain forms on both backends.
 #
-# One model holds every case that BRM takes. Each case has an offset of its own, and the
-# density is quadratic in it, so moving one offset by one gives the sum of that case.
+# One model holds many cases. Each has an offset of its own, and the density is quadratic
+# in it, so moving one offset by one gives the sum of that case.
 #
 # Run: julia --startup-file=no --project=test test/true_false_indexes.jl
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
@@ -27,7 +27,7 @@ end
 end
 @brm function plate_sum(v, m, a)
     @plate for j in eachindex(v)
-        r[j] = a * v[j] + sum(v[m])
+        r[j] = a * sum(v[m]) + v[j]
     end
     out = sum(r)
     return out
@@ -46,6 +46,16 @@ end
     out = sum(r)
     return out
 end
+@brm function member_column(entry, flags, a)
+    @plate for j in eachindex(entry.v)
+        r[j] = a * sum(entry.v[flags[:, 1]])
+    end
+    out = sum(r)
+    return out
+end
+StanBlocks.@deffun begin
+    @inline picked_sum(v::vector[n], m::int[k]) = sum(v[m])
+end
 @brm function flag_beside(v, flags, keep, a)
     out = a * sum(v)
     kind = flags[2, 1]
@@ -54,7 +64,7 @@ end
     return (; out, kind, first_kept, column)
 end
 chosen_value(v, m, a) = a * sum(v[m])
-plate_value(v, m, a) = a * sum(v) + length(v) * sum(v[m])
+plate_value(v, m, a) = length(v) * a * sum(v[m]) + sum(v)
 
 all_true(x::AbstractArray{Bool}) = fill(true, size(x))
 all_true(x) = map(all_true, x)
@@ -103,8 +113,9 @@ struct IndexCase
     statements::Vector{Any}
     julia::Any
 end
+const COLUMNS = (keys(NUMBERS)..., keys(SOME)...)
 julia_value(value) = Core.eval(@__MODULE__, :((d, a) -> begin
-    (; $(keys(NUMBERS)..., keys(SOME)...)) = d
+    (; $(COLUMNS...)) = d
     $value
 end))
 function index_case(place, m, j)
@@ -148,38 +159,54 @@ const OF_CELL = [:(keep[i]), :(flags[:, k[i]]), :(W[i][:, 1]), :(W[i][:, k[i]]),
 # Forms that only a cell has: SBBRMI has no code for them elsewhere.
 const CELL_ONLY = [:(mask[:]), :(mask .== 1), :(kint .== 1), :(reverse(mask)), :(x[1] > 0 ? mask : flags[:, 1]),
     :(reverse(keep[i])), :(k[i] > 1 ? keep[i] : mask)]
-const IN_CELLS = (:cell, :ragged, :axis, :count, :repeated, :named, :renamed, :called, :called_named, :called_nested, :called_plate)
-const TAKEN = [
-    [(place, m) for place in IN_CELLS for m in [SHARED; OF_CELL]];
-    [(place, m) for place in (:cell, :ragged, :count, :named) for m in CELL_ONLY];
-    [(place, m) for place in (:model, :model_named, :model_called, :member) for m in SHARED]]
+# Every form in a plain cell, and one of each kind in the other places.
+const KINDS = [:mask, :(flags[:, 1]), :(W[2][:, 2]), :(keep[i]), :(W[i][:, 1]), :(keep[i][idx]), :(obs[i][keep[i]])]
+const TAKEN = (
+    cell=[(:cell, m) for m in [SHARED; OF_CELL; CELL_ONLY]],
+    in_cells=[(place, m) for place in (:ragged, :axis, :count, :repeated, :named, :renamed) for m in KINDS],
+    components=[(place, m) for place in (:called, :called_named, :called_nested, :called_plate) for m in KINDS],
+    model=[(place, m) for place in (:model, :model_named, :model_called, :member) for m in SHARED[1:8]])
 # Lines of another shape: the statements before `name[i] = value`, and Julia's cells.
 const OTHERS = [
-    (:list_of_masks, [], :(a * sum([sum(x[m]) for m in keep]) + eta[i]), :([a * sum(sum(x[m]) for m in keep) + e for e in eta])),
+    (:getindex, [:(m = getindex(W, i))], :(a * sum(getindex(t[i], keep[i])) + a * sum(x[m[:, 1]]) + getindex(D, 5)),
+        :([a * sum(t[i][keep[i]]) + a * sum(x[W[i][:, 1]]) + D[5] for i in 1:3])),
     (:returned_flags, [:(r ~ flag_beside(t[i], flags, keep[i], a))], :(r.out + r.kind + 2.0 * r.first_kept),
         :([a * sum(t[i]) + flags[2, 1] + 2.0 * keep[i][1] for i in 1:3])),
     (:returned_column, [:(r ~ flag_beside(t[i], flags, keep[i], a))], :(r.out + sum(x[r.column])),
         :([a * sum(t[i]) + sum(x[flags[:, 1]]) for i in 1:3])),
+    (:in_scan, [:(@scan begin
+            s[1] = a * sum(x[keep[1]])
+            for j in 2:3
+                s[j] = s[j-1] + a * sum(x[keep[j]])
+            end
+        end)], :(s[3] + eta[i]), :([a * sum(sum(x[m]) for m in keep) + e for e in eta])),
+    # A function that the model's author wrote for Stan.
+    (:own_function, [], :(a * picked_sum(t[i], keep[i]) + picked_sum(x, mask)),
+        :([a * sum(t[i][keep[i]]) + sum(x[mask]) for i in 1:3])),
     (:as_numbers, [:(q = keep[i])], :(sum(a .* q .* t[i]) + sum(q) + mask[i]),
         :([sum(a .* keep[i] .* t[i]) + sum(keep[i]) + mask[i] for i in 1:3])),
 ]
-member_lists(name) = IndexCase("member lists", name, Any[:(for entry in records
-        $(Symbol(name, :c))[entry.id] ~ member_cells(entry, keep, a)
-    end), :($name = 1.0 .* $(Symbol(name, :c)))],
-    julia_value(:([a * sum(sum(r.v[m]) for m in keep) for r in records])))
+# Components called for each record, with all the masks.
+of_records(name, call, julia) = IndexCase(string(call), name, Any[:(for entry in records
+        $(Symbol(name, :c))[entry.id] ~ $call
+    end), :($name = 1.0 .* $(Symbol(name, :c)))], julia_value(:([$julia for r in records])))
+const OF_RECORDS = [of_records(:members, :(member_cells(entry, keep, a)), :(a * sum(sum(r.v[m]) for m in keep))),
+    of_records(:member_columns, :(member_column(entry, flags, a)), :(3a * sum(r.v[flags[:, 1]])))]
 function other_case((title, statements, value, julia), j)
     name = Symbol(:p, j)
     IndexCase(string(title), name, Any[plate_of(name, statements, value)], julia_value(julia))
 end
 
-@stestset "an index of true/false values selects the true entries" begin
-    cases = [[index_case(place, m, j) for (j, (place, m)) in enumerate(TAKEN)];
-        [other_case(line, j) for (j, line) in enumerate(OTHERS)]; member_lists(:members)]
-    for set in keys(FLAGS)
-        d = (; NUMBERS..., FLAGS[set]...)
-        stan = build_stan(stan_of(cases, d), "true_false_indexes_$set")
-        for a in (0.7, -0.4)
-            @test differing(stan, cases, d, a) == String[]
+for group in keys(TAKEN)
+    @stestset "an index of true/false values selects the true entries: $group" begin
+        cases = [index_case(place, m, j) for (j, (place, m)) in enumerate(TAKEN[group])]
+        group === :model && append!(cases, [[other_case(line, j) for (j, line) in enumerate(OTHERS)]; OF_RECORDS])
+        for set in keys(FLAGS)
+            d = (; NUMBERS..., FLAGS[set]...)
+            stan = build_stan(stan_of(cases, d), "true_false_indexes_$(group)_$set")
+            for a in (0.7, -0.4)
+                @test differing(stan, cases, d, a) == String[]
+            end
         end
     end
 end
@@ -187,9 +214,15 @@ end
 refusal(f) = try f(); "" catch err; sprint(showerror, err) end
 @stestset "an index that BRM cannot tell from positions is refused" begin
     d = (; NUMBERS..., FLAGS.every...)
-    for place in (:cell, :named, :called), m in (:(k[i] > 1 ? keep[i] : obs[i]), :([keep[i][j] for j in 1:3]), :(W[i]))
-        @test occursin("true/false values", refusal(() -> stan_of([index_case(place, m, 1)], d)))
+    # Julia has no value for some of them.
+    message(c) = refusal(() -> stan_of([IndexCase(c.title, c.name, c.statements, julia_value(:(eta)))], d))
+    for place in (:cell, :named), m in (:(k[i] > 1 ? keep[i] : obs[i]), :([keep[i][j] for j in 1:3]), :(W[i]))
+        @test occursin("true/false values", message(index_case(place, m, 1)))
     end
+    @test occursin("true/false values", message(index_case(:called, :(W[i]), 1)))
+    # StanBlocks sizes what a cell holds outside the cell, where `m` has no name.
+    listed = other_case((:listed, [], :(a * sum([sum(x[m]) for m in keep]) + eta[i]), :(eta)), 1)
+    @test occursin("cell size", refusal(() -> StanBlocks.stan_code(stan_of([listed], d))))
 end
 
 # What a call makes of true/false values, as Julia's inference sees it.

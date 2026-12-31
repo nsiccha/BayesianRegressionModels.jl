@@ -116,7 +116,9 @@ _brmd_written_read(::Union{typeof(brm_linear_read),typeof(brm_plate_scalars)},x)
 _brmd_written_read(::typeof(brm_linear_last),x) = Expr(:ref,x,:end)
 _brmd_written_read(::typeof(brm_linear_count),x) = Expr(:call,:length,x)
 _brmd_written_read(::typeof(brm_axis_index),_x,i,_d) = i
-_brmd_written_read(::Union{typeof(brm_mask),typeof(brm_mask_numbers)},x) = x
+_brmd_written_read(::Union{typeof(brm_mask),typeof(brm_mask_numbers),typeof(brm_plate_entries)},x) = x
+_brmd_written_read(::typeof(brm_plate_flat),x) = Expr(:call,:reduce,:vcat,x)
+_brmd_written_read(::typeof(brm_plate_flat),x,i) = Expr(:call,:reduce,:vcat,Expr(:ref,x,i))
 for (helper,f) in (brm_plate_sum=>:sum,brm_plate_count=>:length,brm_plate_mean=>:mean)
     @eval _brmd_written_read(::$(typeof(helper)),x) = Expr(:call,$(QuoteNode(f)),x)
     @eval _brmd_written_read(::$(typeof(helper)),x,i) = Expr(:call,$(QuoteNode(f)),Expr(:ref,x,i))

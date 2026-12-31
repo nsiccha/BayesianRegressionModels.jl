@@ -206,6 +206,11 @@ const SHAPES = (
     matrices=(:((a * eta[i]) .* M[i]), (d, a) -> [(a * d.eta[i]) .* d.M[i] for i in eachindex(d.eta)]))
 plate(cell) = (plate(:pred, cell, :eta),)
 of_cells(cells, f) = (d, a) -> f(cells(d, a), d, a)
+# A cell that gives the output another name.
+const NAMED_OUTPUT = :(@plate for i in eachindex(eta)
+    q = pred
+    whole[i] = length(q) * a + eta[i]
+end)
 reads(cells) = [
     line(:(length(pred) .* a), of_cells(cells, (p, _, a) -> length(p) * a)),
     line(:(length(pred[idx]) .* a), of_cells(cells, (p, d, a) -> length(p[d.idx]) * a)),
@@ -225,6 +230,7 @@ reads(cells) = [
         of_cells(cells, (p, d, a) -> [sum(p[d.j]) + e for e in d.eta])),
     cell_line(:final, :(sum(pred[end]) + eta[i]), :eta,
         of_cells(cells, (p, d, a) -> [sum(p[end]) + e for e in d.eta])),
+    line(:whole, of_cells(cells, (p, d, a) -> [length(p) * a + e for e in d.eta]), NAMED_OUTPUT),
 ]
 # These add the cells, which have to agree in size.
 averages(cells) = [
@@ -393,6 +399,28 @@ end
             called_line(:computed, :(counts_scaled(pred, a * eta[i])), of_cells(cells, (p, d, a) -> length(p) .* (a .* d.eta .+ 1)))]
         for backend in BACKENDS
             @test differences(backend, lines, plate(cell), PLATE) == String[]
+        end
+    end
+end
+
+# A component called for each record reads the output by cell too.
+@brm function member_count(entry, v, a)
+    @plate for j in eachindex(entry.w)
+        r[j] = a * entry.w[j]
+    end
+    out = sum(r) + a * length(v)
+    return out
+end
+@stestset "a component called for each record counts the cells" begin
+    d = (; PLATE..., records=[(; id=:p, w=[1.0, 3.0]), (; id=:q, w=[4.0, -1.0])])
+    for shape in (:numbers, :equal_width, :varying_width)
+        cell, cells = SHAPES[shape]
+        member = line(:(1.0 .* members), of_cells(cells, (p, d, a) -> [a * (sum(r.w) + length(p)) for r in d.records]),
+            :(for entry in records
+                members[entry.id] ~ member_count(entry, pred, a)
+            end))
+        for backend in BACKENDS
+            @test differences(backend, [member], plate(cell), d) == String[]
         end
     end
 end

@@ -537,7 +537,7 @@ matrix-1 = [
 matrix-2 = [
     "ragged_factor_preparation.jl", "ragged_omitted_response.jl", "ragged_partition.jl",
     "ragged_plate_descriptor_source.jl", "ragged_rowwise_arguments.jl",
-    "scalar_array_expressions.jl", "scan_vector_steps.jl", "vector_literals.jl",
+    "scalar_array_expressions.jl", "scan_vector_steps.jl", "true_false_indexes.jl", "vector_literals.jl",
     "vector_parameters.jl",
 ]
 priors-1 = [

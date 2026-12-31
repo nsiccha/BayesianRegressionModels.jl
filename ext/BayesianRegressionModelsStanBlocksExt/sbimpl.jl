@@ -4266,7 +4266,12 @@ function _sb_display_name(f::StanBlocks.ValueFamily)
         Expr(:parameters, (Expr(:kw, side, value(bound)) for (side, bound) in made[4:end])...),
         map(value, made[1:3])...))
 end
-_sb_display_names(x) = _sb_display_name(x)
+# In the body of a BRM submodel, which is read in this module, a function of BRM's has
+# its name.
+_sb_display_own_name(x) = x
+_sb_display_own_name(f::Function) = isdefined(@__MODULE__, nameof(f)) &&
+    getfield(@__MODULE__, nameof(f)) === f ? nameof(f) : f
+_sb_display_names(x) = _sb_display_own_name(_sb_display_name(x))
 _sb_display_names(x::Expr) = Expr(x.head, _sb_display_names.(x.args)...)
 
 # How text read back in the model's module `mod` names the function `f`: the
@@ -4358,11 +4363,7 @@ function _sb_display_parts(sb::SBBRMI)
     # The body of a submodel BRM assembled is read in BRM's module. So BRM's own
     # functions keep their names, and what the text or the model's module
     # defines is interpolated.
-    function assembled_node(x)
-        shown = display_node(x)
-        shown isa Function && isdefined(@__MODULE__, nameof(shown)) &&
-            getfield(@__MODULE__, nameof(shown)) === shown ? nameof(shown) : shown
-    end
+    assembled_node(x) = _sb_display_own_name(display_node(x))
     function assembled_node(x::StanBlocks.SlicModel)
         shown = display_node(x)
         shown isa Symbol && !(shown in own) ? Expr(:$, shown) : shown

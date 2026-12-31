@@ -61,7 +61,8 @@ function _SBCellScope(mod, data, names, params, plate, cell)
         filter(key -> _sb_names_plate_output(key, data), captured),
         filter(key -> get(data, key, nothing) isa AbstractVector, captured),
         _sb_cell_written!(Set{Symbol}(), cell),
-        Set{Symbol}(name for (name, held) in flags if _sb_is_mask(held) && !haskey(data, name)), flags)
+        Set{Symbol}(name for (name, held) in flags
+            if _sb_is_mask(held) && (name in params || !haskey(data, name))), flags)
 end
 # What the names a cell reads hold of true/false values. A parameter is one entry of its
 # column, or one row of a matrix.
@@ -285,6 +286,8 @@ function _sb_cell_value(x::Expr, scope)
         _brm_cell_is_list(x) && throw(_sb_array_list_error(_brm_cell_text(_brm_cell_unmarked(x))))
         head = first(x.args)
         callable = _sb_cell_binding(scope, head)
+        # `getindex(x, i)` is `x[i]`, whose index Stan reads otherwise.
+        _sb_cell_function(callable) === getindex && return _sb_cell_value(Expr(:ref, x.args[2:end]...), scope)
         read = _sb_cell_output_read(callable, x.args[2:end], scope)
         read === nothing || return read
         args = Any[_sb_cell_argument(a, scope) for a in x.args[2:end]]
@@ -319,21 +322,18 @@ function _sb_cell_value(x::Expr, scope)
     elseif Meta.isexpr(x, :generator)
         inner = _sb_generator_scope(scope, x)
         return Expr(:generator, _sb_cell_value(x.args[1], inner),
-            (_sb_cell_value(spec, scope) for spec in x.args[2:end])...)
+            (_sb_cell_iterator(spec, scope, inner) for spec in x.args[2:end])...)
     elseif Meta.isexpr(x, (:(=), :~), 2) && Meta.isexpr(x.args[1], :ref)
         # The entry a statement writes, not one it reads.
         target = x.args[1]
         return Expr(x.head, Expr(:ref, target.args[1],
                 (_sb_cell_value(a, scope) for a in target.args[2:end])...),
             _sb_cell_entry_value!(scope, x, target))
-    elseif Meta.isexpr(x, :(=), 2) && x.args[2] isa Symbol && x.args[2] in scope.outputs
-        # `for p in out` runs over the cells.
-        return Expr(:(=), x.args[1], Expr(:call, brm_plate_cells, x.args[2]))
     elseif Meta.isexpr(x, (:(=), :kw), 2) && x.args[1] isa Symbol
         # The name a statement or a keyword gives. A cell stores a true/false array as
         # numbers, and each read of its name says what it is.
-        value = _sb_cell_value(x.args[2], scope)
-        x.head === :(=) || return Expr(x.head, x.args[1], value)
+        x.head === :(=) || return Expr(x.head, x.args[1], _sb_cell_value(x.args[2], scope))
+        value = _sb_cell_whole_value(x.args[2], scope)
         flags = _sb_flags(x.args[2], scope)
         _sb_name_flags!(scope, x.args[1], flags)
         return Expr(:(=), x.args[1], _sb_is_mask(flags) ? _sb_mask_numbers(value) : value)
@@ -388,6 +388,29 @@ _sb_flag_read(@nospecialize(read), @nospecialize(flags)) = _sb_is_mask(flags) ?
 _sb_unmasked(@nospecialize(x)) = x
 _sb_unmasked(x::Expr) = Meta.isexpr(x, :call, 2) && first(x.args) === brm_mask ? last(x.args) : x
 _sb_mask_numbers(@nospecialize(x)) = Expr(:call, brm_mask_numbers, _sb_unmasked(x))
+# The loop of a `@scan`. Its own names hide the cell's. StanBlocks refuses a step that
+# gives another name of the cell a new value.
+function _sb_cell_loop(x::Expr, scope)
+    over = _sb_cell_iterator(x.args[1], scope)
+    items = _sb_item_names(x.args[1], scope)
+    outside = [name => _sb_flags(name, scope) for (name, _) in items]
+    foreach(((name, held),) -> _sb_name_flags!(scope, name, held), items)
+    body = _sb_cell_block(x.args[2], scope)
+    foreach(((name, held),) -> _sb_name_flags!(scope, name, held), outside)
+    Expr(:for, over, body)
+end
+# What a loop or generator runs over, `m in keep`. `inner` also has its names.
+_sb_cell_iterator(spec, scope, inner=scope) = _sb_cell_value(spec, scope)
+function _sb_cell_iterator(spec::Expr, scope, inner=scope)
+    spec.head === :block && return Expr(:block, (_sb_cell_iterator(s, scope, inner) for s in spec.args)...)
+    spec.head === :filter && return Expr(:filter, _sb_cell_value(spec.args[1], inner),
+        (_sb_cell_iterator(s, scope, inner) for s in spec.args[2:end])...)
+    Meta.isexpr(spec, :(=), 2) || return _sb_cell_value(spec, scope)
+    Expr(:(=), spec.args[1], _sb_cell_whole_value(spec.args[2], scope))
+end
+# A name for a plate output, and `for p in out`, have its cells.
+_sb_cell_whole_value(@nospecialize(x), scope) = x isa Symbol && x in scope.outputs ?
+    Expr(:call, brm_plate_cells, x) : _sb_cell_value(x, scope)
 # The value of `x[i] = value`. BRM does not follow what the other entries hold.
 function _sb_cell_entry_value!(scope, x, target)
     target.args[1] isa Symbol && !isnothing(_sb_flags(x.args[2], scope)) &&

@@ -82,7 +82,7 @@ function _sb_cell_statement(x::Expr, scope)
     _is_brm_scan(x) &&
         return Expr(:macrocall, x.args[1:end-1]..., _sb_cell_block(x.args[end], scope))
     Meta.isexpr(x, :for) &&
-        return Expr(:for, _sb_cell_value(x.args[1], scope), _sb_cell_block(x.args[2], scope))
+        return _sb_cell_loop(x, scope)
     Meta.isexpr(x, :call, 3) && x.args[1] === :~ || return _sb_cell_value(x, scope)
     observed = _sb_observed_rows(x.args[2], scope)
     law = x.args[3]
