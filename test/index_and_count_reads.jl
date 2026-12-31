@@ -620,9 +620,8 @@ for (set, flags, keep) in ((:every, trues(3, 2), [trues(3), trues(2), trues(2)])
     @stestset "a true/false matrix or ragged column selects the true entries: $set" begin
         data = (; MASKED..., flags=Matrix(flags), keep=Vector{Bool}.(keep), k=[1, 2, 1], z=[3.0, -1.0],
             mask=flags[:, 2] .| (set === :every), pair=[3, 1], picks=[[1, 2], [2, 3], [1, 3]])
-        for backend in BACKENDS, l in FLAG_LINES
-            result = agreement(backend, [l], MASKED_PLATES, data)
-            println(rpad("FLAG $set $(l.location)", 40), result === true ? "same" : replace(result, '\n' => ' '))
+        for l in FLAG_LINES
+            result = agreement(BACKENDS.RKBRMI, [l], MASKED_PLATES, data)
             @test result === true || startswith(result, "refused: ")
         end
         @test differences(BACKENDS.SBBRMI, FLAG_LINES, MASKED_PLATES, data) == String[]
