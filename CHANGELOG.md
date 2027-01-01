@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.203
+
+- SBBRMI: a division of two whole numbers keeps its fraction, as in Julia. In
+  `y .~ Normal.(b .* (1 / 8) .* x, 1.0)`, `1 / 8` was 0 and `3 / 2` was 1, without a
+  message. This was so in a likelihood, an assignment, `c = b * (1 / 8)`, an offset,
+  `offset((1 / 8) .* x)`, a prior that reads a plate output, and an argument of a
+  component, `f(k[i] / 2, a)`, also with whole-number data, `n / k` or `length(x) / 2`.
+  A scale of `1 / 8` stopped with an error. **Repeat such fits, unless the division has no
+  remainder.** Right before: a division with a decimal point, `1 / 8.0`, one with a column
+  on either side, `k ./ 2`, one written in a `@plate` cell itself, and one in other priors.
+  RKBRMI was not affected.
+- **Breaking:** the lowest StanBlocks version is 0.2.175, which has the repair of divisions.
+
 ## 0.3.202
 
 Several of these repairs change results that earlier versions gave without a message.

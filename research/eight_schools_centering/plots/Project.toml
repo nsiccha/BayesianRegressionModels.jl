@@ -79,7 +79,7 @@ rev = "fbb9bedbd8710d3284791ab52d1df0361443bbdf"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl.git"
-rev = "8e5a4c48efc1ab9d8de245d08d3d922546770991"
+rev = "c09188dc63840a1c73da80e4abbb9b971bbdff3b"
 
 [sources.TreeArrays]
 url = "https://github.com/nsiccha/TreeArrays.jl.git"
