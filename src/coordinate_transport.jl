@@ -481,12 +481,16 @@ random-effect block declared inside a function-style component call
 scope, by that call's own grouping levels and margins: RK `kin.<block>.z`
 with Stan `kin_<block>_z_flat`, its semantic addresses carrying
 `scope = (:kin,)` (a tuple path for nested calls), so repeated calls over equal
-labels stay apart. A member of a component repeated over records
+labels stay apart. An HSGP term (ungrouped or grouped by `by = g`) declared
+inside a function-style component call pairs by call scope, parameter role and
+level label the same way. A member of a component repeated over records
 (`for entry in records; blocks[entry.id] ~ component(entry); end`) pairs its
 population coefficients by the member's key and coefficient label, with
-`scope = (:blocks, key)` in their semantic addresses. An ungrouped HSGP's
-basis weights pair by member and basis position, including when the members
-use different basis counts. A member's own random-effect block pairs by
+`scope = (:blocks, key)` in their semantic addresses. A member's HSGP terms
+(ungrouped and grouped by `by = entry.g`) pair by member key, parameter role,
+level label and basis position, including unequal member group counts, unequal
+basis counts, known or computed scales, and members without the term beside
+members that declare it. A member's own random-effect block pairs by
 member key, grouping level and margin, including scales and Student-t mixing
 weights. Unequal member group counts, known scales and known correlations
 are supported. Stratified member blocks and sampled member correlation
@@ -1672,7 +1676,7 @@ function _brm_transport_grouped_hsgp!(pairs, record, rk, d, stan, stan_pos)
         "`hsgp$(record.axes)` grouped by `$(record.group)`")
     base = (; kind=:hsgp, predictor=record.predictor, term=entry.term)
     owner = _brm_stan_name(_brm_term_owner_output(d, record.predictor, entry).declaration)
-    blocks = [b for b in _grouped_hsgp_blocks(d) if b.term === owner]
+    blocks = [b for b in _grouped_hsgp_blocks(d.plan, d.stan) if b.term === owner]
     length(blocks) == 1 || error(
         "brm_coordinate_transport: grouped HSGP $(base) reads $(length(blocks)) SB " *
         "weight blocks; expected one")
@@ -1930,7 +1934,7 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
     index = (; paired=Set(pair.rk_declaration for pair in pairs), elements,
         names, stems=sort!(collect(keys(names.stems))), kinds=_output_kinds(d.stan),
         outputs=Set(output.name for output in d.stan.outputs),
-        bindings=Set(keys(d.stan.model)))
+        bindings=Set(keys(d.stan.model)), rk)
     blocks = (; pairs=BRMCoordinatePair[], correlations=NamedTuple[])
     _brm_transport_component_records!(pairs, blocks, simplexes, centered, metadata,
         replay.fitted, (record.target,), d, stan, index)
@@ -1980,6 +1984,72 @@ _brm_call_descriptor(local_descriptor, parent_kinds, stan_prefix) =
     _BRMCallDescriptor(local_descriptor.plan, (; outputs=[
         (; name=o.name, kind=get(parent_kinds, Symbol(stan_prefix, o.name), o.kind))
         for o in local_descriptor.stan.outputs]))
+
+# One component call's or record member's SB descriptor in its parent's
+# placement: its own plan with outputs labelled from the parent's trace of
+# `path`, never a standalone trace (which marks returned values as generated
+# and fails when the body reads parent inputs).
+function _brm_transport_call_descriptor(d::BRMDescriptor, plan, path,
+        trace=_brm_call_trace(d.stan, path))
+    outputs = _brm_call_outputs(plan, trace)
+    BRMDescriptor(d.id, d.name, "", plan, trace, (), (), Tuple(outputs), (), (), ())
+end
+
+# Member-local view of an RK backend: its own plan for random-effect levels
+# and its own coordinate names (with plate prefix and leading member index
+# stripped) for local-element lookups in `_brm_transport_grouped_hsgp!`.
+struct _BRMMemberRK{P}
+    plan::P
+    coordinate_names::Vector{Symbol}
+end
+_rk_layout_coordinate_names(rk::_BRMMemberRK) = rk.coordinate_names
+
+function _brm_transport_member_rk_names(rk, declaration::Symbol, i::Int)
+    prefix = string(declaration, ".")
+    head = ncodeunits(prefix)
+    names = Symbol[]
+    for rk_name in _rk_layout_coordinate_names(rk)
+        text = String(rk_name)
+        startswith(text, prefix) || continue
+        scoped = _brm_transport_scoped(Symbol(text[(head + 1):end]))
+        isnothing(scoped) && continue
+        local_decl, index = scoped
+        !isempty(index) && first(index) == i || continue
+        rest = Base.tail(index)
+        push!(names, isempty(rest) ? local_decl :
+            Symbol(local_decl, ".", join(rest, ".")))
+    end
+    names
+end
+
+# An HSGP term (ungrouped or grouped by `by = g`) declared inside a standalone
+# component call pairs through the model-scope `Val(:hsgp)` matcher in the
+# call's own SB plan and parent-traced placement, keeping `scope = path`.
+function _brm_transport_component_hsgp!(blocks, simplexes, centered, record, rk,
+        fitted, path, d, index)
+    rk_prefix = string(join(path, "."), ".")
+    stan_prefix = string(join(path, "_"), "_")
+    declaration = Symbol(rk_prefix, record.declaration)
+    stem = string(declaration, ".")
+    any(n -> startswith(String(n), stem), _rk_layout_coordinate_names(rk)) ||
+        return nothing
+    scoped_record = merge(record, (; declaration))
+    names = _brm_transport_call_names(index, path)
+    local_pos = Dict{String,Int}(name => i for (i, name) in enumerate(names))
+    global_name(name) = string(stan_prefix, name)
+    call_descriptor = _brm_transport_call_descriptor(d, _brm_plan_of(fitted), path)
+    local_pairs, local_correlations = BRMCoordinatePair[], NamedTuple[]
+    local_centered = NamedTuple[]
+    _brm_transport_pairs!(local_pairs, local_correlations, simplexes, local_centered,
+        Val(:hsgp), scoped_record, rk, call_descriptor, names, local_pos)
+    for pair in local_pairs
+        push!(blocks.pairs, BRMCoordinatePair(
+            merge((; kind=pair.address.kind, scope=path), pair.address),
+            pair.rk, global_name(pair.stan), pair.rk_declaration, pair.rk_index,
+            pair.relation, global_name(pair.stan_value)))
+    end
+    nothing
+end
 
 # A random-effect block a component call declares (plain or stratified) pairs
 # exactly as one at model scope: the same `_brm_transport_pairs!` method, read
@@ -2051,6 +2121,11 @@ function _brm_transport_component_records!(pairs, blocks, simplexes, centered, m
                 metadata.plan, local_descriptor, path, index)
             continue
         end
+        if record.kind === :hsgp
+            _brm_transport_component_hsgp!(blocks, simplexes, centered, record,
+                index.rk, fitted, path, d, index)
+            continue
+        end
         record.kind in (:cell_latent, :population) || continue
         declaration = Symbol(join((path..., record.declaration), "."))
         declaration in index.paired && continue
@@ -2120,7 +2195,7 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         :submodel, record.name, rk, d, stan, stan_pos;
         context=(record.kernel,), declaration_scope=record.declaration, member_first=true)
     members = _brm_transport_member_population(record, d, stan, stan_pos)
-    _brm_transport_member_blocks!(members, record, d, stan)
+    _brm_transport_member_blocks!(members, record, rk, d, stan)
     isempty(members) && return nothing
     rk_claimed = Set(pair.rk for pair in members)
     stan_claimed = Set(pair.stan for pair in members)
@@ -2161,12 +2236,12 @@ function _brm_transport_member_names(call, stan)
     (; names, global_names, outputs)
 end
 
-# Reuse the model-scope block matcher on each member's own plans, then attach
-# its key and its leading RK cell index. No level or margin is inferred from
-# the flattened Stan position.
-function _brm_transport_member_blocks!(pairs, record, d, stan)
-    records = [r for r in get(record, :members, ()) if r.kind === :ranef]
-    isempty(records) && return nothing
+# Reuse the model-scope block and HSGP matchers on each member's own plans,
+# then attach its key and its leading RK cell index. No level, basis weight or
+# margin is inferred from the flattened Stan position.
+function _brm_transport_member_blocks!(pairs, record, rk, d, stan)
+    member_kinds = (:ranef, :hsgp)
+    any(r -> r.kind in member_kinds, get(record, :members, ())) || return nothing
     axis = get(_brm_collection_paths(d.plan.parent), (record.kernel, record.name), nothing)
     axis === nothing && return nothing
     fits = _brm_member_fits(d, axis)
@@ -2174,19 +2249,59 @@ function _brm_transport_member_blocks!(pairs, record, d, stan)
     fits !== nothing && length(fits) == length(plans) == length(axis.keys) ||
         _brm_transport_error(:unsupported_coverage,
             "brm_coordinate_transport: collection `$(axis.collection)` has no matching " *
-            "per-member plans for its random-effect blocks")
+            "per-member plans for its member blocks")
+    has_hsgp = any(r -> r.kind === :hsgp, get(record, :members, ()))
+    level_tables = Dict{Symbol,Any}()
+    if has_hsgp
+        bound = nothing
+        for t in get(record, :member_levels, ())
+            bound === nothing && (bound = rk_bound_data(rk))
+            haskey(bound, t.level_set) && (level_tables[t.block] = bound[t.level_set])
+        end
+    end
+    adaptive = get(record, :member_adaptive, ())
+    call_traces = Dict{Tuple,Any}()
     for (i, key) in enumerate(axis.keys)
         scope = (axis.collection, key)
         call = _brm_submodel_entry(d, scope)
         local_names = _brm_transport_member_names(call, stan)
         local_pos = Dict(name => j for (j, name) in enumerate(local_names.names))
         global_name(name) = local_names.global_names[local_pos[name]]
-        descriptor = _BRMCallDescriptor(_brm_plan_of(fits[i]), (; local_names.outputs))
+        plan = _brm_plan_of(fits[i])
+        ranef_descriptor = _BRMCallDescriptor(plan, (; local_names.outputs))
+        hsgp_descriptor = nothing
+        member_rk = has_hsgp ?
+            _BRMMemberRK(plans[i], _brm_transport_member_rk_names(rk, record.declaration, i)) :
+            (; plan=plans[i])
+        member_roots = has_hsgp ?
+            Set(_rk_record_root(name) for name in member_rk.coordinate_names) : nothing
+        own_records = i <= length(adaptive) ?
+            _rk_strip_adaptive_records!(copy(adaptive[i].coordinates)) : record.members
         local_pairs, local_factors = BRMCoordinatePair[], NamedTuple[]
         local_centered = NamedTuple[]
-        for r in records
-            _brm_transport_pairs!(local_pairs, local_factors, NamedTuple[], local_centered,
-                Val(r.kind), r, (; plan=plans[i]), descriptor, local_names.names, local_pos)
+        for r in own_records
+            r.kind in member_kinds || continue
+            if r.kind === :hsgp
+                _rk_record_in_layout(r, member_roots) || continue
+                if r.grouped
+                    levels = get(level_tables, r.declaration, nothing)
+                    levels === nothing || (r = (; r..., levels=levels[i]))
+                end
+                if hsgp_descriptor === nothing
+                    call_trace = get!(call_traces, call.native_path) do
+                        _brm_call_trace(d.stan, call.native_path)
+                    end
+                    hsgp_descriptor = _brm_transport_call_descriptor(d, plan,
+                        call.native_path, call_trace)
+                end
+                _brm_transport_pairs!(local_pairs, local_factors, NamedTuple[],
+                    local_centered, Val(:hsgp), r, member_rk, hsgp_descriptor,
+                    local_names.names, local_pos)
+            else
+                _brm_transport_pairs!(local_pairs, local_factors, NamedTuple[],
+                    local_centered, Val(r.kind), r, member_rk, ranef_descriptor,
+                    local_names.names, local_pos)
+            end
         end
         isempty(local_centered) || _brm_transport_error(:parameterization_mismatch,
             "brm_coordinate_transport: member $scope has a centered SB block")

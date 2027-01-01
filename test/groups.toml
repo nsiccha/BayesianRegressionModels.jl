@@ -374,7 +374,8 @@ component-1 = [
 component-2 = [
     "component_keyed_readings.jl", "component_length_scale_floor.jl",
     "component_member_categorical.jl", "component_member_grouped_hsgp.jl",
-    "component_member_grouped_hsgp_scales.jl", "component_member_linked_parentblock.jl",
+    "component_member_grouped_hsgp_scales.jl",
+    "component_member_grouped_hsgp_transport.jl", "component_member_linked_parentblock.jl",
     "component_member_population.jl", "component_member_ranef.jl",
     "component_member_ranef_observed.jl", "component_member_reading_group.jl",
     "component_member_readings.jl", "component_missing_responses.jl",
