@@ -66,8 +66,8 @@ end
 const guarded_channels = @brm begin
     root ~ 0 + (1 | p | subject)
     primary .~ Normal.(root, 1.0)
-    @plate for s in eachindex(primary)
-        walk[s] = 0.4 * root[s]
+    @plate for s in eachindex(input)
+        walk[s] = input[s] * root[s]
     end
     for entry in records
         channels[entry.id] ~ guarded_channel(entry, walk)
@@ -91,7 +91,7 @@ end
         y=[[0.3, 0.1], [-0.2], [0.4, 0.2]])
     # Input order (:plain, :smooth) differs from sorted key order.
     m = guarded_channels((; subject=subjects, primary=[0.2, -0.1, 0.3],
-        records=[plain_rec, smooth_rec]))
+        input=[0.4, 0.7, -0.3], records=[plain_rec, smooth_rec]))
     check_transport_parity(m, "guarded-member") do t
         hsgp_pairs = [p for p in t.pairs if p.address.kind === :hsgp]
         @test all(p -> p.address.scope == (:channels, :smooth), hsgp_pairs)
