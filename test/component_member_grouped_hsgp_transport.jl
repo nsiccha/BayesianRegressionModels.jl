@@ -66,7 +66,7 @@ end
 const guarded_channels = @brm begin
     root ~ 0 + (1 | p | subject)
     primary .~ Normal.(root, 1.0)
-    @plate for s in eachindex(subject)
+    @plate for s in eachindex(primary)
         walk[s] = 0.4 * root[s]
     end
     for entry in records
