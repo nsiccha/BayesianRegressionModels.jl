@@ -100,10 +100,9 @@ end
 
 @stestset "a replay needs no record that only Julia read" begin
     for settings in ((3, [0.5, 1.0]), (; n=3, scale=[0.5, 1.0]))
-        count = settings isa Tuple ? :(settings[1]) : :(settings.n)
         model = brm(quote
             a ~ Normal(0.0, 1.0)
-            z[1:$count] .~ Normal.(0.0, 1.0)
+            z[1:settings[1]] .~ Normal.(0.0, 1.0)
             y .~ Normal.(a + sum(z) .+ eta, 1.0)
         end; mod=@__MODULE__)
         data = (; RECORDS.eta, RECORDS.y)
