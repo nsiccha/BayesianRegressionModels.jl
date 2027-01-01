@@ -197,6 +197,39 @@ end
     @test !occursin("BayesianRegressionModels.brm_linear_read", text)
 end
 
+# Julia prints the ternary of an expression as an `if` block, which a `@slic` body refuses.
+@testset "a printed model keeps its ternaries" begin
+    df = (; y=[0.1, -0.2, 0.4, 0.3], x=[1.0, 2.0, 3.0, 4.0], keep=[true, false, true, true], T=4)
+    scan = @brm df begin
+        a ~ Normal(0, 1)
+        @scan begin
+            h[1] = a
+            for t in 2:T
+                h[t] = keep[t] ? h[t - 1] + x[t] * a : 0.5 * a
+            end
+        end
+        y .~ Normal.(h, 1)
+    end
+    cell = @brm df begin
+        a ~ Normal(0, 1)
+        @plate for i in eachindex(x)
+            h[i] = x[i] > 1.5 && keep[i] ? a * x[i] : (x[i] > 2.5 ? a : -a) + 1.0
+        end
+        y .~ Normal.(h, 1)
+    end
+    for model in (scan, cell)
+        text = display_roundtrip(SBBRMI(model))
+        @test occursin(" ? ", text)
+        @test !occursin(r"\bif\b", last(split(text, "emitted @slic body:\n")))
+    end
+    ext = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsStanBlocksExt)
+    for written in (:(c ? a : b), :(c ? (1:2) : (2:3)), :(x[c ? (:) : 1]), :(c ? a : d ? b : -a),
+            :((c ? a : b) ? d : 2.0), :(c && d ? f(a) : x[2].v), :(f.(c ? a .+ b : [a, b]) + 1),
+            :(reduce(c ? (+) : (*), x)))
+        @test Meta.parse(sprint(Base.show_unquoted, ext._sb_display_ternaries(written))) == written
+    end
+end
+
 # BRM assembles these submodels statement by statement, so none is a named
 # submodel with changed statements. The display defines each by its body.
 @testset "SBBRMI display of assembled submodels" begin

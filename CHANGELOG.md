@@ -12,6 +12,35 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.203
+
+- SBBRMI: a division of two whole numbers keeps its fraction, as in Julia. In
+  `y .~ Normal.(b .* (1 / 8) .* x, 1.0)`, `1 / 8` was 0 and `3 / 2` was 1, without a
+  message. This was so in a likelihood, an assignment, `c = b * (1 / 8)`, an offset,
+  `offset((1 / 8) .* x)`, a prior that reads a plate output, and an argument of a
+  component, `f(k[i] / 2, a)`, also with whole-number data, `n / k` or `length(x) / 2`.
+  A scale of `1 / 8` stopped with an error. **Repeat such fits, unless the division has no
+  remainder.** Right before: a division with a decimal point, `1 / 8.0`, one with a column
+  on either side, `k ./ 2`, one written in a `@plate` cell itself, and one in other priors.
+  RKBRMI was not affected.
+- SBBRMI: a cell of a `@plate` reads the fields of a record in the data that mixes
+  numbers, vectors and other records, `num.z * sum(num.v)` with
+  `num = (; z=2.0, v=[1.0, 2.0])`. It stopped with "Could not find num in model", unless
+  the parts were all vectors or all numbers. The same holds for a tuple,
+  `pair[1] * sum(pair[2])`.
+  Of such a record, the Stan data hold the fields that the model reads. So another field can
+  be a name, a text, or have a `missing`. A `missing` in a field that the model reads is
+  refused by its name, `num.v`.
+- RKBRMI: a model that reads a record of the data stops with a message that names the data
+  field, and no longer with a `MethodError`. A tuple of numbers, `pair[1] * pair[2]`, or of
+  vectors can now be read, as one that mixes them could before. **Breaking:** a record that
+  mixes numbers and vectors can no longer be read by position, `num[1]`. Write a tuple.
+- SBBRMI: a printed model has a ternary as it was written, `(keep[t] ? a : b)`. It was
+  printed as an `if` block, which a `@slic` body refuses.
+- SBBRMI: a list over true/false vectors in a cell, `sum([sum(x[m]) for m in keep])`. It
+  stopped with an error, as the notes of 0.3.202 say. StanBlocks 0.2.176 repairs it.
+- **Breaking:** the lowest StanBlocks version is 0.2.176, which includes the repair of divisions.
+
 ## 0.3.202
 
 Several of these repairs change results that earlier versions gave without a message.

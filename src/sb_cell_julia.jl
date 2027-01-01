@@ -76,8 +76,8 @@ function _sb_cell_flags(captured, names, params, data)
     end
     filter!(entry -> !isnothing(last(entry)), flags)
 end
-# The model's definition comes first: the build stores a true/false response as numbers,
-# and a record as a list for a while. In a component the data can be its input.
+# The model's definition comes first: the build stores a true/false response as numbers.
+# In a component the data can be its input.
 function _sb_name_flags(key, data)
     held = _sb_named_flags(key)
     isnothing(held) ? _sb_data_flags(get(data, key, nothing)) : held

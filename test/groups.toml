@@ -397,7 +397,7 @@ plate-2 = [
     "plate_mvnormal_observation.jl", "plate_nested_grouping.jl",
     "plate_one_source_two_bindings.jl", "plate_output_helpers.jl",
     "plate_output_matrix_products.jl", "plate_output_reads.jl", "plate_output_reductions.jl",
-    "plate_partial_cells.jl", "plate_ragged_omitted_response.jl",
+    "plate_partial_cells.jl", "plate_ragged_omitted_response.jl", "record_data_in_cells.jl",
 ]
 plate-3 = [
     "plate_scan.jl", "plate_selected_collection.jl", "plate_selected_outputs.jl",
@@ -538,7 +538,7 @@ matrix-2 = [
     "ragged_factor_preparation.jl", "ragged_omitted_response.jl", "ragged_partition.jl",
     "ragged_plate_descriptor_source.jl", "ragged_rowwise_arguments.jl",
     "scalar_array_expressions.jl", "scan_vector_steps.jl", "true_false_indexes.jl", "vector_literals.jl",
-    "vector_parameters.jl",
+    "vector_parameters.jl", "whole_number_division.jl",
 ]
 priors-1 = [
     "bounded_lognormal_moments.jl", "callable_priors.jl", "effect_prior_data_fields.jl",
