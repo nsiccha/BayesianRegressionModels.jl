@@ -231,12 +231,14 @@ end
     @test parent(rk_rep) === parent(sb_rep)
     @test brm_source(rk_rep) === brm_source(sb_rep) === brmi_opt
 
+    # The member has its own random effect: a component that reads `|p|` itself
+    # would keep that block whole.
     omitted_brmi = @brm base_data begin
         base ~ 1 + x + (1 | p | subject)
         unused ~ 1 + (1 | p | subject)
         optional(effect(base, missing_cov)) ~ Normal(0.0, 0.2)
         for delay in delay_entries
-            delays[delay.id] ~ cell_rate_parentblock(delay)
+            delays[delay.id] ~ cell_rate_own(delay)
         end
         log_rates = delays.log_rate
         n_delays = constant(length(delay_entries))
@@ -251,7 +253,8 @@ end
     sb_omitted = @test_logs (:warn, r"`y_omitted` bind\(s\) no data column") match_mode=:any SBBRMI(
         omitted_brmi; mod=@__MODULE__, total_groups=())
     rk_omitted = RKBRMI(omitted_brmi)
-    @test any(k -> endswith(String(k), "_inactive_margins"), keys(sb_omitted.data))
+    # Positive control: the constructor's integrated-margin rebuild ran.
+    @test haskey(sb_omitted.data, :b_p_subject_inactive_margins)
     @test brm_source(sb_omitted) === brm_source(rk_omitted) === omitted_brmi
     @test parent(rk_omitted) === parent(sb_omitted)
 end

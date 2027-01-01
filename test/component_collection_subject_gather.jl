@@ -461,8 +461,12 @@ end
     one_subj = (; id=:d1, per_subject=true, subject, loc=-0.2)
     one_scalar = (; id=:s1, per_subject=false, subject, loc=0.1)
 
-    function check_delay_transport(label, brmi; expect_marked=true, check_nlme=false)
-        @test (BRM._brm_julia_values(brmi; final=true, backend=:stan) !== brmi) == expect_marked
+    # `respelled`: whether the Stan build rewrites `log_rates` as a broadcast over
+    # its cells. It does when all records take the same branch of the component.
+    # Records of different branches are joined by `_brm_concat_members`, whose
+    # result is no list of cells.
+    function check_delay_transport(label, brmi; respelled=true, check_nlme=false)
+        @test (BRM._brm_julia_values(brmi; final=true, backend=:stan) !== brmi) == respelled
         sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
         rk, problem = consumer_problem(brmi)
         @test brm_source(rk) === brm_source(sb) === brmi
@@ -491,25 +495,26 @@ end
     # Single per-subject member with parentblock(:p) and optional priors + NLME map.
     check_delay_transport("single-parentblock",
         delay_parentblock_model(merge(common, (; delay_entries=[one_subj])));
-        expect_marked=true, check_nlme=true)
+        check_nlme=true)
 
-    # Mixed scalar + per-subject members in both orders.
-    check_delay_transport("mixed-scalar-first",
+    # A scalar beside a per-subject member: the declaration stays as written.
+    check_delay_transport("mixed",
         delay_parentblock_model(merge(common, (; delay_entries=[one_scalar, one_subj])));
-        expect_marked=true)
-    check_delay_transport("mixed-persubj-first",
-        delay_parentblock_model(merge(common, (; delay_entries=[one_subj, one_scalar])));
-        expect_marked=true)
+        respelled=false)
+
+    # Two per-subject members take the same branch.
+    check_delay_transport("two-own-re",
+        delay_own_model(merge(common, (; delay_entries=[one_subj,
+            merge(one_subj, (; id=:d2, loc=0.3))]))))
 
     # Single per-subject member with own (1 | entry.subject), grouping-column sd,
     # optional priors, and formula product x * z.
     check_delay_transport("single-own-re",
-        delay_own_model(merge(common, (; delay_entries=[one_subj])));
-        expect_marked=true)
+        delay_own_model(merge(common, (; delay_entries=[one_subj]))))
 
-    # Control: scalar-only member is not cell-marked for Stan.
+    # A single scalar member is respelled too, and the parents still agree.
     scalar_brmi = delay_own_model(merge(common, (; delay_entries=[one_scalar])))
-    @test BRM._brm_julia_values(scalar_brmi; final=true, backend=:stan) === scalar_brmi
+    @test BRM._brm_julia_values(scalar_brmi; final=true, backend=:stan) !== scalar_brmi
     @test parent(RKBRMI(scalar_brmi)) === parent(SBBRMI(scalar_brmi; mod=@__MODULE__, total_groups=()))
 end
 end
