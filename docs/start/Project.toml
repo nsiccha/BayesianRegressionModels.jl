@@ -21,7 +21,7 @@ rev = "8d58a9337328cc8c9bf2508c039c132cfa3535ed"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl.git"
-rev = "c09188dc63840a1c73da80e4abbb9b971bbdff3b"
+rev = "c64590e66f5e08e614db054d4e9f12c90658a66a"
 
 [sources.Treebars]
 url = "https://github.com/nsiccha/Treebars.jl.git"

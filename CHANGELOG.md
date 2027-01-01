@@ -34,7 +34,7 @@ instead of failing at run time.
   vectors can now be read, as one that mixes them could before.
 - SBBRMI: a printed model has a ternary as it was written, `(keep[t] ? a : b)`, and can be
   read back. It was printed as an `if` block, which a `@slic` body refuses.
-- **Breaking:** the lowest StanBlocks version is 0.2.175, which has the repair of divisions.
+- **Breaking:** the lowest StanBlocks version is 0.2.176, which includes the repair of divisions.
 
 ## 0.3.202
 

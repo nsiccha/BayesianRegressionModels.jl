@@ -94,7 +94,7 @@ PowerScaling = "0.1.3"
 ReactiveKernelsJAX = "0.1.20"
 Revise = "3"
 SequentialMonteCarlo = "0.7.0"
-StanBlocks = "0.2.175"
+StanBlocks = "0.2.176"
 StatsBase = "0.34"
 Treebars = "0.1.18"
 WarmupHMC = "0.3.59"
@@ -257,7 +257,9 @@ url = "https://github.com/nsiccha/StanBlocks.jl"
 # (snag dotted-integer-q-41eefc8a; test/whole_number_division.jl).
 # 0.2.175 (c09188dc) selects the true positions with a column of a true/false matrix
 # (snag boolean-mask-on-03e915a2; test/true_false_indexes.jl).
-rev = "c09188dc63840a1c73da80e4abbb9b971bbdff3b"
+# 0.2.176 (c64590e6) selects with true/false data in a loop inside a loop
+# (snag nested-loop-mask-f24c470c).
+rev = "c64590e66f5e08e614db054d4e9f12c90658a66a"
 
 [sources.BridgeStan]
 url = "https://github.com/nsiccha/bridgestan"
