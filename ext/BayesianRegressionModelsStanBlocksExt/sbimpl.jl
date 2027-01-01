@@ -4349,6 +4349,30 @@ function _sb_is_assembled_submodel(x::StanBlocks.SlicModel)
     isequal(rebuilt.observations, x.observations) && isequal(rebuilt.derived, x.derived)
 end
 
+# Julia prints the ternary of an expression as an `if … else … end` block, which a
+# `@slic` body refuses. So the text has it as it was written, `(c ? a : b)`.
+struct _SBDisplayTernary
+    condition
+    yes
+    no
+end
+function Base.show(io::IO, x::_SBDisplayTernary)
+    print(io, '(')
+    for (part, after) in ((x.condition, " ? "), (x.yes, " : "), (x.no, ")"))
+        # Parentheses keep `?` and `:` apart from a range or an assignment in a part.
+        enclosed = part isa Expr && !Meta.isexpr(part, (:call, :ref, :.))
+        enclosed && print(io, '(')
+        Base.show_unquoted(io, part)
+        print(io, enclosed ? ")" : "", after)
+    end
+end
+_sb_display_ternaries(x) = x
+function _sb_display_ternaries(x::Expr)
+    shown = Expr(x.head, _sb_display_ternaries.(x.args)...)
+    Meta.isexpr(x, :if, 3) && !any(arg -> Meta.isexpr(arg, :block), x.args) ?
+        _SBDisplayTernary(shown.args...) : shown
+end
+
 function _sb_display_parts(sb::SBBRMI)
     templates = _sb_display_templates()
     own = _sb_own_names()
@@ -4423,7 +4447,7 @@ function _sb_display_parts(sb::SBBRMI)
     end
     shown = display_node(sb.model.model)
     cited = setdiff!(intersect!(_sb_display_symbols!(Set{Symbol}(), shown), own), keys(sb.data))
-    body = named(shown)
+    body = _sb_display_ternaries(named(shown))
     submodels = Expr[Expr(:(=), name, _sb_display_submodel(name)) for name in sort!(collect(cited))]
     append!(submodels, Expr(:(=), name, GlobalRef(BayesianRegressionModels, name))
         for name in sort!(collect(helpers)))

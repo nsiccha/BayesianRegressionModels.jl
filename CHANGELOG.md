@@ -23,6 +23,8 @@ instead of failing at run time.
   remainder.** Right before: a division with a decimal point, `1 / 8.0`, one with a column
   on either side, `k ./ 2`, one written in a `@plate` cell itself, and one in other priors.
   RKBRMI was not affected.
+- SBBRMI: a printed model has a ternary as it was written, `(keep[t] ? a : b)`, and can be
+  read back. It was printed as an `if` block, which a `@slic` body refuses.
 - **Breaking:** the lowest StanBlocks version is 0.2.175, which has the repair of divisions.
 
 ## 0.3.202
