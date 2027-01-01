@@ -62,6 +62,9 @@ what [`brm_fitted_state`](@ref) returns. It holds
   Its element type is stored under `(:omitted_response, name)` in `fits`;
 - the rows in which an `mi(x)` covariate was missing are stored under
   `(:missing_rows, x)` in `fits`, since the fit's draws hold one value for each;
+- the exporting `BayesianRegressionModels` version (`VersionNumber`) is stored
+  under `(:brm_version, :export)` in `fits` (absent in states exported before
+  version recording);
 - `held_out`: legacy response marks, retained to read format-2 states. New fits store `()`.
 
 Level sets include the group labels of the fitted subjects; means, SDs, level
@@ -86,6 +89,12 @@ struct BRMFittedState
 end
 
 const _BRM_FITTED_STATE_FORMAT = 2
+const _BRM_FITTED_STATE_VERSION_KEY = (:brm_version, :export)
+
+function _rk_fitted_state_version(state::BRMFittedState)
+    v = get(state.fits, _BRM_FITTED_STATE_VERSION_KEY, nothing)
+    v isa VersionNumber ? v : nothing
+end
 
 """
     brm_fitted_state(rk::RKBRMI) -> BRMFittedState
@@ -105,10 +114,13 @@ Base.@nospecializeinfer function brm_fitted_state(@nospecialize(rk::RKBRMI))
     # groups have a different size. Export the coordinates of this binding.
     coordinates = rk.model_plan === rk.plan ? _rk_layout_coordinate_names(rk) :
         _rk_bound_coordinate_names(rk)
+    fits = merge!(_rk_recorded_fits(rk), _rk_recorded_missing_rows(rk))
+    version = pkgversion(@__MODULE__)
+    version === nothing || (fits[_BRM_FITTED_STATE_VERSION_KEY] = version)
     BRMFittedState(_BRM_FITTED_STATE_FORMAT, _rk_frozen_values(rk, names),
         sort!(collect(fit_inputs)), reads,
         Dict{Symbol,Symbol}(_rk_plan_fit_inputs(rk.plan)),
-        merge!(_rk_recorded_fits(rk), _rk_recorded_missing_rows(rk)),
+        fits,
         _rk_fitted_constants(rk), _rk_fitted_scalars(rk),
         _brm_declaration_text(brm_source(rk)),
         _rk_replay_statements(emitted, rk.plan), coordinates,
@@ -1286,14 +1298,26 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
         @nospecialize(new_data), state::BRMFittedState; @nospecialize(resample_groups=()),
         prefix="RK data-free replay",
         @nospecialize(record=nothing), @nospecialize(inactive=nothing))
-    state.format == _BRM_FITTED_STATE_FORMAT || error(
-        "$prefix: a format-$(state.format) fitted state; this BRM reads format " *
-        "$_BRM_FITTED_STATE_FORMAT, so export it again from the fit")
+    state_version = _rk_fitted_state_version(state)
+    if state.format != _BRM_FITTED_STATE_FORMAT
+        current_ver = pkgversion(@__MODULE__)
+        summary = current_ver === nothing ?
+            "The fitted state uses format $(state.format), which this version does not read." :
+            "The fitted state uses format $(state.format), which BayesianRegressionModels $current_ver does not read."
+        message = "$prefix: a format-$(state.format) fitted state; this BRM reads format " *
+            "$_BRM_FITTED_STATE_FORMAT, so export it again from the fit"
+        _brm_replay_error(:version_mismatch, summary, message; state_version)
+    end
     declaration = _brm_declaration_text(template)
     stored = _brm_stable_declaration(state.declaration)
-    declaration == stored || _rk_explicit_declaration(declaration, stored) || error(
-        "$prefix: the fitted state was exported from another model:\n" *
-        "  fitted: $(state.declaration)\n  replay: $declaration")
+    if !(declaration == stored || _rk_explicit_declaration(declaration, stored))
+        summary = "The fitted state was exported from a different model."
+        detail = "fitted: $(state.declaration)\nreplay: $declaration"
+        message = "$prefix: the fitted state was exported from another model:\n" *
+            "  fitted: $(state.declaration)\n  replay: $declaration"
+        _brm_replay_error(:model_mismatch, summary, message;
+            fitted=state.declaration, replay=declaration, detail, state_version)
+    end
     groups = _rk_resample_group_set(template, resample_groups; prefix, state)
     _rk_refuse_grouped_hsgp_resample(template, groups; prefix)
     unknown = setdiff(groups, keys(state.columns))
@@ -1323,9 +1347,12 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
         haskey(state.fits, (:omitted_response, name)) && continue
         _brm_df_has_column(new_data, name) || continue
         haskey(_rk_training_columns(rebound), name) || continue
-        throw(ArgumentError("$prefix cannot bind `$name` because the saved fit has no " *
+        _brm_replay_error(:version_mismatch,
+            "The saved fit lacks a record of response `$name` and must be exported again.",
+            "$prefix cannot bind `$name` because the saved fit has no " *
             "record of that response column. Reopen without `$name` and export " *
-            "the fitted state again with `brm_fitted_state`."))
+            "the fitted state again with `brm_fitted_state`.";
+            state_version)
     end
     retained = _rk_frozen_subset(state, _rk_resampled_fit_inputs(state, groups))
     fits = _rk_replay_prior_arguments(state, retained.values, _brm_collection_axes(rebound))
@@ -1391,7 +1418,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
         state = BRMFittedState((name === :declaration ? declaration : getfield(state, name)
             for name in fieldnames(BRMFittedState))...)
     end
-    _rk_check_replay_priors(emitted, plan, state.scalars, new_data; prefix)
+    _rk_check_replay_priors(emitted, plan, state.scalars, new_data; prefix, state_version)
     _rk_check_replay_terms(plan, groups; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
     _rk_check_member_replay_groups(template, records, state.fitted.values, new_data, groups; prefix)
@@ -1584,7 +1611,8 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
     # Refuse by the spelling the saved program shares the most statements with.
     # Against this BRM's own, a program of an earlier spelling differs first
     # where the definitions end, whatever statement keeps it from replaying.
-    refuse ? _rk_check_replay_program(closest...; prefix, exported=true) : nothing
+    refuse ? _rk_check_replay_program(closest...; prefix, exported=true,
+        state_version=_rk_fitted_state_version(state)) : nothing
 end
 
 # Whether a plan calls `@brm` components: as submodels, or in a plate's cells.
@@ -1991,8 +2019,10 @@ function _rk_restore_hsgp_levels(state, emitted, program, by_input; prefix)
         levels = state.fits[(:levels, column)]
         # A grouping also used by a random effect may already be frozen.
         if haskey(values, name)
-            isequal(values[name], levels) || error(
-                "$prefix: the fitted state holds conflicting levels for `$column`")
+            isequal(values[name], levels) || _brm_replay_error(:version_mismatch,
+                "The saved fit holds conflicting fitted levels for `$column` and cannot be restored.",
+                "$prefix: the fitted state holds conflicting levels for `$column`";
+                state_version=_rk_fitted_state_version(state))
             continue
         end
         # For a new input, the saved label vector alone suffices to compute
@@ -2125,9 +2155,11 @@ Base.@nospecializeinfer function _rk_kept_joint_groups(@nospecialize(template), 
         any(in(groups), columns) || continue
         for column in columns
             column in groups && continue
-            haskey(state.fits, (:levels, column)) || error(
+            haskey(state.fits, (:levels, column)) || _brm_replay_error(:version_mismatch,
+                "The saved fit lacks the fitted labels of `$column` needed for partial resampling and must be exported again.",
                 "RK data-free replay: partial resampling of joined block `|$(first(key))|` " *
-                "needs the fitted labels of `$column`; export the fitted state again from the training fit")
+                "needs the fitted labels of `$column`; export the fitted state again from the training fit";
+                state_version=_rk_fitted_state_version(state))
             values[column] = state.fits[(:levels, column)]
         end
     end
@@ -2218,14 +2250,36 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
     if isempty(groups)
         names = _rk_layout_coordinate_names(backend)
         if coordinates === :growing
-            issubset(Set(state.coordinates), Set(names)) || error(
-                "$prefix: a growing window cannot remove fitted coordinates")
+            issubset(Set(state.coordinates), Set(names)) || _brm_replay_error(:data_mismatch,
+                "The new data removes fitted coordinates from a growing window.",
+                "$prefix: a growing window cannot remove fitted coordinates";
+                state_version=_rk_fitted_state_version(state))
         else
-            names == state.coordinates ||
-                error(_rk_fitted_coordinates_message(prefix, state.coordinates, names))
+            names == state.coordinates || _rk_fitted_coordinates_error(prefix,
+                state.coordinates, names; state_version=_rk_fitted_state_version(state))
         end
     end
     backend
+end
+
+function _rk_fitted_coordinates_error(prefix, fitted, names;
+        state_version::Union{Nothing,VersionNumber}=nothing)
+    message = _rk_fitted_coordinates_message(prefix, fitted, names)
+    if length(fitted) == length(names) && Set(fitted) == Set(names)
+        k = findfirst(i -> fitted[i] !== names[i], eachindex(fitted))
+        fitted_coord = k === nothing ? nothing : string(fitted[k])
+        replay_coord = k === nothing ? nothing : string(names[k])
+        detail = k === nothing ? "" :
+            "same $(length(fitted)) coordinates in another order; first differing position $k: fitted=$fitted_coord, replay=$replay_coord"
+        _brm_replay_error(:version_mismatch,
+            "The fitted state holds this model's coordinates in an older statement order and must be exported again.",
+            message; fitted=fitted_coord, replay=replay_coord, detail, state_version)
+    end
+    _brm_replay_error(:data_mismatch,
+        "The new data changes the fitted coordinates, so the fit's draws do not apply to it.",
+        message;
+        detail="$(length(fitted)) fitted coordinates, $(length(names)) on the replay",
+        state_version)
 end
 
 # Why a fitted state's coordinates are not the replay's. The same coordinates
@@ -2262,9 +2316,10 @@ function _rk_frozen_subset end
 function _rk_emitted_roles end
 
 function Base.show(io::IO, state::BRMFittedState)
+    nfits = count(key -> first(key) !== :brm_version, keys(state.fits))
     print(io, "BRMFittedState(", length(state.fitted.values), " fitted value",
-        length(state.fitted.values) == 1 ? "" : "s", ", ", length(state.fits), " planner fit",
-        length(state.fits) == 1 ? "" : "s", ", ", length(state.constants), " constant",
+        length(state.fitted.values) == 1 ? "" : "s", ", ", nfits, " planner fit",
+        nfits == 1 ? "" : "s", ", ", length(state.constants), " constant",
         length(state.constants) == 1 ? "" : "s", ", ", length(state.coordinates),
         " coordinates)")
 end

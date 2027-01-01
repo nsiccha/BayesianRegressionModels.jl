@@ -26,6 +26,78 @@
 # do not read it evaluate and the density is refused, naming it.
 
 """
+    BRMReplayError <: Exception
+
+Why an `RKBRMI` replay — opening a stored [`BRMFittedState`](@ref) with
+`RKBRMI(builder(design), state)` or calling [`reprocess`](@ref) on a fitted
+backend — refused to freeze the fit's preprocessing.
+
+Consumers such as web apps can inspect the fields without parsing `message`:
+
+- `reason::Symbol`:
+  - `:version_mismatch`: the stored state is from an incompatible
+    `BayesianRegressionModels` version or format (unsupported state format,
+    missing component prior input, unconvertible older smooth-term state,
+    missing older-state metadata, coordinates stored in an earlier statement
+    order, or an emitted-code mismatch whose recorded `state_version` differs
+    from `current_version`). Export the state again from the fit (or refit if
+    `CHANGELOG.md` requires it).
+  - `:data_mismatch`: the new data changed the fitted RK program, a prior or
+    generated input, or the coordinates (including live `reprocess` refusals,
+    value-only changes in checked `prior input:` / `input:` /
+    `component prior input:` lines, and emitted-code changes when
+    `state_version == current_version`). Correct the design data, or rebuild
+    with `freeze_constants=false` / `resample_groups`.
+  - `:program_mismatch`: emitted program code differs from a stored state that
+    carries no recorded exporting version (`state_version === nothing`,
+    exported before version recording), so either another
+    `BayesianRegressionModels` version emitted the model differently or the new
+    data changed the program.
+  - `:model_mismatch`: the stored state was exported from a different model
+    declaration.
+- `summary::String`: one short plain sentence without model or program text,
+  suitable for showing to a reader.
+- `fitted::Union{Nothing,String}` and `replay::Union{Nothing,String}`: the
+  first differing fitted and replayed statement, input, or declaration (or
+  `nothing` when the refusal is not a pairwise diff).
+- `detail::String`: full technical difference or diagnostic block for logs
+  (empty when none).
+- `current_version::Union{Nothing,VersionNumber}`: the running
+  `pkgversion(BayesianRegressionModels)`.
+- `state_version::Union{Nothing,VersionNumber}`: the
+  `BayesianRegressionModels` version that exported the `BRMFittedState`, or
+  `nothing` for live `reprocess` and states exported before version recording.
+- `message::String`: the complete REPL diagnostic printed by `Base.showerror`.
+"""
+struct BRMReplayError <: Exception
+    reason::Symbol
+    summary::String
+    fitted::Union{Nothing,String}
+    replay::Union{Nothing,String}
+    detail::String
+    current_version::Union{Nothing,VersionNumber}
+    state_version::Union{Nothing,VersionNumber}
+    message::String
+end
+
+Base.showerror(io::IO, err::BRMReplayError) = print(io, err.message)
+
+_brm_replay_error(reason::Symbol, summary::AbstractString, message::AbstractString;
+        fitted::Union{Nothing,AbstractString}=nothing,
+        replay::Union{Nothing,AbstractString}=nothing,
+        detail::AbstractString="",
+        state_version::Union{Nothing,VersionNumber}=nothing) =
+    throw(BRMReplayError(reason, String(summary),
+        fitted === nothing ? nothing : String(fitted),
+        replay === nothing ? nothing : String(replay),
+        String(detail), pkgversion(@__MODULE__), state_version, String(message)))
+
+const _RK_PROGRAM_INPUT_PREFIXES = ("input: ", "component prior input: ", "prior input: ")
+_rk_is_program_input_line(line::AbstractString) =
+    any(prefix -> startswith(line, prefix), _RK_PROGRAM_INPUT_PREFIXES)
+_rk_program_input_key(line::AbstractString) = first(split(line, " = "; limit=2))
+
+"""
     reprocess(rk::RKBRMI, new_data; freeze_constants=true, resample_groups=()) -> RKBRMI
 
 Bind `new_data` to the fitted RK model `rk` with the TRAINING fit's
@@ -560,14 +632,16 @@ function _rk_refuse_replay_coordinates(plan, fitted_names, replay_names; prefix)
     latents = [record.name for record in _rk_coordinate_records(plan)
         if record.kind === :cell_latent && count_of(fitted_names, record.declaration) !=
             count_of(replay_names, record.declaration)]
-    isempty(latents) || error(
+    isempty(latents) || _brm_replay_error(:data_mismatch,
+        "The new data's `@plate` cells change the fitted cell-latent coordinates, so the fit's draws do not apply.",
         "$prefix: the new data's `@plate` cells give the cell latent(s) " *
         "$(join(("`$name`" for name in latents), ", ")) a different number of " *
         "draws than the fit's cells ($(length(fitted_names)) fitted coordinates, " *
         "$(length(replay_names)) on the replay). A cell latent's draws belong to " *
         "the fit's cells: replay onto those cells, or rebuild with " *
-        "`freeze_constants=false` for new cells.")
-    error(_rk_fitted_coordinates_message(prefix, fitted_names, replay_names))
+        "`freeze_constants=false` for new cells.";
+        detail="cell latent(s): $(join(latents, ", ")) ($(length(fitted_names)) fitted coordinates, $(length(replay_names)) on the replay)")
+    _rk_fitted_coordinates_error(prefix, fitted_names, replay_names)
 end
 
 # The emitted program a backend's queries read, and the coordinate names its
@@ -1048,7 +1122,7 @@ end
 # identity check cannot see a design change the law that reads it. Refuse it
 # with that check's error. A scalar no law reads is a design input.
 Base.@nospecializeinfer function _rk_check_replay_priors(emitted, plan, scalars,
-        @nospecialize(new_data); prefix)
+        @nospecialize(new_data); prefix, state_version::Union{Nothing,VersionNumber}=nothing)
     reads = _rk_prior_reads(emitted, _rk_data_response_names(plan), _rk_placeholder_names(plan))
     fitted, replay = String[], String[]
     for name in sort!(collect(intersect(reads, keys(scalars))))
@@ -1059,7 +1133,7 @@ Base.@nospecializeinfer function _rk_check_replay_priors(emitted, plan, scalars,
         push!(fitted, "prior input: $name = $(scalars[name])")
         push!(replay, "prior input: $name = $shown")
     end
-    _rk_check_replay_program(fitted, replay; prefix)
+    _rk_check_replay_program(fitted, replay; prefix, state_version)
 end
 
 # What a frozen replay fits from (`_BRMFrozenReplay`): the fit's data columns
@@ -1644,14 +1718,17 @@ _rk_first_program_difference(fitted, replay) =
 # `exported`: `fitted` is a fitted state's stored program, which a BRM that
 # emits the model differently also explains.
 function _rk_check_replay_program(fitted::Vector{String}, replay::Vector{String}; prefix,
-        exported=false)
+        exported=false, state_version::Union{Nothing,VersionNumber}=nothing)
     fitted == replay && return nothing
     k = _rk_first_program_difference(fitted, replay)
+    fitted_line = get(fitted, k, "(end of program)")
+    replay_line = get(replay, k, "(end of program)")
     difference = "First difference:\n" *
-        "  fitted: $(get(fitted, k, "(end of program)"))\n" *
-        "  replay: $(get(replay, k, "(end of program)"))\n"
+        "  fitted: $fitted_line\n" *
+        "  replay: $replay_line\n"
     # An older file can also omit an unused named return before the
     # changed input. Keep the first mismatch and show the prior as well.
+    current_ver = pkgversion(@__MODULE__)
     if exported
         prior = startswith("component prior input: ")
         stored, current = filter(prior, fitted), filter(prior, replay)
@@ -1662,24 +1739,58 @@ function _rk_check_replay_program(fitted::Vector{String}, replay::Vector{String}
                 "  replay: $(get(current, j, "(none)"))\n"
         end
         if length(stored) < length(current)
-            error("$prefix: the saved program lacks a component prior input. " *
+            summary = current_ver === nothing ?
+                "The saved fit lacks a component prior input required by this version and must be exported again." :
+                "The saved fit lacks a component prior input required by BayesianRegressionModels $current_ver and must be exported again."
+            message = "$prefix: the saved program lacks a component prior input. " *
                 "BRM cannot verify the prior from the new data. " * difference *
                 "Export the state again from the original fit with this version " *
-                "(`brm_fitted_state`), or refit if that fit is unavailable.")
+                "(`brm_fitted_state`), or refit if that fit is unavailable."
+            _brm_replay_error(:version_mismatch, summary, message;
+                fitted=fitted_line, replay=replay_line, detail=chomp(difference), state_version)
         end
+        code_same = filter(!_rk_is_program_input_line, fitted) ==
+                    filter(!_rk_is_program_input_line, replay)
+        inputs_only_values = code_same &&
+            map(_rk_program_input_key, filter(_rk_is_program_input_line, fitted)) ==
+            map(_rk_program_input_key, filter(_rk_is_program_input_line, replay))
+        same_version = state_version !== nothing && current_ver !== nothing &&
+                       state_version == current_ver
+        other_version = state_version !== nothing && current_ver !== nothing &&
+                        state_version != current_ver
+        reason, summary = if inputs_only_values
+            (:data_mismatch,
+             "The new data changes a prior or generated input of the fitted model, so its preprocessing cannot be frozen.")
+        elseif same_version
+            (:data_mismatch,
+             "The new data changes the fitted RK program, so its preprocessing cannot be frozen.")
+        elseif other_version
+            (:version_mismatch,
+             "The fitted state was exported by BayesianRegressionModels $state_version and cannot be replayed by this version ($current_ver).")
+        else
+            (:program_mismatch,
+             current_ver === nothing ?
+                 "The new data changes the fitted RK program, or the fitted state was exported by another BayesianRegressionModels version." :
+                 "The new data changes the fitted RK program, or the fitted state was exported by another BayesianRegressionModels version than this one ($current_ver).")
+        end
+        message = "$prefix: the new data changes the fitted RK program, or the " *
+            "fitted state was exported by a BayesianRegressionModels version that emits " *
+            "this model differently from this one ($current_ver), so its " *
+            "preprocessing cannot be frozen. " * difference *
+            "Check that the new data keeps the fitted levels and column types. If it " *
+            "does, export the state again from the fit with this version (`brm_fitted_state`). " *
+            "If CHANGELOG.md asks to refit this model since the version that fitted it, refit " *
+            "it instead: the fit's draws are of another model."
+        _brm_replay_error(reason, summary, message;
+            fitted=fitted_line, replay=replay_line, detail=chomp(difference), state_version)
     end
-    exported && error("$prefix: the new data changes the fitted RK program, or the " *
-        "fitted state was exported by a BayesianRegressionModels version that emits " *
-        "this model differently from this one ($(pkgversion(@__MODULE__))), so its " *
-        "preprocessing cannot be frozen. " * difference *
-        "Check that the new data keeps the fitted levels and column types. If it " *
-        "does, export the state again from the fit with this version (`brm_fitted_state`). " *
-        "If CHANGELOG.md asks to refit this model since the version that fitted it, refit " *
-        "it instead: the fit's draws are of another model.")
-    error("$prefix: the new data changes the fitted RK program, so its " *
+    summary = "The new data changes the fitted RK program, so its preprocessing cannot be frozen."
+    message = "$prefix: the new data changes the fitted RK program, so its " *
         "preprocessing cannot be frozen. " * difference *
         "Check that the new data keeps the fitted levels and column types, or " *
-        "rebuild with `freeze_constants=false`.")
+        "rebuild with `freeze_constants=false`."
+    _brm_replay_error(:data_mismatch, summary, message;
+        fitted=fitted_line, replay=replay_line, detail=chomp(difference), state_version)
 end
 
 """

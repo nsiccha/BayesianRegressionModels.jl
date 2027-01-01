@@ -62,6 +62,7 @@ BRMNLMEModel
 BRMNLMEUnitProblem
 BRMNLMEView
 BRMNLMEViewError
+BRMReplayError
 BRMSMCCarriedReference
 BRMSMCFit
 BRMSMCWindowFit

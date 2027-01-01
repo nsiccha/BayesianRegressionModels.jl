@@ -223,7 +223,10 @@ end
         @test converted.fit_inputs == current.fit_inputs
         @test converted.fitted_reads == current.fitted_reads
         @test converted.fit_twins == current.fit_twins
-        @test keys(converted.fits) == keys(current.fits)
+        @test Set(k for k in keys(converted.fits) if first(k) !== :brm_version) ==
+              Set(k for k in keys(current.fits) if first(k) !== :brm_version)
+        @test BRM._rk_fitted_state_version(converted) === nothing
+        @test BRM._rk_fitted_state_version(current) == pkgversion(BRM)
         # The fit's density at a draw, on the training rows and from the state alone.
         u = collect(range(-0.2, 0.3; length=length(current.coordinates)))
         @test same_value(density(replay, u), density(fit, u))
@@ -234,6 +237,7 @@ end
         # It exports again as this BRM's state.
         again = brm_fitted_state(replay)
         @test again.program == current.program
+        @test BRM._rk_fitted_state_version(again) == pkgversion(BRM)
         @test all(key -> same_value(again.fitted.values[key], current.fitted.values[key]),
             keys(current.fitted.values))
     end

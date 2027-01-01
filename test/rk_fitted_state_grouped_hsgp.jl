@@ -231,10 +231,14 @@ end
             @test occursin(before, changed.program[k])
             changed.program[k] = replace(changed.program[k], before => after; count=1)
             e = refusal(() -> RKBRMI(build(design), changed))
-            @test e isa ErrorException
-            @test occursin("changes the fitted RK program", e.msg)
-            @test occursin("fitted: " * first(split(changed.program[k], '\n')), e.msg)
-            @test !occursin("stan_add(x, y)", e.msg)
+            @test e isa BRMReplayError
+            @test e.reason === :program_mismatch
+            @test e.state_version === nothing
+            @test e.current_version == pkgversion(BRM)
+            @test !occursin("fitted:", e.summary)
+            @test occursin("changes the fitted RK program", e.message)
+            @test occursin("fitted: " * first(split(changed.program[k], '\n')), e.message)
+            @test !occursin("stan_add(x, y)", e.message)
         end
     end
 
@@ -301,9 +305,13 @@ end
         changed.program[k] = replace(changed.program[k], "Normal.(" => "Cauchy.("; count=1)
         @test changed.program[k] != old.program[k]
         e = refusal(() -> RKBRMI(readings(design), changed))
-        @test e isa ErrorException
-        @test occursin("changes the fitted RK program", e.msg)
-        @test occursin("fitted: " * first(split(changed.program[k], '\n')), e.msg)
-        @test !occursin("brm_grouped_hsgp(", e.msg)
+        @test e isa BRMReplayError
+        @test e.reason === :program_mismatch
+        @test e.state_version === nothing
+        @test e.current_version == pkgversion(BRM)
+        @test !occursin("fitted:", e.summary)
+        @test occursin("changes the fitted RK program", e.message)
+        @test occursin("fitted: " * first(split(changed.program[k], '\n')), e.message)
+        @test !occursin("brm_grouped_hsgp(", e.message)
     end
 end

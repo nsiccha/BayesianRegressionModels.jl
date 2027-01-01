@@ -12,6 +12,23 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.205
+
+- Export `BRMReplayError <: Exception` for stored-state (`RKBRMI(builder(design), state)`)
+  and live `reprocess(rk, new_data)` compatibility refusals (unsupported format, different
+  model declaration, missing component prior input, program mismatch, prior/generated input
+  change, older smooth-term conversion failure, missing older-state metadata, and
+  coordinate order/set mismatch). The exception separates a machine-readable `reason`
+  (`:version_mismatch`, `:program_mismatch`, `:data_mismatch`, or `:model_mismatch`), a
+  one-sentence plain `summary` without model or program text, the first differing `fitted`
+  and `replay` lines, the full technical `detail` block for logs, `current_version`,
+  `state_version`, and the full REPL `message` printed unchanged by `Base.showerror`.
+- `brm_fitted_state` now records `pkgversion(BayesianRegressionModels)` inside format-2
+  `BRMFittedState.fits` (`(:brm_version, :export)`) without changing the struct layout, so
+  existing serialized format-2 states continue to deserialize cleanly while newly exported
+  states populate `state_version` and let `BRMReplayError` distinguish version mismatches
+  from design-data changes.
+
 ## 0.3.204
 
 - On both backends, `brm_description` prints a long categorical term as one
