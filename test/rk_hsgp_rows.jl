@@ -57,6 +57,51 @@ using ReactiveKernelsCpp
     end
 end
 
+@testset "Shifted, masked and projected HSGP bases keep one row per distinct input" begin
+    # Each basis takes steps between its rows and the product with the weights.
+    # RK 0.2.522 keeps equal rows together through them (snag anchored-hsgp-ba-a0d4dff0).
+    joined = pkgversion(ReactiveKernels) >= v"0.2.522"
+    data = (; x=[0.5, -1.0, 0.0, 0.5, 2.0, -1.0, 0.5, 0.0, 2.0, 0.5],
+        g=[1, 2, 1, 2, 1, 1, 1, 2, 2, 1], used=[1.0, 1, 1, 0, 1, 1, 1, 0, 1, 0],
+        y=sin.(1:10), k=5)
+    # The columns that decide whether two rows of the basis are equal.
+    cases = [
+        ("anchor", (:x,), @brm begin
+            eta ~ 0 + hsgp(x; k=k, anchor=0.0)
+            y .~ Normal.(eta, 1.0)
+        end),
+        ("anchor, clamped, by group", (:x,), @brm begin
+            eta ~ 0 + hsgp(x; k=k, anchor=0.0, extrapolate=:clamp, by=g)
+            y .~ Normal.(eta, 1.0)
+        end),
+        ("mask and anchor", (:x, :used), @brm begin
+            eta ~ 0 + hsgp(x; k=k, rows=used, anchor=0.0)
+            y .~ Normal.(eta, 1.0)
+        end),
+        ("without the mean", (:x,), @brm begin
+            eta ~ 0 + hsgp(x; k=k, orthogonal_to=:intercept)
+            y .~ Normal.(eta, 1.0)
+        end),
+        ("without the line", (:x,), @brm begin
+            eta ~ 0 + hsgp(x; k=k, orthogonal_to=:linear)
+            y .~ Normal.(eta, 1.0)
+        end),
+    ]
+    @testset "$name" for (name, columns, model) in cases
+        rk = RKBRMI(model(data))
+        derived = Base.invokelatest(prepare(entry_kernel(rk; want=:data)), data)
+        n = joined ? length(unique(zip(getproperty.(Ref(data), columns)...))) : length(data.x)
+        @test [size(a) for a in values(derived) if a isa AbstractMatrix && size(a, 2) == data.k] == [(n, data.k)]
+        u = collect(range(-0.3, 0.4; length=rk.model.layout.total))
+        inputs = merge(data, derived)
+        for want in ((:eta,), :sampler)
+            expected = Base.invokelatest(prepare_query(rk.model, rk_bound_plan(rk), want), u)
+            entry = prepare(entry_kernel(rk; want=want isa Tuple ? only(want) : want))
+            @test Base.invokelatest(entry, u, inputs) ≈ expected rtol=1e-12 atol=1e-12
+        end
+    end
+end
+
 @testset "Grouped HSGP projections count repeated training rows" begin
     centered = @brm begin
         mu ~ 0 + hsgp(x, z; k=(kx, kz), by=g, orthogonal_to=:intercept)
