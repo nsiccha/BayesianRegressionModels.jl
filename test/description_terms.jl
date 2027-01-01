@@ -176,6 +176,106 @@ end
     @test occursin("Intercept", predictor_equation(stan_report(added)))
 end
 
+@testset "factor sums list the fitted levels in coefficient order" begin
+    data = (; month=collect(1:12), x=collect(1.0:12.0), y=zeros(12),
+        g=repeat(["b", "c", "a"], 4),
+        shade=repeat(["red", "green", "white", "a_b", "blue", "rose"], 2))
+    mixed = @brm data begin
+        mu ~ 1 + factor(month) + factor(g)
+        y .~ Normal.(mu, 1.0)
+    end
+    reference = @brm data begin
+        mu ~ 1 + factor(shade; ref="green")
+        y .~ Normal.(mu, 1.0)
+    end
+    cells = @brm data begin
+        mu ~ 0 + shade
+        y .~ Normal.(mu, 1.0)
+    end
+    treatment = @brm data begin
+        mu ~ 1 + shade
+        y .~ Normal.(mu, 1.0)
+    end
+    interaction = @brm data begin
+        mu ~ 1 + x & factor(month)
+        y .~ Normal.(mu, 1.0)
+    end
+    repeated = @brm data begin
+        mu ~ 1 + factor(month) + factor(month; ref=3)
+        y .~ Normal.(mu, 1.0)
+    end
+    bare_and_explicit = @brm data begin
+        mu ~ 1 + shade + factor(shade; ref="green")
+        y .~ Normal.(mu, 1.0)
+    end
+    for (model, name, levels, ref) in (
+            (mixed, :month, 2:12, 1),
+            (reference, :shade, ["blue", "a_b", "red", "rose", "white"], "green"),
+            (treatment, :shade, ["blue", "green", "red", "rose", "white"], "a_b"),
+            (cells, :shade, ["a_b", "blue", "green", "red", "rose", "white"], nothing))
+        for backend in (SBBRMI(model; mod=@__MODULE__, total_groups=()), RKBRMI(model))
+            for locale in (:en, :de)
+                r = brm_description(backend; texts=description_texts(locale))
+                @test r.complete
+                equation = predictor_equation(r)
+                @test occursin("\\sum_{\\ell}\\beta_{mu,$name=\\ell}\\,\\mathbf 1\\{\\mathrm{$name}=\\ell\\}", equation)
+                @test count(raw"\sum", equation) == 1
+                @test maximum(length, split(equation, '\n')) <= 160
+                section = only(s for s in r.sections if equation in s.equations)
+                listed = join(("`$level`" for level in levels), ", ")
+                prefix = locale === :en ? "The sum for `$name`" : "Die Summe für `$name`"
+                note = only(p for p in section.prose if startswith(p, prefix))
+                @test occursin(listed, note)
+                if isnothing(ref)
+                    @test endswith(note, listed * ".")
+                    @test !occursin("Intercept", equation)
+                else
+                    @test endswith(note, locale === :en ? "The reference level is `$ref`." :
+                        "Die Referenzstufe ist `$ref`.")
+                end
+                if backend isa SBBRMI && (model === cells || model === treatment)
+                    # The bare string column's design coefficients keep their addresses.
+                    ids = [p.id for p in r.priors]
+                    positions = isnothing(ref) ? (1:6) : (2:6)
+                    @test all(i -> (:population, :mu, Symbol("shade_lvl_", i)) in ids, positions)
+                else
+                    priors = [p for p in r.priors if get(p.source, :predictor, nothing) === name]
+                    @test [p.source.level for p in priors] == collect(levels)
+                    @test all(p -> p.source.reference == ref, priors)
+                end
+                @test occursin(note * "\n\n\$\$\n" * equation, brm_description_markdown(r))
+                if name === :month
+                    @test occursin(raw"\beta_{mu,g=b}\,\mathbf 1\{\mathrm{g}=\text{b}\} + \beta_{mu,g=c}\,\mathbf 1\{\mathrm{g}=\text{c}\}", equation)
+                end
+            end
+        end
+    end
+    for describe in (stan_report, rk_report)
+        r = describe(interaction)
+        rows = split(predictor_equation(r), '\n')
+        @test length(rows) == 13
+        @test all(row -> count(raw"\mathbf1", row) == 1, rows[2:end])
+        @test isempty(sentence(r, "The sum for"))
+
+        r = describe(repeated)
+        eq = predictor_equation(r)
+        @test occursin(raw"\sum_{\ell}\beta_{mu,month=\ell}", eq)
+        @test occursin(raw"\sum_{\ell}\beta_{mu,month\_\_ref\_3=\ell}", eq)
+        @test count(raw"\mathrm{month}=\ell", eq) == 2
+        notes = sentence(r, "The sum for")
+        @test length(notes) == 2
+        @test startswith(notes[1], "The sum for `month` runs over levels `2`, `3`, `4`")
+        @test endswith(notes[1], "The reference level is `1`.")
+        @test startswith(notes[2], "The sum for `month__ref_3` runs over levels `2`, `1`, `4`")
+        @test endswith(notes[2], "The reference level is `3`.")
+
+        r = describe(bare_and_explicit)
+        @test count(raw"\sum", predictor_equation(r)) == 2
+        @test length(sentence(r, "The sum for `shade`")) == 1
+        @test endswith(only(sentence(r, "The sum for `shade__ref_green`")), "The reference level is `green`.")
+    end
+end
+
 @testset "an interaction names the level its column marks" begin
     # `ref="b"` moves b to the front, so beside x the remaining columns mark a and
     # c. Without x every level has a slope.

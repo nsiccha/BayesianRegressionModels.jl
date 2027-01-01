@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.203
+
+- On both backends, `brm_description` prints a long categorical term as one
+  sum when writing out its coefficients would take more than 160 LaTeX
+  characters. The predictor text lists the levels in coefficient order and
+  identifies the reference level when there is one. Two terms using the same
+  column with different references now show their own coefficients. Short
+  factors, interactions and the prior table keep their layout. To customize the text,
+  use `factor_levels` or `factor_levels_reference` in `description_texts`.
+
 ## 0.3.202
 
 Several of these repairs change results that earlier versions gave without a message.

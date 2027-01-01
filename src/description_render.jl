@@ -431,38 +431,90 @@ end
 _brmd_transformed_math(::typeof(zscale),c,x) = _brmd_scale_math(c,x,:zscale)
 _brmd_transformed_math(::typeof(standardize),c,x) = _brmd_scale_math(c,x,:standardize)
 
-_brmd_beta(c,label) = "\\beta_{" * _brmd_escape(c.provenance.owner) * "," * _brmd_escape(label) * "}"
-function _brmd_factor_math(c,name)
-    ps=filter(p -> first(_brmd_local_id(p))===:population && _brmd_local_id(p)[2]===c.provenance.owner &&
-                  get(p.source,:predictor,nothing)===name,c.priors)
-    isempty(ps) && return nothing
-    join((_brmd_beta(c,string(name)*"="*string(p.source.level)) *
-          "\\,\\mathbf 1\\{" * brm_description_symbol(c,name) * "=" *
-          brm_description_math(c,string(p.source.level)) * "\\}" for p in ps)," + ")
+const _BRMD_SUM_WIDTH = 160
+_brmd_beta(c,label; index="") =
+    "\\beta_{" * _brmd_escape(c.provenance.owner) * "," * _brmd_escape(label) * index * "}"
+
+# Separate Markdown code spans keep punctuation literal and let the list wrap.
+function _brmd_level_markdown(level)
+    s=string(level)
+    isempty(s) && return "`\"\"`"
+    occursin('`',s) || return "`"*s*"`"
+    fence=repeat("`",1+maximum(length(m.match) for m in eachmatch(r"`+",s)))
+    fence*" "*s*" "*fence
 end
-_brmd_term_math(c,x::Integer) = x==1 ? _brmd_beta(c,:Intercept) : string(x)
-_brmd_term_math(c,x::Number) = _brmd_number(c,x)
-_brmd_term_math(c,x::BRMDescriptionReference) = something(_brmd_factor_math(c,x.name),
+
+# A factor is one addend. Keep the sum's domain beside the equation, in the
+# fitted order of the coefficients, even when the reference was moved.
+function _brmd_factor_math(c,name,prose; ref=nothing)
+    ps=BRMPriorDescription[p for p in c.priors if first(_brmd_local_id(p))===:population &&
+        _brmd_local_id(p)[2]===c.provenance.owner && get(p.source,:predictor,nothing)===name]
+    isempty(ps) && return nothing
+    # Two terms may use the same column at different references. Their fitted
+    # block names distinguish the coefficients, but both indicators read name.
+    block(p)=_brmd_local_id(p)[3]
+    label=name
+    columns=c.provenance.design_columns
+    in_design=!isnothing(columns) && any(col -> _brmd_design_factor(col) && col.source===name,columns)
+    # A bare string term may already be in the design while a releveled
+    # factor on that same column has its own block of priors.
+    in_design && isnothing(ref) && return nothing
+    if in_design || !allequal(block(p) for p in ps)
+        if !isnothing(ref)
+            # Cell means keep the requested level first and omit no level.
+            i=findfirst(p -> last(_brmd_local_id(p))==1 &&
+                something(p.source.reference,p.source.level)==ref,ps)
+            isnothing(i) && return nothing
+            label=block(ps[i])
+        end
+        filter!(p -> block(p)===label,ps)
+        isempty(ps) && return nothing
+    end
+    expanded=String[]
+    width=0
+    for p in ps
+        level=string(p.source.level)
+        piece=_brmd_factor_indicator(c,name,label,_brmd_escape(level),brm_description_math(c,level))
+        width+=length(piece)+(isempty(expanded) ? 0 : length(" + "))
+        width>_BRMD_SUM_WIDTH && break
+        push!(expanded,piece)
+    end
+    width<=_BRMD_SUM_WIDTH && return join(expanded," + ")
+
+    _brmd_factor_sum(c,name,label,(p.source.level for p in ps),first(ps).source.reference,prose)
+end
+_brmd_factor_indicator(c,name,label,index,value) =
+    _brmd_beta(c,label;index="="*index)*"\\,\\mathbf 1\\{"*brm_description_symbol(c,name)*"="*value*"\\}"
+function _brmd_factor_sum(c,name,label,values,reference,prose)
+    levels=join((_brmd_level_markdown(v) for v in values),", ")
+    push!(prose,isnothing(reference) ?
+        _brmd_text(c,:factor_levels;name=label,levels) :
+        _brmd_text(c,:factor_levels_reference;name=label,levels,reference=_brmd_level_markdown(reference)))
+    "\\sum_{\\ell}"*_brmd_factor_indicator(c,name,label,"\\ell","\\ell")
+end
+_brmd_term_math(c,x::Integer,prose) = x==1 ? _brmd_beta(c,:Intercept) : string(x)
+_brmd_term_math(c,x::Number,prose) = _brmd_number(c,x)
+_brmd_term_math(c,x::BRMDescriptionReference,prose) = something(_brmd_factor_math(c,x.name,prose),
     _brmd_beta(c,x.name)*"\\,"*brm_description_math(c,x))
-_brmd_term_math(c,x) = brm_description_math(c,x)
-_brmd_term_math(c,x::BRMDescriptionComponent) = _brmd_term_call_math(x.callable,c,x)
+_brmd_term_math(c,x,prose) = brm_description_math(c,x)
+_brmd_term_math(c,x::BRMDescriptionComponent,prose) = _brmd_term_call_math(x.callable,c,x,prose)
 # A direct term (`_sb_is_direct_term`) enters the predictor without a coefficient.
-_brmd_term_call_math(f,c,x) = _sb_is_direct_term(f) ? brm_description_math(c,x) :
+_brmd_term_call_math(f,c,x,prose) = _sb_is_direct_term(f) ? brm_description_math(c,x) :
     _brmd_beta(c,_brmd_callable_name(x.callable))*"\\,"*_brmd_covariate_math(c,x)
-_brmd_term_call_math(::typeof(+),c,x) = join((_brmd_term_math(c,a) for a in x.arguments)," + ")
-_brmd_term_call_math(::typeof(-),c,x) = join((_brmd_term_math(c,a) for a in x.arguments)," - ")
-_brmd_term_call_math(::typeof(offset),c,x) = _brmd_covariate_math(c,only(x.arguments))
-_brmd_term_call_math(::typeof(&),c,x) = _brmd_beta(c,:interaction)*"\\," *
+_brmd_term_call_math(::typeof(+),c,x,prose) = join((_brmd_term_math(c,a,prose) for a in x.arguments)," + ")
+_brmd_term_call_math(::typeof(-),c,x,prose) = join((_brmd_term_math(c,a,prose) for a in x.arguments)," - ")
+_brmd_term_call_math(::typeof(offset),c,x,prose) = _brmd_covariate_math(c,only(x.arguments))
+_brmd_term_call_math(::typeof(&),c,x,prose) = _brmd_beta(c,:interaction)*"\\," *
     join((_brmd_covariate_math(c,a) for a in x.arguments),"\\,")
-function _brmd_term_call_math(::typeof(factor),c,x)
+function _brmd_term_call_math(::typeof(factor),c,x,prose)
     a=only(x.arguments)
     a isa BRMDescriptionReference || return brm_description_math(c,x)
-    something(_brmd_factor_math(c,a.name),"0")
+    something(_brmd_factor_math(c,a.name,prose;ref=get(x.keywords,:ref,nothing)),"0")
 end
 for f in (me,mi,mo,ar,interval_censored)
-    @eval _brmd_term_call_math(::$(typeof(f)),c,x) = brm_description_math(c,x)
+    @eval _brmd_term_call_math(::$(typeof(f)),c,x,prose) = brm_description_math(c,x)
 end
-_brmd_term_call_math(::typeof(kernel),c,x) = _brmd_kernel_math(c,x)
+_brmd_term_call_math(::typeof(kernel),c,x,prose) = _brmd_kernel_math(c,x)
 function _brmd_kernel_math(c,x)
     "\\mathcal K_{"*_brmd_escape(x.provenance.owner)*",g_j}"
 end
@@ -482,8 +534,8 @@ function _brmd_group_term_math(c,x)
         "\\mathbf z_{"*_brmd_escape(c.provenance.owner)*","*_brmd_block_math(c,g.id)*",j}^{\\mathsf T}\\mathbf b_{"*
         _brmd_block_math(c,g.id)*(membership ? ",g_{jm}}" : ",g_j}") for g in blocks)," + ")
 end
-_brmd_term_call_math(::typeof(|),c,x) = _brmd_group_term_math(c,x)
-_brmd_term_call_math(::typeof(doublepipe),c,x) = _brmd_group_term_math(c,x)
+_brmd_term_call_math(::typeof(|),c,x,prose) = _brmd_group_term_math(c,x)
+_brmd_term_call_math(::typeof(doublepipe),c,x,prose) = _brmd_group_term_math(c,x)
 
 # Built-in semantic coverage is explicit. Unknown callable identities stay gaps.
 _brmd_builtin_call(_f,c) = begin
@@ -1068,7 +1120,7 @@ end
 # fitted values are clipped, and these relations never cover a scientific child.
 function _brmd_sum_equation(lhs,terms)
     body=isempty(terms) ? "0" : join(terms," + ")
-    length(lhs*body)<=160 && return lhs*"="*body
+    length(lhs*body)<=_BRMD_SUM_WIDTH && return lhs*"="*body
     rows=(lhs*"&="*first(terms),("&\\quad + "*t for t in terms[2:end])...)
     "\\begin{aligned}"*join(rows,"\\\\\n")*"\\end{aligned}"
 end
@@ -1094,8 +1146,8 @@ function _brmd_distribution_equation(c,lhs,rhs)
         _brmd_law(rhs.callable)===nothing || return ordinary
     _brmd_call_equation(c,lhs,rhs,"\\sim")
 end
-_brmd_population_addends(c,x)=x isa BRMDescriptionComponent && x.callable===(+) ?
-    Tuple(t for a in x.arguments for t in _brmd_population_addends(c,a)) : (_brmd_term_math(c,x),)
+_brmd_population_addends(c,x,prose)=x isa BRMDescriptionComponent && x.callable===(+) ?
+    Tuple(t for a in x.arguments for t in _brmd_population_addends(c,a,prose)) : (_brmd_term_math(c,x,prose),)
 function _brmd_builtin_kind(::Val{:predictor},c)
     lhs,rhs=c.arguments
     # A `@plate` cell's statements and collected value are its own description.
@@ -1104,25 +1156,58 @@ function _brmd_builtin_kind(::Val{:predictor},c)
     columns=c.provenance.design_columns
     definitions=String[]
     notation=NamedTuple[]
+    factor_prose=String[]
     if columns===nothing
-        body=_brmd_term_math(c,rhs)
-        hasintercept=occursin("Intercept",body)
-        terms=_brmd_population_addends(c,rhs)
+        terms=_brmd_population_addends(c,rhs,factor_prose)
+        hasintercept=any(t->occursin("Intercept",t),terms)
     else
         expanded=Tuple(_brmd_beta(c,col.label)*(col.label===:Intercept ? "" : "\\,"*_brmd_column_math(c,col)) for col in columns)
-        compact=length(join(expanded," + "))>160
-        fixed=Tuple(begin
-            coordinate=compact ? _brmd_prepared_coordinate(c,col,k,definitions,notation) : _brmd_column_math(c,col)
-            _brmd_beta(c,col.label)*(col.label===:Intercept ? "" : "\\,"*coordinate)
-        end for (k,col) in enumerate(columns))
-        extras=_brmd_extra_terms(c,rhs)
+        fixed=length(join(expanded," + "))<=_BRMD_SUM_WIDTH ? expanded :
+            _brmd_compact_design(c,columns,expanded,definitions,notation,factor_prose)
+        extras=_brmd_extra_terms(c,rhs,factor_prose)
         terms=(fixed...,extras...)
         hasintercept=any(col->col.label===:Intercept,columns)
     end
     equation=_brmd_sum_equation(brm_description_math(c,lhs),terms)
     prose=_brmd_text(c,:predictor;owner=c.provenance.owner)*" "*
         _brmd_text(c,hasintercept ? :population_intercept : :no_population_intercept)
-    BRMDescriptionFragment(prose=(prose,),equations=(equation,definitions...),notation=Tuple(notation),covers=(c.id,))
+    BRMDescriptionFragment(prose=(prose,factor_prose...),equations=(equation,definitions...),notation=Tuple(notation),covers=(c.id,))
+end
+
+# A bare string column on Stan uses adjacent design indicators, with the
+# priors addressed by column. Only collect top-level indicators of one block.
+# An interaction's indicators are dependencies of its individual columns.
+_brmd_design_factor(col)=!isnothing(col.preprocess) && col.preprocess.kind===:population_factor_dummy
+function _brmd_compact_design(c,columns,expanded,definitions,notation,prose)
+    terms=String[]
+    k=1
+    while k<=length(columns)
+        col=columns[k]
+        if _brmd_design_factor(col)
+            j=k
+            while j<length(columns) && _brmd_design_factor(columns[j+1]) &&
+                    columns[j+1].effect_block===col.effect_block
+                j+=1
+            end
+            if length(join(expanded[k:j]," + "))>_BRMD_SUM_WIDTH
+                reference=col.label in col.effect_addresses ? nothing : _brmd_design_level(col,1)
+                values=(_brmd_design_level(columns[i]) for i in k:j)
+                push!(terms,_brmd_factor_sum(c,col.source,col.effect_block,values,reference,prose))
+            else
+                append!(terms,expanded[k:j])
+            end
+            k=j+1
+        else
+            coordinate=_brmd_prepared_coordinate(c,col,k,definitions,notation)
+            push!(terms,_brmd_beta(c,col.label)*(col.label===:Intercept ? "" : "\\,"*coordinate))
+            k+=1
+        end
+    end
+    terms
+end
+function _brmd_design_level(column,level=column.preprocess.const_.level)
+    k=column.preprocess.const_
+    haskey(k,:ref) ? _brm_factor_level_value(k,level) : k.levels[level]
 end
 
 function _brmd_prepared_coordinate(c,column,k,definitions,notation)
@@ -1168,8 +1253,7 @@ function _brmd_column_math(c,column)
         end
         return join(operands,"\\,")
     elseif p.kind in (:population_factor_dummy,:ranef_factor_dummy)
-        k=p.const_
-        level=haskey(k,:ref) ? _brm_factor_level_value(k,k.level) : k.levels[k.level]
+        level=_brmd_design_level(column)
         return "\\mathbf1\\{"*brm_description_symbol(c,column.source)*"="*brm_description_math(c,level)*"\\}"
     elseif p.kind===:center
         return "("*brm_description_math(c,p.raw_ref)*"-"*_brmd_number(c,p.const_)*")"
@@ -1186,15 +1270,15 @@ function _brmd_column_math(c,column)
     end
     "X_{"*_brmd_escape(column.label)*",j}"
 end
-_brmd_extra_terms(_c,_x)=()
-function _brmd_extra_terms(c,x::BRMDescriptionReference)
-    factor=_brmd_factor_math(c,x.name)
+_brmd_extra_terms(_c,_x,_prose)=()
+function _brmd_extra_terms(c,x::BRMDescriptionReference,prose)
+    factor=_brmd_factor_math(c,x.name,prose)
     isnothing(factor) ? () : (factor,)
 end
-function _brmd_extra_terms(c,x::BRMDescriptionComponent)
-    x.callable===(+) && return Tuple(t for a in x.arguments for t in _brmd_extra_terms(c,a))
+function _brmd_extra_terms(c,x::BRMDescriptionComponent,prose)
+    x.callable===(+) && return Tuple(t for a in x.arguments for t in _brmd_extra_terms(c,a,prose))
     _sb_is_direct_term(x.callable) || x.callable in (|,doublepipe,factor,kernel) ?
-        (_brmd_term_math(c,x),) : ()
+        (_brmd_term_math(c,x,prose),) : ()
 end
 function _brmd_builtin_kind(::Val{:observation},c)
     lhs,rhs=c.arguments
