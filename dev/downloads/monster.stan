@@ -176,6 +176,7 @@ vector jbroadcasted_lognormal_lpdfs(
     real x3
 ) {
     int n = dims(x1)[1];
+    if (dims(x2)[1] != n) reject("dotted call: the containers have different lengths. f.(a, b) calls f once with each pair of elements, so a and b must have the same number of them.");
     vector[n] rv;
     for(i in 1:n) {
         rv[i] = lognormal_lpdfs(broadcasted_getindex(x1, i), broadcasted_getindex(x2, i), x3);
