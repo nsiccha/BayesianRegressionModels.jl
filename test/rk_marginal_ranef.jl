@@ -476,18 +476,20 @@ stan_parameters(brmi) = match(r"(?ms)^parameters \{(.*?)^\}",
     same_rk_stan_target(RKM.known_scales(RKM.WHOLE_OMIT_C), "known_scales")
 end
 
-# `brm_coordinate_transport` does not pair R2D2 blocks, omitted response or not, so
-# these coordinates are matched by name here. The allocation is a simplex, which
-# both backends sample under Stan's transform (ReactiveKernelsPPL 0.1.377 and
-# later), so its free coordinates pair by name too and the densities agree.
+# The coordinates are matched by name here, apart from `brm_coordinate_transport`,
+# which has to give the same map. The allocation is a simplex, which both backends
+# sample under Stan's transform (ReactiveKernelsPPL 0.1.377 and later), so its free
+# coordinates pair by name too and the densities agree.
 @stestset "an R2D2 block SBBRMI keeps whole has the same target on RK" begin
     for (name, builder) in (("r2d2_scales", RKM.r2d2_scales), ("r2d2_reference", RKM.r2d2_reference))
         brmi = builder(RKM.WHOLE_OMIT_C)
         K = length(rk_bucket(brmi).margins)
         @test K == 3
         rk, problem = consumer_problem(brmi; ad_backend=nothing)
-        stan = build_stan(SBBRMI(brmi; mod=RKM, total_groups=()), "marginal-ranef-" * name)
+        sb = SBBRMI(brmi; mod=RKM, total_groups=())
+        stan = build_stan(sb, "marginal-ranef-" * name)
         names = BridgeStan.param_unc_names(stan.model)
+        transport = brm_coordinate_transport(rk, sb, names)
         function stan_name(rk_name)
             z = match(r"^b_p_subject\.z\.(\d+)\.(\d+)$", rk_name)
             z === nothing || return "b_p_subject_z_flat.$((parse(Int, z[1]) - 1) * K + parse(Int, z[2]))"
@@ -504,6 +506,7 @@ end
         for u in (zeros(length(names)), collect(range(-0.43, 0.51; length=length(names))))
             stan_u = zeros(length(names))
             stan_u[Int.(positions)] = u
+            @test brm_rk_to_stan(transport, u) ≈ stan_u atol=1e-12
             @test LogDensityProblems.logdensity(problem, u) ≈
                 BridgeStan.log_density(stan.model, stan_u; propto=false, jacobian=true) atol=1e-10 rtol=1e-10
         end
