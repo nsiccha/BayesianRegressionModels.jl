@@ -484,6 +484,8 @@ function _brm_svi_check_preprocessing(rk, old::BRMFittedState, groups;
         # Which declared levels of a random slope's column the rows hold: the
         # programs, compared apart from this, name each level with a coefficient.
         first(key) === :observed_levels && continue
+        # Exporting BRM version metadata; not a fitted preprocessing transform.
+        first(key) === :brm_version && continue
         haskey(old.fits, key) && haskey(fits, key) &&
             isequal(old.fits[key], fits[key]) || throw(ArgumentError(
                 "$caller: preprocessing changed: fitted transform $(repr(key)) differs; $hint"))

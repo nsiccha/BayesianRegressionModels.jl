@@ -385,11 +385,11 @@ const LISTS_0_3_0 = (;
         # The comparison is of the whole program.
         other = replace.(program, "Normal.(f, 1.0)" => "Normal.(f, 2.0)")
         @test other != program
-        @test list_refusal(() -> RKBRMI(build(LIST_DATA), first(saved(build, other)))) isa ErrorException
+        @test list_refusal(() -> RKBRMI(build(LIST_DATA), first(saved(build, other)))) isa BRMReplayError
     end
     # 0.3.0 interleaved the two vectors, so the fit is another model's.
     old, _ = saved(joined_named, LISTS_0_3_0.joined_named)
     e = list_refusal(() -> RKBRMI(joined_named(LIST_DATA), old))
-    @test e isa ErrorException
-    @test occursin("export the state again from the fit", e.msg)
+    @test e isa BRMReplayError
+    @test occursin("export the state again from the fit", e.message)
 end

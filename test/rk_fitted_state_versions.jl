@@ -65,7 +65,7 @@
 # Run: julia --startup-file=no --project=test test/rk_fitted_state_versions.jl
 
 include(joinpath(@__DIR__, "fitting_packages.jl"))
-using Test, BayesianRegressionModels, Distributions, Statistics
+using Test, BayesianRegressionModels, Distributions, Serialization, Statistics
 using ReactiveKernels, ReactiveKernelsPPL
 const BRM = BayesianRegressionModels
 include(joinpath(@__DIR__, "testset_filter.jl"))
@@ -112,9 +112,18 @@ const CELL_LOOP = v"0.2.416"
 response_looped(statement) = startswith(statement,
     "statement: #= line 0 =# @plate(for i = eachindex(y)\n        y[i] .~ ")
 # A state as an earlier version exported it: this BRM's export with that
-# version's program.
-with_program(state, program) = BRM.BRMFittedState(map(f -> f === :program ? program :
-    getfield(state, f), fieldnames(BRM.BRMFittedState))...)
+# version's program and optional recorded exporting version (`nothing` for
+# states exported before version recording).
+function with_program(state, program; version::Union{Nothing,VersionNumber}=nothing)
+    fits = copy(state.fits)
+    if version === nothing
+        delete!(fits, BRM._BRM_FITTED_STATE_VERSION_KEY)
+    else
+        fits[BRM._BRM_FITTED_STATE_VERSION_KEY] = version
+    end
+    BRM.BRMFittedState(map(f -> f === :program ? program : f === :fits ? fits :
+        getfield(state, f), fieldnames(BRM.BRMFittedState))...)
+end
 # The rows of the subjects `labels` (renamed to `as`) of a grouped-read design.
 function subjects(data, labels; as=labels)
     rename = Dict(zip(labels, as))
@@ -208,10 +217,26 @@ end
             "statement: b_subject_tau = ", "statement: b_subject ~ brm_scaled_group_effects(",
             "overlay: b_subject.")
         e = refusal(() -> RKBRMI(build(data), with_program(state, program)))
-        @test e isa ErrorException
-        @test occursin("changes the fitted RK program, or the fitted state was exported by", e.msg)
-        @test occursin("fitted: definition: brm_group_effects(", e.msg)
-        @test occursin("asks to refit this model", e.msg)
+        @test e isa BRMReplayError
+        @test e.reason === :program_mismatch
+        @test e.state_version === nothing
+        @test e.current_version == pkgversion(BRM)
+        @test !occursin("definition:", e.summary)
+        @test startswith(e.fitted, "definition: brm_group_effects(")
+        @test startswith(e.replay, "definition: brm_scaled_group_effects(")
+        @test occursin("fitted: definition: brm_group_effects(", e.detail)
+        @test sprint(showerror, e) == e.message
+        @test occursin("changes the fitted RK program, or the fitted state was exported by", e.message)
+        @test occursin("fitted: definition: brm_group_effects(", e.message)
+        @test occursin("asks to refit this model", e.message)
+        # When the state records its exporting version, BRM classifies it as :version_mismatch.
+        ev = refusal(() -> RKBRMI(build(data), with_program(state, program; version)))
+        @test ev isa BRMReplayError
+        @test ev.reason === :version_mismatch
+        @test ev.state_version == version
+        @test ev.current_version == pkgversion(BRM)
+        @test occursin(string(version), ev.summary)
+        @test !occursin("definition:", ev.summary)
     end
     # Positive control: this BRM's own state of the model replays.
     @test brm_fitted_state(RKBRMI(build(data), state)).program == state.program
@@ -260,12 +285,14 @@ end
     earlier = BRM.BRMFittedState(map(f -> f === :program ? stored :
         f === :coordinates ? reverse(state.coordinates) : getfield(state, f),
         fieldnames(BRM.BRMFittedState))...)
-    message = try
-        RKBRMI(build(data), earlier)
-        ""
-    catch err
-        sprint(showerror, err)
-    end
+    err = refusal(() -> RKBRMI(build(data), earlier))
+    @test err isa BRMReplayError
+    @test err.reason === :version_mismatch
+    @test occursin("older statement order", err.summary)
+    @test err.fitted !== nothing && err.replay !== nothing
+    @test !isempty(err.detail)
+    message = sprint(showerror, err)
+    @test message == err.message
     @test occursin("coordinates in another order", message)
     @test occursin("order = $(collect(reverse(eachindex(state.coordinates))))", message)
     @test !occursin("resample_groups", message)
@@ -292,10 +319,13 @@ end
         # Without the rewrite it is refused, and the refusal names this BRM.
         e = refusal(() -> BRM._rk_check_replay_program(map(BRM._rk_unlocated_statement, old.program),
             state.program; prefix="RK data-free replay", exported=true))
-        @test e isa ErrorException
-        @test occursin("changes the fitted RK program, or the fitted state was exported by", e.msg)
-        @test occursin("($(pkgversion(BRM)))", e.msg)
-        @test occursin("export the state again from the fit", e.msg)
+        @test e isa BRMReplayError
+        @test e.reason === :program_mismatch
+        @test e.state_version === nothing
+        @test e.current_version == pkgversion(BRM)
+        @test occursin("changes the fitted RK program, or the fitted state was exported by", e.message)
+        @test occursin("($(pkgversion(BRM)))", e.message)
+        @test occursin("export the state again from the fit", e.message)
     end
 end
 
@@ -364,12 +394,160 @@ end
     program[k] *= " # another law"
     changed = with_program(state, program)
     e = refusal(() -> RKBRMI(build(data), changed))
-    @test e isa ErrorException
-    @test occursin("RK data-free replay: the new data changes the fitted RK program", e.msg)
-    @test occursin("# another law", e.msg)
-    @test occursin("BayesianRegressionModels version that emits this model differently from this one ($(pkgversion(BRM)))", e.msg)
-    # `reprocess` on the training fit keeps its own advice.
+    @test e isa BRMReplayError
+    @test e.reason === :program_mismatch
+    @test e.state_version === nothing
+    @test e.current_version == pkgversion(BRM)
+    @test !occursin("# another law", e.summary)
+    @test occursin("# another law", e.fitted)
+    @test occursin("# another law", e.detail)
+    @test sprint(showerror, e) == e.message
+    @test occursin("RK data-free replay: the new data changes the fitted RK program", e.message)
+    @test occursin("# another law", e.message)
+    @test occursin("BayesianRegressionModels version that emits this model differently from this one ($(pkgversion(BRM)))", e.message)
+    # `reprocess` on the training fit keeps its own advice and classifies as :data_mismatch.
     e = refusal(() -> BRM._rk_check_replay_program(["statement: a"], ["statement: b"]; prefix="RK reprocess"))
-    @test occursin("rebuild with `freeze_constants=false`", e.msg)
-    @test !occursin("exported by", e.msg)
+    @test e isa BRMReplayError
+    @test e.reason === :data_mismatch
+    @test e.state_version === nothing
+    @test e.fitted == "statement: a" && e.replay == "statement: b"
+    @test sprint(showerror, e) == e.message
+    @test occursin("rebuild with `freeze_constants=false`", e.message)
+    @test !occursin("exported by", e.message)
+end
+
+@stestset "BRMReplayError separates reason, summary, diff and versions" begin
+    build, data = VM.MODELS[:zscaled]
+    rk = backend(:zscaled)
+    state = brm_fitted_state(rk)
+    # Newly exported format-2 states record the exporting BRM version without changing
+    # the struct layout, and preserve it across Serialization.
+    @test state.fits[BRM._BRM_FITTED_STATE_VERSION_KEY] == pkgversion(BRM)
+    @test BRM._rk_fitted_state_version(state) == pkgversion(BRM)
+    io = IOBuffer()
+    serialize(io, state)
+    roundtripped = deserialize(seekstart(io))
+    @test BRM._rk_fitted_state_version(roundtripped) == pkgversion(BRM)
+    @test !occursin("1 planner fit", sprint(show, state)) ||
+        count(k -> first(k) !== :brm_version, keys(state.fits)) == 1
+
+    # 1. Unsupported format -> :version_mismatch, no pairwise diff.
+    old_fmt = BRM.BRMFittedState(map(f -> f === :format ? 1 : getfield(state, f),
+        fieldnames(BRM.BRMFittedState))...)
+    e_fmt = refusal(() -> RKBRMI(build(data), old_fmt))
+    @test e_fmt isa BRMReplayError
+    @test e_fmt.reason === :version_mismatch
+    @test e_fmt.fitted === nothing && e_fmt.replay === nothing && isempty(e_fmt.detail)
+    @test e_fmt.state_version == pkgversion(BRM)
+    @test e_fmt.current_version == pkgversion(BRM)
+    @test occursin("format 1", e_fmt.summary)
+    @test occursin("format-1 fitted state", sprint(showerror, e_fmt))
+
+    # 2. Different model declaration -> :model_mismatch, short summary without model text.
+    other_build, _ = VM.MODELS[:grouped]
+    e_mod = refusal(() -> RKBRMI(other_build(VM.MODELS[:grouped][2]), state))
+    @test e_mod isa BRMReplayError
+    @test e_mod.reason === :model_mismatch
+    @test e_mod.fitted == state.declaration
+    @test e_mod.replay !== nothing && e_mod.replay != e_mod.fitted
+    @test !occursin("zscale", e_mod.summary)
+    @test occursin("different model", e_mod.summary)
+    @test occursin("exported from another model", sprint(showerror, e_mod))
+
+    # 3. Missing component prior input -> :version_mismatch.
+    e_prior_missing = refusal(() -> BRM._rk_check_replay_program(
+        ["statement: a"], ["statement: a", "component prior input: m.x = 1.0"];
+        prefix="RK data-free replay", exported=true, state_version=nothing))
+    @test e_prior_missing isa BRMReplayError
+    @test e_prior_missing.reason === :version_mismatch
+    @test e_prior_missing.state_version === nothing
+    @test e_prior_missing.current_version == pkgversion(BRM)
+    @test occursin("component prior input", e_prior_missing.summary)
+    @test !occursin("First difference", e_prior_missing.summary)
+    @test occursin("saved program lacks a component prior input", sprint(showerror, e_prior_missing))
+
+    # 4. Value-only change in component prior input -> :data_mismatch even without state_version.
+    e_prior_val = refusal(() -> BRM._rk_check_replay_program(
+        ["statement: a", "component prior input: m.x = 1.0"],
+        ["statement: a", "component prior input: m.x = 2.0"];
+        prefix="RK data-free replay", exported=true, state_version=nothing))
+    @test e_prior_val isa BRMReplayError
+    @test e_prior_val.reason === :data_mismatch
+    @test e_prior_val.fitted == "component prior input: m.x = 1.0"
+    @test e_prior_val.replay == "component prior input: m.x = 2.0"
+    @test !occursin("m.x", e_prior_val.summary)
+
+    # 5. Same-version state with changed prior array input AND same-version state
+    #    whose emitted statement differs -> :data_mismatch; live reprocess throws
+    #    BRMReplayError(:data_mismatch) with state_version === nothing too.
+    extent_build = @brm begin
+        a ~ Normal(sum(axis), 1)
+        y .~ Normal.(x .+ a, 1)
+    end
+    train_ext = (; axis=[1.0, 2.0], x=[0.0, 1.0], y=[0.1, 0.3])
+    changed_ext = (; axis=[1.0, 3.0], x=[0.0, 1.0], y=[0.1, 0.3])
+    fit_ext = RKBRMI(extent_build(train_ext))
+    st_ext = brm_fitted_state(fit_ext)
+    e_same = refusal(() -> RKBRMI(extent_build(changed_ext), st_ext))
+    @test e_same isa BRMReplayError
+    @test e_same.reason === :data_mismatch
+    @test e_same.state_version == pkgversion(BRM)
+    @test e_same.current_version == pkgversion(BRM)
+    @test !occursin("Normal(", e_same.summary)
+    @test e_same.fitted !== nothing && e_same.replay !== nothing && e_same.fitted != e_same.replay
+    e_live = refusal(() -> reprocess(fit_ext, changed_ext))
+    @test e_live isa BRMReplayError
+    @test e_live.reason === :data_mismatch
+    @test e_live.state_version === nothing
+    @test e_live.current_version == pkgversion(BRM)
+    @test occursin("freeze_constants=false", sprint(showerror, e_live))
+    # Same-version state whose emitted code line itself differs -> :data_mismatch.
+    same_ver_prog = copy(state.program)
+    ks = findfirst(startswith("statement: "), same_ver_prog)
+    same_ver_prog[ks] *= " # same-version diff"
+    e_same_code = refusal(() -> RKBRMI(build(data), with_program(state, same_ver_prog; version=pkgversion(BRM))))
+    @test e_same_code isa BRMReplayError
+    @test e_same_code.reason === :data_mismatch
+    @test e_same_code.state_version == pkgversion(BRM)
+    @test e_same_code.current_version == pkgversion(BRM)
+    @test !occursin("# same-version diff", e_same_code.summary)
+    @test occursin("# same-version diff", e_same_code.fitted)
+
+    # 6. Named scalar prior input change -> :data_mismatch on both stored-state and live replay.
+    prior_build = @brm begin
+        sigma ~ Exponential(prior_scale)
+        mu ~ 1 + x
+        y .~ Normal.(mu, sigma)
+    end
+    pt = (; x=[-1.0, 0.0, 1.0], y=[0.1, 0.2, 0.3], prior_scale=1.5)
+    pc = merge(pt, (; prior_scale=3.0))
+    fit_p = RKBRMI(prior_build(pt))
+    st_p = brm_fitted_state(fit_p)
+    for (err, expected_sv) in ((refusal(() -> RKBRMI(prior_build(pc), st_p)), pkgversion(BRM)),
+                               (refusal(() -> reprocess(fit_p, pc)), nothing))
+        @test err isa BRMReplayError
+        @test err.reason === :data_mismatch
+        @test err.state_version == expected_sv
+        @test err.fitted == "prior input: prior_scale = 1.5"
+        @test err.replay == "prior input: prior_scale = 3.0"
+        @test !occursin("prior_scale", err.summary)
+    end
+
+    # 7. New data changing coordinate count -> :data_mismatch on both stored-state and live replay.
+    vec_build = @brm begin
+        z[1:n] .~ Normal.(0, 1)
+        y .~ Normal.(z[idx], 1)
+    end
+    vt = (; n=2, idx=[1, 2], y=[0.1, 0.2])
+    vc = (; n=3, idx=[1, 2, 3], y=[0.1, 0.2, 0.3])
+    fit_v = RKBRMI(vec_build(vt))
+    st_v = brm_fitted_state(fit_v)
+    for (err, expected_sv) in ((refusal(() -> RKBRMI(vec_build(vc), st_v)), pkgversion(BRM)),
+                               (refusal(() -> reprocess(fit_v, vc)), nothing))
+        @test err isa BRMReplayError
+        @test err.reason === :data_mismatch
+        @test err.state_version == expected_sv
+        @test occursin("fitted coordinates", err.summary)
+        @test occursin("2 fitted coordinates, 3 on the replay", err.detail)
+    end
 end

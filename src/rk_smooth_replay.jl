@@ -35,7 +35,8 @@ end
 # The current fitted basis of `term` from the three values the older program
 # (`older`, the term as `old`) held for it, in the layout
 # `_rk_ast_hsgp_basis_fit!` returns.
-function _rk_converted_hsgp_basis(values, old, term, older; prefix)
+function _rk_converted_hsgp_basis(values, old, term, older; prefix,
+        state_version::Union{Nothing,VersionNumber}=nothing)
     options = old.options
     reads(name) = rhs -> name !== nothing && name in _rk_source_symbols!(Set{Symbol}(), rhs)
     copies(input) = rhs -> Meta.isexpr(rhs, :call, 2) && rhs.args[1] === :copy &&
@@ -47,10 +48,18 @@ function _rk_converted_hsgp_basis(values, old, term, older; prefix)
         (reads(modes_name)(rhs) || reads(settings_name)(rhs)))
     held(name) = name === nothing ? nothing : get(values, name, nothing)
     modes, settings, fit = held(modes_name), held(settings_name), held(fit_name)
-    missing_value(what) = error("$prefix: the fitted state of the older program does " *
-        "not hold $what of `hsgp` term `$(options.id)`, so it cannot be read by this " *
-        "BayesianRegressionModels version ($(pkgversion(@__MODULE__))); export the " *
-        "state again from the fit with this version (`brm_fitted_state`)")
+    function missing_value(what)
+        current_ver = pkgversion(@__MODULE__)
+        summary = current_ver === nothing ?
+            "The fitted state was exported by an older version and lacks smooth-term values required by this version." :
+            "The fitted state was exported by an older version and lacks smooth-term values required by BayesianRegressionModels $current_ver."
+        message = "$prefix: the fitted state of the older program does " *
+            "not hold $what of `hsgp` term `$(options.id)`, so it cannot be read by this " *
+            "BayesianRegressionModels version ($current_ver); export the " *
+            "state again from the fit with this version (`brm_fitted_state`)"
+        _brm_replay_error(:version_mismatch, summary, message;
+            detail="missing $what of `hsgp` term `$(options.id)`", state_version)
+    end
     modes === nothing && missing_value("the basis counts")
     v = _rk_hsgp_variant(term)
     owned = Symbol[name for name in (modes_name, settings_name, fit_name) if name !== nothing]
@@ -193,7 +202,8 @@ function _rk_current_smooth_state(state, older_plan, older, plan, emitted, progr
             # A spatial × periodic term is written the same way, under the
             # same names, in both.
             get(term.options, :cov, :exp_quad) === :space_periodic && continue
-            basis, owned = _rk_converted_hsgp_basis(values, old, term, older; prefix)
+            basis, owned = _rk_converted_hsgp_basis(values, old, term, older; prefix,
+                state_version=_rk_fitted_state_version(state))
             foreach(name -> delete!(values, name), owned)
             name = _rk_older_definition(emitted, rhs -> Meta.isexpr(rhs, :call) &&
                 term.options.modes in rhs.args)
@@ -233,12 +243,22 @@ function _rk_current_smooth_state(state, older_plan, older, plan, emitted, progr
     end
     fit_inputs = Set{Symbol}(keys(twins))
     names, reads = _rk_fitted_value_names(emitted, plan, fit_inputs; prefix)
-    different(what, held, wanted) = error("$prefix: the fitted state was exported by a " *
-        "BayesianRegressionModels version that wrote smooth terms differently, and its " *
-        "$what do not convert to this version's ($(pkgversion(@__MODULE__))): it holds " *
-        "$(sort!(collect(setdiff(held, wanted)))) and lacks " *
-        "$(sort!(collect(setdiff(wanted, held)))). Export the state again from the fit " *
-        "with this version (`brm_fitted_state`).")
+    function different(what, held, wanted)
+        current_ver = pkgversion(@__MODULE__)
+        extra = sort!(collect(setdiff(held, wanted)))
+        lacked = sort!(collect(setdiff(wanted, held)))
+        summary = current_ver === nothing ?
+            "The fitted state was exported by an older version whose smooth terms do not convert to this version." :
+            "The fitted state was exported by an older version whose smooth terms do not convert to BayesianRegressionModels $current_ver."
+        detail = "$what: holds $extra, lacks $lacked"
+        message = "$prefix: the fitted state was exported by a " *
+            "BayesianRegressionModels version that wrote smooth terms differently, and its " *
+            "$what do not convert to this version's ($current_ver): it holds " *
+            "$extra and lacks $lacked. Export the state again from the fit " *
+            "with this version (`brm_fitted_state`)."
+        _brm_replay_error(:version_mismatch, summary, message; detail,
+            state_version=_rk_fitted_state_version(state))
+    end
     Set(keys(values)) == Set(names) || different("fitted values", keys(values), names)
     issubset(fit_inputs, keys(recorded)) ||
         different("fit-role inputs", keys(recorded), fit_inputs)

@@ -948,13 +948,28 @@ end
     @test all(name -> isequal(bound[name], replay[name]), keys(bound))
 
     # With a scalar read in the stored program, its frozen value is required.
-    @test_throws "fitted values do not convert" RKBRMI(build(design),
-        BRM._rk_with_fitted_program(old, smooth.program))
+    err_val = try
+        RKBRMI(build(design), BRM._rk_with_fitted_program(old, smooth.program))
+        nothing
+    catch e
+        e
+    end
+    @test err_val isa BRMReplayError
+    @test err_val.reason === :version_mismatch
+    @test occursin("fitted values do not convert", sprint(showerror, err_val))
     # The mixed constant still requires the training column's input record.
     incomplete = typeof(old.fitted)(old.fitted.values, without(old.fitted.inputs, :reference_fit))
     damaged = BRM.BRMFittedState((name === :fitted ? incomplete : getfield(old, name)
         for name in fieldnames(BRM.BRMFittedState))...)
-    @test_throws "fit-role inputs do not convert" RKBRMI(build(design), damaged)
+    err_inp = try
+        RKBRMI(build(design), damaged)
+        nothing
+    catch e
+        e
+    end
+    @test err_inp isa BRMReplayError
+    @test err_inp.reason === :version_mismatch
+    @test occursin("fit-role inputs do not convert", sprint(showerror, err_inp))
 end
 
 @stestset "a fitted transform may read a constant of a scalar" begin
