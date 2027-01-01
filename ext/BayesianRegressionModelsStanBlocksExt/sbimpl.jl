@@ -4021,11 +4021,12 @@ Base.@nospecializeinfer function _sb_build(@nospecialize(brmi::BRMI); mod::Modul
     _sb_prune_guard_inputs!(data, preproc, stmts)
     _sb_drop_shadowed_data!(data, preproc, stmts)
     # Drop leaked non-Stan data (raw `CategoricalVector`/string predictor columns
-    # collected as reprocess provenance). See `_sb_is_stan_data_value`. This also
+    # collected as reprocess provenance). See `_sb_stan_data_part`. This also
     # keeps `reprocess`'s pass-through (step 2) from re-leaking the raw column
     # into `new_data`, since it only passes through keys present in `sb.data`.
     for k in collect(keys(data))
-        _sb_is_stan_data_value(data[k]) || delete!(data, k)
+        part = _sb_stan_data_part(data[k])
+        part === nothing ? delete!(data, k) : (data[k] = part)
     end
     # A constant nothing reads never reaches the Stan data, so it has nothing
     # to replay either.
@@ -5110,8 +5111,11 @@ function _sb_reprocess(sb::SBBRMI, new_df, freeze_constants::Bool, resample_grou
                 # Externally derived non-vector data (StanBlocks' ragged
                 # `NamedTuple` carrier is the important case). Give the SLIC
                 # retrace the replay design's raw column; it re-makes the
-                # structured carrier, exactly as at the original emission.
-                new_data[k] = _brm_df_column(new_df, k)
+                # structured carrier, exactly as at the original emission. A record
+                # or a tuple is read as at the build.
+                column = _brm_df_column(new_df, k)
+                new_data[k] = column isa Union{Tuple,NamedTuple} ?
+                    something(_sb_stan_data_part(_brm_data_vec(k, column)), column) : column
             else
                 error(
                     "sbimpl: reprocess: data key `$k` (::$(typeof(v))) is a derived ",

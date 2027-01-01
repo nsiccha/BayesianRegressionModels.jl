@@ -424,9 +424,15 @@ _rk_extent_bindings(plan::_RKStructuralPlan) = Iterators.flatten((
 _rk_bound_column(value) = value
 _rk_bound_column(axis::_BRMCollectionAxis) = axis.positions
 _rk_bound_column(codes::_BRMMemberCodes) = codes.rows
+# RKPPL binds numbers and arrays. A tuple is read by position, as a list is.
+_rk_bound_column(value::Tuple) = collect(value)
 
 _rk_bind_source_column!(columns, name, value, plan, _lengths) =
     (columns[name] = _rk_bound_column(value); columns)
+_rk_bind_source_column!(_columns, name, ::NamedTuple, _plan, _lengths) =
+    error("RKBRMI: the model reads the data field `$name`, a record, which RKBRMI cannot bind. " *
+        "Give each part that the model reads as a data field of its own, or build the model " *
+        "with SBBRMI.")
 # A replay can leave a conditioned response unbound. An omitted response
 # at fit time is unconditioned. Neither supplies a value for other inputs.
 # A plate that takes only its length from the response's port needs no values:

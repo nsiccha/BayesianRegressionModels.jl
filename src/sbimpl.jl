@@ -1830,6 +1830,21 @@ end
 _sb_is_stan_data_value(::Any) = true
 _sb_is_stan_data_value(v::AbstractArray) =
     eltype(v) <: Real || eltype(v) <: AbstractArray
+# The part of a data value that Stan can hold, or `nothing`. A record keeps the fields that
+# Stan can hold, so `who.v` of `who = (; id=:p, v=[1.0, 2.0])` can be read. A tuple is read
+# by position and is kept whole.
+_sb_stan_data_part(v) = _sb_is_stan_data_value(v) ? v : nothing
+function _sb_stan_data_part(v::NamedTuple)
+    parts = map(_sb_stan_field_part, v)
+    kept = filter(name -> parts[name] !== nothing, keys(v))
+    isempty(kept) ? nothing : NamedTuple{kept}(parts)
+end
+function _sb_stan_data_part(v::Tuple)
+    parts = map(_sb_stan_field_part, v)
+    any(isnothing, parts) ? nothing : parts
+end
+_sb_stan_field_part(_) = nothing
+_sb_stan_field_part(v::Union{Real,AbstractArray,Tuple,NamedTuple}) = _sb_stan_data_part(v)
 
 # Stan reserved keywords. BRM names each emitted Stan `data` variable verbatim
 # after its DataFrame column (`keys(data)` below), so a column named `lower`,

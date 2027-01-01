@@ -23,6 +23,15 @@ instead of failing at run time.
   remainder.** Right before: a division with a decimal point, `1 / 8.0`, one with a column
   on either side, `k ./ 2`, one written in a `@plate` cell itself, and one in other priors.
   RKBRMI was not affected.
+- SBBRMI: a cell of a `@plate` reads the fields of a record in the data that mixes
+  numbers, vectors and other records, `num.z * sum(num.v)` with
+  `num = (; z=2.0, v=[1.0, 2.0])`. It stopped with "Could not find num in model", unless
+  the parts were all vectors or all numbers. The same holds for a tuple,
+  `pair[1] * sum(pair[2])`.
+  Fields that Stan cannot hold, such as a name or a text, stay out of the Stan data.
+- RKBRMI: a model that reads a record of the data stops with a message that names the data
+  field, and no longer with a `MethodError`. A tuple of numbers, `pair[1] * pair[2]`, or of
+  vectors can now be read, as one that mixes them could before.
 - SBBRMI: a printed model has a ternary as it was written, `(keep[t] ? a : b)`, and can be
   read back. It was printed as an `if` block, which a `@slic` body refuses.
 - **Breaking:** the lowest StanBlocks version is 0.2.175, which has the repair of divisions.
