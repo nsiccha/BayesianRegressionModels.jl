@@ -37,6 +37,8 @@ instead of failing at run time.
   mixes numbers and vectors can no longer be read by position, `num[1]`. Write a tuple.
 - SBBRMI: a printed model has a ternary as it was written, `(keep[t] ? a : b)`. It was
   printed as an `if` block, which a `@slic` body refuses.
+- SBBRMI: a list over true/false vectors in a cell, `sum([sum(x[m]) for m in keep])`. It
+  stopped with an error, as the notes of 0.3.202 say. StanBlocks 0.2.176 repairs it.
 - **Breaking:** the lowest StanBlocks version is 0.2.176, which includes the repair of divisions.
 
 ## 0.3.202

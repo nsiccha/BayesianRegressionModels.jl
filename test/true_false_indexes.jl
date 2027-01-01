@@ -303,6 +303,11 @@ const OTHERS = [
                 s[j] = s[j-1] + a * sum(x[keep[j]])
             end
         end)], :(s[3] + eta[i]), :([a * sum(sum(x[m]) for m in keep) + e for e in eta])),
+    # A list over the vectors, as a value of the cell and inside another list.
+    (:listed, [], :(a * sum([sum(x[m]) for m in keep]) + eta[i]),
+        :([a * sum(sum(x[m]) for m in keep) + e for e in eta])),
+    (:listed_of_cell, [:(found = [sum(t[i][m]) for m in pairs[i]])], :(a * found[1] + 2.0 * found[2]),
+        :([a * sum(t[i][pairs[i][1]]) + 2.0 * sum(t[i][pairs[i][2]]) for i in 1:3])),
     # A function that the model's author wrote for Stan.
     (:own_function, [], :(a * picked_sum(t[i], keep[i]) + picked_sum(x, mask)),
         :([a * sum(t[i][keep[i]]) + sum(x[mask]) for i in 1:3])),
@@ -430,9 +435,6 @@ refusal(f) = try f(); "" catch err; sprint(showerror, err) end
         @test occursin("true/false values", message(index_case(place, m, 1)))
     end
     @test occursin("true/false values", message(index_case(:called, :(W[i]), 1)))
-    # StanBlocks sizes what a cell holds outside the cell, where `m` has no name.
-    listed = other_case((:listed, [], :(a * sum([sum(x[m]) for m in keep]) + eta[i]), :(eta)), 1)
-    @test occursin("cell size", refusal(() -> StanBlocks.stan_code(stan_of([listed], d))))
 end
 
 # What a call makes of true/false values, as Julia's inference sees it.
