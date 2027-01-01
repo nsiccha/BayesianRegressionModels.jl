@@ -197,7 +197,7 @@ end
         y .~ Normal.(mu, 1.0)
     end
     interaction = @brm data begin
-        mu ~ 1 + x & factor(month)
+        mu ~ 1 + x & month
         y .~ Normal.(mu, 1.0)
     end
     repeated = @brm data begin
