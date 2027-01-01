@@ -4025,7 +4025,7 @@ Base.@nospecializeinfer function _sb_build(@nospecialize(brmi::BRMI); mod::Modul
     # keeps `reprocess`'s pass-through (step 2) from re-leaking the raw column
     # into `new_data`, since it only passes through keys present in `sb.data`.
     for k in collect(keys(data))
-        part = _sb_stan_data_part(data[k])
+        part = _sb_stan_data_part(data[k], k, stmts)
         part === nothing ? delete!(data, k) : (data[k] = part)
     end
     # A constant nothing reads never reaches the Stan data, so it has nothing
@@ -4361,7 +4361,8 @@ function Base.show(io::IO, x::_SBDisplayTernary)
     print(io, '(')
     for (part, after) in ((x.condition, " ? "), (x.yes, " : "), (x.no, ")"))
         # Parentheses keep `?` and `:` apart from a range or an assignment in a part.
-        enclosed = part isa Expr && !Meta.isexpr(part, (:call, :ref, :.))
+        enclosed = part isa Expr ? !Meta.isexpr(part, (:call, :ref, :.)) || first(part.args) === :(:) :
+            part isa Symbol && Base.isoperator(part)
         enclosed && print(io, '(')
         Base.show_unquoted(io, part)
         print(io, enclosed ? ")" : "", after)
@@ -5113,9 +5114,7 @@ function _sb_reprocess(sb::SBBRMI, new_df, freeze_constants::Bool, resample_grou
                 # retrace the replay design's raw column; it re-makes the
                 # structured carrier, exactly as at the original emission. A record
                 # or a tuple is read as at the build.
-                column = _brm_df_column(new_df, k)
-                new_data[k] = column isa Union{Tuple,NamedTuple} ?
-                    something(_sb_stan_data_part(_brm_data_vec(k, column)), column) : column
+                new_data[k] = _sb_replayed_record(k, _brm_df_column(new_df, k), v)
             else
                 error(
                     "sbimpl: reprocess: data key `$k` (::$(typeof(v))) is a derived ",

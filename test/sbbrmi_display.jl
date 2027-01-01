@@ -222,6 +222,12 @@ end
         @test occursin(" ? ", text)
         @test !occursin(r"\bif\b", last(split(text, "emitted @slic body:\n")))
     end
+    ext = Base.get_extension(BayesianRegressionModels, :BayesianRegressionModelsStanBlocksExt)
+    for written in (:(c ? a : b), :(c ? (1:2) : (2:3)), :(x[c ? (:) : 1]), :(c ? a : d ? b : -a),
+            :((c ? a : b) ? d : 2.0), :(c && d ? f(a) : x[2].v), :(f.(c ? a .+ b : [a, b]) + 1),
+            :(reduce(c ? (+) : (*), x)))
+        @test Meta.parse(sprint(Base.show_unquoted, ext._sb_display_ternaries(written))) == written
+    end
 end
 
 # BRM assembles these submodels statement by statement, so none is a named

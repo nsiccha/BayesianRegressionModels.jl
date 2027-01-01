@@ -1830,21 +1830,73 @@ end
 _sb_is_stan_data_value(::Any) = true
 _sb_is_stan_data_value(v::AbstractArray) =
     eltype(v) <: Real || eltype(v) <: AbstractArray
-# The part of a data value that Stan can hold, or `nothing`. A record keeps the fields that
-# Stan can hold, so `who.v` of `who = (; id=:p, v=[1.0, 2.0])` can be read. A tuple is read
-# by position and is kept whole.
-_sb_stan_data_part(v) = _sb_is_stan_data_value(v) ? v : nothing
-function _sb_stan_data_part(v::NamedTuple)
+# The part of the data value `name` that the Stan data hold, or `nothing`. Of a record that
+# mixes numbers, arrays and other values, they hold the fields that `statements` read, so
+# a field that Stan cannot hold, or with a `missing`, is refused only where it is read.
+# A tuple is read by position and is kept whole.
+_sb_stan_data_part(v, _name, _statements) = _sb_is_stan_data_value(v) ? v : nothing
+function _sb_stan_data_part(v::Union{Tuple,NamedTuple}, name, statements)
+    reads = _sb_record_reads(name, statements)
+    mixed = eltype(v) >: Missing
+    mixed && isempty(reads) && return nothing
+    whole = v isa Tuple || name in reads
+    _sb_record_part(v, name, whole ? keys(v) : filter(in(reads), keys(v)), mixed && !whole)
+end
+# The record `v` with what Stan can hold, and with the fields `read` alone if `only_read`.
+function _sb_record_part(v, name, read, only_read)
+    for field in read
+        _sb_holds_missing(v[field]) && _brm_refuse_missing(v isa Tuple ? "$name[$field]" : "$name.$field")
+    end
+    _sb_stan_field_part(only_read ? v[read] : v)
+end
+# The fields of the record `name` that statements read, and `name` where they take it whole.
+function _sb_record_reads(name, statements)
+    reads = Set{Symbol}()
+    visit(_x) = nothing
+    visit(x::Symbol) = (x === name && push!(reads, name); nothing)
+    function visit(x::Expr)
+        if x.head === :. && length(x.args) == 2 && x.args[1] === name && x.args[2] isa QuoteNode
+            push!(reads, x.args[2].value)
+            return nothing
+        end
+        labelled = x.head === :kw || x.head === :(=) && x.args[1] isa Symbol
+        foreach(visit, labelled ? x.args[2:end] : x.args)
+    end
+    foreach(visit, statements)
+    reads
+end
+_sb_holds_missing(v) = ismissing(v)
+_sb_holds_missing(v::Union{Tuple,NamedTuple}) = any(_sb_holds_missing, v)
+_sb_holds_missing(v::AbstractArray) = (eltype(v) >: Missing || !(eltype(v) <: Number)) && any(_sb_holds_missing, v)
+# What Stan can hold of a field. Julia's other real numbers, such as `π`, are one by value.
+_sb_stan_field_part(_) = nothing
+_sb_stan_field_part(v::Union{Integer,AbstractFloat}) = v
+_sb_stan_field_part(v::Real) = float(v)
+_sb_stan_field_part(v::AbstractArray) = _sb_holds_numbers(v) ? v : nothing
+function _sb_stan_field_part(v::NamedTuple)
     parts = map(_sb_stan_field_part, v)
-    kept = filter(name -> parts[name] !== nothing, keys(v))
+    kept = filter(field -> parts[field] !== nothing, keys(v))
     isempty(kept) ? nothing : NamedTuple{kept}(parts)
 end
-function _sb_stan_data_part(v::Tuple)
+function _sb_stan_field_part(v::Tuple)
     parts = map(_sb_stan_field_part, v)
     any(isnothing, parts) ? nothing : parts
 end
-_sb_stan_field_part(_) = nothing
-_sb_stan_field_part(v::Union{Real,AbstractArray,Tuple,NamedTuple}) = _sb_stan_data_part(v)
+_sb_holds_numbers(v) = v isa Union{Integer,AbstractFloat}
+_sb_holds_numbers(v::AbstractArray) = _sb_is_stan_data_value(v) &&
+    (eltype(v) <: Union{Integer,AbstractFloat} || all(_sb_holds_numbers, v))
+# The new value of a record or a tuple that the fitted Stan data hold as `fitted`.
+_sb_replayed_record(_name, new, _fitted) = new
+_sb_replayed_record(name, new::Tuple, _fitted) =
+    _sb_record_part(_brm_data_vec(name, new), name, keys(new), false)
+function _sb_replayed_record(name, new::NamedTuple, fitted)
+    fitted isa NamedTuple || return new
+    fields = keys(fitted)
+    absent = setdiff(fields, keys(new))
+    isempty(absent) || error("sbimpl: reprocess: the record `$name` of the new data lacks ",
+        join(("`$field`" for field in absent), ", "), ", which the model reads.")
+    _sb_record_part(map(_brm_data_field, new[fields]), name, fields, false)
+end
 
 # Stan reserved keywords. BRM names each emitted Stan `data` variable verbatim
 # after its DataFrame column (`keys(data)` below), so a column named `lower`,

@@ -12,6 +12,11 @@ include(joinpath(@__DIR__, "rk_consumer_support.jl"))
     return out
 end
 
+@brm function of_record(r, a)
+    out = a * r.z * sum(r.v)
+    return out
+end
+
 const RECORDS = (; eta=[1.0, 2.0, 0.5], y=[0.3, -0.1, 0.2],
     vectors=(; v=[1.0, 2.0], m=[true, false]), num=(; z=2.0, v=[1.0, 2.0]),
     flat=(; m=[true, false, true], z=2.0), deep=(; r=(; id=[1, 2]), z=2.0),
@@ -19,7 +24,9 @@ const RECORDS = (; eta=[1.0, 2.0, 0.5], y=[0.3, -0.1, 0.2],
     numbers=(; z=2.0, k=3), pair=(2.0, [1.0, 2.0]), limits=(2.0, 3.0),
     vector_pair=([1.0, 2.0], [3.0]), text_pair=("a", [1.0, 2.0]),
     ragged=(; z=2.0, t=[[1.0], [2.0, 3.0], [4.0]]),
-    named=(; id=:p, label="first", none=nothing, names=["a", "b"], v=[1.0, 2.0]),
+    named=(; id=:p, label="first", none=nothing, names=["a", "b"], groups=[["a"], ["b", "c"]],
+        gap=[1.0, missing], v=[1.0, 2.0]),
+    exact=(; angle=π, half=1 // 2, v=[1.0, 2.0]),
     inner=(; r=(; id=:p, v=[1.0, 2.0]), z=2.0), unread=(; id=:p, v=[1.0, 2.0]))
 # The value of a cell, what Julia gives for it with the data `d`, statements of the cell
 # before it, and those of the model.
@@ -41,8 +48,10 @@ const FIELDS = [
         (d, a, i) -> a * sum(d.vector_pair[1]) * sum(d.vector_pair[2])),
     field(:(a * ragged.z * sum(parts[i])), (d, a, i) -> a * d.ragged.z * sum(d.ragged.t[i]);
         model=[:(parts = ragged.t)]),
-    # Stan cannot hold a name or a text. The other fields of the record are read.
+    # Stan cannot hold a name or a text, and one field has a `missing`. The others are read.
     field(:(a * sum(named.v)), (d, a, i) -> a * sum(d.named.v)),
+    field(:(a * exact.angle * exact.half), (d, a, i) -> a * d.exact.angle * d.exact.half),
+    field(:(w + 0.0), (d, a, i) -> a * d.num.z * sum(d.num.v), :(w ~ of_record(num, a))),
     field(:(a * inner.z * sum(inner.r.v)), (d, a, i) -> a * d.inner.z * sum(d.inner.r.v)),
     field(:(a * total), (d, a, i) -> a * sum(d.unread.v); model=[:(total = sum(unread.v))]),
     field(:(w + 0.0), (d, a, i) -> a * d.num.z * sum(d.num.v), :(w ~ scaled_sum(num.v, num.z, a))),
@@ -84,7 +93,26 @@ end
     stan = build_stan(replay, "record_data_in_cells_replay").model
     @test isapprox(BridgeStan.log_density(stan, [a]; propto=false), julia_density(line, data, a))
     missing_entry = (; data..., y_1=data.y, named=(; data.named..., v=[1.0, missing]))
-    @test_throws "data column `named` contains `missing` values" reprocess(fit, missing_entry)
+    @test_throws "data column `named.v` contains `missing` values" reprocess(fit, missing_entry)
+    without = (; data..., y_1=data.y, named=(; id=:q))
+    @test_throws "the record `named` of the new data lacks `v`" reprocess(fit, without)
+end
+
+@stestset "a replay needs no record that only Julia read" begin
+    for settings in ((3, [0.5, 1.0]), (; n=3, scale=[0.5, 1.0]))
+        count = settings isa Tuple ? :(settings[1]) : :(settings.n)
+        model = brm(quote
+            a ~ Normal(0.0, 1.0)
+            z[1:$count] .~ Normal.(0.0, 1.0)
+            y .~ Normal.(a + sum(z) .+ eta, 1.0)
+        end; mod=@__MODULE__)
+        data = (; RECORDS.eta, RECORDS.y)
+        fit = SBBRMI(model((; data..., settings)); mod=@__MODULE__, total_groups=())
+        stan = build_stan(reprocess(fit, data), "record_data_in_cells_settings").model
+        point = [0.7, 0.1, -0.2, 0.3]
+        @test isapprox(BridgeStan.log_density(stan, point; propto=false), sum(logpdf.(Normal(), point)) +
+            sum(logpdf.(Normal.(0.7 + 0.2 .+ data.eta, 1.0), data.y)))
+    end
 end
 
 @stestset "RKBRMI names a record that it does not read" begin
@@ -110,12 +138,12 @@ end
 end
 
 @stestset "a record with a missing value is refused" begin
-    for num in ((; z=missing, v=[1.0, 2.0]), (; z=2.0, v=[1.0, missing]))
+    for (num, name) in (((; z=missing, v=[1.0, 2.0]), "num"), ((; z=2.0, v=[1.0, missing]), "num.v"))
         err = try
             SBBRMI(model_of(FIELDS[2:2], (; RECORDS..., num)); mod=@__MODULE__, total_groups=())
         catch caught
             caught
         end
-        @test occursin("data column `num` contains `missing` values", sprint(showerror, err))
+        @test occursin("data column `$name` contains `missing` values", sprint(showerror, err))
     end
 end

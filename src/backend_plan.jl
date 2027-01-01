@@ -600,32 +600,35 @@ end
 # prepass below.
 function _brm_data_vec(col_name::Symbol, raw)
     if eltype(raw) >: Missing
-        if any(ismissing, raw)
-            redirect = all(ismissing, raw) ?
-                " If `$col_name` is the response and you want prior draws, " *
-                "omit the column from the data instead of filling it with " *
-                "`missing` — an omitted response builds the unconditioned " *
-                "(prior) program with the model unchanged (Stan backend)." : ""
-            error(
-                "BRM backend lowering: data column `$col_name` contains " *
-                "`missing` values. BRM never silently drops rows. Either " *
-                "drop/impute them before building the model, or use a " *
-                "response decorator that models missing observations " *
-                "explicitly." * redirect)
-        end
+        any(ismissing, raw) && _brm_refuse_missing(col_name, all(ismissing, raw))
         return collect(nonmissingtype(eltype(raw)), raw)
     end
     raw
 end
-# A record or a tuple keeps its fields, and a field that holds values is read as a column.
-# The element type of one that mixes numbers and arrays is `Any`, as of a column that may
-# hold `missing`.
-_brm_data_vec(col_name::Symbol, raw::Union{Tuple,NamedTuple}) =
-    map(value -> _brm_data_field(col_name, value), raw)
-_brm_data_field(_col_name::Symbol, value) = value
-_brm_data_field(col_name::Symbol, value::Union{AbstractArray,Tuple,NamedTuple}) =
-    _brm_data_vec(col_name, value)
-_brm_data_field(col_name::Symbol, value::Missing) = _brm_data_vec(col_name, [value])
+function _brm_refuse_missing(column, all_missing=false)
+    redirect = all_missing ?
+        " If `$column` is the response and you want prior draws, " *
+        "omit the column from the data instead of filling it with " *
+        "`missing` — an omitted response builds the unconditioned " *
+        "(prior) program with the model unchanged (Stan backend)." : ""
+    error(
+        "BRM backend lowering: data column `$column` contains " *
+        "`missing` values. BRM never silently drops rows. Either " *
+        "drop/impute them before building the model, or use a " *
+        "response decorator that models missing observations " *
+        "explicitly." * redirect)
+end
+# A record or a tuple keeps its fields. The element type of one that mixes numbers and
+# arrays is `Any`, as of a column that may hold `missing`. A `missing` inside a field
+# matters only where the model reads that field (`_sb_stan_data_part`).
+function _brm_data_vec(col_name::Symbol, raw::Union{Tuple,NamedTuple})
+    any(ismissing, raw) && _brm_refuse_missing(col_name)
+    map(_brm_data_field, raw)
+end
+_brm_data_field(value) = value
+_brm_data_field(value::Union{Tuple,NamedTuple}) = map(_brm_data_field, value)
+_brm_data_field(value::AbstractArray) = eltype(value) >: Missing && !any(ismissing, value) ?
+    collect(nonmissingtype(eltype(value)), value) : value
 
 # Generic likelihood-LHS prepass. Each decorator claims its own bucket in the
 # context; no concrete backend or walker needs to know the decorator list.

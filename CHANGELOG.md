@@ -28,12 +28,15 @@ instead of failing at run time.
   `num = (; z=2.0, v=[1.0, 2.0])`. It stopped with "Could not find num in model", unless
   the parts were all vectors or all numbers. The same holds for a tuple,
   `pair[1] * sum(pair[2])`.
-  Fields that Stan cannot hold, such as a name or a text, stay out of the Stan data.
+  Of such a record, the Stan data hold the fields that the model reads. So another field can
+  be a name, a text, or have a `missing`. A `missing` in a field that the model reads is
+  refused by its name, `num.v`.
 - RKBRMI: a model that reads a record of the data stops with a message that names the data
   field, and no longer with a `MethodError`. A tuple of numbers, `pair[1] * pair[2]`, or of
-  vectors can now be read, as one that mixes them could before.
-- SBBRMI: a printed model has a ternary as it was written, `(keep[t] ? a : b)`, and can be
-  read back. It was printed as an `if` block, which a `@slic` body refuses.
+  vectors can now be read, as one that mixes them could before. **Breaking:** a record that
+  mixes numbers and vectors can no longer be read by position, `num[1]`. Write a tuple.
+- SBBRMI: a printed model has a ternary as it was written, `(keep[t] ? a : b)`. It was
+  printed as an `if` block, which a `@slic` body refuses.
 - **Breaking:** the lowest StanBlocks version is 0.2.176, which includes the repair of divisions.
 
 ## 0.3.202
