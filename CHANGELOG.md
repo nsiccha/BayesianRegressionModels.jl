@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.206
+
+- `brm_coordinate_transport` pairs random-effect blocks whose scales an
+  `sd(...) ~ r2d2(...)` prior allocates, on a whole block or on one predictor's
+  margins. It matches each budget's `R2`, its shares as a `:simplex` block, the
+  reference scales BRM samples, the scale of a margin no statement addresses,
+  the standardized draws and the correlation factor. With `include=` it also
+  pairs the population coefficients and contrasts that share the budget. Such a
+  model stopped with `:unsupported_coverage`. The new address kinds are
+  `:ranef_r2`, `:ranef_shares` and `:ranef_reference`.
+
 ## 0.3.205
 
 - `brm_coordinate_transport` pairs HSGP terms (grouped by `by = g` as well as

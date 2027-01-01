@@ -83,6 +83,20 @@ rk_member_names(m) = Dict("$(last(axis.path)).$name.$i" => string(key, "_", twin
     for axis in BRM._brm_collection_axes(m) for (i, key) in enumerate(axis.keys)
     for (name, twin) in ("scale" => "scale", "base_Intercept" => "Intercept"))
 
+# The transport pairs the shared block's coordinates, whichever member states
+# the scale of a margin.
+function check_member_transport(transport, rk, problem, stan, points)
+    for u in points
+        stan_u = brm_rk_to_stan(transport, u)
+        @test brm_check_coordinate_transport(transport, rk, stan, u).max_error <= 1e-12
+        value, gradient = LogDensityProblems.logdensity_and_gradient(problem, u)
+        expected, expected_gradient =
+            BridgeStan.log_density_gradient(stan, stan_u; propto=false)
+        @test value ≈ expected + transport.logdensity_offset rtol=1e-10
+        @test gradient ≈ brm_stan_gradient_to_rk(transport, u, expected_gradient) rtol=1e-9
+    end
+end
+
 # On each backend the member model and its written-out twin are one density at
 # the same parameters.
 function check_against_written_out(builder, data, members, name; block=())
@@ -114,6 +128,7 @@ function check_against_written_out(builder, data, members, name; block=())
         # The origin is one point on both backends.
         iszero(u) && @test rk_value ≈ value rtol=1e-10
     end
+    check_member_transport(brm_coordinate_transport(rk, sb, names), rk, problem, stan, points)
     (; sb, twin, stan, reference, rk, points, twin_points=[place(u, positions) for u in points])
 end
 
