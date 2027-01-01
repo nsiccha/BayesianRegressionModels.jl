@@ -400,4 +400,116 @@ end
         end
     end
 end
+
+@brm function delay_rate_parentblock(entry)
+    if entry.per_subject
+        log_rate ~ 1 + (1 | parentblock(:p) | entry.subject)
+        effect(log_rate, Intercept) ~ Normal(entry.loc, 0.5)
+    else
+        log_rate ~ Normal(entry.loc, 0.5)
+    end
+    return (; log_rate)
+end
+
+@brm function delay_rate_own(entry)
+    if entry.per_subject
+        log_rate ~ 1 + (1 | entry.subject)
+        effect(log_rate, Intercept) ~ Normal(entry.loc, 0.5)
+    else
+        log_rate ~ Normal(entry.loc, 0.5)
+    end
+    return (; log_rate)
+end
+
+const delay_parentblock_model = @brm begin
+    base ~ 1 + x + (1 | p | subject)
+    optional(effect(base, Intercept)) ~ Normal(0.0, 1.0)
+    optional(effect(base, missing_cov)) ~ Normal(0.0, 0.2)
+    for delay in delay_entries
+        delays[delay.id] ~ delay_rate_parentblock(delay)
+    end
+    log_rates = delays.log_rate
+    n_delays = constant(length(delay_entries))
+    @plate for i in eachindex(base)
+        rate = exp.([brm_subject_value(log_rates[j], i) for j in 1:n_delays])
+        mu[i] = base[i] + sum(rate)
+        y[i] ~ Normal(mu[i], 0.5)
+    end
+end
+
+const delay_own_model = @brm begin
+    base ~ 1 + x * z + (1 | subject)
+    sd(base, subject) ~ Exponential(1.0)
+    optional(effect(base, x)) ~ Normal(0.0, 1.0)
+    optional(effect(base, missing_cov)) ~ Normal(0.0, 0.2)
+    for delay in delay_entries
+        delays[delay.id] ~ delay_rate_own(delay)
+    end
+    log_rates = delays.log_rate
+    n_delays = constant(length(delay_entries))
+    @plate for i in eachindex(base)
+        rate = exp.([brm_subject_value(log_rates[j], i) for j in 1:n_delays])
+        mu[i] = base[i] + sum(rate)
+        y[i] ~ Normal(mu[i], 0.5)
+    end
+end
+
+@stestset "Single per-subject member pairs coordinates, densities and NLME map" begin
+    subject = ["s1", "s2", "s3", "s4"]
+    common = (; subject, x=[-0.5, 0.2, 0.8, -0.1], z=[0.3, -0.4, 0.1, 0.6],
+        y=[1.2, 0.8, 1.5, 1.0])
+    one_subj = (; id=:d1, per_subject=true, subject, loc=-0.2)
+    one_scalar = (; id=:s1, per_subject=false, subject, loc=0.1)
+
+    function check_delay_transport(label, brmi; expect_marked=true, check_nlme=false)
+        @test (BRM._brm_julia_values(brmi; final=true, backend=:stan) !== brmi) == expect_marked
+        sb = SBBRMI(brmi; mod=@__MODULE__, total_groups=())
+        rk, problem = consumer_problem(brmi)
+        @test brm_source(rk) === brm_source(sb) === brmi
+        @test parent(rk) === parent(sb)
+        @test parent(RKBRMI(parent(sb))) === parent(sb)
+        stan = build_stan(sb, "delay-transport-" * label)
+        names = BridgeStan.param_unc_names(stan.model)
+        t = brm_coordinate_transport(rk, sb, names)
+        @test length(names) == rk.model.layout.total
+        # `brm_start`'s internal construction (`RKBRMI(parent(sb))`) pairs too.
+        @test length(brm_coordinate_transport(RKBRMI(parent(sb)), sb, names).rk_names) == length(names)
+        n = length(names)
+        u_zero = zeros(n)
+        u_nz = [0.15 * sin(1.3 * k) - 0.08 * cos(0.7 * k) for k in 1:n]
+        @test brm_check_coordinate_transport(t, rk, stan.model, u_nz).max_error <= 1e-10
+        agreement = brm_backend_agreement(t, problem, stan.model, [u_zero, u_nz])
+        @test agreement.agree
+        if check_nlme
+            nlme_map = brm_nlme_joint_map(rk, sb;
+                path=stan_program_path("delay-transport-nlme-" * label),
+                subject_group=:subject)
+            @test length(nlme_map.transport.rk_names) == n
+        end
+    end
+
+    # Single per-subject member with parentblock(:p) and optional priors + NLME map.
+    check_delay_transport("single-parentblock",
+        delay_parentblock_model(merge(common, (; delay_entries=[one_subj])));
+        expect_marked=true, check_nlme=true)
+
+    # Mixed scalar + per-subject members in both orders.
+    check_delay_transport("mixed-scalar-first",
+        delay_parentblock_model(merge(common, (; delay_entries=[one_scalar, one_subj])));
+        expect_marked=true)
+    check_delay_transport("mixed-persubj-first",
+        delay_parentblock_model(merge(common, (; delay_entries=[one_subj, one_scalar])));
+        expect_marked=true)
+
+    # Single per-subject member with own (1 | entry.subject), grouping-column sd,
+    # optional priors, and formula product x * z.
+    check_delay_transport("single-own-re",
+        delay_own_model(merge(common, (; delay_entries=[one_subj])));
+        expect_marked=true)
+
+    # Control: scalar-only member is not cell-marked for Stan.
+    scalar_brmi = delay_own_model(merge(common, (; delay_entries=[one_scalar])))
+    @test BRM._brm_julia_values(scalar_brmi; final=true, backend=:stan) === scalar_brmi
+    @test parent(RKBRMI(scalar_brmi)) === parent(SBBRMI(scalar_brmi; mod=@__MODULE__, total_groups=()))
+end
 end
