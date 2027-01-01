@@ -105,6 +105,7 @@ end
         graph = ReactiveKernels.kernel_graph(backend.model.spec)
         ports = Set(string(p.name) for recipe in graph.recipes for p in recipe.outputs)
         @test "b_shared_subject_tau" in ports
+        @test "b_shared_subject.tau" in ports
         if joint
             # Empirical variances depend only on data, so binding evaluates
             # them before the executable recipes. Their names and values
@@ -203,6 +204,7 @@ end
         prior = prepare_query(backend.model,translated,:prior)
         jacobian = prepare_query(backend.model,translated,:log_jacobian)
         pointwise = prepare_query(backend.model,translated,:pointwise)
+        tau_query = prepare_query(backend.model,translated,(Symbol("b_shared_subject.tau"),))
         # The printed program with its laws: from BRM 0.2.457 the shared block is
         # stated as its law, and the overlay keeps it sampled as before.
         retyped = BRM._RKEmittedProgram(
@@ -216,6 +218,11 @@ end
                 collect(range(-.2,.3;length=length(names))))
             value, gradient = check_consumer_point(problem,u,oracle)
             c = components(u)
+            @test tau_query(u) ≈ c.tau atol=1e-12
+            drawn_tau = rk_draw_values(backend, reshape(u, :, 1),
+                (Symbol("b_shared_subject.tau"), :b_shared_subject_tau))
+            @test only(drawn_tau[Symbol("b_shared_subject.tau")]) ≈ c.tau atol=1e-12
+            @test only(drawn_tau[:b_shared_subject_tau]) == only(drawn_tau[Symbol("b_shared_subject.tau")])
             @test jacobian(u) ≈ c.jac atol=2e-11
             @test value ≈ stan_oracle(u) atol=2e-10 rtol=2e-10
             step = 1e-5

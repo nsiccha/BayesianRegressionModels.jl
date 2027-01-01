@@ -306,3 +306,195 @@ end
     measured = RKBRMI(model_measurement_error((; x=[0.1, 0.5, 0.9])))
     @test_throws "keeps sampled parameters: me_x" rk_prior_draws(measured, 2; seed=3)
 end
+
+@stestset "prior and fitted draw values read <block>.tau on R2D2-scaled blocks" begin
+    data = (; subject=["s1", "s1", "s2", "s2", "s3", "s3"],
+        x=[-0.6, 0.2, 0.4, 0.8, 0.3, 1.0],
+        c=["a", "a", "a", "b", "b", "c"])
+    design = (; subject=["s3", "s1"], x=[0.5, -0.2], c=["b", "a"])
+    data_obs = merge(data, (; ya=[0.2, -0.1, 0.4, 0.3, -0.2, 0.6],
+        yb=[-0.3, 0.2, 0.1, 0.5, 0.4, -0.1]))
+    tau = Symbol("b_p_subject.tau")
+
+    # 1. R2D2M2 own budget on a shared correlated block: prior draws, frozen
+    #    design replay, observed fit and direct graph queries all expose `<block>.tau`.
+    m_own = @brm begin
+        sigma_a ~ Exponential(0.8)
+        sigma_b ~ Exponential(0.9)
+        mu_a ~ 1 + x + (1 | p | subject)
+        mu_b ~ 1 + x + (1 | p | subject)
+        sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2.0, concentration=1.0, reference_scale=sigma_a)
+        sd(mu_b, p) ~ r2d2(reference_scale=sigma_b)
+        cor(:, p) ~ LKJCholesky(2, 2.0)
+        ya .~ Normal.(mu_a, sigma_a)
+        yb .~ Normal.(mu_b, sigma_b)
+    end
+    prior_own = RKBRMI(m_own(data))
+    batch_own = rk_prior_draws(prior_own, 4; seed=11)
+    v_own = rk_draw_values(prior_own, batch_own,
+        (tau, :b_p_subject_tau, :b_p_subject, :sigma_a, :sigma_b,
+         :b_p_subject_r2d2_1_R2, :b_p_subject_r2d2_1_phi))
+    v_replay = rk_draw_values(reprocess(prior_own, design), batch_own, (tau,))
+    @test v_replay[tau] == v_own[tau]
+    for i in 1:length(batch_own)
+        r2 = v_own[:b_p_subject_r2d2_1_R2][i]
+        phi = v_own[:b_p_subject_r2d2_1_phi][i]
+        expected = [v_own.sigma_a[i], v_own.sigma_b[i]] .* sqrt.(phi .* r2 ./ (1.0 - r2))
+        @test v_own[tau][i] ≈ expected rtol=1e-13
+        @test v_own[tau][i] == v_own[:b_p_subject_tau][i]
+        @test size(v_own[:b_p_subject][i]) == (3, 2)
+    end
+    obs_own = RKBRMI(m_own(data_obs))
+    u_own = reshape(collect(range(-0.2, 0.25; length=obs_own.model.layout.total)), :, 1)
+    ov_own = rk_draw_values(obs_own, u_own,
+        (tau, :b_p_subject_tau, :sigma_a, :sigma_b,
+         :b_p_subject_r2d2_1_R2, :b_p_subject_r2d2_1_phi))
+    let r2 = only(ov_own[:b_p_subject_r2d2_1_R2]),
+        phi = only(ov_own[:b_p_subject_r2d2_1_phi]),
+        expected = [only(ov_own.sigma_a), only(ov_own.sigma_b)] .* sqrt.(phi .* r2 ./ (1.0 - r2))
+        @test only(ov_own[tau]) ≈ expected rtol=1e-13
+        @test only(ov_own[tau]) == only(ov_own[:b_p_subject_tau])
+    end
+    av_own = authored_values(obs_own.model, rk_bound_plan(obs_own), vec(u_own))
+    @test any(r -> r.name === tau, av_own)
+
+    # 2. Joint R2D2M2 budget shared with population coefficients and contrasts.
+    m_joint = @brm begin
+        sigma ~ Exponential(1.0)
+        mu_a ~ 1 + x + c + (1 | p | subject)
+        mu_b ~ 1 + x + c + (1 | p | subject)
+        sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2.0, concentration=1.0,
+            reference_scale=sigma, include=(:population, :contrasts))
+        ya .~ Normal.(mu_a, sigma)
+        yb .~ Normal.(mu_b, sigma)
+    end
+    prior_joint = RKBRMI(m_joint(data))
+    batch_joint = rk_prior_draws(prior_joint, 3; seed=12)
+    v_joint = rk_draw_values(prior_joint, batch_joint,
+        (tau, :sigma, :b_p_subject_r2d2_1_R2, :b_p_subject_r2d2_1_phi))
+    for i in 1:length(batch_joint)
+        r2 = v_joint[:b_p_subject_r2d2_1_R2][i]
+        phi = v_joint[:b_p_subject_r2d2_1_phi][i]
+        @test v_joint[tau][i] ≈ v_joint.sigma[i] .* sqrt.(phi[1:2] .* r2 ./ (1.0 - r2)) rtol=1e-13
+    end
+
+    # 3. Partial per-margin ICC R2D2 (one allocated margin + one free margin).
+    m_partial = @brm begin
+        sigma ~ Exponential(1.0)
+        mu_a ~ 1 + x + (1 | p | subject)
+        mu_b ~ 1 + x + (1 | p | subject)
+        sd(mu_a, p) ~ r2d2(mean_R2=0.5, prec_R2=2.0, concentration=1.0, reference_scale=sigma)
+        ya .~ Normal.(mu_a, sigma)
+        yb .~ Normal.(mu_b, sigma)
+    end
+    prior_partial = RKBRMI(m_partial(data))
+    batch_partial = rk_prior_draws(prior_partial, 3; seed=13)
+    v_partial = rk_draw_values(prior_partial, batch_partial,
+        (tau, :sigma, :b_p_subject_r2d2_1_R2, :b_p_subject_r2d2_free_tau_2))
+    for i in 1:length(batch_partial)
+        r2 = v_partial[:b_p_subject_r2d2_1_R2][i]
+        expected = [v_partial.sigma[i] * sqrt(r2 / (1.0 - r2)),
+            v_partial[:b_p_subject_r2d2_free_tau_2][i]]
+        @test v_partial[tau][i] ≈ expected rtol=1e-13
+    end
+
+    # 4. Whole-predictor R2D2 residual scales on a shared block.
+    m_whole = @brm begin
+        sigma ~ Exponential(1.0)
+        mu_a ~ 1 + x + (1 | p | subject)
+        mu_b ~ 1 + x + (1 | p | subject)
+        effect(mu_a, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.5, alpha=1)
+        effect(mu_b, :) ~ r2d2(R2=Beta(1, 1), tau_bsv=0.7, alpha=1)
+        ya .~ Normal.(mu_a, sigma)
+        yb .~ Normal.(mu_b, sigma)
+    end
+    prior_whole = RKBRMI(m_whole(data))
+    batch_whole = rk_prior_draws(prior_whole, 3; seed=14)
+    v_whole = rk_draw_values(prior_whole, batch_whole, (tau, :r2d2_mu_a_R2, :r2d2_mu_b_R2))
+    for i in 1:length(batch_whole)
+        expected = [0.5 * sqrt(1.0 - v_whole[:r2d2_mu_a_R2][i]),
+            0.7 * sqrt(1.0 - v_whole[:r2d2_mu_b_R2][i])]
+        @test v_whole[tau][i] ≈ expected rtol=1e-13
+    end
+
+    # 5. One-margin R2D2 block (`brm_scaled_group_effects`).
+    m_1m = @brm begin
+        sigma ~ Exponential(1.0)
+        mu_a ~ 1 + x + (1 | p | subject)
+        sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2.0, concentration=1.0, reference_scale=sigma)
+        ya .~ Normal.(mu_a, sigma)
+    end
+    prior_1m = RKBRMI(m_1m(data))
+    batch_1m = rk_prior_draws(prior_1m, 3; seed=15)
+    v_1m = rk_draw_values(prior_1m, batch_1m, (tau, :sigma, :b_p_subject_r2d2_1_R2))
+    for i in 1:length(batch_1m)
+        r2 = v_1m[:b_p_subject_r2d2_1_R2][i]
+        @test v_1m[tau][i] ≈ [v_1m.sigma[i] * sqrt(r2 / (1.0 - r2))] rtol=1e-13
+    end
+
+    # 6. Collision on `b_p_subject_tau`: emitted top-level vector takes a suffix,
+    #    `<block>.tau` stays the block's scale port, and pre-change stored
+    #    programs still migrate and preserve checkpoint identity.
+    data_col = merge(data_obs, (; b_p_subject_tau=fill(0.1, length(data.x))))
+    m_col = @brm begin
+        sigma ~ Exponential(1.0)
+        mu_a ~ 1 + b_p_subject_tau + (1 | p | subject)
+        mu_b ~ 1 + x + (1 | p | subject)
+        sd(:, p) ~ r2d2(mean_R2=0.5, prec_R2=2.0, concentration=1.0, reference_scale=sigma)
+        ya .~ Normal.(mu_a, sigma)
+        yb .~ Normal.(mu_b, sigma)
+    end
+    rk_col = RKBRMI(m_col(data_col))
+    u_col = reshape(collect(range(-0.15, 0.2; length=rk_col.model.layout.total)), :, 1)
+    vc = rk_draw_values(rk_col, u_col, (tau, :b_p_subject_tau_))
+    @test only(vc[tau]) == only(vc[:b_p_subject_tau_])
+    state_col = brm_fitted_state(rk_col)
+    emitted_col = BRM._rk_retained_program(rk_col)
+    legacy_col = BRM._rk_identity_program(emitted_col, rk_col.plan)
+    @test any(s -> startswith(s, "definition: brm_scaled_correlated_group_effects(g, K, eta, tau)"), legacy_col)
+    @test any(s -> occursin("b_p_subject_tau_ .* b_p_subject.L", s), legacy_col)
+    @test BRM._rk_stored_program(legacy_col, emitted_col) == BRM._rk_program_statements(emitted_col)
+    legacy_state = BRM.BRMFittedState(map(f -> f === :program ?
+        vcat(legacy_col, filter(s -> !any(p -> startswith(s, p),
+            ("definition: ", "statement: ", "overlay: ", "binding: ")),
+            state_col.program)) : getfield(state_col, f), fieldnames(BRM.BRMFittedState))...)
+    @test brm_fitted_state(RKBRMI(m_col(data_col), legacy_state)).program == state_col.program
+
+    # 7. Positive controls: independent (uniform, distinct), known and Student-t
+    #    blocks keep exposing `<block>.tau` identically.
+    for m in (
+        @brm(begin
+            sigma ~ Exponential(1.0)
+            mu_a ~ 1 + x + (1 | p | subject)
+            mu_b ~ 1 + x + (1 | p | subject)
+            sd(:, p) ~ Exponential(1.0)
+            ya .~ Normal.(mu_a, sigma); yb .~ Normal.(mu_b, sigma)
+        end),
+        @brm(begin
+            sigma ~ Exponential(1.0)
+            mu_a ~ 1 + x + (1 | p | subject)
+            mu_b ~ 1 + x + (1 | p | subject)
+            sd(mu_a, p) ~ Exponential(1.0); sd(mu_b, p) ~ LogNormal(0.0, 0.5)
+            ya .~ Normal.(mu_a, sigma); yb .~ Normal.(mu_b, sigma)
+        end),
+        @brm(begin
+            sigma ~ Exponential(1.0)
+            mu_a ~ 1 + x + (1 | p | subject)
+            mu_b ~ 1 + x + (1 | p | subject)
+            sd(:, p) = 0.4
+            ya .~ Normal.(mu_a, sigma); yb .~ Normal.(mu_b, sigma)
+        end),
+        @brm(begin
+            sigma ~ Exponential(1.0)
+            mu_a ~ 1 + x + (1 | p | subject)
+            mu_b ~ 1 + x + (1 | p | subject)
+            ranef(:, p) ~ TDist(4)
+            ya .~ Normal.(mu_a, sigma); yb .~ Normal.(mu_b, sigma)
+        end),
+    )
+        pr = RKBRMI(m(data))
+        b = rk_prior_draws(pr, 2; seed=16)
+        v = rk_draw_values(pr, b, (tau,))
+        @test length(v[tau]) == 2 && all(x -> length(x) == 2 && all(>(0), x), v[tau])
+    end
+end

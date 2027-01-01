@@ -658,14 +658,20 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
         K > 1 ? "correlated_group_effects" : "group_effects")
     law = _rk_states_law(laws, base)
     priors, prior_inputs, prior_values = _rk_ast_component_prior_inputs(priors,
-        (:g, :K, :eta, :tau, :L, :z, :w, :nu, :mixing_shape, (law ? (:b,) : ())...,
+        (:g, :K, :eta, :tau, :scales, :L, :z, :w, :nu, :mixing_shape, (law ? (:b,) : ())...,
             (Symbol(:tau_, j) for j in 1:K)...))
     index = K > 1 ? Expr(:call, :(:), 1, :K) : Expr(:call, :(:), 1, 1)
     # A collection cell receives its precomputed level table. Its coefficient
     # rows use the length of that table directly, including on frozen replay.
     rows = fitted_levels ? :(1:length(g)) : :(1:length(levels(g)))
     body = Expr(:block)
-    scale_value === nothing && append!(body.args, _rk_ast_group_scales(priors, index; per_margin))
+    if scale_value === nothing
+        append!(body.args, _rk_ast_group_scales(priors, index; per_margin))
+    else
+        # Expose supplied scales as `<block>.tau`, matching the port that
+        # sampled- and known-scale blocks define.
+        push!(body.args, Expr(:(=), :tau, :scales))
+    end
     # `L_value`: a known correlation's constant Cholesky factor (`cor(:, ID) = R`).
     K > 1 && L_value === nothing &&
         push!(body.args, Expr(:call, :~, :L, Expr(:call, :LKJCholesky, :K, :eta)))
@@ -701,14 +707,14 @@ function _rk_ast_group_component!(definitions, statements, taken, name, group, K
     push!(body.args, Expr(:return, value))
     arguments = Any[:g]
     K > 1 && push!(arguments, :K, :eta)
-    scale_value === nothing || push!(arguments, :tau)
+    scale_value === nothing || push!(arguments, :scales)
     L_value === nothing || push!(arguments, :L)
     nu === nothing || push!(arguments, :nu)
     append!(arguments, prior_inputs)
     scales = scale_value === nothing ?
         (K > 1 ? "the scales `tau[1:K]` (drawn from their priors)" :
             "the scale `tau[1]` (drawn from its prior)") :
-        "the scales `tau` (an input)"
+        "the scales `tau = scales` (an input)"
     correlation = K == 1 ? "" : L_value === nothing ?
         ", the Cholesky factor of the margins' correlation `L ~ LKJCholesky(K, eta)`" :
         ", the Cholesky factor `L` of a known correlation (an input)"

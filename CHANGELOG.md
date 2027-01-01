@@ -12,6 +12,19 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.206
+
+- On `RKBRMI`, group-level blocks whose scales come from an R2D2 budget
+  (`sd(..., ID) ~ r2d2(...)` own, joint or partial-ICC budgets, and
+  whole-predictor `effect(..., :) ~ r2d2(...)`, both one-margin and correlated)
+  now expose their derived scale vector at `<block>.tau` (for example
+  `Symbol("b_p_subject.tau")`) in the emitted graph, matching sampled- and
+  known-scale blocks. `rk_draw_values` on prior batches and fitted draws, as
+  well as `ReactiveKernels.prepare`, `prepare_query` and `authored_values`, can
+  therefore read `<block>.tau` without branching on the scale prior. The
+  top-level `<block>_tau` port remains available, and stored fitted states and
+  checkpoints from earlier versions continue to load without refitting.
+
 ## 0.3.205
 
 - `brm_coordinate_transport` pairs HSGP terms (grouped by `by = g` as well as
