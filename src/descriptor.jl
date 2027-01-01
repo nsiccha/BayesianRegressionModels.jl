@@ -109,6 +109,7 @@ BRM adds:
   | `:pointwise_loglik` | an observation's per-element log-likelihood |
   | `:membership` | a `MixtureModel` response's `n x K` matrix of per-row component-membership probabilities (`<response>_membership`); `source` and `logical` name the response, `labels` the components, so it is addressed as `logical=<response>, role=:membership`. On an RKBRMI, `brm_output(rk, <response>; role=:membership)` describes the same matrix with `kind = :replayed`: no fit writes it, and `brm_output_draws(rk, draws, names; …)` computes it from unconstrained draws |
   | `:stan_derived` | a Stan-level output no BRM declaration owns |
+  | `:component_value` | on an RKBRMI only: a value of one component call, from `brm_output(rk, <value>; submodel=…)`. `name` is the graph value that holds it and `member` the entry of a keyed record member |
 
 - `declaration` — the `GenerativeDeclaration` this output came from, or
   `nothing` for `:linear_predictor` / `:stan_derived`. Its twelve fields

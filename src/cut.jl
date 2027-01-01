@@ -250,13 +250,17 @@ A draw's value of a `@plate` output has one entry per cell in the cell's own
 shape, as the model reads it: after `out[i] = v`, `value[i]` is cell `i`'s
 number, vector or matrix. `reduce(vcat, value)` concatenates vector cells.
 
-Pass `submodel=(:sensors, key)` to read named fields returned by one keyed
-component. Each draw then contains just that member's value. For an
-unobserved member, a matrix of fitted draws can supply any field that reads
-only record data and fitted coordinates, even if another field reads a
-member-specific parameter that requires generation. For stochastic fields,
+Pass `submodel=` to read values of one component call: the fields it returns
+and the values it declares or computes without returning them. It takes the
+address [`brm_output`](@ref) takes, such as `(:sensors, key)` for the keyed
+member of a record collection, and each draw then contains just that member's
+value. For an unobserved member, a matrix of fitted draws can supply any value
+that reads only record data and fitted coordinates, even if another one reads a
+member-specific parameter that requires generation. For stochastic values,
 pass a batch from [`rk_generated_draws`](@ref) to reuse each member's sampled
-parameters across separate reads and compatible frozen design replays.
+parameters across separate reads and compatible frozen design replays. Of the
+values that read such a parameter, a batch holds those a component samples and
+those a keyed component returns. Another one is an error that says how to get it.
 """
 function rk_draw_values(rk::RKBRMI, U::AbstractMatrix, names; submodel=nothing)
     names = Tuple(Symbol.(names))
@@ -278,30 +282,23 @@ function rk_draw_values(rk::RKBRMI, U::AbstractMatrix, names; submodel=nothing)
     _rk_read_draw_columns(rk, U, names, graph, member)
 end
 
-# The position of the keyed member `submodel` among its collection's cells, and
-# the `@plate` output holding each of its returned fields `names`.
-function _rk_member_outputs(rk::RKBRMI, submodel, names)
-    axis, member = _brm_collection_member(brm_source(rk), submodel, :rk_draw_values)
-    fields = _rk_collection_return_outputs(rk.plan, axis)
-    missing = setdiff(names, keys(fields))
-    isempty(missing) || throw(ArgumentError("rk_draw_values: member `$submodel` has no " *
-        "returned graph value $(join(missing, ", ")); available fields: $(Tuple(keys(fields)))"))
-    member, map(name -> fields[name], names)
-end
-
 # Resolve the whole request against one set of RKPPL roles. Use the collected
 # cells of a plate output so each draw retains the shape of every cell.
 function _rk_draw_sources(rk::RKBRMI, names, submodel, recorded=())
-    member, outputs = isnothing(submodel) ? (nothing, names) :
-        _rk_member_outputs(rk, submodel, names)
     cells = _rk_read_cell_names(rk)
     roles = _rk_bound_roles(rk)
+    call = isnothing(submodel) ? nothing : _rk_component_call(rk, submodel, :rk_draw_values)
+    member = isnothing(call) ? nothing : call.member
+    addresses = map(names) do name
+        isnothing(call) || return _rk_component_value(call, name, roles, cells, :rk_draw_values)
+        source = get(cells, name, name)
+        (; output=name, source, port=source)
+    end
     generated = Set(roles.generated)
     graph = Dict{Symbol,Symbol}()
     drawn = Dict{Symbol,Symbol}()
     saved = Dict{Symbol,Symbol}()
-    for (name, output) in zip(names, outputs)
-        source = get(cells, output, output)
+    for (name, (; output, source, port)) in zip(names, addresses)
         # A conditioned target only has the shape of an omitted response.
         # Its derived outputs come from the original generation query.
         if source in recorded || output in recorded
@@ -309,7 +306,7 @@ function _rk_draw_sources(rk::RKBRMI, names, submodel, recorded=())
         elseif source in generated || output in generated
             drawn[name] = source in generated ? source : output
         else
-            graph[name] = source
+            graph[name] = port
         end
     end
     (; member, graph, drawn, saved, roles)
@@ -323,12 +320,34 @@ function _rk_read_draw_columns(rk, U, names, graph, member)
     NamedTuple{names}(Tuple([at(v[source]) for v in values] for source in sources))
 end
 
+# The value `name` of one generated draw, which nests what a component call
+# generates under the call's path. RKPPL draws a call's sampled values and its
+# result, and leaves out a value the call only computes.
+function _rk_generated_value(draw, name::Symbol)
+    path = _rk_draw_path(name)
+    length(path) == 1 && return draw[name]
+    for field in path
+        draw isa NamedTuple && haskey(draw, field) || throw(ArgumentError(
+            "rk_draw_values: a generated draw does not hold `$name`, which a component computes " *
+            "from a parameter that no response reads. To read it, return it from a keyed " *
+            "component, or assign it to a name of the model (`total = left.total`)"))
+        draw = draw[field]
+    end
+    draw
+end
+
 function rk_draw_values(rk::RKBRMI, draws::_RKGeneratedBatch, names; submodel=nothing)
     readout = _rk_checked_readout(rk, draws)
     backend = readout.backend
     names = Tuple(Symbol.(names))
     recorded = isnothing(draws.readouts) ? () : draws.readouts.names
-    (; member, graph, drawn, saved, roles) = _rk_draw_sources(backend, names, submodel, recorded)
+    # A component call is recorded as a whole: with everything it generates on
+    # the fit, and without what it computes from fitted parameters alone.
+    within = isempty(recorded) ? () : filter(_rk_bound_roles(readout.fit).generated) do name
+        _rk_record_root(name) in recorded
+    end
+    (; member, graph, drawn, saved, roles) = _rk_draw_sources(backend, names, submodel,
+        union(recorded, within))
     points, readouts = _rk_replay_columns(rk, draws, readout, Tuple(unique(values(saved)));
         copy_points=false)
     isempty(drawn) && isempty(saved) &&
@@ -342,8 +361,7 @@ function rk_draw_values(rk::RKBRMI, draws::_RKGeneratedBatch, names; submodel=no
     at(values) = deepcopy(isnothing(member) ? values : [value[member] for value in values])
     function column(name)
         if haskey(saved, name)
-            source = saved[name]
-            return at([v[source] for v in readouts])
+            return at([_rk_generated_value(v, saved[name]) for v in readouts])
         end
         haskey(drawn, name) ? at(generated[drawn[name]]) : read[name]
     end

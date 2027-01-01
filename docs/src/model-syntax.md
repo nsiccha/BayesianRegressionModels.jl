@@ -509,6 +509,16 @@ expression consumes them. For example, `return (; curve, scale)` from
 with `ReactiveKernels.prepare(fit.model.spec; have, want, bound)` or composed
 with another kernel. These values follow the design's record order.
 
+A member's values are also available without being returned.
+`brm_output(fit, :shift; submodel=(:meters, :left))` says where the graph holds
+one: `name` is the graph value to put in `want`, and `member` is the entry of it
+that belongs to `:left`. `rk_draw_values(fit, U, (:shift,);
+submodel=(:meters, :left))` reads it at each draw. For a declaration that the
+member's settings leave out, both stop with an error that lists the values the
+member has. Components called once take the same address, `submodel=:left` or
+`submodel=(:left, :part)` for a call inside another component. Ask for the
+address again after `reprocess`.
+
 Query a member's observation draws with
 `brm_output_coordinates(descriptor, :y, names; role=:posterior_predictive,
 submodel=(:meters, :left))`. The same call reads a member that observes its

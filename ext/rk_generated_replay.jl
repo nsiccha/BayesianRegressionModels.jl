@@ -144,9 +144,12 @@ function BRM._rk_generated_values(backend, points, generated, names, generated_n
         selected = _rk_generated_parameters(backend, generated_names)
         (; selected, query=ReactiveKernelsPPL.prepare_generated(bound, selected))
     end
-    roots = unique(BRM._rk_record_root.(names))
-    query = issubset(roots, held.selected) ? held.query :
-        ReactiveKernelsPPL.prepare_generated(bound, Tuple(union(held.selected, roots)))
+    # A call's name selects what it samples and returns. Anything else it
+    # computes is selected by its own name.
+    sampled = ReactiveKernelsPPL.generated_sampled_sites(bound)
+    asked = union(BRM._rk_record_root.(names), setdiff(names, sampled))
+    query = issubset(asked, held.selected) ? held.query :
+        ReactiveKernelsPPL.prepare_generated(bound, Tuple(union(held.selected, asked)))
     layout = _rk_bound_layout(backend)
     values = map(axes(points, 2)) do k
         draw = constrain(layout, points[:, k])
@@ -154,7 +157,8 @@ function BRM._rk_generated_values(backend, points, generated, names, generated_n
         # Every generated site is in the batch, so nothing is drawn here.
         query(draw, Random.Xoshiro(k))
     end
-    NamedTuple{names}(Tuple([value[name] for value in values] for name in names))
+    NamedTuple{names}(Tuple([BRM._rk_generated_value(value, name) for value in values]
+        for name in names))
 end
 
 _rk_draw_merge(_, generated) = generated
