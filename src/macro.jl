@@ -3408,8 +3408,9 @@ end
 parselocals!(x; kwargs...) = x
 function parselocals!(x::Symbol; info, val)
     # A bare `:` is Julia's `Colon()`: the whole dimension in `state[:, 1]` and
-    # the callee of a range `1:n`, never a model column.
-    x === :(:) && return x
+    # the callee of a range `1:n`, never a model column. `end` and `begin` are the
+    # indexes of the array that they stand in.
+    x in (:(:), :end, :begin) && return x
     hasproperty(info, :jointkeys) && x in info.jointkeys && error(
         "@brm: formula name `$x` collides with a generated joint-response " *
         "binding; rename that formula name or one of the outcome columns")
@@ -4550,6 +4551,12 @@ getop(::ExprColumn{typeof(assign)}) = :(=)
 # untouched; every other name becomes a Stan field access.
 Base.getindex(x::NamedColumn, i...) = ExprColumn(getindex, x, i...)
 Base.getindex(x::ExprColumn, i...) = ExprColumn(getindex, x, i...)
+# `x[end]` and `M[end, 1]`: a column has no length before the data are bound, so the last
+# index is the count that the model computes.
+Base.lastindex(x::Union{NamedColumn,ExprColumn}) = ExprColumn(length, x)
+Base.lastindex(x::Union{NamedColumn,ExprColumn}, d::Integer) = ExprColumn(size, x, d)
+Base.firstindex(::Union{NamedColumn,ExprColumn}) = 1
+Base.firstindex(::Union{NamedColumn,ExprColumn}, ::Integer) = 1
 function Base.getproperty(x::NamedColumn, f::Symbol)
     (f === :name || f === :parent) && return getfield(x, f)
     ExprColumn(getproperty, x, QuoteNode(f))

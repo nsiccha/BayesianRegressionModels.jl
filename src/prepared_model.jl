@@ -472,6 +472,8 @@ end
 # This evaluator is for preparation/replay diagnostics. Executable backends
 # lower `_BRMPreparedExpr` to native code and do not call it in density loops.
 _brm_eval_prepared_expr(x, _values, _row=nothing) = x
+# The name in a field read, `settings.n`.
+_brm_eval_prepared_expr(x::QuoteNode, _values, _row=nothing) = x.value
 function _brm_eval_prepared_expr(x::_BRMPreparedRef, values, row=nothing)
     value = getproperty(values, x.name)
     x.axis === :observation_row ? view(value, row, :) :

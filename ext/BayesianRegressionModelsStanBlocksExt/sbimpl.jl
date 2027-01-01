@@ -3983,6 +3983,10 @@ Base.@nospecializeinfer function _sb_build(@nospecialize(brmi::BRMI); mod::Modul
     map!(stmt -> _sb_late_output_reads(stmt, plate_outputs), stmts, stmts)
     select_cell(name, index) = Expr(:call, brm_plate_cell, name, index)
     map!(stmt -> _brm_plate_cell_refs(select_cell, stmt, plate_outputs), stmts, stmts)
+    selections = Set(key for (key, op) in _brm_operation_entries(brmi)
+        if _sb_names_selection(op, data))
+    isempty(selections) ||
+        map!(stmt -> _sb_selection_reads(stmt, selections), stmts, stmts)
     # StanBlocks stores a cell's non-collected output `tot` as `<target>_tot`;
     # a model-scope read of `tot` reads that carrier, adding no second one.
     pop!(data, _SB_KERNEL_OUTPUT_READS_KEY)
@@ -4017,6 +4021,7 @@ Base.@nospecializeinfer function _sb_build(@nospecialize(brmi::BRMI); mod::Modul
     pop!(data, _SB_SKIPPED_ROWS_KEY)
     preproc_ctx = pop!(data, _SB_PREPROC_KEY, Dict{Symbol,PreprocEntry}())
     preproc = preproc_ctx isa _SBPreprocContext ? preproc_ctx.recorded : preproc_ctx
+    _sb_check_stored_names(brmi.operations, data, preproc, stmts)
     _sb_prune_prepared_inputs!(data, preproc, stmts)
     _sb_prune_guard_inputs!(data, preproc, stmts)
     _sb_drop_shadowed_data!(data, preproc, stmts)
@@ -5131,6 +5136,7 @@ function _sb_reprocess(sb::SBBRMI, new_df, freeze_constants::Bool, resample_grou
         _sb_reprocess_entry!(new_data, new_preproc, handled, key, sb.preproc[key], new_df,
             freeze_constants)
     end
+    freeze_constants || _sb_check_refit_names(sb, new_data, new_df)
     # The cell recipes above use raw labels/coordinates to regenerate their
     # numeric inputs. StanBlocks types every data key, including unused ones.
     _sb_prune_prepared_inputs!(new_data, new_preproc, sb.model.model.args)

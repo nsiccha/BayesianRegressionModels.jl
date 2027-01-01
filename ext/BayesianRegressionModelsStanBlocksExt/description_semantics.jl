@@ -111,17 +111,43 @@ end
 # are named, to be the ones that the same call in the model is described as.
 _brmd_written_read(x::Expr) = x.head===:call ? _brmd_written_read(x.args...) : nothing
 _brmd_written_read(_f,_args...) = nothing
-_brmd_written_read(::Union{typeof(brm_linear_read),typeof(brm_plate_cell)},x,i) = Expr(:ref,x,i)
+_brmd_written_read(::Union{typeof(brm_linear_read),typeof(brm_plate_cell),typeof(brm_unsure_cells)},x,i) = _brmd_written_ref(x,i)
 _brmd_written_read(::Union{typeof(brm_linear_read),typeof(brm_plate_scalars)},x) = Expr(:ref,x,:(:))
 _brmd_written_read(::typeof(brm_linear_last),x) = Expr(:ref,x,:end)
 _brmd_written_read(::typeof(brm_linear_count),x) = Expr(:call,:length,x)
 _brmd_written_read(::typeof(brm_axis_index),_x,i,_d) = i
-_brmd_written_read(::Union{typeof(brm_mask),typeof(brm_mask_numbers),typeof(brm_one_position),typeof(brm_plate_entries)},x) = x
-_brmd_written_read(::typeof(brm_plate_flat),x) = Expr(:call,:reduce,:vcat,x)
-_brmd_written_read(::typeof(brm_plate_flat),x,i) = Expr(:call,:reduce,:vcat,Expr(:ref,x,i))
-for (helper,f) in (brm_plate_sum=>:sum,brm_plate_count=>:length,brm_plate_mean=>:mean)
+_brmd_written_read(::Union{typeof(brm_mask),typeof(brm_mask_numbers),typeof(brm_one_position)},x) = x
+# Dotted calls on cells, and reads of what a component returned (`_sb_cell_call`,
+# `_sb_returned_reduction_of`). A product has the cells first.
+_brmd_written_read(::typeof(brm_returned_cells),x,i) = _brmd_written_ref(x,i)
+_brmd_written_read(::Union{typeof(brm_plate_flat),typeof(brm_returned_flat)},x) = Expr(:call,:reduce,:vcat,x)
+_brmd_written_read(::typeof(brm_plate_flat),x,i) = Expr(:call,:reduce,:vcat,_brmd_written_ref(x,i))
+_brmd_written_read(::Union{typeof(brm_plate_stored),typeof(brm_plate_entries),typeof(brm_cell_numbers),
+    typeof(brm_selected)},x) = x
+_brmd_written_read(::typeof(brm_plate_shaped),call,_cells...) = call
+_brmd_written_read(::typeof(brm_plate_groups),x,_fewest) = x
+_brmd_written_read(::typeof(brm_plate_times),x,w) = Expr(:call,:.*,x,w)
+_brmd_written_read(::typeof(brm_plate_over),x,w) = Expr(:call,:./,x,w)
+for (helper,f) in (brm_plate_totals=>:sum,brm_plate_lengths=>:length,
+        brm_plate_running=>:cumsum,brm_plate_vectors=>:vec)
+    @eval _brmd_written_read(::$(typeof(helper)),x) = Expr(:.,$(QuoteNode(f)),Expr(:tuple,x))
+end
+for (helper,f) in (brm_plate_sum=>:sum,brm_plate_count=>:length,brm_plate_mean=>:mean,
+        brm_returned_sum=>:sum,brm_returned_count=>:length,brm_returned_mean=>:mean)
     @eval _brmd_written_read(::$(typeof(helper)),x) = Expr(:call,$(QuoteNode(f)),x)
-    @eval _brmd_written_read(::$(typeof(helper)),x,i) = Expr(:call,$(QuoteNode(f)),Expr(:ref,x,i))
+    @eval _brmd_written_read(::$(typeof(helper)),x,i) = Expr(:call,$(QuoteNode(f)),_brmd_written_ref(x,i))
+end
+# `x[[1, 3]]`, whose list Stan joins from integer arrays (`_sb_index_expr`).
+_brmd_written_ref(x,i) = (list=_brmd_written_list(i); Expr(:ref,x,isnothing(list) ? i : Expr(:vect,list...)))
+_brmd_written_list(_x) = nothing
+function _brmd_written_list(x::Expr)
+    Meta.isexpr(x,:call,2) && x.args[1]===brm_position_entry && return Any[x.args[2]]
+    Meta.isexpr(x,:call,3) || return nothing
+    f,a,b=x.args
+    f===:rep_array && a isa Integer && return b===1 ? Any[a] : b===0 ? Any[] : nothing
+    f===:append_array || return nothing
+    head,tail=_brmd_written_list(a),_brmd_written_list(b)
+    isnothing(head) || isnothing(tail) ? nothing : [head;tail]
 end
 
 function _brmd_value(x::Expr, env, id)

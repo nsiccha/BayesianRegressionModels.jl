@@ -99,18 +99,22 @@ end
 end
 
 @stestset "a replay needs no record that only Julia read" begin
-    for settings in ((3, [0.5, 1.0]), (; n=3, scale=[0.5, 1.0]))
+    for (settings, n) in (((3, [0.5, 1.0]), :(settings[1])), ((; n=3, scale=[0.5, 1.0]), :(settings[1])),
+            ((; n=3, scale=[0.5, 1.0]), :(settings.n)), ((; id=:q, sizes=(; n=2)), :(settings.sizes.n + 1)))
         model = brm(quote
             a ~ Normal(0.0, 1.0)
-            z[1:settings[1]] .~ Normal.(0.0, 1.0)
+            z[1:$n] .~ Normal.(0.0, 1.0)
             y .~ Normal.(a + sum(z) .+ eta, 1.0)
         end; mod=@__MODULE__)
         data = (; RECORDS.eta, RECORDS.y)
         fit = SBBRMI(model((; data..., settings)); mod=@__MODULE__, total_groups=())
         stan = build_stan(reprocess(fit, data), "record_data_in_cells_settings").model
         point = [0.7, 0.1, -0.2, 0.3]
-        @test isapprox(BridgeStan.log_density(stan, point; propto=false), sum(logpdf.(Normal(), point)) +
-            sum(logpdf.(Normal.(0.7 + 0.2 .+ data.eta, 1.0), data.y)))
+        expected = sum(logpdf.(Normal(), point)) +
+            sum(logpdf.(Normal.(0.7 + 0.2 .+ data.eta, 1.0), data.y))
+        @test isapprox(BridgeStan.log_density(stan, point; propto=false), expected)
+        rk = rk_logdensity_problem(RKBRMI(model((; data..., settings))); ad_backend=nothing)
+        @test isapprox(LogDensityProblems.logdensity(rk, point), expected)
     end
 end
 

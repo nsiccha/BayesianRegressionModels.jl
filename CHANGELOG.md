@@ -12,6 +12,123 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.214
+
+- SBBRMI: `reprocess(fit, new; freeze_constants=false)` computes a number in the law of a
+  parameter vector again, `z[1:3] .~ Normal.(2 * mu0, 1)`. The program kept the number of
+  the old data, without a message. This held for every expression of data that gives one
+  number, also `settings[2]`, and for a matrix, `W[1:3, 1:2]`. **Check replays of such a
+  model that asked for new constants.** A plain `mu0` was right, as was RKBRMI. Two laws
+  still keep the old number: a number of the data as the scale in `b ~ MvNormal(m, s0)`,
+  also `s0 * I`, and as a bound in `family_by`. Build such a model again.
+- Both backends: `end` and `begin` in an index of a model column, `x[end]`, `x[2:end]`,
+  `x[end - 1]`, `x[[1, end]]`, `M[end, 1]` and `pred[end]`, at model level and in the body of a component.
+  The model stopped with "no method matching lastindex". Only a cell of a `@plate` could
+  read them. `end` follows the length of new data.
+- RKBRMI: a range in an index of a matrix, `sum(M[2:3, 2])`, `sum(M[2, 1:2])` or
+  `sum(M[2:3, j])` with `j` from the data, and a position that is counted from the length
+  or comes from the data, `a * x[length(x) - 1] .+ eta` and `a * x[k[3]] .+ eta`. They
+  stopped with an error. A fit that was saved with such a position replays.
+- SBBRMI: `.&`, `.|`, `xor.` and `.!` of true/false data, and `&`, `|`, `xor` and `!` of
+  two single values, in a formula, in a component and its arguments, and in a cell:
+  `sum(x[f .& g])`. They stopped with an error. The operands are true/false data or
+  comparisons. Other whole numbers are refused, because Julia combines them bit by bit,
+  which Stan cannot do.
+- SBBRMI: an entry-by-entry comparison of decimal numbers or of two single numbers outside
+  a cell, `sum(x[x .> 0])` or `limit .>= 3`. It stopped with an error. Only a list of whole
+  numbers could be compared there.
+- Both backends: a field of a record of the data as the length of a parameter vector,
+  `z[1:settings.n] .~ Normal.(0, 1)`. Only `settings[1]` was accepted.
+- SBBRMI: a number for each cell of a `@plate` output whose cells hold vectors.
+  `pred .* x` and `pred ./ x` scale cell `i` by `x[i]`, as in Julia and on
+  RKBRMI, inline, under a name, on selected cells (`pred[idx] .* w`), and in a
+  component's body or in what it returns. `x` is a data column or a computed
+  vector. These lines were refused since 0.3.199. As the default of a component
+  input the product is still refused: pass it in the call.
+- SBBRMI: a component that multiplies two outputs, one with a vector and one with
+  a number in each cell, `f(pred, level)` with `v .* w` in its body, and
+  `reduce(vcat, r)` of what a component returned, `r` or a field `r.q`. Both
+  stopped with an error of StanBlocks.
+- SBBRMI: arithmetic in the caller on vector cells that a component returned,
+  `r .* x`, `2 .* r` and `r .+ r`, also for cells of equal width, `sum.(r)` and
+  `length.(r)`, and `sum(r)` and a selection `r[idx]` of cells of equal width.
+  One cell `q = r.p[2]` of a named field, and a selection `s = r.p[idx]`, work too,
+  as does `reduce(vcat, s)`.
+- Both backends refuse, when the model is built, what Julia does not define on
+  such cells, `r .+ a` and `r .* r`. RKBRMI stopped with Julia's error in the
+  first evaluation. SBBRMI computed the entries of cells of varying width.
+- SBBRMI: `sum.(pred)` and `length.(pred)` give one number for each cell, and
+  `cumsum.(pred)` the running sums of each cell. So do `mean.`, `std.`, `var.`,
+  `prod.`, `minimum.` and `maximum.`. Where a cell is too short for Stan's value to
+  be Julia's, the model is refused: an empty cell for `mean.`, `minimum.` and
+  `maximum.`, and one with a single entry for `std.` and `var.`. If new data brings
+  such a cell, Stan rejects every draw and names the cell. SBBRMI also refuses these
+  functions when it does not know what the cells hold, because they come from a
+  function that only Stan has.
+- SBBRMI: `sum.(t) .* a` in a likelihood, for a data column `t` with a vector in
+  each row, and the same for `length.`, `mean.`, `std.`, `var.`, `prod.`,
+  `minimum.` and `maximum.`. They were refused since 0.3.199. A row that is too
+  short is refused in the same way; Julia evaluates `s = std.(t)` on a line of its
+  own.
+- SBBRMI: `sum(pred)`, `mean(pred)` and `reduce(vcat, pred)` of an output whose cells hold
+  whole numbers of one width, `pred[i] = [i, 2]`, also of selected cells. They stopped
+  with an error.
+- SBBRMI: outputs whose cells hold matrices. One cell, `pred[2]` or `s = pred[end]`, `2 .* pred`,
+  `pred .+ pred`, `pred .* x`, `pred ./ x`, `sum.(pred)`, `length.(pred)` and
+  `vec.(pred)` run outside the plate, for cells of one size or several. They
+  stopped with an error. Matrix products of two cells, `pred .* pred` and
+  `pred .^ 2`, are still refused: write them in a cell.
+  A component that a cell calls reads one with `f(pred, k[i])` or `f(pred[k[i]])`.
+  Where BRM cannot tell whether an index is one number, as with a function that only Stan
+  has, only `length`, `sum` and `mean` of the selection itself are taken. A name for it or
+  a value made from it is refused, because Stan stores one matrix like a list of vectors.
+- SBBRMI: a component can return cells of whole numbers, `q[i] = [i, 2]`, and the model
+  selects several, `w[[1, 3]]`, or joins them, `reduce(vcat, w)`. Their numbers are
+  decimal numbers there, as before, so they are no index.
+- SBBRMI: a parameter with a name under which BRM stores a value of its own is refused, with
+  the name. Before, a sampled parameter was replaced by that value without a message: beside
+  `z[1:n] .~ ...` a parameter `z_n` was the length `n`. **Repeat such fits.** The names are
+  `z_n` beside `z[1:n] .~ ...`; `W_m` and `W_n` beside `W[1:m, 1:n] .~ ...`; for both, `z_arg1`,
+  `z_arg2` and so on, if the law computes an argument, `Normal.(2 .* v, 1)`; `b_mu`, `b_scale`
+  and `b_n` beside `b ~ MvNormal(...)`; `w_alpha` beside `w ~ Dirichlet(...)`; `n_g` and `g_idx`
+  beside `(1 | g)`; and `sd_x` beside `me(x, 0.2)`. A name that has the stored number
+  itself is taken, if it is a literal or a single number of the data, `z_n = 3` beside
+  `z[1:3] .~ ...`, or the declared length. A number that the rows or a record of the data
+  give, `n_g = maximum(g)` beside `(1 | g)`, is refused: a replay kept the one of the fit,
+  without a message. **Check replays on other data of such a model.** If a refit makes a taken name differ,
+  `reprocess(fit, new; freeze_constants=false)` stops and names it. A column of the data
+  named `sd_x` is still replaced beside `me(x, 0.2)`, without a message: rename the column.
+- SBBRMI: `length(w)` of the matrices `w` that a component returned counts them. Where all
+  had one size, it counted their entries without a message, 12 for three 2×2 matrices: at
+  model level, in a cell, and for `w` passed on to another component. **Repeat such fits.**
+- Both backends: a cell can give a whole output a second name, `c = pred`, whatever the
+  output's cells hold, and read it as `length(c)`, `sum(c[j])` or `f(c, a)`. RKBRMI took only
+  `c[j]`. SBBRMI stopped with an error for vectors and for matrices of several sizes. The
+  name is no output of its own there: read `pred` from the draws. SBBRMI refuses a name that
+  the cell gives a second time.
+- SBBRMI: a cell can choose between outputs, `c = flag[i] ? pred : other`, and read `c[j]`,
+  also where their cells hold vectors. It took entries of vectors for cells, without a
+  message. **Repeat such fits.** Unless BRM knows that the cells hold one number each, other
+  reads of the choice are refused, as `length(c)`, which counted entries, a second name
+  `d = c`, and a choice or a condition that the cell gives twice. Choose where you read:
+  `flag[i] ? length(pred) : length(other)`. With a StanBlocks before 0.2.180, Stan still stops
+  in a `@scan` of the cell at a comparison that the loop does not change, as in
+  `x[i] > 0 ? a : 2a`, with or without a choice between outputs.
+- SBBRMI: a list of integers as an index, `pred[[1, 3]]`. It stopped with an
+  error of StanBlocks, on any vector. Selected cells under a name, `s = pred[idx]`,
+  can be added, joined and scaled.
+- RKBRMI: `sum`, `mean`, `std`, `var`, `minimum`, `maximum` and `length` with a
+  dot can stand in a likelihood on any value, `Normal.(sum.(pred .* x), sigma)`.
+  Only a plain plate output worked there; other values needed a name first.
+- RKBRMI: a data column `s` with a vector for each cell, in `pred .+ s`,
+  `pred .- s` and a comparison such as `pred .== s`. The model was refused.
+- RKBRMI: a comparison of vector cells as the condition of `ifelse.`, inline in
+  a likelihood or under a name: `pick = pred .< other; ifelse.(pick, a, b)`. Only
+  a named `ifelse.` with the comparison written inside it worked.
+- RKBRMI: `GaussianBlockLaplace` takes a model whose location adds or scales a component
+  collection or plate output, `y .~ Normal.(mu + blocks, 1)`, again. Since 0.3.199 it stopped
+  with "UncertifiedMean".
+
 ## 0.3.213
 
 - RKBRMI: `rk_draw_values(rk, draws, names; submodel)` with a batch of `rk_generated_draws`

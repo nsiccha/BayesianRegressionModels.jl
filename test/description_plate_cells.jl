@@ -284,6 +284,31 @@ end
     @test describe(reads; hooks=(AR1Normal => law, slic.mean => law, slic.length => law)).complete
 end
 
+@testset "a prior definition writes calls on cells as the model does" begin
+    lines = (:(sum(sum.(e)) + sum(length.(e))), :(sum(mean.(e)) + sum(maximum.(e))),
+        :(sum(sum.(e .* x)) + sum(sum.(e ./ x))), :(sum(sum.(cumsum.(e))) + sum(reduce(vcat, e))),
+        :(sum(sum.(2 .* e)) + mean(sum.(e[[1, 3]]))), :(sum(reduce(vcat, e[keep])) + length(e[keep])))
+    data = (; x=[1.0, 2.0, 3.0], keep=[true, false, true], y=[0.1, 0.2, 0.3])
+    for line in lines
+        model = brm(quote
+            a ~ Normal(0, 1)
+            @plate for i in eachindex(x)
+                e[i] = a .* x[i] .* [1.0, 2.0]
+            end
+            b ~ Normal($line, 1)
+            @plate for i in eachindex(y)
+                y[i] ~ Normal(b + sum(e[i]), 1)
+            end
+        end; mod=@__MODULE__)(data)
+        r = describe(model)
+        gaps(where) = Set(match(r"description for (\S+) at", d).captures[1]
+            for d in string.(r.diagnostics) if occursin("at (:$where,", d))
+        # The definition of `b` is taken from the emitted model.
+        @test gaps("prior") == gaps("observation")
+        @test !occursin("brm_", replace(brm_description_markdown(r), "\\_" => "_"))
+    end
+end
+
 @testset "a description built without sections keeps prose, then equations" begin
     d = BRMDescription("m", (), ("First.", "Second."), ("a=1", "b=2"), (), (), (), (), true)
     @test d.sections == ((; id=(), prose=("First.", "Second."), equations=("a=1", "b=2")),)

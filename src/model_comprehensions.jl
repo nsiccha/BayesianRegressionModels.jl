@@ -90,6 +90,13 @@ function _brm_substitute_free(x::Expr, values)
         return Expr(:generator, _brm_substitute_free(first(x.args), inner), specs...)
     elseif Meta.isexpr(x, :kw, 2)
         return Expr(:kw, x.args[1], sub(x.args[2]))
+    elseif Meta.isexpr(x, :tuple)
+        # `(c = 1,)` names a field.
+        return Expr(:tuple, (Meta.isexpr(arg, :(=), 2) ? Expr(:(=), arg.args[1], sub(arg.args[2])) :
+            sub(arg) for arg in x.args)...)
+    elseif Meta.isexpr(x, :parameters)
+        # `f(x; pred)` is `f(x; pred=pred)`.
+        return Expr(:parameters, (_brm_whole_keyword(arg, sub) for arg in x.args)...)
     elseif _brm_is_broadcast_call(x)
         return Expr(:., x.args[1], sub(x.args[2]))
     elseif Meta.isexpr(x, :.)

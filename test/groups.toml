@@ -389,7 +389,7 @@ component-3 = [
 ]
 plate-1 = [
     "plate_capture_dependencies.jl", "plate_completed_values.jl", "plate_derived_inputs.jl",
-    "plate_derived_matrix_products.jl", "plate_direct_outputs.jl", "plate_dotted_axes.jl",
+    "plate_cells_by_index.jl", "plate_derived_matrix_products.jl", "plate_direct_outputs.jl", "plate_dotted_axes.jl",
     "plate_empty_axis.jl",
     "plate_for.jl", "plate_gathered_predictor.jl", "plate_grouped_outputs.jl",
     "plate_grouped_response.jl", "plate_grouping.jl", "plate_index_into.jl",
@@ -532,14 +532,14 @@ time-series-2 = [
 matrix-1 = [
     "cell_matrix_functions.jl", "derived_ragged_carrythrough.jl",
     "effect_prior_vector_arguments.jl", "formula_matrix_products.jl",
-    "historical_inventory_matrix.jl", "index_and_count_reads.jl", "matrix_call_products.jl", "matrix_keyword_products.jl",
+    "historical_inventory_matrix.jl", "index_and_count_reads.jl", "last_index_of_columns.jl", "matrix_call_products.jl", "matrix_keyword_products.jl",
     "matrix_operand_products.jl", "matrix_parameters.jl", "matrix_start_values.jl",
     "matrix_vector_assignment.jl", "mvnormal_vector_parameters.jl",
 ]
 matrix-2 = [
     "ragged_factor_preparation.jl", "ragged_omitted_response.jl", "ragged_partition.jl",
     "ragged_plate_descriptor_source.jl", "ragged_rowwise_arguments.jl",
-    "scalar_array_expressions.jl", "scan_vector_steps.jl", "true_false_indexes.jl", "vector_literals.jl",
+    "scalar_array_expressions.jl", "scan_vector_steps.jl", "true_false_indexes.jl", "true_false_logic.jl", "vector_literals.jl",
     "vector_parameters.jl", "whole_number_division.jl",
 ]
 priors-1 = [
@@ -849,7 +849,7 @@ files = [
     "gmrf_multiresolution_reads.jl", "gmrf_plate_models.jl", "gmrf_rk_cell_models.jl",
     "gmrf_small_length_oracle.jl", "gmrf_stan_oracle.jl", "groups.jl",
     "heterogeneous_mixture_laws.jl", "jax_module_driver.jl", "laplace_corner_fixture.jl",
-    "mixture_stan_values.jl",
+    "mixture_stan_values.jl", "model_line_support.jl",
     "model_view_plain_text_checks.jl", "nlme_completion_fixture.jl", "nlme_connected_fixture.jl",
     "nlme_crossed_fixture.jl", "nlme_fixtures.jl", "nlme_grouped_hsgp_fixture.jl",
     "nlme_offaxis_fixture.jl", "nlme_panel_fixture.jl", "nlme_shares_fixture.jl",

@@ -583,7 +583,7 @@ unknown_entry(m, v) = Any[m, v][1]
     @test held(true_only, true, nothing) === Any
     cell = BayesianRegressionModels._SBCellScope(@__MODULE__, Set{Symbol}(), Dict{Symbol,Any}(), Dict{Symbol,Any}(), :i,
         Set{Symbol}(), Set{Symbol}(), Set{Symbol}(), Set([:keep]), Dict{Symbol,Any}(:keep => mask), Dict{Symbol,Bool}(),
-        Dict{Symbol,Any}())
+        Dict{Symbol,Any}(), Set{Symbol}())
     @test all(call -> BayesianRegressionModels._sb_flags(call, cell) === mask, (:(sort(keep; rev=true)), :(sort(keep, rev=true))))
     # Only StanBlocks knows what it gives.
     @test held(first_true, false, mask) === BayesianRegressionModels._SBStanResult

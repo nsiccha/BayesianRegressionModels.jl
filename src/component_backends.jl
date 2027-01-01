@@ -170,6 +170,12 @@ function _brm_component_cell_output(value::NamedColumn)
     something(source, name(value))
 end
 _brm_component_cell_output(value) = nothing
+_brm_returns_given_matrices(instance, result) = _brm_has_operation(instance, result) &&
+    _brm_names_given_matrices(_brm_operation(instance, result))
+_brm_names_given_matrices(@nospecialize(_x)) = false
+_brm_names_given_matrices(x::NamedColumn) = !isnothing(_brm_input_cells(x)) ?
+    _brm_has_matrix_cells(_brm_input_cells(x)) :
+    parent(x) isa ExprColumn{typeof(assign)} && _brm_names_given_matrices(last(getargs(parent(x))))
 _brm_is_computed_cells(value) = false
 function _brm_is_computed_cells(value::NamedColumn)
     parent(value) isa ExprColumn{typeof(assign)} || return false
@@ -212,6 +218,7 @@ struct _BRMComponentCellReplay
     outputs::Set{Symbol}
     flags::Dict{Symbol,Any}
     kinds::Dict{Symbol,Any}
+    single::Set{Symbol}
 end
 Base.deepcopy_internal(record::_BRMComponentCellReplay, ::IdDict) = record
 _brm_component_replay_key(target) = Symbol(:__brm_component__, target)

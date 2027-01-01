@@ -10,12 +10,19 @@ function _sb_component_reads(compiled, body)
     reads
 end
 
+# Whether a result holds cells: of the component's plate, or matrix cells that the call
+# gave it, returned as they are.
+_sb_returns_cells(component::BRMComponent, parent, result) =
+    any(output -> first(output) === result, _brm_component_cell_outputs(component, parent)) ||
+    _brm_returns_given_matrices(parent, result)
+
 # The caller reads a returned value by cell, also where Stan stores the cells as
 # matrix columns.
 function _sb_return_cells!(result, component::BRMComponent, compiled)
-    held = first.(_brm_component_cell_outputs(component, compiled.parent))
+    held = Set{Symbol}(filter(result -> _sb_returns_cells(component, compiled.parent, result),
+        collect(_brm_component_results(component))))
     wrap(x) = x
-    wrap(x::Symbol) = x in held ? Expr(:call, brm_plate_cells, x) : x
+    wrap(x::Symbol) = x in held ? Expr(:call, brm_collected_cells, x) : x
     wrap(x::Expr) = Meta.isexpr(x, :kw, 2) ? Expr(:kw, first(x.args), wrap(last(x.args))) :
         Expr(x.head, map(wrap, x.args)...)
     map!(wrap, result.args, result.args)

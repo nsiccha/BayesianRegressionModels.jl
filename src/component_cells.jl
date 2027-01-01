@@ -55,7 +55,7 @@ end
 
 # `outputs` names the plate outputs that the arguments read by cell, `flags` what they
 # read of true/false values (`_sb_flags`), and `kinds` their types (`_sb_kinds`).
-function _brm_component_cell_ir(component, call, scope, captures=(;), outputs=(), flags=(;), kinds=(;))
+function _brm_component_cell_ir(component, call, scope, captures=(;), outputs=(), flags=(;), kinds=(;), single=())
     cells = _BRMCallCells()
     call = _brm_cell_call_arguments!(cells, component, call)
     locals = _BRMScope(scope)
@@ -76,7 +76,31 @@ function _brm_component_cell_ir(component, call, scope, captures=(;), outputs=()
             for (j, name) in enumerate(component.inputs) if haskey(values, name)])
         isnothing(held) || (values[input] = something(held))
     end
+    union!(cells.single, single)
     _brm_with_component_cells(rhs, cells)
+end
+# The inputs of a cell's call that receive one number, as `k[i]` does, and those that
+# receive `pred[index]` with an index that can be a list.
+function _sb_cell_single_inputs(component, call, scope)
+    single, unsure = Set{Symbol}(), Set{Symbol}()
+    function given(input, x)
+        _sb_is_single(x, scope) && return push!(single, input)
+        Meta.isexpr(x, :ref, 2) && x.args[1] isa Symbol && x.args[1] in scope.outputs &&
+            !_sb_is_single(x.args[2], scope) && !_sb_cell_scalar_index(x.args[2], scope) &&
+            push!(unsure, input)
+    end
+    keyword(x) = x isa Symbol ? given(x, x) : Meta.isexpr(x, :kw, 2) && given(x.args...)
+    position = 0
+    for arg in call.args[2:end]
+        if Meta.isexpr(arg, :parameters)
+            foreach(keyword, arg.args)
+        elseif Meta.isexpr(arg, :kw)
+            keyword(arg)
+        elseif (position += 1) <= length(component.inputs)
+            given(component.inputs[position], arg)
+        end
+    end
+    (; single, unsure)
 end
 function _brm_default_cells(@nospecialize(x), held)
     for (argument, cells) in held
@@ -193,17 +217,22 @@ function _sb_note_single!(scope::_SBCellScope, @nospecialize(statement))
             all(arg -> _sb_is_single(arg, scope), law.args[2:end]))
     else
         # A name that a `@scan` or another block gives is not followed.
-        foreach(name -> scope.single[name] = false, _sb_given_names!(Set{Symbol}(), x))
+        foreach(name -> scope.single[name] = false, _sb_given_names(x))
     end
     scope
 end
 _sb_draws_one_number(@nospecialize(_f)) = false
 _sb_draws_one_number(::Type{<:Distribution{Univariate}}) = true
-_sb_given_names!(names, @nospecialize(_x)) = names
-function _sb_given_names!(names, x::Expr)
+# Calls `f` with what each statement, loop and generator of `x` gives a value.
+_sb_each_target(_f, @nospecialize(_x)) = nothing
+function _sb_each_target(f, x::Expr)
     target = Meta.isexpr(x, :(=), 2) ? x.args[1] : isxcall(x, :~) ? x.args[2] : nothing
-    isnothing(target) || Meta.isexpr(target, :ref) || _brm_bound_symbols!(names, target)
-    foreach(arg -> _sb_given_names!(names, arg), x.args)
+    isnothing(target) || f(target)
+    foreach(arg -> _sb_each_target(f, arg), x.args)
+end
+function _sb_given_names(@nospecialize(x))
+    names = Set{Symbol}()
+    _sb_each_target(target -> Meta.isexpr(target, :ref) || _brm_bound_symbols!(names, target), x)
     names
 end
 _sb_is_single(@nospecialize(x), _scope) = x isa Number

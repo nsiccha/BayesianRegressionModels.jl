@@ -462,6 +462,39 @@ _rk_ast_level_value(value::CA.CategoricalValue) = _rk_ast_level_value(CA.unwrap(
 _rk_ast_level_value(value::Symbol) = QuoteNode(value)
 _rk_ast_level_values(values) = Expr(:vect, (_rk_ast_level_value(value) for value in values)...)
 
+# The operands of `x[i...]` as RKPPL reads them. An index computed from the length of `x`, or
+# from its size there, is written with the `end` of `x`: RKPPL takes a length for a column of
+# positions. The range of a matrix's rows or columns is the range itself, `M[2:3, 1]`, and not
+# a call of the function `:`. Through 0.3.213 the program held the length and that call, and
+# the program of a saved fit still does (`_rk_checked_fitted_state`).
+const _RK_COMPUTED_POSITIONS = gensym(:computed_positions)
+_rk_computed_positions() = get(task_local_storage(), _RK_COMPUTED_POSITIONS, false)::Bool
+function _rk_range end
+function _rk_end_positions(@nospecialize(operands))
+    _rk_computed_positions() && return operands
+    object, n = first(operands), length(operands) - 1
+    Any[object, (_rk_end_position(object, operands[d + 1], d, n) for d in 1:n)...]
+end
+_rk_end_position(_object, index, _d, _n) = index
+function _rk_end_position(object::_BRMPreparedRef, index::_BRMPreparedExpr, d, n)
+    f = index.callable
+    _rk_is_last_index(f, index.args, arg -> arg isa _BRMPreparedRef && arg.name === object.name, d, n) &&
+        return _BRMPreparedRef(:end, :scalar)
+    f === getindex || f === (:) && n == 1 ? index : _BRMPreparedExpr(f === (:) ? _rk_range : f,
+        map(arg -> _rk_end_position(object, arg, d, n), index.args), index.kwargs)
+end
+function _rk_end_position(object::NamedColumn, index::ExprColumn, d, n)
+    f = getf(index)
+    _rk_is_last_index(f, getargs(index), arg -> arg isa NamedColumn && name(arg) === name(object), d, n) &&
+        return NamedColumn(:end, MissingColumn())
+    f === getindex || f === (:) && n == 1 && return index
+    args = map(arg -> _rk_end_position(object, arg, d, n), getargs(index))
+    f === (:) ? ExprColumn(_rk_range, args...) : _brm_respelled(index, args...; getkwargs(index)...)
+end
+_rk_is_last_index(f, args, is_object, d, n) =
+    f === length ? n == 1 && is_object(only(args)) :
+    f === size && n > 1 && length(args) == 2 && is_object(first(args)) && last(args) === d
+
 function _rk_lower_assignment_expr(node, name::Symbol)
     node isa Number && return node
     node isa AbstractVector{<:Real} && return Expr(:vect, node...)
@@ -471,10 +504,12 @@ function _rk_lower_assignment_expr(node, name::Symbol)
     isempty(node.kwargs) || error(
         "RK backend: internal: assignment `$name` carries keywords " *
         "(slice 1 admits pure positional calls)")
-    lowered = map(node.args) do arg
+    operands = node.callable === getindex ? _rk_end_positions(node.args) : node.args
+    lowered = map(operands) do arg
         _rk_lower_assignment_expr(arg, name)
     end
     node.callable === getindex && return Expr(:ref, lowered...)
+    node.callable === _rk_range && return Expr(:call, :(:), lowered...)
     # A dotted call of an array and Julia's call of a whole one, as the value
     # route writes them (`_rk_value_expr!`).
     if node.callable isa _BRMBroadcastCall

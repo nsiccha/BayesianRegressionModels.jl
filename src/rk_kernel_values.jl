@@ -2297,10 +2297,22 @@ _rk_plate_cell_read(@nospecialize(x::_BRMPreparedExpr), cells, bind) =
 _rk_plate_cell_read(@nospecialize(callable), @nospecialize(x), cells, bind) =
     _rk_plate_whole_cell_read(callable, x, cells, bind)
 _rk_plate_cell_read(::Type{<:Distribution}, @nospecialize(x), cells, bind) = nothing
+# `sum.(pred .* x)` and `maximum.(selected)` give one number for each entry of a
+# list, and `ifelse.(p .< q, a, b)` one for each comparison of cells. RKPPL has no
+# such call in an observation location, and none written as `broadcast(f, …)`, so
+# all of it is one read.
+_rk_is_one_read(@nospecialize(_callable), _args) = false
+_rk_is_one_read(callable::_BRMBroadcastCall, args) =
+    _brm_is_cell_call(callable) ? callable.head.column :
+    _brm_is_one_of(callable.f, _brm_whole_reductions()) ||
+        callable.f === ifelse && any(_rk_compares_cells, _brm_operands(args))
+_rk_compares_cells(@nospecialize(_x)) = false
+_rk_compares_cells(@nospecialize(x::_BRMPreparedExpr)) =
+    _brm_is_cell_call(x.callable) && x.callable.head.numbers
 function _rk_plate_whole_cell_read(@nospecialize(callable), @nospecialize(x), cells, bind)
     isempty(x.kwargs) && _rk_rowwise_callable(callable) && return nothing
-    any(arg -> _rk_plate_cells_ref(arg, cells) !== nothing,
-        Any[x.args..., x.kwargs...]) || return nothing
+    any(arg -> _rk_plate_cells_ref(arg, cells) !== nothing, Any[x.args..., x.kwargs...]) ||
+        return _rk_is_one_read(callable, x.args) ? _rk_plate_cell_arguments(x, cells) : nothing
     argument(@nospecialize(arg)) = let ref = _rk_plate_cells_ref(arg, cells)
         ref === nothing ? _rk_plate_cell_reads(arg, cells, bind) : ref
     end

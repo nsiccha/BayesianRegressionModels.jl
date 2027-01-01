@@ -235,7 +235,8 @@ mutable struct _BRMJuliaValues
     # Each statement written `restricted(...)`, as written, by name: this pass
     # reads its declaration-bound law (`_brm_restricted_operations`).
     restricted::Dict{Symbol,Any}
-    # The model's `@plate` outputs (`_BRMCellSources`), `nothing` without any.
+    # The model's `@plate` outputs and component calls (`_BRMCellSources`),
+    # `nothing` without any.
     cells::Any
 end
 
@@ -1417,9 +1418,11 @@ Base.@nospecializeinfer function _brm_check_julia_values(@nospecialize(brmi::BRM
         @nospecialize(locations), final::Bool, restricted::Dict{Symbol,Any}, backend::Symbol,
         @nospecialize(returned))
     entries = _brm_operation_entries(brmi)
-    state = _BRMJuliaValues(_brm_model_shape_probe(entries), _BRMDeclarationTable{Any}(),
+    probe = _brm_model_shape_probe(entries)
+    state = _BRMJuliaValues(probe, _BRMDeclarationTable{Any}(),
         _BRMSyntaxIssue[], _BRMOperandValues(), _BRMDeclarationTable{Any}(),
-        :model, nothing, false, final, restricted, _brm_cell_sources(entries))
+        :model, nothing, false, final, restricted,
+        _brm_cell_sources(entries, final ? probe : nothing))
     resolved = Any[]
     for (key, op) in entries
         if op isa NamedColumn && parent(op) isa ExprColumn{<:Union{typeof(assign),typeof(~)}}
@@ -1438,9 +1441,12 @@ Base.@nospecializeinfer function _brm_check_julia_values(@nospecialize(brmi::BRM
     end
     backend === :none || _brm_check_matrix_slices(
         zip(first.(entries), resolved), state.cells, state.probe)
-    if backend !== :none && !isnothing(state.cells)
+    # RK reads what a component returned as the list of cells it is.
+    sources = backend === :none ? nothing :
+        backend === :stan ? state.cells : _brm_cell_sources(entries)
+    if !isnothing(sources)
         read = Any[key => op for ((key, _), op) in zip(entries, resolved)]
-        marked = _brm_mark_cells(read, state.cells, state.probe, backend === :stan, returned)
+        marked = _brm_mark_cells(read, sources, state.probe, backend === :stan, returned)
         marked === read || (resolved = Any[last(entry) for entry in marked])
     end
     all(index -> resolved[index] === last(entries[index]), eachindex(resolved)) && return brmi

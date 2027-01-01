@@ -454,6 +454,7 @@ _rk_lower_data_assignment(x, _assignments, _constants, _raw, _used) = x
 _rk_lower_data_assignment(::Colon, _assignments, _constants, _raw, _used) = :(:)
 function _rk_lower_data_assignment(x::NamedColumn, assignments, constants, raw, used)
     key = name(x)
+    key === :end && return key
     backing = parent(x)
     value = _brm_julia_data(x)
     if !isnothing(value)
@@ -472,10 +473,13 @@ end
 function _rk_lower_data_assignment(@nospecialize(x::ExprColumn), assignments, constants, raw, used)
     lower(arg) = _rk_lower_data_assignment(arg, assignments, constants, raw, used)
     f = getf(x)
-    args = Any[lower(arg) for arg in _brm_operands(getargs(x))]
+    operands = _brm_operands(getargs(x))
+    f === getindex && (operands = _rk_end_positions(operands))
+    args = Any[lower(arg) for arg in operands]
     kwargs = getkwargs(x)
     if isempty(kwargs)
         f === getindex && return Expr(:ref, args...)
+        f === _rk_range && return Expr(:call, :(:), args...)
         f === Base.vect && return Expr(:vect, args...)
         # Negation of data is `-x`: RKPPL admits the dotted `.-` as
         # subtraction only. No derivative reads data, so unlike a model value

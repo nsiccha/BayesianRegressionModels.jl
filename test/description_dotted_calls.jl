@@ -153,9 +153,10 @@ end
         g = sum.(a .* x)
         y .~ Normal.(g, s)
     end
-    # Stan would reduce the whole parameter-dependent vector. A separate
-    # assignment on a data column is evaluated in Julia and can be described.
-    @test_throws "applies `sum` to all of `v` together" SBBRMI(dotted; mod=@__MODULE__)
+    # BRM does not follow what an entry of this vector holds, so the Stan build is
+    # refused. A separate assignment on a data column is evaluated in Julia and can
+    # be described.
+    @test_throws "does not know what each entry of `v` holds in `sum.(v)`" SBBRMI(dotted; mod=@__MODULE__)
     data_only = @brm DOTTED_DATA begin
         s ~ Exponential(1)
         g = sum.(x)

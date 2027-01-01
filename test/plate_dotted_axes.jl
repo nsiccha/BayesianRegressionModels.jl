@@ -5,9 +5,10 @@
 # (decision `09e0gc5`) and model code means what Julia makes of it (decision
 # `0qvzfus`). So `pred .* x` multiplies cell `i` by `x[i]`, `pred .+ x` has no
 # method when a cell is a vector and `x` holds one number per cell, and only
-# `reduce(vcat, pred)` gives the entries end to end. A model has the density of the Julia line, or is refused; it never
-# reads the entries end to end unasked. The number of entries can equal the
-# number of cells, so no length decides the axis.
+# `reduce(vcat, pred)` gives the entries end to end. A model has the density of
+# the Julia line, or is refused; it never reads the entries end to end unasked.
+# The number of entries can equal the number of cells, so no length decides the
+# axis.
 #
 # SBBRMI has no code for some lines Julia defines. It refuses those by name, and
 # the spelling its message gives, in the cell, is tested here on both backends.
@@ -92,24 +93,10 @@ end
 # Each line, its location in Julia and what SBBRMI does: `true` has the density,
 # `false` refuses the line. RKBRMI has every density.
 const LINES = (
-    ("entries of a product", EMPTY, [:(q = pred .* x), observed(:(reduce(vcat, q)))],
-        (p, d) -> reduce(vcat, p .* d.x), false),
-    ("entries of an inline product", EMPTY, [observed(:(reduce(vcat, pred .* x)))],
-        (p, d) -> reduce(vcat, p .* d.x), false),
-    ("entries of a product, empty cell first", EMPTY_FIRST,
-        [:(q = pred .* x), observed(:(reduce(vcat, q)))], (p, d) -> reduce(vcat, p .* d.x), false),
-    ("one cell of a quotient", EMPTY, [:(q = pred ./ x), observed(:(q[1]))],
-        (p, d) -> (p ./ d.x)[1], false),
-    ("one cell of an inline quotient", EMPTY, [observed(:((pred ./ x)[1]))],
-        (p, d) -> (p ./ d.x)[1], false),
-    ("totals of a product", EMPTY, [:(q = pred .* x), :(loc = sum.(q)), observed(:loc)],
-        (p, d) -> sum.(p .* d.x), false),
     ("one cell over three numbers", ONE_CELL, [:(q = pred .* x), observed(:(reduce(vcat, q)))],
         (p, d) -> reduce(vcat, p .* d.x), false),
-    ("selected cells", EMPTY, [:(q = pred[[1, 3]] .* w), observed(:(reduce(vcat, q)))],
-        (p, d) -> reduce(vcat, p[[1, 3]] .* d.w), false),
     ("a name taken", EMPTY, [:(q_cells = 2.0 * a), :(q = pred .* x),
-        observed(:(reduce(vcat, q) .+ q_cells))], nothing, false),
+        observed(:(reduce(vcat, q) .+ q_cells))], nothing, true),
     ("the sum of scaled cells", EQUAL, [:(q = 2.0 .* pred), observed(:(sum(q)))],
         (p, d) -> sum(2.0 .* p), true),
     ("the sum of inline scaled cells", EQUAL, [observed(:(sum(2.0 .* pred)))],
@@ -150,7 +137,8 @@ end
 
 # Another output with a number in each cell has as many cells as `pred`, and one
 # number where `pred` has a vector. The number of entries equals the number of
-# cells here, so arithmetic on the entries end to end would run too.
+# cells here, so arithmetic on the entries end to end would run too. SBBRMI's
+# density of such lines is measured below, with `level`.
 @stestset "a product with another output's numbers" begin
     level = second_plate(:(2.0 * a + eta[i]))
     levels(a, d) = [2.0 * a + e for e in d.eta]
@@ -167,14 +155,266 @@ end
         @testset "$(last(statements)), $shape" begin
             value = rk_density(model)
             @test all(u -> isapprox(value(u), density(loc, data)(u); atol=1e-10, rtol=1e-12), POINTS)
-            @test occursin("a value that differs by cell", refusal(() -> stan_backend(model)))
         end
     end
 end
 
-# Adding a data column that holds a vector for each cell. RKBRMI has no
-# whole-column arithmetic on such a column, and says so when the model is built.
-@stestset "a data column of vectors adds to the cells on SBBRMI" begin
+# A number for each cell, and a sum or a length of each cell. One model holds every
+# line, inline and under a name, each with a response of its own.
+const BY_CELL = (
+    (:(reduce(vcat, pred .* x)), (p, d, a) -> reduce(vcat, p .* d.x)),
+    (:(reduce(vcat, x .* pred)), (p, d, a) -> reduce(vcat, d.x .* p)),
+    (:(reduce(vcat, pred ./ x)), (p, d, a) -> reduce(vcat, p ./ d.x)),
+    (:(reduce(vcat, pred .* k)), (p, d, a) -> reduce(vcat, p .* d.k)),
+    (:((pred ./ x)[3]), (p, d, a) -> (p ./ d.x)[3]),
+    (:(reduce(vcat, (2.0 .* pred) .* x ./ k)), (p, d, a) -> reduce(vcat, (2.0 .* p) .* d.x ./ d.k)),
+    (:(reduce(vcat, pred .* x .+ pred)), (p, d, a) -> reduce(vcat, p .* d.x .+ p)),
+    (:(reduce(vcat, pred[[1, 3]] .* w)), (p, d, a) -> reduce(vcat, p[[1, 3]] .* d.w)),
+    (:(reduce(vcat, pred .* level)), (p, d, a) -> reduce(vcat, p .* levels(a, d))),
+    (:(reduce(vcat, level .* pred)), (p, d, a) -> reduce(vcat, levels(a, d) .* p)),
+    (:((pred ./ (2.0 .* level))[3]), (p, d, a) -> (p ./ (2.0 .* levels(a, d)))[3]),
+    (:(reduce(vcat, pred .* exp.(-a .* eta))), (p, d, a) -> reduce(vcat, p .* exp.(-a .* d.eta))),
+    (:(sum.(pred)), (p, d, a) -> sum.(p)),
+    (:(sum.(pred .* x)), (p, d, a) -> sum.(p .* d.x)),
+    (:(sum.(pred) .* x), (p, d, a) -> sum.(p) .* d.x),
+    (:(a .* length.(pred)), (p, d, a) -> a .* length.(p)),
+    (:(reduce(vcat, cumsum.(pred))), (p, d, a) -> reduce(vcat, cumsum.(p))),
+    (:((cumsum.(2.0 .* pred) .* x)[3]), (p, d, a) -> (cumsum.(2.0 .* p) .* d.x)[3]),
+    (:(sum.(cumsum.(pred) .+ pred)), (p, d, a) -> sum.(cumsum.(p) .+ p)),
+    # A list of integers as an index, on numbers too.
+    (:(level[[1, 3]]), (p, d, a) -> levels(a, d)[[1, 3]]),
+)
+levels(a, d) = [2.0 * a + e for e in d.eta]
+# One model with every line of `lines`, inline and under a name, on both backends.
+function check_lines(lines, shape, cell, d, cells, label)
+    locations = [line[2] for line in lines]
+    loc(i, a) = locations[i](cells(a, d), d, a)
+    y = [0.1i .* eachindex(loc(i, 1.0)) for i in eachindex(lines)]
+    statements = Any[]
+    for (i, (written, _)) in enumerate(lines)
+        named, inline, own = Symbol(:named, i), Symbol(:inline, i), Symbol(:loc, i)
+        push!(statements, :($own = $written), :($named .~ Normal.($own, 1.0)),
+            :($inline .~ Normal.($written, 2.0)))
+    end
+    model = brm(quote
+        a ~ Normal(0.0, 1.0)
+        @plate for i in eachindex(eta)
+            level[i] = 2.0 * a + eta[i]
+            pred[i] = $cell
+        end
+        $(statements...)
+    end; mod=@__MODULE__)((; d..., (Symbol(:named, i) => y[i] for i in eachindex(lines))...,
+        (Symbol(:inline, i) => y[i] for i in eachindex(lines))...))
+    expected(u) = logpdf(Normal(), only(u)) + sum(eachindex(lines)) do i
+        sum(logpdf.(Normal.(loc(i, only(u)), 1.0), y[i])) + sum(logpdf.(Normal.(loc(i, only(u)), 2.0), y[i]))
+    end
+    for (backend, value) in (("RKBRMI", rk_density(model)), ("SBBRMI", stan_density(model, label)))
+        @testset "$backend, $shape" begin
+            @test all(u -> isapprox(value(u), expected(u); rtol=1e-11), POINTS)
+        end
+    end
+end
+@stestset "a number for each cell, and a sum of each cell" begin
+    for (shape, cell, d, cells) in (("an empty cell", VECTOR, EMPTY, vectors),
+            ("the empty cell first", VECTOR, EMPTY_FIRST, vectors),
+            ("one entry each", VECTOR, SINGLE, vectors),
+            ("equal width", :([a * eta[i], 2.0 * a + eta[i], a]), (; EMPTY.eta, EMPTY.x),
+                (a, d) -> [[a * e, 2.0 * a + e, a] for e in d.eta]))
+        check_lines(BY_CELL, shape, cell, (; d..., k=[3, 1, 2, 5], w=[1.5, 2.5]), cells,
+            "plate_dotted_by_cell")
+    end
+end
+
+# Functions that give one number for each cell and that StanBlocks calls with its
+# entries.
+const BY_GROUP = (
+    (:(maximum.(pred)), (p, d, a) -> maximum.(p)),
+    (:(minimum.(pred) .* x), (p, d, a) -> minimum.(p) .* d.x),
+    (:(mean.(pred)), (p, d, a) -> mean.(p)),
+    (:(std.(2.0 .* pred) .+ level), (p, d, a) -> std.(2.0 .* p) .+ levels(a, d)),
+    (:(var.(pred)), (p, d, a) -> var.(p)),
+    (:(maximum.(pred[[1, 3]]) .* w), (p, d, a) -> maximum.(p[[1, 3]]) .* d.w),
+    (:(maximum.(pred .* x)), (p, d, a) -> maximum.(p .* d.x)),
+)
+@stestset "a function that gives one number for each cell" begin
+    d = (; t=[[1.0, 3.0], [2.5, 0.5, 1.0], [2.0, -1.0, 4.0], [5.0, 4.0]], EMPTY.eta, EMPTY.x, w=[1.5, 2.5])
+    square = [[1.0 2.0; 3.0 4.0], [5.0 1.0; 2.0 7.0], [0.5 1.0; 1.5 3.0], [1.0 1.5; 2.0 0.5]]
+    scaled(a, d) = [(a * d.eta[i]) .* d.M[i] for i in eachindex(d.eta)]
+    for (shape, cell, cells) in (("varying width", VECTOR, vectors),
+            ("equal width", :([a * eta[i], 2.0 * a + eta[i], a]), (a, d) -> [[a * e, 2.0 * a + e, a] for e in d.eta]),
+            ("matrices", :((a * eta[i]) .* M[i]), scaled))
+        check_lines(BY_GROUP, shape, cell, (; d..., M=square), cells, "plate_dotted_by_group")
+    end
+end
+# Stan gives -Inf for the maximum of no entries, where Julia has none, and 0 for the
+# spread of one entry, where Julia has NaN.
+@stestset "SBBRMI refuses a function whose value for a short cell is not Julia's" begin
+    for (d, line, entries) in ((EMPTY, :(maximum.(pred)), "1 entry"), (EMPTY_FIRST, :(mean.(pred)), "1 entry"),
+            (SINGLE, :(std.(pred)), "2 entries"), (SINGLE, :(var.(2.0 .* pred)), "2 entries")),
+            statements in ([observed(line)], [:(q = $line), observed(:q)])
+        message = refusal(() -> stan_backend(dotted_model(VECTOR, statements, with_response(d, _ -> d.x))))
+        @test occursin("a cell has fewer than $entries", message)
+    end
+    message = refusal(() -> stan_backend(dotted_model(VECTOR,
+        [observed(:(reduce(vcat, sort.(pred))))], with_response(EMPTY, _ -> EMPTY.x))))
+    @test occursin("BRM writes no Stan code that calls `sort` with each cell", message)
+end
+# A data column with a vector for each row, inside a likelihood.
+@stestset "a function with a dot on a data column of vectors" begin
+    functions = (sum, mean, minimum, maximum, length, prod, std, var)
+    line(f) = :($(Expr(:., nameof(f), Expr(:tuple, :t))) .* a)
+    for (shape, t) in (("varying width", [[1.0, 3.0], [2.5, 0.5, 1.0]]), ("equal width", [[1.0, 3.0], [2.5, 0.5]]))
+        ys = [Symbol(:y, i) for i in eachindex(functions)]
+        model = dotted_model(VECTOR, [:($y .~ Normal.($(line(f)), 1.0)) for (y, f) in zip(ys, functions)],
+            (; t, eta=[1.0, 2.0], (y => [0.1i, 0.2] for (i, y) in enumerate(ys))...))
+        expected(u) = logpdf(Normal(), only(u)) + sum(enumerate(functions)) do (i, f)
+            sum(logpdf.(Normal.(f.(t) .* only(u), 1.0), [0.1i, 0.2]))
+        end
+        for (backend, value) in (("RKBRMI", rk_density(model)), ("SBBRMI", stan_density(model, "plate_dotted_of_data")))
+            @testset "$backend, $shape" begin
+                @test all(u -> isapprox(value(u), expected(u); rtol=1e-11), POINTS)
+            end
+        end
+    end
+    # An entry for which Stan's function has another value than Julia's.
+    for (f, t, reason) in ((std, [[1.0], [2.5, 0.5]], "fewer than 2 numbers"), (var, [[1.0], [2.5, 0.5]], "fewer than 2 numbers"),
+            (maximum, [Float64[], [2.5, 0.5]], "fewer than 1 number"), (mean, [Float64[], [2.5, 0.5]], "fewer than 1 number"),
+            (length, [1.0, 2.0], "an entry is one number"))
+        message = refusal(() -> stan_backend(brm(quote
+            a ~ Normal(0.0, 1.0)
+            $(observed(line(f)))
+        end; mod=@__MODULE__)((; t, y=[0.1, 0.2]))))
+        @test occursin(reason, message) && occursin("on a line of its own", message)
+    end
+end
+
+# The same for cells that hold matrices, which Stan stores as entries with sizes.
+const BY_MATRIX = (
+    (:(vec(pred[2])), (p, d, a) -> vec(p[2])),
+    (:(sum(pred[2]) .* x), (p, d, a) -> sum(p[2]) .* d.x),
+    (:(vec((2.0 .* pred .+ pred)[2])), (p, d, a) -> vec(3.0 .* p[2])),
+    (:(vec((-pred)[1])), (p, d, a) -> vec(-p[1])),
+    (:(vec((pred .* x)[2])), (p, d, a) -> vec(p[2] .* d.x[2])),
+    (:(vec((level .* pred ./ x)[3])), (p, d, a) -> vec(levels(a, d)[3] .* p[3] ./ d.x[3])),
+    (:(vec((pred[[3, 1]] .* w)[2])), (p, d, a) -> vec(p[1] .* d.w[2])),
+    (:(sum.(pred .* x)), (p, d, a) -> sum.(p) .* d.x),
+    (:(a .* length.(pred)), (p, d, a) -> a .* length.(p)),
+    (:(reduce(vcat, vec.(pred))), (p, d, a) -> reduce(vcat, vec.(p))),
+    (:(reduce(vcat, vec.(pred) .* x)), (p, d, a) -> reduce(vcat, vec.(p) .* d.x)),
+    (:((cumsum.(vec.(pred)))[2]), (p, d, a) -> cumsum(vec(p[2]))),
+)
+@stestset "arithmetic and sums of matrix cells" begin
+    scaled(a, d) = [(a * d.eta[i]) .* d.M[i] for i in eachindex(d.eta)]
+    square = [[1.0 2.0; 3.0 4.0], [5.0 1.0; 2.0 7.0], [0.5 1.0; 1.5 3.0]]
+    for (shape, M) in (("one size", square),
+            ("several sizes", [square[1], [5.0 1.0; 2.0 7.0; 3.0 1.5], fill(2.0, 1, 1)]))
+        d = (; M, eta=[1.0, 2.0, 0.5], x=[10.0, 20.0, 0.5], w=[3.0, 4.0])
+        check_lines(BY_MATRIX, shape, :((a * eta[i]) .* M[i]), d, scaled, "plate_dotted_matrix")
+    end
+    # Julia's matrix products of two cells, which SBBRMI has inside a cell only.
+    d = (; M=square, eta=[1.0, 2.0, 0.5], y=zeros(4))
+    for line in (:(pred .* pred), :(pred .^ 2))
+        model = dotted_model(:((a * eta[i]) .* M[i]), [observed(:(vec($line[1])))], d)
+        @test occursin("acts there on the whole array of a cell", refusal(() -> stan_backend(model)))
+        loc(a) = vec(scaled(a, d)[1]^2)
+        @test all(u -> isapprox(rk_density(model)(u), density(loc, d)(u); atol=1e-10, rtol=1e-12), POINTS)
+    end
+end
+
+# One cell chosen by a number from the data is the cell, also for a component, and a
+# selection of cells under a name is a list of cells.
+@brm function whole_total(v, a)
+    out = sum(v) .* a
+    return out
+end
+@brm function numbers_out(x, a)
+    out = a .* x
+    return out
+end
+@stestset "one cell by a data index, and named selections" begin
+    scaled(a, d) = [(a * d.eta[i]) .* d.M[i] for i in eachindex(d.eta)]
+    square = [[1.0 2.0; 3.0 4.0], [5.0 1.0; 2.0 7.0], [0.5 1.0; 1.5 3.0]]
+    d = (; M=square, eta=[1.0, 2.0, 0.5], x=[10.0, 20.0, 0.5], w=[3.0, 4.0], k=2, idx=[3, 1])
+    of_matrices = (
+        (:(chosen), (p, d, a) -> sum(p[d.k]) * a), (:(following), (p, d, a) -> sum(p[d.k+1]) * a),
+        (:(vec(pred[k])), (p, d, a) -> vec(p[d.k])))
+    of_vectors = (
+        (:(chosen), (p, d, a) -> sum(p[d.k]) * a), (:(sum(picked)), (p, d, a) -> sum(p[d.idx])),
+        (:(reduce(vcat, picked)), (p, d, a) -> reduce(vcat, p[d.idx])),
+        (:(length(picked) .* a), (p, d, a) -> length(p[d.idx]) * a),
+        (:((2.0 .* picked)[1]), (p, d, a) -> 2.0 .* p[d.idx][1]),
+        (:((picked .* w)[2]), (p, d, a) -> p[d.idx][2] .* d.w[2]),
+        (:(maximum.(picked)), (p, d, a) -> maximum.(p[d.idx])),
+        (:(whole[:]), (p, d, a) -> a .* d.x))
+    first_lines = (:(chosen ~ whole_total(pred[k], a)), :(following ~ whole_total(pred[k + 1], a)),
+        :(whole ~ numbers_out(x, a)), :(picked = pred[idx]))
+    for (shape, cell, cells, lines, before) in (
+            ("matrices", :((a * eta[i]) .* M[i]), scaled, of_matrices, first_lines[1:2]),
+            ("equal width", :([a * eta[i], 2.0 * a + eta[i], a]),
+                (a, d) -> [[a * e, 2.0 * a + e, a] for e in d.eta], of_vectors, first_lines))
+        locs = [a -> f(cells(a, d), d, a) for (_, f) in lines]
+        ys = [with_response((;), loc).y for loc in locs]
+        model = dotted_model(cell, [before..., (:($(Symbol(:y, i)) .~ Normal.($(line[1]), 1.0))
+            for (i, line) in enumerate(lines))...], (; d..., (Symbol(:y, i) => y for (i, y) in enumerate(ys))...))
+        expected(u) = logpdf(Normal(), only(u)) +
+            sum(sum(logpdf.(Normal.(loc(only(u)), 1.0), y)) for (loc, y) in zip(locs, ys))
+        for (backend, value) in (("RKBRMI", rk_density(model)), ("SBBRMI", stan_density(model, "plate_dotted_chosen")))
+            @testset "$backend, $shape" begin
+                @test all(u -> isapprox(value(u), expected(u); rtol=1e-11), POINTS)
+            end
+        end
+    end
+end
+
+# A cell whose function only Stan has: BRM does not know what it holds.
+StanBlocks.@deffun stan_pair(a::real, e::real)::vector[2] = [a * e, 2.0 * a + e]
+@stestset "SBBRMI refuses a function of each cell when it does not know the cells" begin
+    for f in (:maximum, :sum, :prod, :length, :std)
+        line = Expr(:., f, Expr(:tuple, :pred))
+        message = refusal(() -> StanBlocks.stan_model(stan_backend(dotted_model(:(stan_pair(a, eta[i])),
+            [observed(line)], (; eta=[1.0, 2.0], y=[0.1, 0.2])))))
+        @test occursin("does not know what each entry", message)
+    end
+end
+
+# The program checks sizes that new data can change.
+@stestset "new data with cells of the wrong size is rejected, not computed" begin
+    square = [[1.0 2.0; 3.0 4.0], [5.0 1.0; 2.0 7.0], fill(2.0, 1, 1)]
+    good = (; M=square, S=2.0 .* square, t=[[1.0, 3.0], [2.0, 5.0, 1.0], [4.0]], x=[1.0, 2.0, 3.0],
+        eta=[1.0, 2.0, 0.5], y=zeros(4), z=zeros(3), v=zeros(2))
+    model = brm(quote
+        a ~ Normal(0.0, 1.0)
+        @plate for i in eachindex(eta)
+            blocks[i] = (a * eta[i]) .* M[i]
+        end
+        @plate for i in eachindex(eta)
+            pred[i] = (a * eta[i]) .* t[i]
+        end
+        y .~ Normal.(vec((blocks .+ S)[1]), 1.0)
+        z .~ Normal.(maximum.(pred) .+ minimum.(t), 1.0)
+        v .~ Normal.(std.(pred[[1, 2]]), 1.0)
+    end; mod=@__MODULE__)(good)
+    backend = stan_backend(model)
+    value(sb) = BridgeStan.log_density(build_stan(sb, "plate_dotted_new_data").model, [0.7]; propto=false)
+    function julia(d)
+        blocks = [(0.7 * d.eta[i]) .* d.M[i] for i in 1:3]
+        pred = [(0.7 * d.eta[i]) .* d.t[i] for i in 1:3]
+        logpdf(Normal(), 0.7) + sum(logpdf.(Normal.(vec((blocks .+ d.S)[1]), 1.0), d.y)) +
+            sum(logpdf.(Normal.(maximum.(pred) .+ minimum.(d.t), 1.0), d.z)) +
+            sum(logpdf.(Normal.(std.(pred[[1, 2]]), 1.0), d.v))
+    end
+    @test value(backend) ≈ julia(good) rtol=1e-11
+    longer = (; good..., t=[[1.0, 3.0, 2.0], [2.0, 5.0], [4.0, 1.0]])
+    @test value(reprocess(backend, longer)) ≈ julia(longer) rtol=1e-11
+    # As many entries in all, or a cell too short for Stan's value to be Julia's.
+    for change in ((; S=2.0 .* square[[3, 1, 2]]), (; S=[permutedims(ones(4)), square[2], square[3]]),
+            (; t=[[1.0, 3.0], [2.0, 5.0, 1.0], Float64[]]), (; t=[[1.0], [2.0, 5.0, 1.0], [4.0]]))
+        @test_throws Exception value(reprocess(backend, (; good..., change...)))
+    end
+end
+
+# A data column that holds a vector for each cell.
+@stestset "a data column of vectors adds to the cells" begin
     loc(a) = (vectors(a, COLUMN) .+ COLUMN.s)[2]
     data = with_response(COLUMN, loc)
     for (spelling, statements) in (("inline", [observed(:((pred .+ s)[2]))]),
@@ -182,7 +422,17 @@ end
         model = dotted_model(VECTOR, statements, data)
         value = stan_density(model, "plate_dotted_column_$spelling")
         @test all(u -> isapprox(value(u), density(loc, data)(u); atol=1e-10, rtol=1e-12), POINTS)
-        @test occursin("column s holds one array per entry", refusal(() -> RKBRMI(model)))
+        _, problem = consumer_problem(model)
+        foreach(u -> check_consumer_point(problem, u, density(loc, data)), POINTS)
+    end
+    # RKBRMI also subtracts and compares whole cells.
+    for (statements, location) in (
+            ([:(q = 2.0 .* pred .- s), observed(:(reduce(vcat, q)))], a -> reduce(vcat, 2.0 .* vectors(a, COLUMN) .- COLUMN.s)),
+            ([:(pick = s .== pred), observed(:(1.0 .* pick .+ a))], a -> (COLUMN.s .== vectors(a, COLUMN)) .+ a),
+            ([observed(:(1.0 .* (pred .< s) .+ a))], a -> (vectors(a, COLUMN) .< COLUMN.s) .+ a))
+        data = with_response(COLUMN, location)
+        value = rk_density(dotted_model(VECTOR, statements, data))
+        @test all(u -> isapprox(value(u), density(location, data)(u); atol=1e-10, rtol=1e-12), POINTS)
     end
 end
 
@@ -207,6 +457,34 @@ end
     # The spelling SBBRMI's refusals give.
     check_density(VECTOR, [second_plate(:(pred[i] .* x[i])), observed(:(reduce(vcat, r)))], d,
         a -> reduce(vcat, vectors(a, d) .* d.x), "plate_dotted_in_cell")
+end
+
+# A prior and a likelihood write a call on cells alike.
+@stestset "calls on cells in a prior" begin
+    lines = (
+        (:(sum(sum.(pred .* x))), (p, d) -> sum(sum.(p .* d.x))),
+        (:(maximum.(pred)[2]), (p, d) -> maximum.(p)[2]),
+        (:(sum(mean.(2 .* pred))), (p, d) -> sum(mean.(2 .* p))),
+        (:(sum(length.(pred) .* x) * a), (p, d) -> sum(length.(p) .* d.x)),
+        (:(sum(pred[[1, 2]][2])), (p, d) -> sum(p[[1, 2]][2])),
+        (:(length(pred[keep]) * sum(pred[2])), (p, d) -> length(p[d.keep]) * sum(p[2])),
+        (:(sum(reduce(vcat, (pred ./ x)[keep]))), (p, d) -> sum(reduce(vcat, (p ./ d.x)[d.keep]))))
+    names = [Symbol(:b_, j) for j in eachindex(lines)]
+    priors = [:($b ~ Normal($(first(l)), 1.0)) for (b, l) in zip(names, lines)]
+    for (shape, d) in (("equal", EQUAL), ("ragged", (; EQUAL..., t=[[1.0], [2.0, 5.0, -1.0]])))
+        data = (; d..., x=[0.5, 2.0], keep=[false, true], y=[0.1, -0.3])
+        total = foldl((l, r) -> :($l + $r), names)
+        model = dotted_model(VECTOR, [priors..., :(y .~ Normal.($total, 1.0))], data)
+        density = stan_density(model, "plate_dotted_priors_$shape")
+        for a in (0.4, -0.7)
+            b = 0.1 .* (1:length(lines))
+            # `length.(pred)` does not depend on `a`, so that line multiplies by it.
+            located = [last(l)(vectors(a, data), data) * (j == 4 ? a : 1) for (j, l) in enumerate(lines)]
+            julia = logpdf(Normal(), a) + sum(logpdf.(Normal.(located, 1.0), b)) +
+                sum(logpdf.(Normal(sum(b), 1.0), data.y))
+            @test density([a; b]) ≈ julia rtol=1e-10
+        end
+    end
 end
 
 @stestset "RKBRMI differentiates arithmetic on cells" begin
@@ -250,6 +528,11 @@ end
     out = w[1] .+ b
     return out
 end
+@brm function scales_by_default(v, x, w=v .* x)
+    b ~ Normal(0.0, 1.0)
+    out = w[1] .+ b
+    return out
+end
 @brm function first_scaled_cell(v, w)
     b ~ Normal(0.0, 1.0)
     q = v .* w
@@ -289,6 +572,21 @@ const ORDERED = (; t=[[1.0, -2.0], Float64[], [3.0], [4.0]], s=[[-1.0, -1.0], Fl
         density(a -> fill(sum(p(a) .== q(a)) * a + (p(a) .== q(a))[2], 4), d)(u) atol=1e-10
     program = brm_fitted_state(RKBRMI(picked)).program
     @test "statement: pick = pred_cells .== r_cells" in program
+    # A comparison chooses one of two values for each cell, inline and under a name.
+    chosen(a) = ifelse.(p(a) .< q(a), a, d.eta)
+    @test chosen(0.7) != ifelse.(reduce(vcat, p(0.7)) .< reduce(vcat, q(0.7)), 0.7, d.eta)
+    pick = :(pick = pred .< r)
+    for (statements, loc) in (
+            ([observed(:(ifelse.(pred .< r, a, eta)))], chosen),
+            ([pick, observed(:(ifelse.(pick, a, eta)))], chosen),
+            ([pick, :(l = ifelse.(pick, a, eta)), observed(:l)], chosen),
+            ([pick, observed(:(2.0 .* ifelse.(pick, a, eta) .+ x))], a -> 2.0 .* chosen(a) .+ d.x),
+            ([pick, :(l = ifelse.(pick, pred, r)), observed(:(reduce(vcat, l)))],
+                a -> reduce(vcat, ifelse.(p(a) .< q(a), p(a), q(a)))))
+        @testset "$(join(statements, "; "))" begin
+            @test rk_density(model(statements...))(u) ≈ density(loc, d)(u) atol=1e-10
+        end
+    end
     # Entries compare under their own name, and numbers in the cells as before.
     entries = model(:(f = reduce(vcat, pred)), :(g = reduce(vcat, r)), observed(:(1.0 .* (f .< g))))
     @test rk_density(entries)(u) ≈
@@ -360,11 +658,18 @@ end
         oracle(a -> vectors(a, one_entry)[1]; data=one_entry)(u) atol=1e-10
     @test rk_density(model([:(l ~ first_cell_shifted(pred))]; cell=NUMBER))(u) ≈
         oracle(a -> numbers(a, d)[1])(u) atol=1e-10
-    # One number per cell, before the call, in it and in the component.
-    for line in ([:(q = pred .* x), :(l ~ first_cell_shifted(q))],
-            [:(l ~ first_cell_shifted(pred .* x))], [:(l ~ first_scaled_cell(pred, x))])
-        @test rk_density(model(line))(u) ≈ oracle(a -> d.x[1] .* cells(a)[1])(u) atol=1e-10
-        @test occursin("SBBRMI", refusal(() -> stan_backend(model(line))))
+    # One number per cell, before the call, in it and in the component. A default
+    # stands in the component, where SBBRMI cannot respell it.
+    for (k, line) in enumerate(([:(q = pred .* x), :(l ~ first_cell_shifted(q))],
+            [:(l ~ first_cell_shifted(pred .* x))], [:(l ~ first_scaled_cell(pred, x))],
+            [:(l ~ scales_by_default(pred, x))]))
+        loc = oracle(a -> d.x[1] .* cells(a)[1])
+        @test rk_density(model(line))(u) ≈ loc(u) atol=1e-10
+        if k < 4
+            @test stan_density(model(line), "plate_dotted_factor_$k")(u) ≈ loc(u) atol=1e-10
+        else
+            @test occursin("Pass `w` in the call", refusal(() -> stan_backend(model(line))))
+        end
     end
     # The second entry of the product belongs to the first cell.
     line = [:(l ~ sum_of_cells(reduce(vcat, pred .* x)))]
@@ -424,43 +729,52 @@ end
     d = (; EMPTY..., y=[0.3, -0.2])
     cells(a) = vectors(a, d)
     u = [0.7]
-    # The caller reads the first cell, whose two entries differ. `false`: SBBRMI
-    # refuses the line in the component; `true`: its density is measured below.
-    for (call, read, loc, stan) in (
-            (:(returns_scaled(eta, t, a)), :(r[1]), a -> 2.0 .* cells(a)[1], true),
-            (:(returns_product(eta, t, a, x)), :(r[1]), a -> d.x[1] .* cells(a)[1], false),
-            (:(returns_fields(eta, t, a)), :(r.scaled[1]), a -> 2.0 .* cells(a)[1], true),
-            (:(returns_fields(eta, t, a)), :(r.p[1]), a -> cells(a)[1], true),
-            (:(returns_product_field(pred, x)), :(r.q[1]), a -> d.x[1] .* cells(a)[1], false),
-            (:(scales_input(pred)), :(r[1]), a -> 2.0 .* cells(a)[1], true),
-            (:(multiplies_input(pred, x)), :(r[1]), a -> d.x[1] .* cells(a)[1], false),
+    # The caller reads the first cell, whose two entries differ.
+    for (call, read, loc) in (
+            (:(returns_scaled(eta, t, a)), :(r[1]), a -> 2.0 .* cells(a)[1]),
+            (:(returns_product(eta, t, a, x)), :(r[1]), a -> d.x[1] .* cells(a)[1]),
+            (:(returns_fields(eta, t, a)), :(r.scaled[1]), a -> 2.0 .* cells(a)[1]),
+            (:(returns_fields(eta, t, a)), :(r.p[1]), a -> cells(a)[1]),
+            (:(returns_product_field(pred, x)), :(r.q[1]), a -> d.x[1] .* cells(a)[1]),
+            (:(scales_input(pred)), :(r[1]), a -> 2.0 .* cells(a)[1]),
+            (:(multiplies_input(pred, x)), :(r[1]), a -> d.x[1] .* cells(a)[1]),
             # The entries in sequence are asked for by name, as everywhere.
             (:(returns_product(eta, t, a, x)), :(reduce(vcat, r)[1]),
-                a -> reduce(vcat, cells(a) .* d.x)[1], false))
+                a -> reduce(vcat, cells(a) .* d.x)[1]))
         @testset "$read of $call" begin
             model = dotted_model(VECTOR, [:(r ~ $call), observed(read)], d)
             @test rk_density(model)(u) ≈ density(loc, d)(u) atol=1e-10
-            stan || @test occursin("SBBRMI", refusal(() -> stan_backend(model)))
         end
     end
     # SBBRMI, each call with a response of its own in one model. Two cells of two
     # numbers are the columns of a square matrix, whose rows are not the cells.
     square = (; t=[[1.0, 3.0], [2.0, 5.0]], eta=[1.0, 2.0])
-    returned = (
+    products = (
+        (:(returns_product_field(pred, x)), r -> :($r.q[1]), p -> d.x[1] .* p[1]),
+        (:(multiplies_input(pred, x)), r -> :($r[1]), p -> d.x[1] .* p[1]),
+        # The entries of all cells, of a value and of a named field.
+        (:(scales_input(pred)), r -> :(reduce(vcat, $r)[1:2]), p -> 2.0 .* reduce(vcat, p)[1:2]),
+        (:(returns_product_field(pred, x)), r -> :(reduce(vcat, $r.q)[1:2]),
+            p -> reduce(vcat, p .* d.x[eachindex(p)])[1:2]),
+        # The other input is an output with a number in each cell.
+        (:(multiplies_input(pred, r)), r -> :($r[1]), p -> 2.4 .* p[1]),
+        (:(multiplies_input(r, pred)), r -> :(reduce(vcat, $r)[1:2]), p -> 2.4 .* p[1]))
+    returned = (products...,
+        (:(returns_product(eta, t, a, x)), r -> :($r[1]), p -> d.x[1] .* p[1]),
         (:(returns_scaled(eta, t, a)), r -> :($r[1]), p -> 2.0 .* p[1]),
         (:(returns_fields(eta, t, a)), r -> :($r.scaled[1]), p -> 2.0 .* p[1]),
         (:(returns_fields(eta, t, a)), r -> :($r.p[1]), p -> p[1]),
         (:(scales_input(pred)), r -> :($r[1]), p -> 2.0 .* p[1]))
     for (cells, cell, data, value) in (
-            ("ragged", VECTOR, (; d.t, d.eta), a -> vectors(a, d)),
-            ("equal width", :([a * eta[i], 2.0 * a + eta[i]]), (; square.eta),
+            ("ragged", VECTOR, (; d.t, d.eta, d.x), a -> vectors(a, d)),
+            ("equal width", :([a * eta[i], 2.0 * a + eta[i]]), (; square.eta, x=d.x[1:2]),
                 a -> [[a * e, 2.0 * a + e] for e in square.eta]))
-        calls = cells == "ragged" ? returned : (
+        calls = cells == "ragged" ? returned : (products...,
             (:(returns_square(eta, a)), r -> :($r.scaled[1]), p -> 2.0 .* p[1]),
             (:(returns_square(eta, a)), r -> :($r.p[1]), p -> p[1]),
             (:(scales_input(pred)), r -> :($r[1]), p -> 2.0 .* p[1]))
         y(i) = [0.1i, -0.2i]
-        model = dotted_model(cell, [
+        model = dotted_model(cell, [second_plate(:(2.0 * a + eta[i])),
             (:($(Symbol(:r, i)) ~ $(call[1])) for (i, call) in enumerate(calls))...,
             (:($(Symbol(:y, i)) .~ Normal.($(call[2](Symbol(:r, i))), 1.0))
                 for (i, call) in enumerate(calls))...],
@@ -473,20 +787,64 @@ end
         end
     end
     # Two cells of two numbers: a sum across the cells has a length that fits too.
-    totals = (; t=[[1.0, 3.0], [2.0, 5.0]], eta=[1.0, 2.0], y=[0.3, -0.2])
-    for (statements, loc) in (
-            ([:(r ~ returns_scaled(eta, t, a)), :(s = sum.(r)), observed(:s)], a -> 2.0 .* sum.(vectors(a, totals))),
-            ([:(r ~ returns_scaled(eta, t, a)), :(s = length.(r)), observed(:(s .* a))], a -> 2.0 .* a .* ones(2)),
-            ([:(s = sum.(t)), observed(:(s .* a))], a -> sum.(totals.t) .* a))
-        model = dotted_model(VECTOR, statements, totals)
-        @testset "$(statements[end-1])" begin
-            @test rk_density(model)(u) ≈ density(loc, totals)(u) atol=1e-10
-            length(statements) == 3 &&
-                @test occursin("to all of `v` together", refusal(() -> stan_backend(model)))
+    totals = (; t=[[1.0, 3.0], [2.0, 5.0]], eta=[1.0, 2.0], x=[10.0, 20.0], y=[0.3, -0.2])
+    # The caller computes with the cells it was given. Both shapes are stored apart.
+    reads = (
+        (:(sum.(r)), p -> sum.(p)), (:(1.0 .* length.(r)), p -> 1.0 .* length.(p)),
+        (:(r .* x), p -> (p .* totals.x)[2]), (:(x .* r), p -> (p .* totals.x)[2]),
+        (:(r ./ x), p -> (p ./ totals.x)[2]), (:(3.0 .* r), p -> 3.0 .* p[2]),
+        (:(r .+ r), p -> 2.0 .* p[2]), (:(sum.(r .* x)), p -> sum.(p .* totals.x)),
+        (:(r[[2, 1]]), p -> p[1]), (:(r[[2, 1]] .* x), p -> p[1] .* 20.0),
+        (:(sum(r)), p -> sum(p)), (:(sum(r[[2, 1]])), p -> sum(p)),
+        (:(cumsum.(r)), p -> cumsum(p[2])), (:(maximum.(r)), p -> maximum.(p)))
+    for (cells, call, value) in (
+            ("ragged", :(returns_scaled(eta, t, a)), a -> 2.0 .* vectors(a, totals)),
+            ("equal width", :(returns_square(eta, a).p), a -> [[a * e, 2.0 * a + e] for e in totals.eta]))
+        call.head === :. && (call = call.args[1])
+        r = cells == "ragged" ? :r : :(r.p)
+        put(ex) = ex === :r ? r : ex isa Expr ? Expr(ex.head, map(put, ex.args)...) : ex
+        statements = Any[:(r ~ $call)]
+        for (i, (line, _)) in enumerate(reads)
+            q = Symbol(:q, i)
+            push!(statements, :($q = $(put(line))), :($(Symbol(:y, i)) .~
+                Normal.($(occursin(r"\b(sum|length|maximum)\b", string(line)) ? q : :($q[2])), 1.0)))
+        end
+        model = dotted_model(VECTOR, statements,
+            (; totals..., (Symbol(:y, i) => totals.y for i in eachindex(reads))...))
+        expected = logpdf(Normal(), only(u)) +
+            sum(sum(logpdf.(Normal.(loc(value(only(u))), 1.0), totals.y)) for (_, loc) in reads)
+        @testset "the caller's arithmetic, $cells" begin
+            @test rk_density(model)(u) ≈ expected atol=1e-10
+            @test stan_density(model, "plate_dotted_caller")(u) ≈ expected atol=1e-10
+        end
+        # Julia adds no number to a vector, and multiplies no two vectors.
+        for line in (:(r .+ a), :(r .* r), :(exp.(r)))
+            rejected = dotted_model(VECTOR, [:(r ~ $call), :(q = $(put(line))), observed(:(q[1]))], totals)
+            for (_, backend) in BACKENDS
+                @test occursin("Julia does not define", refusal(() -> backend(rejected)))
+            end
         end
     end
-    of_data = dotted_model(VECTOR, [observed(:(sum.(t) .* a))], totals)
-    @test occursin("to all of `v` together", refusal(() -> stan_backend(of_data)))
+    # One cell, and a selection of cells, of a field that a component returned.
+    for (cells, call, value) in (
+            ("varying width", :(returns_fields(eta, t, a)), a -> vectors(a, (; totals..., t=[[1.0, 3.0, 4.0], [2.0, 5.0]]))),
+            ("equal width", :(returns_square(eta, a)), a -> [[a * e, 2.0 * a + e] for e in totals.eta]))
+        data = (; totals..., t=[[1.0, 3.0, 4.0], [2.0, 5.0]])
+        model = dotted_model(VECTOR, [:(r ~ $call), :(q = r.p[2]), :(s = r.p[[2, 1]]),
+            observed(:q), :(z .~ Normal.(s[1], 1.0)), :(joined .~ Normal.(reduce(vcat, s), 1.0)),
+            :(totals .~ Normal.(sum.(s), 1.0))],
+            (; data..., z=[0.4, 0.9], joined=0.1 .* eachindex(reduce(vcat, value(1.0))), totals=[0.3, 0.6]))
+        cells_at = value(only(u))
+        p = cells_at[2]
+        joined = reduce(vcat, cells_at[[2, 1]])
+        expected = logpdf(Normal(), only(u)) + sum(logpdf.(Normal.(p, 1.0), data.y)) +
+            sum(logpdf.(Normal.(p, 1.0), [0.4, 0.9])) + sum(logpdf.(Normal.(joined, 1.0), 0.1 .* eachindex(joined))) +
+            sum(logpdf.(Normal.(sum.(cells_at[[2, 1]]), 1.0), [0.3, 0.6]))
+        @testset "one cell of a returned field, $cells" begin
+            @test rk_density(model)(u) ≈ expected atol=1e-10
+            @test stan_density(model, "plate_dotted_field")(u) ≈ expected atol=1e-10
+        end
+    end
     # Numbers in the cells are returned as 0.3.193 did.
     numbered = dotted_model(NUMBER, [:(r ~ returns_scaled_numbers(eta, a)),
         :(loc = r.q .+ r.p), observed(:loc)], (; d..., y=[0.1, 0.2, 0.3, 0.4]))

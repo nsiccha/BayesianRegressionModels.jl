@@ -30,13 +30,26 @@
 # value is Julia's only for a number in each cell (`brm_plate_scalars`).
 # `numbers`: the call reads whole cells and gives one number for each (`p .< q`),
 # so its value is a vector and holds no cells.
+# `per_cell`: the position of the operand that has one number for each cell of the
+# other, which Stan repeats over the entries of the cell, or 0.
+# `column`: RKPPL lowers this call as `broadcast(f, x, y)`, which reads whole
+# values, and not in its dotted spelling: an operand is no output and has an array
+# for each cell, as a data column may, or `f` is `ifelse` and its condition the
+# name of a comparison of cells.
+# `matrices`: the position of an operand whose cells are matrices, or 0. Stan
+# stores those as entries with sizes, and the call acts on the entries.
 struct _BRMCellHead
     name::Symbol
     scalars::Bool
     numbers::Bool
+    per_cell::Int
+    column::Bool
+    matrices::Int
 end
-_brm_over_cells(@nospecialize(f), args...; scalars::Bool=false, numbers::Bool=false) =
-    ExprColumn(_BRMBroadcastCall(f, _BRMCellHead(nameof(f), scalars, numbers)), args...)
+_brm_over_cells(@nospecialize(f), args...; scalars::Bool=false, numbers::Bool=false,
+        per_cell::Int=0, column::Bool=false, matrices::Int=0) =
+    ExprColumn(_BRMBroadcastCall(f,
+        _BRMCellHead(nameof(f), scalars, numbers, per_cell, column, matrices)), args...)
 _brm_is_cell_call(@nospecialize(_f)) = false
 _brm_is_cell_call(f::_BRMBroadcastCall) = f.head isa _BRMCellHead
 _brm_gives_cells(@nospecialize(f)) = _brm_is_cell_call(f) && !f.head.numbers
@@ -50,14 +63,19 @@ _brm_entrywise_callable(f::_BRMBroadcastCall) = _brm_entrywise_callable(f.f)
 
 # The outputs of a model's `@plate for` cells, with the inputs a component is
 # given by cell, and which assignments hold a value per cell because they are
-# computed from one.
+# computed from one. `returned` is the probe that tells whether a component's
+# call returned arrays in cells, which its declaration does not say. It is
+# `nothing` where such values are not followed: RK holds them as a list of cells.
 struct _BRMCellSources
     outputs::Set{Symbol}
     held::Dict{Symbol,Bool}
+    returned::Union{Nothing,_BRMShapeProbe}
 end
-function _brm_cell_sources(entries)
+function _brm_cell_sources(entries, returned::Union{Nothing,_BRMShapeProbe}=nothing)
     outputs = Set{Symbol}()
+    calls = false
     for (key, op) in entries
+        calls |= !isnothing(returned) && op isa NamedColumn && _brm_is_component_call(parent(op))
         _brm_cell_inputs!(outputs, op isa NamedColumn && parent(op) isa ExprColumn ? parent(op) : op)
         op isa NamedColumn && _brm_is_plate_declaration(parent(op)) || continue
         body = first(getargs(last(getargs(parent(op)))))
@@ -66,8 +84,16 @@ function _brm_cell_sources(entries)
         isempty(written) || push!(outputs, key)
         union!(outputs, written)
     end
-    isempty(outputs) ? nothing : _BRMCellSources(outputs, Dict{Symbol,Bool}())
+    isempty(outputs) && !calls ? nothing :
+        _BRMCellSources(outputs, Dict{Symbol,Bool}(), returned)
 end
+_brm_is_component_call(@nospecialize(_x)) = false
+function _brm_is_component_call(x::ExprColumn{typeof(~)})
+    rhs = last(getargs(x))
+    rhs isa ExprColumn && getf(rhs) isa BRMComponent
+end
+_brm_returns_cells(@nospecialize(x), sources::_BRMCellSources) = !isnothing(sources.returned) &&
+    _brm_has_array_cells(_brm_quiet_cell_value(x, sources.returned))
 
 # A component's body names an input where it reads it, and declares it nowhere.
 _brm_cell_inputs!(outputs, @nospecialize(_x)) = outputs
@@ -96,26 +122,151 @@ function _brm_holds_cells(x::NamedColumn, sources::_BRMCellSources)
     key = name(x)
     key in sources.outputs && return true
     backing = parent(x)
-    backing isa ExprColumn{typeof(assign)} || return false
     haskey(sources.held, key) && return sources.held[key]
+    _brm_is_component_call(backing) &&
+        return sources.held[key] = _brm_returns_cells(x, sources)
+    backing isa ExprColumn{typeof(assign)} || return false
     # A name that reads itself holds nothing yet.
     sources.held[key] = false
     sources.held[key] = _brm_holds_cells(last(getargs(backing)), sources)
 end
 function _brm_holds_cells(@nospecialize(x::ExprColumn), sources::_BRMCellSources)
     isempty(getkwargs(x)) || return false
+    getf(x) === getproperty && return !isnothing(sources.returned) &&
+        !isnothing(_brm_component_field_read(x)) && _brm_returns_cells(x, sources)
     args = _brm_operands(getargs(x))
-    getf(x) === getindex && return length(args) == 2 && !(args[2] isa Integer) &&
-        _brm_holds_cells(first(args), sources)
+    getf(x) === getindex && return length(args) == 2 && !_brm_is_one_index(args[2]) &&
+        _brm_holds_cells(first(args), sources) && !_brm_reads_result_by_type(args, sources)
+    !isnothing(sources.returned) && _brm_calls_each(x, (cumsum, vec)) &&
+        return _brm_holds_cells(only(args), sources)
     isnothing(_brm_entrywise_callable(getf(x))) && return false
     any(arg -> _brm_holds_cells(arg, sources), args)
 end
+
+# `w[f(j)]` of the matrices `w` that a component returned, at an index that BRM does not know.
+# Stan has one type for a matrix of `w` and another for a list of them, and reads what this
+# gives by its type, so it is no list of cells for BRM.
+_brm_reads_result_by_type(args, sources::_BRMCellSources) = !isnothing(sources.returned) &&
+    _brm_index_is_unsure(args[2]) && _sb_gives_returned(first(args)) &&
+    _brm_has_matrix_cells(_brm_quiet_cell_value(first(args), sources.returned))
+
+# An index of one cell, `pred[2]`, `pred[end]`, or `pred[k]` with a number `k` from the data,
+# which can be an entry or a field there, `pred[k[1]]`.
+_brm_is_one_index(@nospecialize(x)) = x isa Integer
+function _brm_is_one_index(x::NamedColumn)
+    backing = parent(x)
+    backing isa ExprColumn{typeof(assign)} ? _brm_is_one_index(last(getargs(backing))) :
+        backing isa _BRMComponentInput ? backing.single || _brm_is_one_index(backing.value) :
+        _brm_data_value(x) isa Integer
+end
+# What these give is one number, of whatever list, and of single numbers.
+const _BRM_ONE_NUMBER = (length, count, argmax, argmin, findfirst, findlast, searchsortedfirst,
+    searchsortedlast, sum, maximum, minimum)
+const _BRM_ONE_OF_NUMBERS = (min, max, clamp, div, fld, cld, mod, rem, mod1, fld1)
+function _brm_is_one_index(@nospecialize(x::ExprColumn))
+    f, args = getf(x), _brm_operands(getargs(x))
+    value = _brm_computed_data_value(x)
+    isnothing(value) || return value isa Integer
+    _brm_is_one_of(f, _BRM_ONE_NUMBER) && return isempty(getkwargs(x))
+    f === size && return length(args) == 2
+    f === constant && return _brm_is_one_index(first(args))
+    # An entry of a list of positions.
+    f === getindex && return _brm_lists_positions(first(args)) && all(_brm_is_one_index, args[2:end])
+    (!isnothing(_brm_entrywise_callable(f)) || _brm_is_one_of(f, _BRM_ONE_OF_NUMBERS)) &&
+        all(_brm_is_one_index, args)
+end
+# A list whose entries are single positions: data, or what these functions give.
+const _BRM_POSITION_LISTS = (findall, eachindex, Base.Colon(), sortperm)
+const _BRM_KEPT_LISTS = (reverse, sort, unique, collect, constant)
+_brm_lists_positions(@nospecialize(x)) = x isa AbstractArray{<:Integer}
+function _brm_lists_positions(x::NamedColumn)
+    backing = parent(x)
+    backing isa ExprColumn{typeof(assign)} ? _brm_lists_positions(last(getargs(backing))) :
+        backing isa _BRMComponentInput ? _brm_lists_positions(backing.value) :
+        _brm_data_value(x) isa AbstractArray{<:Integer}
+end
+function _brm_lists_positions(@nospecialize(x::ExprColumn))
+    value = _brm_computed_data_value(x)
+    isnothing(value) || return value isa AbstractArray{<:Integer}
+    f, args = getf(x), _brm_operands(getargs(x))
+    _brm_is_one_of(f, _BRM_POSITION_LISTS) ||
+        (_brm_is_one_of(f, _BRM_KEPT_LISTS) || f === getindex && _brm_is_index_list(args[2])) &&
+            _brm_lists_positions(first(args)) ||
+        _brm_is_one_of(f, (filter,)) && _brm_lists_positions(last(args)) ||
+        _brm_is_one_of(f, (Base.vect, vcat)) &&
+            all(arg -> _brm_is_one_index(arg) || _brm_lists_positions(arg), args)
+end
+# An index that is certainly a list of positions. One that is neither, as what a function
+# that only Stan has gives, or an index that a cell passes to a component, can be either.
+_brm_is_index_list(@nospecialize(x)) = x isa Union{AbstractVector,Colon}
+function _brm_is_index_list(x::NamedColumn)
+    backing = parent(x)
+    backing isa ExprColumn{typeof(assign)} ? _brm_is_index_list(last(getargs(backing))) :
+        backing isa _BRMComponentInput ? _brm_is_index_list(backing.value) :
+        _brm_data_value(x) isa AbstractArray
+end
+function _brm_is_index_list(@nospecialize(x::ExprColumn))
+    value = _brm_computed_data_value(x)
+    isnothing(value) || return value isa AbstractArray
+    f, args = getf(x), _brm_operands(getargs(x))
+    _brm_is_one_of(f, (Base.vect, vcat)) || _brm_lists_positions(x) ||
+        f === getindex && any(_brm_is_index_list, args[2:end]) ||
+        !isnothing(_brm_entrywise_callable(f)) && any(_brm_is_index_list, args)
+end
+_brm_index_is_unsure(@nospecialize(x)) = !_brm_is_one_index(x) && !_brm_is_index_list(x)
+# Matrix cells read at an index that can be one number or a list. Stan stores one matrix
+# like a list of vectors, and a read such as `sum(pred[k])` tells them apart by type. A
+# name for the selection, or a value made from it, does not. Where BRM does not know what
+# the cells hold either, the emitted read takes no single matrix (`brm_unsure_cells`).
+_brm_may_be_one_matrix(@nospecialize(_x), _m) = false
+function _brm_may_be_one_matrix(x::NamedColumn, m)
+    backing = parent(x)
+    backing isa ExprColumn{typeof(assign)} && _brm_may_be_one_matrix(last(getargs(backing)), m)
+end
+function _brm_may_be_one_matrix(x::ExprColumn{typeof(getindex)}, m)
+    args = _brm_operands(getargs(x))
+    length(args) == 2 && _brm_index_is_unsure(args[2]) &&
+        _brm_holds_cells(first(args), m.sources) && !_brm_reads_result_by_type(args, m.sources) &&
+        _brm_has_matrix_cells(_brm_cell_value(first(args), m))
+end
+function _brm_check_one_matrix(@nospecialize(x), @nospecialize(operands), m)
+    m.stan || return nothing
+    for operand in operands
+        _brm_may_be_one_matrix(operand, m) && _brm_unsupported_cells("SBBRMI", x,
+            "BRM cannot tell whether `$(_brm_cells_written(operand))` is one matrix or a list of " *
+            "cells, because it does not know the index",
+            "Write this value in the cell of a `@plate`, or select with an index that the data " *
+            "give. `length`, `sum` and `mean` can read the selection where it is written")
+    end
+end
+# `nothing` also where Julia cannot compute it: a function can be Stan's alone.
+_brm_computed_data_value(@nospecialize(x)) = try
+    _brm_index_value(x)
+catch err
+    err isa InterruptException && rethrow()
+    nothing
+end
+
+# The value through the names of the model and the inputs of a component.
+_brm_index_value(@nospecialize(x)) = _brm_data_value(x)
+_brm_index_value(@nospecialize(x::ExprColumn)) = _brm_data_value(_brm_index_value, x)
+function _brm_index_value(x::NamedColumn)
+    backing = parent(x)
+    backing isa ExprColumn{typeof(assign)} ? _brm_index_value(last(getargs(backing))) :
+        backing isa _BRMComponentInput ? _brm_index_value(backing.value) : _brm_data_value(x)
+end
+
+# `f.(x)` of one of the functions `among`.
+_brm_calls_each(@nospecialize(x::ExprColumn), among) = getf(x) isa _BRMBroadcastCall &&
+    _brm_is_one_of(getf(x).f, among) && length(getargs(x)) == 1 && isempty(getkwargs(x))
 
 # A value with an array in some cell. Any cell counts, since the first may be
 # empty or the only one with entries.
 _brm_has_array_cells(@nospecialize(_x)) = false
 _brm_has_array_cells(::AbstractArray{<:Number}) = false
 _brm_has_array_cells(x::AbstractArray) = any(cell -> cell isa AbstractArray, x)
+_brm_has_matrix_cells(@nospecialize(x)) =
+    _brm_has_array_cells(x) && any(cell -> cell isa AbstractMatrix, x)
 
 # What Julia makes of the dotted `f.(values...)` over cells: `:entrywise` when
 # its method on every cell is the entrywise one, `:whole` when it is a
@@ -350,6 +501,16 @@ _brm_reduces_cells(@nospecialize(x::ExprColumn), m::_BRMCellMarks) =
     _brm_cell_kind(x, m) === :numbers &&
     any(arg -> _brm_has_array_cells(_brm_cell_value(arg, m)), _brm_operands(getargs(x)))
 
+# `ifelse.(pick, a, b)` after `pick = p .< q`, a comparison of whole cells.
+_brm_chooses_by_cells(@nospecialize(x::ExprColumn), m::_BRMCellMarks) =
+    getf(x) isa _BRMBroadcastCall && getf(x).f === ifelse && length(getargs(x)) == 3 &&
+    isempty(getkwargs(x)) && _brm_names_comparison(first(getargs(x)), m)
+_brm_names_comparison(@nospecialize(_x), _m) = false
+function _brm_names_comparison(x::NamedColumn, m::_BRMCellMarks)
+    declared = get(m.declarations, name(x), nothing)
+    !isnothing(declared) && _brm_reduces_cells(last(getargs(parent(declared))), m)
+end
+
 # The operands a call reads as cells, by position (keywords follow the
 # arguments): the collection an index selects from, and every argument of a
 # function of whole values. An entrywise call, a law and a formula term read
@@ -427,8 +588,9 @@ end
 # A cell that reads a whole output takes its cells: RKBRMI's source names them
 # (`_brm_whole_cells`), and SBBRMI has its own reads for some functions.
 function _brm_mark_cell!(m::_BRMCellMarks, body::_BRMInlineBody)
-    m.stan && _brm_stan_check_body(body, m)
-    m.inline[] |= _brm_whole_cells(body, m) !== body
+    read = _brm_read_second_names(body, m)
+    m.stan && _brm_stan_check_body(read, m)
+    m.inline[] |= _brm_whole_cells(read, m) !== body
     m
 end
 # `B[i]` of a matrix in `@plate for i in …`: Julia counts its entries by column,
@@ -476,7 +638,7 @@ function _brm_mark_reads!(m::_BRMCellMarks, @nospecialize(x::ExprColumn), formul
         _brm_stan_check_dotted(x, children, m)
         _brm_stan_check_whole(x, m)
     end
-    m.inline[] |= _brm_reduces_cells(x, m)
+    m.inline[] |= _brm_reduces_cells(x, m) || _brm_stan_computes_each(x, m)
     if f isa BRMComponent
         _brm_mark_names!(m, x)
         m.inline[] |= !isempty(_brm_component_cells(x, m).names)
@@ -514,6 +676,7 @@ function _brm_mark_cells(entries, sources::_BRMCellSources, probe::_BRMShapeProb
         op isa NamedColumn && parent(op) isa ExprColumn || continue
         rhs = last(getargs(parent(op)))
         if parent(op) isa ExprColumn{typeof(assign)}
+            _brm_check_one_matrix(rhs, (rhs,), m)
             _brm_mark_reads!(m, rhs, false)
             rhs isa ExprColumn && getf(rhs) !== getindex && _brm_cell_kind(op, m) !== :numbers &&
                 !_brm_entries_agree(rhs, m) && _brm_need_cells!(m, op)
@@ -548,7 +711,175 @@ function _brm_rebind_value(x::ExprColumn{typeof(~)}, m::_BRMCellMarks)
     ExprColumn(~, lhs, _brm_julia_is_law(rhs) ? _brm_rebind_value(rhs, m) :
         _brm_rebind_value(rhs, _BRMCellNames(m)); getkwargs(x)...)
 end
-_brm_rebind_value(body::_BRMInlineBody, m::_BRMCellMarks) = _brm_whole_cells(body, m)
+_brm_rebind_value(body::_BRMInlineBody, m::_BRMCellMarks) =
+    _brm_whole_cells(_brm_read_second_names(body, m), m)
+# In a cell, `c = pred` is a second name for a whole output. Stan's functions of the stored
+# value count the entries of its cells, and StanBlocks has no name for a view that counts the
+# cells, so SBBRMI's cell reads `pred` itself and the second name goes. RKBRMI takes a name
+# that is read by index, `c[j]`, and the programs of saved fits have it. It has no value for
+# one that is read whole, `length(c)`.
+function _brm_read_second_names(body::_BRMInlineBody, m::_BRMCellMarks)
+    held = Set{Symbol}(key for (key, op) in
+        _brm_captured_columns(_brm_operation_references!(Set{Symbol}(), body), m)
+        if _brm_cell_kind(op, m) !== :numbers)
+    isempty(held) && return body
+    read(x) = isnothing(x) ? nothing : _brm_read_second_names(x, held, body.outputs, m.stan)
+    expression, julia = read(body.expression), read(body.julia)
+    expression === body.expression && julia === body.julia && return body
+    _BRMInlineBody(expression, body.scope, body.source, body.outputs, body.plate,
+        body.follows_julia, julia)
+end
+function _brm_read_second_names(cell::Expr, held, outputs, stan)
+    statements = Meta.isexpr(cell, :->, 2) ? cell.args[2] : cell
+    given = _brm_given_by_statements!(Symbol[], statements)
+    named = Dict{Symbol,Any}()
+    names = _brm_second_names!(Pair{Symbol,Symbol}[], statements)
+    alone = filter(pair -> count(==(first(pair)), given) == 1, names)
+    for (name, value) in names
+        # A second name can have a second name.
+        whole = get(named, value, value)
+        whole in held && !(whole in given) && !(name in outputs) || continue
+        once = count(==(name), given) == 1
+        once || !stan || throw(ArgumentError("SBBRMI: a cell gives the name " *
+            "`$name` more than once, and one of them is the whole output `$whole`. The Stan code " *
+            "BRM writes would take the numbers of all its cells. Use a name of its own, or read " *
+            "`$whole` itself"))
+        # A generator stops in StanBlocks, and RKBRMI reads the name there.
+        once && (stan || _brm_reads_whole(statements, name, alone)) &&
+            !_brm_reads_where_hidden(cell, name, whole) || continue
+        named[name] = whole
+    end
+    isempty(named) || (cell = _brm_substitute_free(_brm_drop_names(cell, named), named))
+    # A choice can be between second names.
+    stan ? _brm_read_chosen_cells(cell, held, outputs) : cell
+end
+# Each name that a statement or a loop of the cell gives, as often as it does. The names of
+# a generator, a function and a tuple's fields are their own.
+_brm_given_by_statements!(given, @nospecialize(_x)) = given
+function _brm_given_by_statements!(given, x::Expr)
+    x.head in (:generator, :->, :quote) && return given
+    target = Meta.isexpr(x, :(=), 2) ? x.args[1] : isxcall(x, :~) ? x.args[2] : nothing
+    isnothing(target) || append!(given, _brm_bound_symbols!(Set{Symbol}(),
+        Meta.isexpr(target, :ref) ? target.args[1] : target))
+    for arg in x.args
+        field = x.head in (:tuple, :parameters) && Meta.isexpr(arg, :(=), 2)
+        _brm_given_by_statements!(given, field ? last(arg.args) : arg)
+    end
+    given
+end
+# Whether the cell reads `name` other than by an index, `name[j]`, also under one of `names`.
+function _brm_reads_whole(statements, name, names=())
+    own = Set{Symbol}((name,))
+    foreach(((other, value),) -> value in own && push!(own, other), names)
+    marked = Dict{Symbol,Any}(other => :brm_second_name for other in own)
+    _brm_holds_marker(_brm_substitute_free(_brm_drop_names(statements, marked), marked))
+end
+_brm_holds_marker(@nospecialize(x)) = x === :brm_second_name
+_brm_holds_marker(x::Expr) = any(_brm_holds_marker,
+    Meta.isexpr(x, :ref, 2) && x.args[1] === :brm_second_name ? x.args[2:end] : x.args)
+# Whether `x` reads `name` where a generator or a function has its own `whole`.
+_brm_reads_where_hidden(@nospecialize(x), name, _whole, hidden=false) = hidden && x === name
+function _brm_reads_where_hidden(x::Expr, name, whole, hidden=false)
+    gives(pattern) = whole in _brm_bound_symbols!(Set{Symbol}(), pattern)
+    reads(part, inner) = _brm_reads_where_hidden(part, name, whole, inner)
+    Meta.isexpr(x, :->, 2) && return reads(x.args[2], hidden || gives(x.args[1]))
+    if Meta.isexpr(x, :generator)
+        # A later range can read the names of the ones before it.
+        specs = mapreduce(spec -> Meta.isexpr(spec, :filter) ?
+            Any[spec.args[2:end]..., spec.args[1]] : Any[spec], vcat, x.args[2:end])
+        for spec in specs
+            if Meta.isexpr(spec, :(=), 2)
+                reads(spec.args[2], hidden) && return true
+                hidden |= gives(spec.args[1])
+            elseif reads(spec, hidden)
+                return true
+            end
+        end
+        return reads(x.args[1], hidden)
+    end
+    any(part -> reads(part, hidden), x.args)
+end
+# `c = flag[i] ? pred : other` of a cell: `c[j]` is `flag[i] ? pred[j] : other[j]`. Of `c`
+# itself Stan would take the numbers of all cells of the chosen output.
+function _brm_read_chosen_cells(cell::Expr, held, outputs)
+    statements = Meta.isexpr(cell, :->, 2) ? cell.args[2] : cell
+    given = _brm_given_by_statements!(Symbol[], statements)
+    once(name) = count(==(name), given) == 1
+    parameters = Meta.isexpr(cell, :->, 2) ?
+        _brm_bound_symbols!(Set{Symbol}(), cell.args[1]) : Set{Symbol}()
+    # Whether `read` has one value from where the cell gives `name` to where it reads it.
+    keeps(read, name) = !_brm_reads_where_hidden(statements, name, read) && (!(read in given) ||
+        once(read) && !(read in held) && !(read in parameters) &&
+        findfirst(==(read), given) < findfirst(==(name), given))
+    chosen = Dict{Symbol,Any}()
+    for (name, value) in _brm_choices!(Pair{Symbol,Expr}[], statements, held)
+        conditions = _brm_cell_value_refs!(Set{Symbol}(), value)
+        once(name) && !(name in outputs) && !_brm_reads_whole(statements, name) &&
+            all(read -> keeps(read, name), conditions) && (chosen[name] = value)
+    end
+    cell = _brm_index_choices(isempty(chosen) ? cell :
+        _brm_substitute_free(_brm_drop_names(cell, chosen), chosen), held)
+    _brm_check_chosen_outputs(cell, held)
+    cell
+end
+# What a branch gives, also where it is written as a block.
+_brm_branch(@nospecialize(x)) = x
+function _brm_branch(x::Expr)
+    values = Meta.isexpr(x, :block) ? filter(arg -> !(arg isa LineNumberNode), x.args) : Any[]
+    length(values) == 1 ? _brm_branch(only(values)) : x
+end
+_brm_branches(x::Expr) = map(_brm_branch, x.args[2:end])
+_brm_chooses_output(@nospecialize(_x), _held) = false
+_brm_chooses_output(x::Expr, held) = x.head in (:if, :elseif) &&
+    any(arg -> arg isa Symbol && arg in held || _brm_chooses_output(arg, held), _brm_branches(x))
+_brm_choices!(out, @nospecialize(_x), _held) = out
+function _brm_choices!(out, x::Expr, held)
+    x.head in (:generator, :->, :quote) && return out
+    Meta.isexpr(x, :(=), 2) && x.args[1] isa Symbol && _brm_chooses_output(x.args[2], held) &&
+        push!(out, x.args[1] => x.args[2])
+    foreach(arg -> _brm_choices!(out, arg, held), x.args)
+    out
+end
+_brm_index_choices(@nospecialize(x), _held) = x
+function _brm_index_choices(x::Expr, held)
+    x.head === :quote && return x
+    args = map(arg -> _brm_index_choices(arg, held), x.args)
+    Meta.isexpr(x, :ref, 2) && _brm_chooses_output(args[1], held) || return Expr(x.head, args...)
+    # StanBlocks reads `elseif` as a statement.
+    read(value) = Meta.isexpr(value, (:if, :elseif), 3) ?
+        Expr(:if, _brm_branch(value.args[1]), map(read, _brm_branches(value))...) : Expr(:ref, value, args[2])
+    read(args[1])
+end
+_brm_check_chosen_outputs(@nospecialize(_x), _held) = nothing
+function _brm_check_chosen_outputs(x::Expr, held)
+    x.head === :quote && return nothing
+    branches = x.head in (:if, :elseif) ? _brm_branches(x) : Any[]
+    chosen = findfirst(arg -> arg isa Symbol && arg in held, branches)
+    isnothing(chosen) || throw(ArgumentError("SBBRMI: a cell chooses the whole output " *
+        "`$(branches[chosen])` by a condition. BRM writes Stan code for one cell of such a choice, " *
+        "`c[j]`, if the cell gives `c` and the names in the condition once. For another read Stan " *
+        "would count the entries of cells that hold vectors or matrices. Choose where you read, as in " *
+        "`flag[i] ? pred[j] : other[j]` or `flag[i] ? length(pred) : length(other)`"))
+    foreach(arg -> _brm_check_chosen_outputs(arg, held), x.args)
+end
+# The statements `c = pred` of a cell, also inside a block of it. What a loop runs over,
+# `c in pred`, is one cell.
+_brm_second_names!(out, @nospecialize(_x)) = out
+function _brm_second_names!(out, x::Expr)
+    x.head in (:generator, :->, :quote) && return out
+    Meta.isexpr(x, :block) && for statement in x.args
+        Meta.isexpr(statement, :(=), 2) && all(arg -> arg isa Symbol, statement.args) &&
+            push!(out, Pair{Symbol,Symbol}(statement.args...))
+    end
+    foreach(arg -> _brm_second_names!(out, arg), x.head === :for ? x.args[2:end] : x.args)
+    out
+end
+_brm_drop_names(@nospecialize(x), _named) = x
+function _brm_drop_names(x::Expr, named)
+    kept = x.head === :block ? filter(statement -> !(Meta.isexpr(statement, :(=), 2) &&
+        haskey(named, first(statement.args))), x.args) : x.args
+    Expr(x.head, map(arg -> _brm_drop_names(arg, named), kept)...)
+end
 # RKBRMI's cell with each output that it reads whole, such as `length(pred)`,
 # as the output's cells. A name alone is the entries end to end there. An indexed
 # read `pred[j]` has its cell already, and `reduce(vcat, pred)` is the entries.
@@ -765,8 +1096,14 @@ function _brm_rebind_value(@nospecialize(x::ExprColumn), m::_BRMCellMarks)
             "which the Stan code BRM writes does not do on stored cells",
             "RKBRMI evaluates it")
         _brm_rk_check_cells(x, f, m)
-        return _brm_over_cells(f, values...; numbers=true)
+        return _brm_over_cells(f, values...; numbers=true, column=_brm_has_array_column(x, m))
     end
+    computes_each = _brm_stan_computes_each(x, m)
+    computes_each && _brm_check_one_matrix(x, _brm_operands(getargs(x)), m)
+    computes_each &&
+        return _brm_over_cells(getf(x).f, values...; numbers=!(getf(x).f in (cumsum, vec)))
+    !m.stan && _brm_chooses_by_cells(x, m) &&
+        return _brm_over_cells(ifelse, values...; numbers=true, column=true)
     respelled = _brm_respelled(x, values[1:n]...;
         NamedTuple{fieldnames(typeof(getkwargs(x)))}((values[n+1:end]...,))...)
     getf(x) isa BRMComponent || return respelled
@@ -775,14 +1112,16 @@ function _brm_rebind_value(@nospecialize(x::ExprColumn), m::_BRMCellMarks)
 end
 
 # The names a component's arguments read whose cells hold arrays, or whose cells
-# are not known, and the inputs that are such cells. A default reads them through
-# the input it is written with.
+# are not known, and the inputs that hold a value for each cell, also a number:
+# `v .* w` in the body depends on both. A default reads them through the input it
+# is written with.
 function _brm_component_cells(@nospecialize(x::ExprColumn), m::_BRMCellMarks)
     cells = _BRMCallCells()
     for (input, argument) in zip(getf(x).inputs, _brm_component_arguments(getf(x), x))
         _brm_component_cells!(cells, argument, m)
-        _brm_cell_kind(argument, m) === :numbers ||
-            (cells.inputs[input] = _brm_cell_value(argument, m))
+        _brm_holds_cells(argument, m.sources) || continue
+        _brm_check_one_matrix(x, (argument,), m)
+        cells.inputs[input] = _brm_cell_value(argument, m)
     end
     cells
 end
@@ -810,8 +1149,10 @@ end
 _brm_stan_check_default(@nospecialize(_x), _input, _m) = nothing
 function _brm_stan_check_default(@nospecialize(x::ExprColumn), input, m)
     f = _brm_entrywise_callable(getf(x))
-    if !isnothing(f) && (_brm_reduces_cells(x, m) || _brm_cell_kind(x, m) !== :numbers) &&
-            (_brm_reduces_cells(x, m) || _brm_stan_check_cells(x, f, m))
+    # What Stan reads only through a helper of its own needs the call respelled.
+    respelled = !isnothing(f) && (_brm_reduces_cells(x, m) || _brm_cell_kind(x, m) !== :numbers &&
+        (_brm_stan_check_cells(x, f, m) || _brm_stan_per_cell(x, f, m) != 0))
+    if respelled || _brm_stan_computes_each(x, m)
         _brm_unsupported_cells("SBBRMI", x, "it is the default of the component input " *
             "`$input`, which the Stan code BRM writes takes as it is", "Pass `$input` in the call")
     end
@@ -821,17 +1162,28 @@ end
 # `x` as the broadcast over its cells, with every entrywise call it nests. A
 # name for another value is its cells under a second name.
 _brm_as_cells(@nospecialize(x), ::_BRMCellMarks; named::Bool=false) = x
-_brm_as_cells(x::NamedColumn, ::_BRMCellMarks; named::Bool=false) =
-    named ? _brm_over_cells(identity, x) : x
+function _brm_as_cells(x::NamedColumn, m::_BRMCellMarks; named::Bool=false)
+    named || return x
+    _brm_check_one_matrix(x, (x,), m)
+    _brm_over_cells(identity, x)
+end
 function _brm_as_cells(@nospecialize(x::ExprColumn), m::_BRMCellMarks; named::Bool=false)
     f = _brm_entrywise_callable(getf(x))
     (isnothing(f) || _brm_is_cell_call(getf(x))) && return x
     _brm_holds_cells(x, m.sources) || return x
+    _brm_check_one_matrix(x, _brm_operands(getargs(x)), m)
     scalars = m.stan && _brm_stan_check_cells(x, f, m)
     m.stan || _brm_rk_check_cells(x, f, m)
     args = map(arg -> _brm_as_cells(arg, m), getargs(x))
-    _brm_over_cells(f, args...; scalars)
+    _brm_over_cells(f, args...; scalars, per_cell=m.stan ? _brm_stan_per_cell(x, f, m) : 0,
+        column=_brm_has_array_column(x, m), matrices=m.stan ? _brm_matrix_operand(x, m) : 0)
 end
+_brm_matrix_operand(@nospecialize(x::ExprColumn), m::_BRMCellMarks) = something(findfirst(
+    arg -> _brm_holds_cells(arg, m.sources) && _brm_has_matrix_cells(_brm_cell_value(arg, m)),
+    _brm_operands(getargs(x))), 0)
+_brm_has_array_column(@nospecialize(x::ExprColumn), m::_BRMCellMarks) =
+    any(arg -> !_brm_holds_cells(arg, m.sources) && _brm_has_array_cells(_brm_cell_value(arg, m)),
+        _brm_operands(getargs(x)))
 
 # ---- calls on cells that a backend does not have -----------------------------------
 #
@@ -845,30 +1197,49 @@ _brm_unsupported_cells(backend, @nospecialize(x), reason, instead) = throw(Argum
     "defines it, and $reason. $instead"))
 
 # Stan stores the cells as matrix columns or as one ragged value. Numbers scale
-# either, and two such values add, also when one is a data column with a vector
-# for each cell. One number per cell, or a whole-array method within a cell, has
-# no expression over that storage. Returns whether the call
-# holds only for a number in each cell, of a shape that is not known.
+# either, one for all cells or one for each cell (`_brm_stan_per_cell`),
+# and two such values add, also when one is a data column with a vector for each
+# cell. A cell repeated over others, or a whole-array method within a cell, has no
+# expression over that storage. Returns whether the call holds only for a number
+# in each cell, of a shape that is not known.
 function _brm_stan_check_cells(@nospecialize(x::ExprColumn), @nospecialize(f), m::_BRMCellMarks)
     args = _brm_operands(getargs(x))
     values = Any[_brm_cell_value(arg, m) for arg in args]
     any(isnothing, values) && return !_brm_entries_agree(x, m)
     held = Bool[_brm_holds_cells(arg, m.sources) for arg in args]
+    per_cell = _brm_stan_per_cell(x, f, m)
     adds(i) = (f === (+) || f === (-)) && _brm_has_array_cells(values[i]) &&
         all(j -> !held[j] || length(values[j]) == length(values[i]), eachindex(args))
     by_cell() = _brm_unsupported_cells("SBBRMI", x, "the Stan code BRM writes has no operation " *
         "between stored cells and a value that differs by cell", _BRM_IN_CELL)
-    any(i -> !held[i] && !(values[i] isa Number) && !adds(i), eachindex(args)) && by_cell()
+    any(i -> !held[i] && !(values[i] isa Number) && !adds(i) && i != per_cell, eachindex(args)) &&
+        by_cell()
     cells = Any[values[i] for i in eachindex(args) if held[i]]
     allequal(length(value) for value in cells) ||
         _brm_unsupported_cells("SBBRMI", x, "the Stan code BRM writes does not repeat " *
             "the cell of one output over the cells of another", _BRM_IN_CELL)
     meaning = _brm_defined_cell_meaning("SBBRMI", x, f, args, values)
-    _brm_cells_align(cells) || by_cell()
+    per_cell != 0 || _brm_cells_align(cells) || by_cell()
     meaning === :whole && _brm_unsupported_cells("SBBRMI", x,
         "Julia's `$(_brm_julia_name(f))` acts there on the whole array of a cell, which the " *
         "Stan code BRM writes does not do on stored cells", _BRM_IN_CELL)
     false
+end
+# The operand of a product or a quotient that has one number for each cell of the
+# other, whose cells are arrays: `x` of `pred .* x`. 0 where there is none.
+function _brm_stan_per_cell(@nospecialize(x::ExprColumn), @nospecialize(f), m::_BRMCellMarks)
+    args = _brm_operands(getargs(x))
+    f in (*, /) && length(args) == 2 || return 0
+    values = Any[_brm_cell_value(arg, m) for arg in args]
+    for (cells, numbers) in ((1, 2), (2, 1))
+        values[cells] isa AbstractVector && _brm_has_array_cells(values[cells]) &&
+            all(cell -> cell isa AbstractVecOrMat{<:Number}, values[cells]) &&
+            values[numbers] isa AbstractVector{<:Number} &&
+            length(values[numbers]) == length(values[cells]) || continue
+        # Julia divides a vector by a number, and not the other way round.
+        return f === (/) && cells == 2 ? 0 : numbers
+    end
+    0
 end
 # A component's argument is written in a formula, which the statement check leaves
 # alone, so a call on cells that Julia does not define is refused here.
@@ -881,14 +1252,45 @@ end
 const _BRM_IN_CELL = "Write it in a cell with an index, as in " *
     "`@plate for i in eachindex(x); scaled[i] = pred[i] .* x[i]; end`"
 
-# `sum.(pred)`: Stan's functions take the stored value, not its cells one by one.
+# `sum.(pred)`, `length.(pred)`, `vec.(pred)` and, over vector cells,
+# `cumsum.(pred)`, which Stan code of BRM's own computes one cell at a time
+# (`brm_plate_totals`), and the functions StanBlocks calls with the entries of each
+# cell (`brm_plate_groups`).
+const _BRM_STAN_GROUP_CALLS = (mean, std, var, prod, minimum, maximum)
+_brm_stan_computes_each(@nospecialize(_x), _m) = false
+_brm_stan_computes_each(@nospecialize(x::ExprColumn), m::_BRMCellMarks) =
+    _brm_stan_calls_each(x, m) && !_brm_stan_differs(x, m)
+function _brm_stan_calls_each(@nospecialize(x::ExprColumn), m::_BRMCellMarks)
+    m.stan && !_brm_is_cell_call(getf(x)) && _brm_calls_each(x,
+        (sum, length, cumsum, vec, _BRM_STAN_GROUP_CALLS...)) || return false
+    value = _brm_cell_value(only(getargs(x)), m)
+    _brm_cell_kind(only(getargs(x)), m) === :cells && value isa AbstractVector || return false
+    all(cell -> cell isa AbstractVector{<:Number}, value) ||
+        getf(x).f !== cumsum && all(cell -> cell isa AbstractMatrix{<:Number}, value)
+end
+# Whether a cell has too few entries for Stan's function to be Julia's. Of no
+# entries, Julia has no maximum and Stan's is -Inf. Of one entry, Julia's `std` is
+# NaN and Stan's is 0.
+_brm_stan_differs(@nospecialize(x::ExprColumn), m::_BRMCellMarks) =
+    any(cell -> length(cell) < _brm_stan_fewest_entries(getf(x).f),
+        _brm_cell_value(only(getargs(x)), m))
+_brm_stan_fewest_entries(@nospecialize(f)) =
+    f === std || f === var ? 2 : f === mean || f === minimum || f === maximum ? 1 : 0
+# BRM writes no other function of Julia's for each cell.
 function _brm_stan_check_dotted(@nospecialize(x::ExprColumn), children, m::_BRMCellMarks)
     f = getf(x)
     f isa _BRMBroadcastCall && !_brm_is_cell_call(f) && _brm_is_julia_library(f.f) || return nothing
+    _brm_check_one_matrix(x, children, m)
     any(child -> _brm_cell_kind(child, m) === :cells, children) || return nothing
-    _brm_unsupported_cells("SBBRMI", x, "the Stan code BRM writes applies " *
-        "`$(_brm_julia_name(f.f))` to the stored cells together",
-        "Write it in a cell with an index, as in `@plate for i in eachindex(x); " *
+    each = _brm_stan_calls_each(x, m)
+    each && !_brm_stan_differs(x, m) && return nothing
+    called = _brm_julia_name(f.f)
+    fewest = _brm_stan_fewest_entries(f.f)
+    each && _brm_unsupported_cells("SBBRMI", x, "a cell has fewer than $fewest " *
+        "$(fewest == 1 ? "entry" : "entries"), where Stan's value of `$called` is not Julia's",
+        "Leave such cells out, as in `$called.(pred[idx])`")
+    _brm_unsupported_cells("SBBRMI", x, "BRM writes no Stan code that calls `$called` with " *
+        "each cell", "Write it in a cell with an index, as in `@plate for i in eachindex(x); " *
         "total[i] = sum(pred[i]); end`")
 end
 
@@ -898,6 +1300,7 @@ function _brm_stan_check_whole(@nospecialize(x::ExprColumn), m::_BRMCellMarks)
     f = getf(x)
     _brm_is_julia_library(f) && isnothing(_brm_entrywise_callable(f)) &&
         f !== getproperty && !_brm_stan_reads_cells(x) || return nothing
+    _brm_check_one_matrix(x, _brm_operands(getargs(x)), m)
     any(arg -> _brm_cell_kind(arg, m) === :cells, _brm_operands(getargs(x))) || return nothing
     _brm_unsupported_cells("SBBRMI", x, "the Stan code BRM writes would apply " *
         "`$(_brm_julia_name(f))` to the numbers of all cells together",

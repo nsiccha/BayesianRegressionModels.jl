@@ -202,6 +202,48 @@ function _sb_check_index(@nospecialize(T), text)
         ". Write the positions, such as `findall(mask)`, or the true/false vector itself"))
 end
 
+# ---- Comparisons
+# Stan compares single numbers only. StanBlocks runs a dotted call entry by entry where an
+# operand is a list, whether of whole numbers or not, and once for two numbers.
+const _SB_COMPARISONS = (==, !=, <, <=, >, >=)
+_sb_dotted_comparison(f, a, b) = Expr(:., f, Expr(:tuple, a, b))
+
+# ---- `&`, `|`, `xor` and `!`
+# Stan has none of them for the numbers 0 and 1 that it holds for true/false values. A
+# product, a maximum, `!=` and `== 0` give the same. Julia combines other whole numbers
+# bit by bit, which Stan cannot do.
+const _SB_FLAG_LOGIC = (&, |, xor, !)
+const _SB_FLAG_ARITHMETIC = IdDict{Any,Any}((&) => *, (|) => max, xor => !=, (!) => ==)
+function _sb_check_logic(@nospecialize(f), flags, text)
+    all(T -> T === Bool || T === _SBFlagRead || T isa Type && T <: AbstractArray{Bool}, flags) ||
+        throw(ArgumentError("SBBRMI: `$(text())` combines values that BRM does not know to be " *
+            "true/false. Stan has no `$(nameof(f))` for numbers. Use true/false data or " *
+            "comparisons, such as `x .> 0`" * (f === (&) ? ", or write `.*` for numbers 0 and 1" :
+            f === (|) ? ", or write `max.` for numbers 0 and 1" : "")))
+end
+# The operands that the arithmetic takes, two at a time.
+_sb_logic_operands(@nospecialize(f), operands) = f === (!) ? Any[only(operands), 0] : operands
+# A model-level call as that arithmetic, or `nothing` for another function.
+function _sb_flag_arithmetic(x::ExprColumn)
+    dotted = getf(x) isa _BRMBroadcastCall || _brm_is_dotted(x)
+    f = getf(x) isa _BRMBroadcastCall ? getf(x).f : _sb_cell_function(getf(x))
+    f in _SB_FLAG_LOGIC || return nothing
+    operands = getargs(x)
+    _sb_check_logic(f, map(_sb_flags, operands), () -> _sb_index_text(x))
+    g = _SB_FLAG_ARITHMETIC[f]
+    foldl((a, b) -> dotted ? _brm_dotted_call(nameof(g), g, a, b) : ExprColumn(g, a, b),
+        _sb_logic_operands(f, operands))
+end
+# The same for a call in a cell, `f(operands...)` or, `dotted`, `f.(operands...)`.
+function _sb_flag_arithmetic(@nospecialize(x), @nospecialize(f), dotted::Bool, operands, scope)
+    _sb_check_logic(f, Any[_sb_flags(a, scope) for a in operands], () -> _sb_index_text(x))
+    g = _SB_FLAG_ARITHMETIC[f]
+    foldl(_sb_logic_operands(f, operands)) do a, b
+        !dotted ? Expr(:call, nameof(g), a, b) : g === max ? Expr(:., :max, Expr(:tuple, a, b)) :
+            Expr(:call, Symbol('.', nameof(g)), a, b)
+    end
+end
+
 # ---- Model values
 _sb_flags(@nospecialize(x)) = _sb_data_flags(x)
 # While a model is built: what each of its definitions holds, found once however many
@@ -566,7 +608,7 @@ function _sb_block_scope(body::_BRMInlineBody, inputs)
             parent(parent(input)) isa AbstractVector{<:Integer} && push!(integers, param)
     end
     _SBCellScope(_brm_inline_scope(body), integers, Dict{Symbol,Any}(), captures, :flags, Set{Symbol}(),
-        vectors, Set{Symbol}(), Set{Symbol}(), flags, Dict{Symbol,Bool}(), kinds)
+        vectors, Set{Symbol}(), Set{Symbol}(), flags, Dict{Symbol,Bool}(), kinds, Set{Symbol}())
 end
 # Goes through the statements and gives what the last one holds.
 _sb_follow_flags!(scope, @nospecialize(x)) = _sb_flags(x, scope)
@@ -588,7 +630,7 @@ function _sb_follow_flags!(scope, x::Expr)
     drawn = isxcall(x, :~)
     if !(drawn || Meta.isexpr(x, :(=), 2))
         # The names that a branch gives are not followed.
-        foreach(name -> scope.kinds[name] = _SB_KINDS, _sb_given_names!(Set{Symbol}(), x))
+        foreach(name -> scope.kinds[name] = _SB_KINDS, _sb_given_names(x))
         return _sb_flags(x, scope)
     end
     target, value = drawn ? x.args[2:3] : x.args
@@ -614,7 +656,8 @@ function _sb_name_ahead!(scope::_SBCellScope, cell)
     foreach(name -> scope.kinds[name] = _SB_KINDS, ahead)
     for _ in ahead
         trial = _SBCellScope(scope.mod, copy(scope.integer_params), scope.data, scope.captures, scope.plate,
-            scope.outputs, scope.vectors, Set{Symbol}(), copy(scope.masks), copy(scope.flags), scope.single, copy(scope.kinds))
+            scope.outputs, scope.vectors, Set{Symbol}(), copy(scope.masks), copy(scope.flags), scope.single,
+            copy(scope.kinds), scope.returned)
         foreach(statement -> _sb_follow_flags!(trial, statement), statements)
         new = [name for name in ahead if get(trial.flags, name, nothing) !== get(scope.flags, name, nothing)]
         isempty(new) && break
@@ -652,7 +695,7 @@ function _sb_generator_scope(scope::_SBCellScope, x::Expr)
     hidden = Set{Symbol}(name for spec in x.args[2:end] for (name, _) in _sb_item_names(spec, scope))
     inner = _SBCellScope(scope.mod, setdiff(scope.integer_params, hidden), scope.data, scope.captures,
         scope.plate, setdiff(scope.outputs, hidden), setdiff(scope.vectors, hidden), scope.written,
-        copy(scope.masks), copy(scope.flags), scope.single, copy(scope.kinds))
+        copy(scope.masks), copy(scope.flags), scope.single, copy(scope.kinds), scope.returned)
     foreach(spec -> _sb_name_items!(inner, spec, scope), x.args[2:end])
     inner
 end

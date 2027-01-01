@@ -1733,6 +1733,8 @@ end
 
 _sb_effect_prior_arg(x) = _sb_prior_arg(x)
 function _sb_effect_prior_arg(x::ExprColumn)
+    logic = _sb_flag_arithmetic(x)
+    logic === nothing || return _sb_effect_prior_arg(logic)
     args = map(_sb_effect_prior_arg, getargs(x))
     kwargs = map(_sb_effect_prior_arg, getkwargs(x))
     # Formula parsing captures literal arithmetic as ExprColumns. Evaluate an
@@ -1747,7 +1749,7 @@ function _sb_effect_prior_arg(x::ExprColumn)
         end
         value isa Real && return value
     end
-    _sb_prior_call(x, args, kwargs)
+    _sb_prior_call(x, args, kwargs, _sb_effect_prior_arg)
 end
 
 # The Stan call for a lowered prior argument. A Julia callable Stan spells
@@ -1768,53 +1770,64 @@ end
 
 # The call of `x` on its lowered arguments. A dotted operator keeps its dot, as
 # in an observation's arguments (`_sb_scalar_expr`): Stan's `*`, `/` and `^` of
-# two matrices are not one value per entry.
-function _sb_prior_call(x::ExprColumn, args, kwargs)
+# two matrices are not one value per entry. `lower` is what lowered the arguments.
+function _sb_prior_call(x::ExprColumn, args, kwargs, lower=_sb_prior_arg)
     # A plate output is read by cell, as in a likelihood (`sb_plate_outputs.jl`).
-    read = _sb_plate_output_read(x, _SB_NO_OUTPUT_READS, _sb_prior_arg)
+    read = _sb_plate_output_read(x, _SB_NO_OUTPUT_READS, lower)
     read === nothing || return read
-    getf(x) === getindex && return _sb_index_read(x, first(args), args[2:end])
     f = getf(x)
-    if _brm_is_cell_call(f)
-        f.f === identity && return only(args)
-        f.head.scalars && (args = map(getargs(x), args) do arg, value
-            _sb_plate_output(arg, _SB_NO_OUTPUT_READS) ?
-                Expr(:call, brm_plate_scalars, value) : value
-        end)
-        return _sb_prior_call(_brm_dotted(f.f, getargs(x)...), args, kwargs)
-    end
+    f === getindex && return _sb_getindex_expr(x, lower)
+    _brm_is_cell_call(f) && return _sb_cell_call(x, _SB_NO_OUTPUT_READS, lower,
+        call -> _sb_prior_call(call, args, kwargs))
+    _sb_check_dotted_entries(x)
     if _brm_is_julia_library(f) && isnothing(_brm_entrywise_callable(f))
         args = map(getargs(x), args) do arg, value
             cells = _sb_plate_output_cells(arg, _SB_NO_OUTPUT_READS)
             isnothing(cells) ? value :
-                Expr(:call, brm_plate_scalars, map(_sb_prior_arg, cells)...)
+                Expr(:call, brm_plate_scalars, _sb_read_operands(cells, lower)...)
         end
     end
     call = _sb_prior_call(f, args, kwargs)
-    _brm_is_dotted(x) && length(args) == 2 && f in (+, -, *, /, ^) &&
-        Meta.isexpr(call, :call, 3) && first(call.args) === f || return call
-    Expr(:call, Symbol(".", nameof(f)), call.args[2:end]...)
+    _brm_is_dotted(x) && Meta.isexpr(call, :call, 3) && first(call.args) === f || return call
+    f in _SB_COMPARISONS && return _sb_dotted_comparison(f, args...)
+    f in (+, -, *, /, ^) ? Expr(:call, Symbol(".", nameof(f)), call.args[2:end]...) : call
 end
 
 const _SB_NO_OUTPUT_READS = Dict{Symbol,Any}()
 
 function _sb_prior_call(call::_BRMBroadcastCall, args, kwargs)
-    _brm_is_one_of(call.f, _brm_whole_reductions()) && throw(_sb_dotted_reduction_error(call.f))
     name, operands = _sb_julia_stan_builtin(call.f, args)
+    # New data can bring an entry too short for Stan's value to be Julia's.
+    fewest = _brm_stan_fewest_entries(call.f)
+    fewest > 0 && length(operands) == 1 &&
+        (operands = Any[Expr(:call, brm_plate_groups, only(operands), fewest)])
     inputs = Expr(:tuple, operands...)
     isempty(kwargs) || pushfirst!(inputs.args, Expr(:parameters,
         (Expr(:kw, key, value) for (key, value) in pairs(kwargs))...))
     Expr(:., something(name, call.f), inputs)
 end
 
-# StanBlocks runs `sum.(t)` on a list of vectors as `sum(t)`, which adds the
-# vectors to each other instead of the entries of each.
-function _sb_dotted_reduction_error(@nospecialize(f))
+# `maximum.(t)` of a data column calls Stan's function with each entry of `t`. An
+# entry too short for it to be Julia's is refused (`_brm_stan_fewest_entries`), and
+# so is the length of a number, which Stan does not have. Of a value BRM does not
+# know, only Stan has the stored numbers, and they do not say what an entry is.
+_sb_check_dotted_entries(@nospecialize(_x)) = nothing
+function _sb_check_dotted_entries(x::ExprColumn{<:_BRMBroadcastCall})
+    f = getf(x).f
+    fewest = _brm_stan_fewest_entries(f)
+    _brm_calls_each(x, (sum, length, cumsum, vec, _BRM_STAN_GROUP_CALLS...)) || return nothing
+    entries = _brm_data_value(only(getargs(x)))
     call = _brm_julia_name(f)
-    ArgumentError("SBBRMI: `$call.(v)` gives one value for each entry of `v`, and the Stan code " *
-        "BRM writes applies `$call` to all of `v` together. Of a data column, write it on a " *
-        "line of its own, `s = $call.(v)`. Otherwise write it in a cell with an index, as in " *
-        "`@plate for i in eachindex(x); s[i] = $call(v[i]); end`")
+    entries isa AbstractArray || throw(ArgumentError("SBBRMI: BRM does not know what each entry " *
+        "of `v` holds in `$call.(v)`, so it cannot write Stan code for it. Write it in a cell " *
+        "with an index, as in `@plate for i in eachindex(x); s[i] = $call(v[i]); end`"))
+    reason = (f === length || f in _BRM_STAN_GROUP_CALLS) && any(entry -> entry isa Number, entries) ?
+            "an entry is one number" :
+        any(entry -> length(entry) < fewest, entries) ? "an entry has fewer than $fewest " *
+            (fewest == 1 ? "number" : "numbers") : return nothing
+    throw(ArgumentError("SBBRMI: `$call.(v)` calls Stan's function with each entry of `v`, and " *
+        "$reason, where Stan's value of `$call` is not Julia's. Of a data column, write it on a " *
+        "line of its own, `s = $call.(v)`, which Julia evaluates"))
 end
 
 # StanBlocks' data phase (`forward!(::SlicModel)`) types EVERY key in the data
@@ -1897,6 +1910,78 @@ function _sb_replayed_record(name, new::NamedTuple, fitted)
         join(("`$field`" for field in absent), ", "), ", which the model reads.")
     _sb_record_part(map(_brm_data_field, new[fields]), name, fields, false)
 end
+
+# BRM stores values of its own as data, as the length of `z[1:n]` or an argument of a law,
+# under a name made from the model's. Where the model gives that name a value, Stan would
+# read the data in its place.
+function _sb_check_stored_names(operations, data, preproc, statements)
+    given = Set{Symbol}()
+    for statement in statements
+        target = Meta.isexpr(statement, :(=), 2) ? first(statement.args) :
+            Meta.isexpr(statement, :call, 3) && first(statement.args) === :~ ? statement.args[2] : nothing
+        name = _sb_bound_name(target)
+        isnothing(name) || push!(given, name)
+    end
+    for (key, operation) in pairs(operations)
+        haskey(preproc, key) && preproc[key].kind in (:prior_constant, :declared_extent, :family_by_code) ||
+            haskey(data, key) && key in given && !_sb_scores_data(operation) || continue
+        if _sb_gives_stored(operation, get(preproc, key, nothing), data[key])
+            # The data have the value already.
+            filter!(x -> !(Meta.isexpr(x, :(=), 2) && first(x.args) === key), statements)
+            continue
+        end
+        error("SBBRMI: the model stores a value as data under the name `$key`, as a length or a " *
+            "number that another statement needs, and it also gives that name a value of its own. " *
+            "The two can differ, if only in a replay on other data. Rename `$key`.")
+    end
+end
+# Whether the name has the stored value itself: `z_n = n` beside `z[1:n] .~ ...`, or a
+# number that no rows or records of the data give, `b_n = 3` beside `b ~ MvNormal(v, 1)`. The
+# stored value is the fit's, and a replay computes `maximum(g)` and `settings.n` from its own.
+_sb_gives_stored(@nospecialize(_x), _entry, _stored) = false
+function _sb_gives_stored(x::NamedColumn, entry, stored)
+    parent(x) isa ExprColumn{typeof(assign)} || return false
+    value = last(getargs(parent(x)))
+    number = _brm_data_value(value)
+    number isa Real && stored isa Real && isequal(number, stored) && !_sb_reads_rows(value) &&
+        return true
+    extent = isnothing(entry) ? nothing : entry.raw_ref
+    !isnothing(entry) && entry.kind === :declared_extent && (_sb_same_raw_ref(value, extent) ||
+        value isa NamedColumn && extent isa NamedColumn && name(value) === name(extent))
+end
+# Whether `x` reads more of the data than single numbers, which are all that a replay
+# keeps, or what it reads is not known.
+_sb_reads_rows(@nospecialize(x)) = _sb_reads_rows(x, _BRMVisitedDeclarations())
+_sb_reads_rows(@nospecialize(x), _seen) = x isa AbstractColumn
+_sb_reads_rows(x::Union{Tuple,NamedTuple}, seen) = any(v -> _sb_reads_rows(v, seen), values(x))
+_sb_reads_rows(x::AbstractArray, seen) =
+    !(x isa AbstractArray{<:Number}) && any(v -> _sb_reads_rows(v, seen), x)
+_sb_reads_rows(x::ExprColumn, seen) =
+    _sb_reads_rows(getargs(x), seen) || _sb_reads_rows(values(getkwargs(x)), seen)
+_sb_reads_rows(x::DataColumn, _seen) = !(parent(x) isa Number)
+_sb_reads_rows(x::NamedColumn, seen) =
+    _brm_first_visit!(seen, x) && _sb_reads_rows(parent(x), seen)
+# On a refit the stored value is computed from the new data, and so has to be the name's.
+function _sb_check_refit_names(sb, new_data, df)
+    for (key, operation) in _brm_operation_entries(sb.parent)
+        haskey(new_data, key) && operation isa NamedColumn &&
+            parent(operation) isa ExprColumn{typeof(assign)} || continue
+        entry = get(sb.preproc, key, nothing)
+        isnothing(entry) || entry.kind in (:prior_constant, :declared_extent, :family_by_code) || continue
+        value = last(getargs(parent(operation)))
+        _brm_data_value(value) isa Real && new_data[key] isa Real || continue
+        scalars = filter!(field -> !_brm_df_has_column(df, first(field)),
+            _sb_hook_scalar_columns!(Dict{Symbol,Any}(), value))
+        number = value isa Real ? value :
+            _brm_data_value(_brm_rebind_value(value, _BRMReplayData(df, scalars)))
+        isnothing(number) || isequal(number, new_data[key]) || error("sbimpl: reprocess: the model " *
+            "gives `$key` the value $number on the new data, and BRM stores $(new_data[key]) under " *
+            "that name for another statement. Rename `$key` and build the model again.")
+    end
+end
+# Whether the name is a column of the data that the model gives a law.
+_sb_scores_data(@nospecialize(x)) = x isa NamedColumn && parent(x) isa ExprColumn{typeof(~)} &&
+    (lhs = first(getargs(parent(x))); !(lhs isa NamedColumn && parent(lhs) isa MissingColumn))
 
 # Stan reserved keywords. BRM names each emitted Stan `data` variable verbatim
 # after its DataFrame column (`keys(data)` below), so a column named `lower`,
@@ -5520,12 +5605,32 @@ end
 # The constants of the prior `law` of `target` on a refit replay, by data name.
 # A scalar field the new data omits keeps its fitted value.
 function _sb_refit_prior_constants(target::Symbol, law, df)
+    function emitted(law)
+        data, statements = Dict{Symbol,Any}(), Any[]
+        _sb_emit_data_prior!(statements, data, target, getf(law), law)
+        data, _sb_law_argument_names!(Symbol[], target, statements)
+    end
+    _, fitted = emitted(law)
     scalars = _sb_hook_scalar_columns!(Dict{Symbol,Any}(), law)
     filter!(field -> !_brm_df_has_column(df, first(field)), scalars)
     law = _brm_rebind_value(law, _BRMReplayData(df, scalars))
-    data = Dict{Symbol,Any}()
-    _sb_emit_data_prior!(Any[], data, target, getf(law), law)
+    data, names = emitted(law)
+    # The names count numbers and arrays apart, so an argument that changes from one to the
+    # other can take the name of its neighbour.
+    names == fitted || error("sbimpl: reprocess: the law of `$target` has one number for all " *
+        "entries where the fitted model has one for each, or the reverse. Build the model on " *
+        "the new data.")
     data, law
+end
+# The names of a law's stored arguments in the order in which its statements read them.
+_sb_law_argument_names!(out, _target, @nospecialize(_x)) = out
+_sb_law_argument_names!(out, target, x::Union{Expr,Vector{Any}}) =
+    (foreach(arg -> _sb_law_argument_names!(out, target, arg), x isa Expr ? x.args : x); out)
+function _sb_law_argument_names!(out, target, x::Symbol)
+    text, stem = string(x), string(target)
+    startswith(text, stem) && occursin(r"^_(arg|number)[0-9]+$", SubString(text, ncodeunits(stem) + 1)) &&
+        push!(out, x)
+    out
 end
 
 _sb_lkj_covariance_factor_spec(target::Symbol, op::ExprColumn) =
@@ -5835,7 +5940,7 @@ function _sb_emit_vector_prior!(stmts, data, target, ::typeof(_brm_vector_prior)
         "sbimpl: `$target[1:n] .~ ...` needs a scalar distribution, got `$law`.")
     _sb_is_family_by(law) &&
         return _sb_emit_family_by_vector!(stmts, data, target, law, n, n_key)
-    element = _sb_vector_prior_element(data, target, law, n, Ref(0))
+    element = _sb_vector_prior_element(data, target, law, n, _SBLawArguments())
     f = getf(element)
     scalar = Any[]
     _sb_emit_prior!(scalar, target, f, element) ||
@@ -6032,7 +6137,7 @@ function _sb_emit_family_by_vector!(stmts, data, target, law, n, n_key)
     value = _brm_family_by_check_code(target, value, K, n; prefix="sbimpl")
     code = _sb_family_by_code!(data, target, parts.code, value)
     push!(stmts, Expr(:(::), target, Expr(:ref, :vector, n_key)))
-    counter = Ref(0)
+    counter = _SBLawArguments()
     for (k, c) in enumerate(parts.components)
         component = _sb_family_by_law(_sb_family_by_met_bounds(data, target, k, c, n))
         rows = Symbol(target, :_rows_, k)
@@ -6148,7 +6253,7 @@ function _sb_emit_vector_prior!(stmts, data, target, ::typeof(_brm_matrix_prior)
     extents = _sb_matrix_extent_keys!(data, target, op)
     law isa ExprColumn || error(
         "sbimpl: `$target[1:m, 1:n] .~ ...` needs a scalar distribution, got `$law`.")
-    element = _sb_vector_prior_element(data, target, law, extents, Ref(0))
+    element = _sb_vector_prior_element(data, target, law, extents, _SBLawArguments())
     f = getf(element)
     scalar = Any[]
     _sb_emit_prior!(scalar, target, f, element) ||
@@ -6203,16 +6308,37 @@ function _sb_vector_prior_arg(data, target, x::ExprColumn, n::Integer, counter)
     _brm_prior_constructor(getf(x)) &&
         return _sb_vector_prior_element(data, target, x, n, counter)
     value = _brm_data_value(x)
-    value isa Real && return value
-    value isa AbstractVector{<:Real} || return x   # a sampled value, emitted as Stan
-    _sb_vector_prior_length_check(target, x, value, n)
-    key = Symbol(target, :_arg, counter[] += 1)
-    haskey(data, key) && error(
-        "sbimpl: `$target[1:n] .~ ...` reserves data key `$key`, but that name is ",
-        "already used. Rename the parameter.")
-    data[key] = collect(Float64, value)
-    NamedColumn(key, DataColumn(data[key]))
+    value isa Real && !_sb_reads_data(x) && return value
+    value isa AbstractVector{<:Real} && _sb_vector_prior_length_check(target, x, value, n)
+    value isa Union{Real,AbstractVector{<:Real}} || return x   # a sampled value, emitted as Stan
+    _sb_vector_prior_data!(data, target, counter, _sb_law_data(value), "$target[1:n]")
 end
+# How many arguments of a law are data of their own: arrays, `<x>_arg<k>`, and numbers,
+# `<x>_number<k>`. Saved fits have the numbers of the arrays.
+mutable struct _SBLawArguments
+    arrays::Int
+    numbers::Int
+end
+_SBLawArguments() = _SBLawArguments(0, 0)
+_sb_law_argument!(counter, ::Real) = Symbol(:_number, counter.numbers += 1)
+_sb_law_argument!(counter, ::AbstractArray) = Symbol(:_arg, counter.arrays += 1)
+# A whole number stays one: a law of the user's can ask for it. Stan's have 32 bits.
+_sb_law_data(value::Integer) =
+    typemin(Int32) <= value <= typemax(Int32) ? Int(value) : Float64(value)
+_sb_law_data(value::Real) = Float64(value)
+_sb_law_data(value::AbstractVector) = Float64.(value)
+# What Julia computes from the data for a law is data too, so that new data replace it.
+function _sb_vector_prior_data!(data, target, counter, value, written)
+    key = Symbol(target, _sb_law_argument!(counter, value))
+    haskey(data, key) && error("sbimpl: `$written .~ ...` reserves data key `$key`, but that ",
+        "name is already used. Rename the parameter.")
+    data[key] = value
+    NamedColumn(key, DataColumn(value))
+end
+_sb_reads_data(@nospecialize(_x)) = false
+_sb_reads_data(x::NamedColumn) = parent(x) isa DataColumn
+_sb_reads_data(@nospecialize(x::ExprColumn)) =
+    any(_sb_reads_data, _brm_operands(getargs(x))) || any(_sb_reads_data, _brm_operands(getkwargs(x)))
 _sb_vector_prior_length_check(target, arg, value, n) = length(value) == n || error(
     "sbimpl: `$target[1:$n] .~ ...`: the argument `$arg` has $(length(value)) ",
     "elements, not $n.")
@@ -6232,7 +6358,8 @@ function _sb_vector_prior_arg(data, target, x::Union{NamedColumn,ExprColumn},
         return _sb_vector_prior_element(data, target, x, extents, counter)
     dims = (extents.m, extents.n)
     value = _brm_data_value(x)
-    value isa Real && return x isa NamedColumn ? x : value
+    value isa Real && return x isa NamedColumn ? x : !_sb_reads_data(x) ? value :
+        _sb_vector_prior_data!(data, target, counter, _sb_law_data(value), "$target[1:m, 1:n]")
     shape = value isa AbstractArray{<:Real} ? size(value) : _brm_entry_shape(x)
     # No shape known here (or a row count only the fitted model has):
     # StanBlocks checks it.
@@ -6242,12 +6369,8 @@ function _sb_vector_prior_arg(data, target, x::Union{NamedColumn,ExprColumn},
     problem === nothing || error(problem)
     if value isa AbstractArray{<:Real}
         x isa NamedColumn && shape == dims && return x
-        key = Symbol(target, :_arg, counter[] += 1)
-        haskey(data, key) && error(
-            "sbimpl: `$target[1:m, 1:n] .~ ...` reserves data key `$key`, but that name ",
-            "is already used. Rename the parameter.")
-        data[key] = Float64.(value) .+ zeros(dims)
-        return NamedColumn(key, DataColumn(data[key]))
+        return _sb_vector_prior_data!(data, target, counter, Float64.(value) .+ zeros(dims),
+            "$target[1:m, 1:n]")
     end
     rows, cols = length(shape) == 2 ? shape : (only(shape), 1)
     rows == 1 && extents.m != 1 && (x = ExprColumn(_sb_repeat_rows, x, first(extents.keys)))
@@ -6340,8 +6463,11 @@ _sb_prior_arg_named(x, d) = error(
 _sb_prior_arg_backing_error(x, d) = string(
     "sbimpl: prior arg `$(name(x))` is backed by $(typeof(d)); ",
     "prior args must be literals, data, or already-declared model values.")
-_sb_prior_arg(x::ExprColumn) = _sb_prior_call(x,
-    map(_sb_prior_arg, getargs(x)), map(_sb_prior_arg, getkwargs(x)))
+function _sb_prior_arg(x::ExprColumn)
+    logic = _sb_flag_arithmetic(x)
+    logic === nothing ? _sb_prior_call(x, map(_sb_prior_arg, getargs(x)), map(_sb_prior_arg, getkwargs(x))) :
+        _sb_prior_arg(logic)
+end
 _sb_prior_arg(x::AbstractVector) = _sb_list(x, map(_sb_prior_arg, x))
 _sb_prior_arg(x) = error("sbimpl: unsupported prior-arg shape $(typeof(x))")
 
@@ -15636,22 +15762,14 @@ _sb_stored_name(x::NamedColumn) =
 _record_scalar_data!(data, sym, d::DataColumn) = (data[sym] = parent(d); nothing)
 _record_scalar_data!(args...) = nothing
 function _sb_scalar_expr(x::ExprColumn{<:_BRMBroadcastCall}, data)
-    # On plate cells it is the operator on the stored value (`cell_values.jl`).
-    if _brm_is_cell_call(getf(x))
-        f = getf(x).f
-        f === identity && return _sb_scalar_expr(only(getargs(x)), data)
-        call = _sb_scalar_expr(_brm_dotted(f, getargs(x)...), data)
-        getf(x).head.scalars || return call
-        # Every operand that holds cells must hold a number in each.
-        for (i, arg) in enumerate(getargs(x))
-            _sb_plate_output(arg, data) &&
-                (call.args[i + 1] = Expr(:call, brm_plate_scalars, call.args[i + 1]))
-        end
-        return call
-    end
+    _brm_is_cell_call(getf(x)) && return _sb_cell_call(x, data,
+        arg -> _sb_scalar_expr(arg, data), call -> _sb_scalar_expr(call, data))
+    logic = _sb_flag_arithmetic(x)
+    logic === nothing || return _sb_scalar_expr(logic, data)
     complement = isempty(getkwargs(x)) ?
         _sb_logistic_complement(getf(x), getargs(x), data) : nothing
     complement === nothing || return complement
+    _sb_check_dotted_entries(x)
     _sb_prior_call(getf(x), map(a -> _sb_scalar_expr(a, data), getargs(x)),
         map(a -> _sb_scalar_expr(a, data), getkwargs(x)))
 end
@@ -15671,9 +15789,6 @@ end
 # Stan. Only StanBlocks knows the shape of a model value, so `brm_linear_read`
 # chooses. A data vector keeps Stan's plain index.
 function _sb_index_read(@nospecialize(x::ExprColumn), object, indices)
-    columns = Base.tail(getargs(x))
-    indices = Any[(flags = _sb_flags(column); _sb_check_index(flags, () -> _sb_index_text(column));
-        _sb_index_value(index, flags)) for (column, index) in zip(columns, indices)]
     read = length(indices) == 1 && !_sb_is_data_vector(first(getargs(x))) ?
         Expr(:call, brm_linear_read, object, filter(!=(:(:)), collect(Any, indices))...) :
         Expr(:ref, object, _sb_axis_indices(object, indices)...)
@@ -15697,6 +15812,8 @@ _sb_scalar_expr(x::ExprColumn, data) = begin
     # A plate output reads one value per cell (`sb_plate_outputs.jl`).
     read = _sb_plate_output_read(x, data)
     read === nothing || return read
+    logic = _sb_flag_arithmetic(x)
+    logic === nothing || return _sb_scalar_expr(logic, data)
     f = getf(x)
     # Body-level `state.field` / `state[i]` on a model value (macro.jl getproperty /
     # getindex) render as Stan `.` / `[` so a `@deffun` struct/array return can be
@@ -15709,10 +15826,7 @@ _sb_scalar_expr(x::ExprColumn, data) = begin
         isnothing(read) && return Expr(:., object, field)
         return _sb_component_field_expr(object, _brm_component_fields(read.component), read.result)
     elseif f === getindex
-        obj = first(getargs(x))
-        idxs = getargs(x)[2:end]
-        object = _sb_scalar_expr(obj, data)
-        return _sb_index_read(x, object, Any[_sb_scalar_expr(a, data) for a in idxs])
+        return _sb_getindex_expr(x, arg -> _sb_scalar_expr(arg, data))
     end
     # `1 - p` over a probability that is the logistic of `x` is `inv_logit(-x)`.
     if isempty(getkwargs(x))
@@ -15726,7 +15840,7 @@ _sb_scalar_expr(x::ExprColumn, data) = begin
         for (i, arg) in enumerate(getargs(x))
             cells = _sb_plate_output_cells(arg, data)
             isnothing(cells) || (args[i] = Expr(:call, brm_plate_scalars,
-                (_sb_scalar_expr(cell, data) for cell in cells)...))
+                _sb_read_operands(cells, arg -> _sb_scalar_expr(arg, data))...))
         end
     end
     # A Julia callable Stan spells differently (`vcat` -> nested `append_row`,
@@ -15740,7 +15854,8 @@ _sb_scalar_expr(x::ExprColumn, data) = begin
     # A dotted `+`, `-` or `^` is Julia's broadcast and keeps its dot, so a
     # matrix and a vector meet as Julia's broadcast does (StanBlocks 0.2.101
     # repeats the singleton axis); `*` and `/` are elementwise either way.
-    op = _brm_is_dotted(x) && length(args) == 2 && (f === (+) || f === (-) || f === (^)) ?
+    _brm_is_dotted(x) && f in _SB_COMPARISONS && return _sb_dotted_comparison(f, args...)
+    op = _brm_is_dotted(x) && length(args) == 2 && f in (+, -, ^) ?
              Symbol(".", nameof(f)) :
          f === (*) ? Symbol(".*") :
          f === (/) ? Symbol("./") :

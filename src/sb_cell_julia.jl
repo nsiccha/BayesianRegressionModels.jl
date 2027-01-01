@@ -55,6 +55,8 @@ struct _SBCellScope
     single::Dict{Symbol,Bool}
     # The types that each of the cell's own names can have in Julia (`_sb_kinds`).
     kinds::Dict{Symbol,Any}
+    # The cell's own names, among `outputs`, for the cells that a component's plate filled.
+    returned::Set{Symbol}
 end
 function _SBCellScope(mod, data, names, params, plate, cell)
     indices = Set{Symbol}(param for (key, param) in zip(names, params)
@@ -67,7 +69,7 @@ function _SBCellScope(mod, data, names, params, plate, cell)
         _sb_cell_written!(Set{Symbol}(), cell),
         Set{Symbol}(name for (name, held) in flags
             if _sb_is_mask(held) && (name in params || isnothing(_sb_data_flags(get(data, name, nothing))))), flags,
-        _sb_cell_singles(names, params, data), _sb_cell_kinds(names, params, data))
+        _sb_cell_singles(names, params, data), _sb_cell_kinds(names, params, data), Set{Symbol}())
     _sb_name_ahead!(scope, cell)
 end
 # What the names a cell reads hold of true/false values. A parameter is one cell's part.
@@ -214,6 +216,9 @@ _sb_julia_stan_call(::typeof(_brm_cell_vector_arg), args) =
     Expr(:call, brm_cell_vector_arg, args...)
 
 
+# `size(M, 1)`, also as the `end` of `M[end, 1]`.
+_sb_julia_stan_call(::typeof(size), args) =
+    length(args) == 2 ? Expr(:ref, Expr(:call, :dims, first(args)), last(args)) : nothing
 # Stan concatenates two values at a time.
 _sb_julia_stan_call(::typeof(vcat), args) = length(args) < 2 ? nothing :
     foldl((a, b) -> Expr(:call, :append_row, a, b), args)
@@ -265,6 +270,17 @@ function _sb_cell_broadcast_call(head, args, scope)
     Expr(:., something(name, head), Expr(:tuple, operands...))
 end
 
+# A call of `&`, `|`, `xor` or `!` as the arithmetic that Stan has (`sb_true_false.jl`), or
+# `nothing` for another function.
+function _sb_cell_logic(x, head, operands, scope; dotted=false)
+    if head isa Symbol && length(string(head)) > 1 && startswith(string(head), '.')
+        head, dotted = Symbol(string(head)[2:end]), true
+    end
+    f = _sb_flags_function(head, scope)
+    f isa Base.Broadcast.BroadcastFunction && ((f, dotted) = (f.f, true))
+    f in _SB_FLAG_LOGIC ? _sb_flag_arithmetic(x, f, dotted, operands, scope) : nothing
+end
+
 # One call argument in StanBlocks spelling; keyword names stay as written.
 _sb_cell_argument(arg, scope) = _sb_cell_value(arg, scope)
 function _sb_cell_argument(arg::Expr, scope)
@@ -299,6 +315,8 @@ function _sb_cell_value(x::Expr, scope)
         _brm_cell_is_list(x) && throw(_sb_array_list_error(_brm_cell_text(_brm_cell_unmarked(x))))
         head = first(x.args)
         callable = _sb_cell_binding(scope, head)
+        logic = _sb_cell_logic(x, head, x.args[2:end], scope)
+        logic === nothing || return _sb_cell_value(logic, scope)
         # `getindex(x, i)` is `x[i]`, whose index Stan reads otherwise.
         _sb_cell_function(callable) === getindex && return _sb_cell_value(Expr(:ref, x.args[2:end]...), scope)
         read = _sb_cell_output_read(callable, x.args[2:end], scope)
@@ -323,8 +341,12 @@ function _sb_cell_value(x::Expr, scope)
             rewritten = callable === nothing ? nothing : _sb_julia_stan_call(callable, args)
             rewritten === nothing || return rewritten
         end
+        compared = length(args) == 2 ? findfirst(f -> head === Symbol('.', nameof(f)), _SB_COMPARISONS) : nothing
+        compared === nothing || return _sb_dotted_comparison(nameof(_SB_COMPARISONS[compared]), args...)
         return Expr(:call, head, args...)
     elseif _brm_is_broadcast_call(x)
+        logic = _sb_cell_logic(x, first(x.args), x.args[2].args, scope; dotted=true)
+        logic === nothing || return _sb_cell_value(logic, scope)
         # `f.(out)` calls `f` with each cell, and Stan's `f` takes the stored numbers.
         return _sb_cell_broadcast_call(first(x.args), map(x.args[2].args) do a
             a isa Symbol && a in scope.outputs ? Expr(:call, brm_plate_scalars, a) :
@@ -346,7 +368,9 @@ function _sb_cell_value(x::Expr, scope)
         # The name a statement or a keyword gives. A cell stores a true/false array as
         # numbers, and each read of its name says what it is.
         x.head === :(=) || return Expr(x.head, x.args[1], _sb_cell_value(x.args[2], scope))
-        value = _sb_cell_whole_value(x.args[2], scope)
+        # Arrays that a component returned have no second name: StanBlocks refuses the view.
+        value = x.args[2] isa Symbol && x.args[2] in scope.returned ?
+            Expr(:call, brm_collected_cells, x.args[2]) : _sb_cell_whole_value(x.args[2], scope)
         flags = _sb_flags(x.args[2], scope)
         _sb_name_flags!(scope, x.args[1], flags, _sb_kinds(x.args[2], scope))
         return Expr(:(=), x.args[1], _sb_is_mask(flags) ? _sb_mask_numbers(value) : value)
@@ -374,8 +398,8 @@ function _sb_cell_index_read(object, index, scope)
     name = object isa Symbol ? object : nothing
     if name in scope.outputs
         index === :(:) && return Expr(:call, brm_plate_scalars, name)
-        return Expr(:ref, name, _sb_cell_index(index, _sb_cell_last_index(index,
-            Expr(:call, brm_plate_count, name)), scope))
+        at = _sb_cell_index(index, _sb_cell_last_index(index, Expr(:call, brm_plate_count, name)), scope)
+        return name in scope.returned ? Expr(:call, brm_plate_cell, name, at) : Expr(:ref, name, at)
     end
     if name in scope.vectors || name in scope.written
         index === :end && return Expr(:call, brm_linear_last, name)
@@ -443,7 +467,8 @@ function _sb_cell_captured(x::Expr, scope)
     Meta.isexpr(x, :ref, 2) && x.args[1] isa Symbol && x.args[1] in scope.outputs ||
         return nothing
     read = _sb_cell_index_read(x.args[1], x.args[2], scope)
-    Meta.isexpr(read, :ref) ? Tuple(read.args) : (x.args[1],)
+    Meta.isexpr(read, :ref) ? Tuple(read.args) :
+        first(read.args) === brm_plate_cell ? Tuple(read.args[2:end]) : (x.args[1],)
 end
 _sb_cell_function(@nospecialize(f)) = f
 _sb_cell_function(call::_BRMJuliaCall) = call.f

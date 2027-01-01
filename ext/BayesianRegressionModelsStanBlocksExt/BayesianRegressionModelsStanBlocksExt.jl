@@ -16,7 +16,7 @@ module BayesianRegressionModelsStanBlocksExt
 
 using BayesianRegressionModels
 using StanBlocks
-import StanBlocks: EachCol, NestedRaggedVector, RaggedVector
+import StanBlocks: EachCol, NestedRaggedVector, RaggedMatrix, RaggedVector
 const BridgeStan = StanBlocks.BridgeStan
 
 # The packages BRM's own files load at top level, so the definitions moved here

@@ -56,7 +56,8 @@ end
     dense_oracle(f)
 
     # A conditional member may set the outer scale or multiply its design.
-    for f in (fixture(scale=:(exp.(blocks))), fixture(mean=:(mu .* blocks)))
+    for f in (fixture(scale=:(exp.(blocks))), fixture(mean=:(mu .* blocks)),
+            fixture(mean=:(mu ./ exp.(blocks) - blocks)))
         @test length(certificate(f).latent) == 4
         dense_oracle(f)
     end
@@ -67,6 +68,7 @@ end
 
     for options in ((; mean=:(exp.(mu) + blocks)),
                     (; mean=:(mu .* mu + blocks)),
+                    (; mean=:(blocks ./ mu)),
                     (; mean=:(opaque_mean(mu) + blocks)),
                     (; scale=:(exp.(mu))),
                     (; assignments=[:(nonlinear = exp.(mu))], mean=:(nonlinear + blocks)))

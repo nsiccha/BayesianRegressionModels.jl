@@ -1567,6 +1567,21 @@ function _rk_checked_fitted_state(state, plan, emitted, documentation; prefix, r
         earlier === nothing || return _rk_with_fitted_program(earlier,
             _rk_replay_statements(emitted, plan))
     end
+    # Through 0.3.213 an index was written with the length of its array, and a matrix's range
+    # as a call (`_rk_end_positions`). The saved program is compared in that spelling, whole,
+    # and replays as this BRM's.
+    if replan !== nothing && !_rk_computed_positions() &&
+            any(statement -> occursin(r"\b(length|size)\(|Colon_", statement), state.program)
+        computed = task_local_storage(_RK_COMPUTED_POSITIONS, true) do
+            previous = replan()
+            old = _rk_emit_ast(previous; documentation)
+            _rk_replay_statements(old, previous) == _rk_replay_statements(emitted, plan) ?
+                nothing : _rk_check_fitted_state(state, previous, old, documentation;
+                    prefix, replan, roles, refuse=false)
+        end
+        computed === nothing || return _rk_with_fitted_program(computed,
+            _rk_replay_statements(emitted, plan))
+    end
     # A component's prior formerly held the number of a scalar data input it
     # reads in an expression (`_rk_number_component_inputs`). The saved program is
     # compared in that spelling, whole, and replays as this BRM's. The numbers are

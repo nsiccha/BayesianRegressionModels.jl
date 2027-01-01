@@ -1617,7 +1617,10 @@ function _rk_value_expr!(bindings,
     # A broadcast over plate cells is the dotted call the model wrote. Its
     # operands name the cells by now (`_rk_plate_cell_reads`).
     if _brm_is_cell_call(expression.callable)
-        expression.callable.f === identity && return lower(only(expression.args))
+        call = expression.callable
+        call.f === identity && return lower(only(expression.args))
+        call.head.column && return Expr(:call, _rk_value_callee!(bindings, broadcast, taken),
+            nameof(call.f), (lower(arg) for arg in _brm_operands(expression.args))...)
         return _rk_value_expr!(bindings, _BRMPreparedExpr(expression.callable.f,
             expression.args, expression.kwargs), taken)
     end
@@ -1798,8 +1801,11 @@ function _rk_value_expr!(bindings, @nospecialize(expression::_BRMPreparedExpr), 
         x -> _rk_value_expr!(bindings, x, taken), bindings, expression.callable,
         expression.args, expression.kwargs, taken, nothing)
     statistic === nothing || return statistic
-    args = Any[_rk_value_expr!(bindings, arg, taken) for arg in _brm_operands(expression.args)]
+    operands = _brm_operands(expression.args)
+    expression.callable === getindex && (operands = _rk_end_positions(operands))
+    args = Any[_rk_value_expr!(bindings, arg, taken) for arg in operands]
     expression.callable === getindex && return Expr(:ref, args...)
+    expression.callable === _rk_range && return Expr(:call, :(:), args...)
     # `censored_pmf(family_by(code, D1, …, DK); …)`: lazy conditional over only
     # the K authored `_cd_pmf_<family>` branches (`src/sb_censored_delays.jl`).
     if expression.callable === _brm_censored_pmf_select

@@ -381,33 +381,39 @@ struct _BRMComponentInput <: AbstractColumn
     shape::Union{Nothing,Some}
     # The types that it can have in Julia (`_sb_kinds`), where a cell told.
     kinds::Union{Nothing,Vector{Any}}
+    # Whether a cell passes one number, which as an index is one position.
+    single::Bool
 end
-_BRMComponentInput(value, cells=nothing; flags=nothing, shape=nothing, kinds=nothing) =
-    _BRMComponentInput(value, cells, flags, shape, kinds)
+_BRMComponentInput(value, cells=nothing; flags=nothing, shape=nothing, kinds=nothing, single=false) =
+    _BRMComponentInput(value, cells, flags, shape, kinds, single)
 _brm_input_cells(@nospecialize(_x)) = nothing
 _brm_input_cells(x::NamedColumn) = _brm_input_cells(parent(x))
 _brm_input_cells(x::_BRMComponentInput) = x.cells
 
-function _brm_component_input(input::Symbol, value, cells=nothing, shape=nothing)
+function _brm_component_input(input::Symbol, value, cells=nothing, shape=nothing, single=false)
     backing = value isa NamedColumn ? parent(value) : value
     NamedColumn(input, backing isa DataColumn ? backing :
-        value isa AbstractColumn ? _BRMComponentInput(value, cells; shape, flags=_sb_input_flags(value)) :
+        value isa AbstractColumn ? _BRMComponentInput(value, cells; shape, single, flags=_sb_input_flags(value)) :
         DataColumn(value))
 end
 
 # What a component's call reads by `@plate` cell, found while a backend is built
-# (`_brm_component_cells`): the caller's `names` that hold such cells, and the
-# `inputs` that receive them, each with its value at the caller's placeholders.
+# (`_brm_component_cells`): the caller's `names` whose cells hold arrays, and the
+# `inputs` that receive the cells of an output, arrays or numbers, each with its
+# value at the caller's placeholders.
 # `matrices`: the names among them whose cells may be matrices. RKBRMI stores their
 # entries in another order than `reduce(vcat, cells)`. `shapes`: that value of an
-# input that a cell passes as a whole matrix.
+# input that a cell passes as a whole matrix. `single`: the inputs that a cell gives one
+# number.
 struct _BRMCallCells
     names::Set{Symbol}
     inputs::Dict{Symbol,Any}
     matrices::Set{Symbol}
     shapes::Dict{Symbol,Any}
+    single::Set{Symbol}
 end
-_BRMCallCells() = _BRMCallCells(Set{Symbol}(), Dict{Symbol,Any}(), Set{Symbol}(), Dict{Symbol,Any}())
+_BRMCallCells() = _BRMCallCells(Set{Symbol}(), Dict{Symbol,Any}(), Set{Symbol}(),
+    Dict{Symbol,Any}(), Set{Symbol}())
 
 # One named call on a bound model. The first backend to bind its arguments
 # evaluates the constants, even if both backends are built concurrently.
@@ -457,10 +463,10 @@ _brm_respelled(x::ExprColumn{_BRMComponentCall}, @nospecialize(args...); kwargs.
 function _brm_component_instance(component::BRMComponent, call::ExprColumn; prepare=true)
     _brm_check_component_recursion(component)
     args = _brm_component_arguments(component, call)
-    (; inputs, shapes) = _brm_call_cells(call)
+    (; inputs, shapes, single) = _brm_call_cells(call)
     known(values, input) = haskey(values, input) ? Some(values[input]) : nothing
     bindings = Dict{Symbol,Any}(input => _brm_component_input(input, value,
-            known(inputs, input), known(shapes, input))
+            known(inputs, input), known(shapes, input), input in single)
         for (input, value) in zip(component.inputs, args))
     model = component.builder(_BRMCellFormulaInputs((;), bindings))
     # The component's module resolves functions; all model inputs come from

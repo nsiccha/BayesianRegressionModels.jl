@@ -552,6 +552,12 @@ function _brm_data_value(read, x::ExprColumn)
         broadcast(f, args...) : f(args...; kwargs...)
 end
 
+# A field of a record of the data, `settings.n`, as `settings[1]`.
+function _brm_data_value(read, x::ExprColumn{typeof(getproperty)})
+    record, field = read(first(getargs(x))), last(getargs(x))
+    record isa NamedTuple ? getproperty(record, field isa QuoteNode ? field.value : field) : nothing
+end
+
 # A column can supply new predictor rows and still belong to a prior
 # fitted on the original rows. Live replay has the original inputs. A
 # saved fit can supply the argument itself, e.g. mean(x) without x.

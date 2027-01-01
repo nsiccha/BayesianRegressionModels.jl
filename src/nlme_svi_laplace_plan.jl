@@ -109,7 +109,9 @@ function _brm_svi_gaussian_affine(x::_BRMPreparedExpr, values)
     # reference does not reach this branch.
     !any(args) && !any(kwargs) && return false
     isempty(kwargs) || return nothing
-    f = x.callable
+    # A broadcast, also one over the cells of a collection or a plate, applies its
+    # function to what the operands hold for each row.
+    f = x.callable isa _BRMBroadcastCall ? x.callable.f : x.callable
     (f === (+) || f === (-)) && return true
     # Row-wise products preserve the unit factorization used by carry moments.
     # A matrix product can mix units and needs a separate locality proof.
@@ -117,7 +119,7 @@ function _brm_svi_gaussian_affine(x::_BRMPreparedExpr, values)
         return count(identity, args) == 1 ? true : nothing
     elseif f === (/) && length(args) == 2
         return args[2] ? nothing : args[1]
-    elseif f === getindex && !isempty(args)
+    elseif x.callable === getindex && !isempty(args)
         return any(Base.tail(args)) ? nothing : first(args)
     end
     nothing
