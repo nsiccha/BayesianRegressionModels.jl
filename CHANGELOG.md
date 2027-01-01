@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.207
+
+- RKBRMI: `brm_output(rk, :trend; submodel=(:blocks, :left))` says where the graph holds a
+  value of one component call, whether the component returns it or not. `name` is the graph
+  value, for the `want` or `have` of your own `ReactiveKernels.prepare(rk.model.spec; …)`,
+  and `member` is the entry of it that belongs to `:left`. `submodel=` takes the address it
+  takes on an SBBRMI descriptor: `(collection, key)`, the target of a call, or
+  `(path..., target)` for a call inside another component. Before, such a value had no
+  public address.
+- RKBRMI: `rk_draw_values(rk, draws, names; submodel)` reads values that the component does
+  not return, and takes the same addresses. Before, it read only the returned fields of a
+  keyed member. A name that the member has no value for, such as a declaration that its
+  settings leave out, is refused with a list of the values it has. Of the values that read
+  a parameter no likelihood reaches, a batch of `rk_generated_draws` holds those a
+  component samples and those a keyed component returns. Return the others to read them.
+
 ## 0.3.206
 
 - Export `BRMReplayError <: Exception` for stored-state (`RKBRMI(builder(design), state)`)

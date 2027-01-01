@@ -320,6 +320,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         claimed = _rk_submodel_rhs!(defs, statements, columns, bound, lhs, component, rhs)
         law = claimed.law
         called = (claimed.component.plan,)
+        records_of_call, row_cells = claimed.component.coordinates, claimed.component.row_cells
         merge!(input_labels, claimed.labels)
     else
         member_programs() = map(eachindex(calls)) do i
@@ -331,7 +332,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
             end
             (; defs, body, data, bindings, member.fits, member.labels, member.coordinates, member.transforms,
                 member.observed, member.plan, member.levels, member.law,
-                member.source, member.replay, member.fitted_names)
+                member.source, member.replay, member.fitted_names, member.row_cells)
         end
         shared(programs) = (head = first(programs); all(p -> p.defs == head.defs &&
             p.body == head.body && keys(p.data) == keys(head.data) &&
@@ -355,6 +356,7 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
         # Centering needs each member's own levels, scales and predictor geometry.
         records = _rk_strip_adaptive_records!(copy(head.coordinates))
         level_records = head.levels
+        records_of_call, row_cells = head.coordinates, head.row_cells
         plans = called = Tuple(p.plan for p in programs)
         project = any(r -> r.kind in (:ranef, :stratified_ranef, :r2d2_ranef), head.coordinates)
         if project || any(r -> r.kind === :hsgp, records)
@@ -399,7 +401,9 @@ function _rk_prepare_cell_component!(lhs, call, scope, kernel_name, params, inpu
     compares = any(plan -> !isempty(_rk_plan_compared_levels(plan)), called)
     (; defs, statement=last(statements), preparations, bound, fields, sliced, fits, labels,
         coordinates=records, plans, adaptive, fitted_names, transforms, observed=responses, levels,
-        compares, law=_rk_canonical_component_law(law))
+        compares, law=_rk_canonical_component_law(law),
+        # What finds the call's own values in the graph (`_rk_component_calls`).
+        call=(; plans=called, coordinates=records_of_call, row_cells))
 end
 
 # Lift the member's existing fitted recipes over its input cells. Each named

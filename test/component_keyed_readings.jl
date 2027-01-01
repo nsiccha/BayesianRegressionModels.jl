@@ -57,7 +57,7 @@ end
         # (1skhpag): `drift` is a generated quantity of the model.
         @test_throws "requires generated draws for drift." rk_draw_values(
             r, U, (:baseline, :drift); submodel=key)
-        @test_throws "no returned graph value" rk_draw_values(r, U, (:unknown,); submodel=key)
+        @test_throws "has no graph value `unknown`" rk_draw_values(r, U, (:unknown,); submodel=key)
     end
     @testset "Seeded conditional draws shared across member fields and designs" begin
         posterior = repeat(U, 1, 100)

@@ -39,7 +39,8 @@ function _rk_membership_components(rk::RKBRMI, logical::Symbol, role; prefix)
     role === :membership || throw(ArgumentError(
         "$prefix: on an RKBRMI this reads a `MixtureModel` response's component " *
         "membership: pass `logical=<response>, role=:membership` (got role " *
-        "$(repr(role))). Read other graph values per draw with `rk_draw_values`."))
+        "$(repr(role))), or a value of one component call: pass `submodel=`. " *
+        "Read other graph values per draw with `rk_draw_values`."))
     mixtures = _brm_mixture_responses(brm_source(rk))
     index = findfirst(entry -> first(entry) === logical, mixtures)
     if isnothing(index)
@@ -67,9 +68,38 @@ _brm_membership_response(name::Symbol, mixtures) = begin
 end
 
 """
-    brm_output(rk::RKBRMI, logical::Symbol; role) -> BRMOutput
+    brm_output(rk::RKBRMI, logical::Symbol; role=nothing, submodel=nothing) -> BRMOutput
 
-The membership output of the `MixtureModel` response `logical` of `rk`: the
+With `submodel=`, where the graph of `rk` holds the value `logical` of one
+component call, returned by the component or not. The address is the one an
+SBBRMI descriptor takes: a call's target, its `(path..., target)` tuple, or
+`(collection, key)` for the keyed member of a record collection.
+
+- `name` is the graph value. Members whose settings select the same declarations
+  share one, which holds one entry per member.
+- `member` is the entry that belongs to the addressed member, and `nothing` when
+  the call owns the whole value.
+- `kind` is `:replayed`: the value is computed from unconstrained draws. It is
+  `:generated_quantity` for a value that reads a parameter no likelihood reaches:
+  `rk.model.spec` has no such value. Read it with [`rk_draw_values`](@ref) from a
+  batch of [`rk_generated_draws`](@ref).
+- `dims` is `nothing`: the shape of an entry follows the bound data. `type` is
+  `:unknown` where the graph declares none.
+
+```julia
+o = brm_output(rk, :trend; submodel=(:blocks, :left))
+read = ReactiveKernels.prepare(rk.model.spec; have, want=(o.name,))
+# read(...)[o.member] is the trend of `:left`
+```
+
+[`rk_draw_values`](@ref)`(rk, draws, (:trend,); submodel=(:blocks, :left))` reads
+the same value at each draw. Names and entries belong to `rk`: ask again after
+[`reprocess`](@ref). A name the call has no graph value for is an error that lists
+the values it has, for example a declaration that a member's settings leave out.
+If a component returns a field and also computes a value of the same name, the
+name is the returned field.
+
+Without `submodel=`, the membership output of the `MixtureModel` response `logical` of `rk`: the
 same address and meaning as `brm_output(d, logical; role=:membership)` on an
 SBBRMI descriptor. `name` is `<logical>_membership`, `dims` is `(n, K)` (rows
 of the response × components), `labels` are `component_1 … component_K`, and
@@ -78,10 +108,15 @@ of the response × components), `labels` are `component_1 … component_K`, and
 An RK fit writes no generated quantities, so `kind` is `:replayed`: the values
 come from replaying unconstrained draws through the RK graph,
 [`brm_output_draws`](@ref)`(rk, draws, names; logical, role=:membership)`.
-Pass `role=:membership`, the only role answered on an `RKBRMI`; read other
+`role=:membership` is the only role answered on an `RKBRMI`; read other
 graph values with [`rk_draw_values`](@ref).
 """
-function brm_output(rk::RKBRMI, logical::Symbol; role=nothing)
+function brm_output(rk::RKBRMI, logical::Symbol; role=nothing, submodel=nothing)
+    if !isnothing(submodel)
+        isnothing(role) || throw(ArgumentError("brm_output: on an RKBRMI a value of a " *
+            "component call has no `role`; pass `submodel=` alone (got role $(repr(role)))"))
+        return _rk_component_output(rk, submodel, logical)
+    end
     K = _rk_membership_components(rk, logical, role; prefix="brm_output")
     bound = rk_bound_data(rk)
     dims = (length(bound[logical]), K)

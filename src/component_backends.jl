@@ -610,13 +610,7 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
     # the latter as data would redefine the local graph value.
     observed = Tuple(get(column_names, name, Symbol(target, ".", name))
         for name in _rk_observed_names(plan))
-    # A plate invocation lifts these same fit computations over the collection
-    # in the parent graph. Its caller supplies their per-member summaries.
-    # Its coordinate records let transport pair declarations by meaning. Keep
-    # each member's plan for the levels of its own random-effect blocks.
-    cell === nothing || return (; fits=outer_fits, labels, coordinates, transforms, observed, plan,
-        source=instance, replay, fitted_names=Dict(key => renames[key] for key in keys(fitted)),
-        levels=_rk_member_level_records(plan, emitted, renames, column_names, coordinates), law)
+    # Each local plate output with the graph value of its cells.
     row_cells = Dict{Symbol,Any}()
     returned_as = Dict{Symbol,Symbol}(source => result for (result, source) in cell_outputs)
     for (output, raw) in cells
@@ -633,6 +627,14 @@ function _rk_submodel_rhs!(definitions, statements, data, bindings,
                 NamedTuple{keys(record)}(Tuple(get(renames, value, value) for value in values(record)))
         end
     end
+    # A plate invocation lifts these same fit computations over the collection
+    # in the parent graph. Its caller supplies their per-member summaries.
+    # Its coordinate records let transport pair declarations by meaning. Keep
+    # each member's plan for the levels of its own random-effect blocks.
+    cell === nothing || return (; fits=outer_fits, labels, coordinates, transforms, observed, plan,
+        source=instance, replay, fitted_names=Dict(key => renames[key] for key in keys(fitted)),
+        levels=_rk_member_level_records(plan, emitted, renames, column_names, coordinates), law,
+        row_cells)
     # The caller's name for each input the call passes a named value to
     # (`kin ~ f(subject)`): the NLME view reads a block the component groups by
     # that input as a block over the caller's column (`_brm_nlme_records`).

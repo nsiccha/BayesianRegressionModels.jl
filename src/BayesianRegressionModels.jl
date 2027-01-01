@@ -274,6 +274,8 @@ include("rk_centering_cells.jl")
 include("posterior_diagnostics.jl")
 include("rk_reporting.jl")
 include("rk_description.jl")
+# The values of one component call in an RK graph, by its `submodel=` address.
+include("rk_component_values.jl")
 # A `MixtureModel` response's component membership on RKBRMI, replayed from
 # unconstrained draws through the RK graph (role `:membership`).
 include("rk_membership.jl")

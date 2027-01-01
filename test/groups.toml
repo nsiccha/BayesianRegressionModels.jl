@@ -378,7 +378,8 @@ component-2 = [
     "component_member_grouped_hsgp_transport.jl", "component_member_linked_parentblock.jl",
     "component_member_population.jl", "component_member_ranef.jl",
     "component_member_ranef_observed.jl", "component_member_reading_group.jl",
-    "component_member_readings.jl", "component_missing_responses.jl",
+    "component_member_readings.jl", "component_member_values.jl",
+    "component_missing_responses.jl",
 ]
 component-3 = [
     "component_observe_removed.jl", "component_open_bounds.jl", "component_plain_hsgp.jl",

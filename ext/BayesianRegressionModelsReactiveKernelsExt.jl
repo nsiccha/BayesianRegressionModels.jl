@@ -1953,6 +1953,11 @@ function _rk_value_query(rk, names)
         have=(:unconstrained, keys(bound)...), want=names, bound)
 end
 
+function BRM._rk_graph_value_type(rk::BRM.RKBRMI, name::Symbol)
+    ports = rk.model.spec.ports
+    haskey(ports, name) ? ReactiveKernels.valtype(ports[name]) : Any
+end
+
 function _rk_query_values(query, names, args...)
     values = query(args...)
     length(names) == 1 && return NamedTuple{names}((values,))
