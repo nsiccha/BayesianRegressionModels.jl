@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.205
+
+- `brm_coordinate_transport` pairs HSGP terms (grouped by `by = g` as well as
+  ungrouped) declared inside a repeated record component member
+  (`for entry in records; blocks[entry.id] ~ component(entry); end`) and inside
+  a standalone `@brm function` component call (`res ~ component(...)`). Each
+  member's or call's length scales, amplitudes and level × basis weights pair
+  through the model-scope HSGP matcher under `scope = (:blocks, key)` or
+  `scope = path`, by parameter role and level label, including unequal member
+  group counts, unequal basis counts, known or computed scales, and collections
+  where only some members declare the term.
+
 ## 0.3.204
 
 - On both backends, `brm_description` prints a long categorical term as one
