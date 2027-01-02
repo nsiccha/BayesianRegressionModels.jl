@@ -24,12 +24,14 @@ function _rk_ast_r2d2m2_population!(definitions, statements, taken, predictors, 
         for (index, label) in enumerate(allocation.labels)
             share = allocation.share_idx[index]
             share == 0 && continue
-            term = only(t for t in predictor.terms if t.addressee === label ||
+            term = only(t for t in predictor.terms if _rk_r2d2_label(t) === label ||
                 (haskey(t.options, :labels) && label in t.options.labels))
             position = term.kind === :factor ?
                 only(findall(==(label), term.options.labels)) : nothing
             stem = string(target, "_", label, "_r2d2")
-            variance = column_variance(stem, term, position)
+            # The monotonic component divides by its own contrast's SD
+            # after it draws the increments. Pass the allocated scale here.
+            variance = term.kind === :monotonic ? 1.0 : column_variance(stem, term, position)
             scale = _rk_ast_fresh_name(string(target, "_", label, "_r2d2_scale"), taken)
             push!(statements, Expr(:(=), scale,
                 _rk_ast_r2d2m2_scale!(definitions, taken, reference, phi, r2, share, variance)))

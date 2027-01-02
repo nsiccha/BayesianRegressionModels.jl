@@ -457,10 +457,21 @@ function _rk_ast_joint_population!(definitions, statements, taken, coordinates,
     true
 end
 
+# The simplex determines the column a monotonic coefficient multiplies.
+# Compute its sample SD over the fitted rows, using one weight per level so
+# replay needs neither those rows nor a rows-by-predictors matrix.
+function _rk_ast_monotonic_sd!(statements, values, suffix="")
+    center = Symbol("contrast_mean", suffix)
+    sd = Symbol("contrast_sd", suffix)
+    push!(statements, :($center = sum(frequencies .* $values) / nfit))
+    push!(statements, :($sd = sqrt(sum(frequencies .* (($values .- $center) .^ 2)) / (nfit - 1))))
+    sd
+end
+
 # A monotonic effect owns its increment simplex and, when it has one, its
 # coefficient. A coefficient-free term returns only its contrast.
 function _rk_ast_monotonic_component!(definitions, statements, taken, name, index,
-        alpha, prior)
+        alpha, prior; frequencies=nothing)
     contrast = :(cumsum(vcat(0.0, simplex_incr))[c])
     simplex = Expr(:call, :~, :simplex_incr, Expr(:call, :Dirichlet, :alpha))
     if prior === nothing
@@ -477,6 +488,23 @@ function _rk_ast_monotonic_component!(definitions, statements, taken, name, inde
         return name
     end
     family, args = prior
+    if frequencies !== nothing
+        setup = Expr[simplex, :(contrast = cumsum(vcat(0.0, simplex_incr))),
+            :(nfit = sum(frequencies))]
+        sd = _rk_ast_monotonic_sd!(setup, :contrast)
+        body = _rk_ast_component_body(setup..., :(beta ~ Normal(0.0, scale / $sd)),
+            :(return beta .* contrast[c]))
+        doc = @_rk_definition_doc """
+            A monotonic effect sharing an R2D2 budget.
+
+            The coefficient's scale is its allocated scale divided by the sample
+            standard deviation of this draw's contrast on the training rows."""
+        callee = _rk_ast_shared_definition!(definitions, taken,
+            "brm_monotonic_r2d2", (:c, :alpha, :frequencies, :scale), body; doc)
+        push!(statements, _rk_ast_component_call(name, callee, index,
+            _rk_ast_alpha(alpha), frequencies, last(args)))
+        return name
+    end
     roles = _rk_population_roles(family) !== nothing &&
         length(_rk_population_roles(family)) == length(args) ?
         _rk_population_roles(family) :
@@ -514,7 +542,7 @@ _rk_ast_alpha(alpha) = alpha
 # per-predictor concentrations are the columns of an increments x predictors
 # matrix (`Dirichlet.(eachcol(alpha))`).
 function _rk_ast_joint_monotonic_component!(definitions, taken, name, alphas, priors;
-        spelled=nothing, nincr=length(first(alphas)))
+        spelled=nothing, nincr=length(first(alphas)), frequencies=fill(nothing, length(priors)))
     ntargets = length(priors)
     shared = all(isequal(first(alphas)), alphas)
     law = shared ? Expr(:call, :Dirichlet, :alpha) :
@@ -549,7 +577,24 @@ function _rk_ast_joint_monotonic_component!(definitions, taken, name, alphas, pr
     families = unique(first.(priors))
     # Return the tiny levels × predictors table. Each predictor gathers only
     # its own column, avoiding an observations × predictors materialization.
-    scaled_table = :((cumsum(vcat(zeros(1, ntargets), simplex_incr); dims=1)) .* beta')
+    setup = Expr[simplex]
+    parameters = (:alpha, :nincr, :ntargets)
+    allocated = findall(!isnothing, frequencies)
+    sds = Any[1.0 for _ in priors]
+    if !isempty(allocated)
+        # All columns code the same data. Only the allocated coefficients
+        # divide their scales by the SDs of their respective contrasts.
+        inputs = (inputs..., only(unique(frequencies[allocated])))
+        parameters = (parameters..., :frequencies)
+        push!(setup, :(contrast = $table), :(nfit = sum(frequencies)))
+        table = :contrast
+        for t in allocated
+            sds[t] = _rk_ast_monotonic_sd!(setup, :(contrast[:, $t]), "_$t")
+        end
+        increments *= ". For each R2D2 coefficient, divides its allocated scale by " *
+            "the sample standard deviation of its contrast on the training rows"
+    end
+    scaled_table = :($table .* beta')
     effect = Expr(:return, scaled_table)
     if length(families) == 1
         family = only(families)
@@ -557,9 +602,10 @@ function _rk_ast_joint_monotonic_component!(definitions, taken, name, alphas, pr
             length(_rk_population_roles(family)) == length(last(first(priors))) ?
             _rk_population_roles(family) :
             Tuple(Symbol(:arg_, j) for j in eachindex(last(first(priors))))
-        body = _rk_ast_component_body(simplex,
+        law_args = isempty(allocated) ? roles : (:loc, :(scale ./ $(Expr(:vect, sds...))))
+        body = _rk_ast_component_body(setup...,
             Expr(:call, :.~, Expr(:ref, :beta, Expr(:call, :(:), 1, :ntargets)),
-                _rk_ast_population_broadcast(family, roles...)),
+                _rk_ast_population_broadcast(family, law_args...)),
             effect)
         base = (family === :Normal ? "brm_joint_monotonic_effects" :
             string("brm_joint_monotonic_effects_", lowercase(_rk_population_family_name(family)))) * suffix
@@ -567,10 +613,10 @@ function _rk_ast_joint_monotonic_component!(definitions, taken, name, alphas, pr
             The monotonic effects of one ordinal column in `ntargets` predictors, as one table.
 
             $increments, and one coefficient per predictor,
-            `beta[1:ntargets] ~ $(_rk_ast_population_law(family, roles...))`. Returns the levels-by-predictors
+            `beta[1:ntargets] ~ $(_rk_ast_population_law(family, law_args...))`. Returns the levels-by-predictors
             table of cumulative increments scaled by `beta`, which each predictor reads at the codes."""
         callee = _rk_ast_shared_definition!(definitions, taken, base,
-            (:alpha, :nincr, :ntargets, roles...), body; doc)
+            (parameters..., roles...), body; doc)
         arguments = [_rk_ast_population_argument([last(prior)[j] for prior in priors])
             for j in eachindex(roles)]
         betas = [(Symbol(name, ".beta"), (t,)) for t in 1:ntargets]
@@ -580,8 +626,11 @@ function _rk_ast_joint_monotonic_component!(definitions, taken, name, alphas, pr
     coefficients = [Symbol(:beta_, t) for t in 1:ntargets]
     laws, prior_inputs, prior_values = _rk_ast_component_prior_inputs(
         [_rk_ast_population_law(family, args...) for (family, args) in priors],
-        (:alpha, :nincr, :ntargets, :simplex_incr, :beta, coefficients...))
-    body = _rk_ast_component_body(simplex,
+        (parameters..., :simplex_incr, :beta, coefficients...))
+    for t in allocated
+        laws[t] = :(Normal(0.0, $(last(laws[t].args)) / $(sds[t])))
+    end
+    body = _rk_ast_component_body(setup...,
         (Expr(:call, :~, coefficient, law)
             for (coefficient, law) in zip(coefficients, laws))...,
         Expr(:(=), :beta, Expr(:vect, coefficients...)),
@@ -596,7 +645,7 @@ function _rk_ast_joint_monotonic_component!(definitions, taken, name, alphas, pr
         _rk_prior_inputs_doc(prior_inputs))"""
     callee = _rk_ast_shared_definition!(definitions, taken,
         "brm_joint_monotonic_mixed_effects" * suffix,
-        (:alpha, :nincr, :ntargets, prior_inputs...), body; doc)
+        (parameters..., prior_inputs...), body; doc)
     betas = [(Symbol(name, ".", coefficient), ()) for coefficient in coefficients]
     _rk_ast_component_call(name, callee, inputs..., prior_values...), betas
 end

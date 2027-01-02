@@ -40,7 +40,7 @@ import FixedEffects
 include("fitting_extensions.jl")
 using StatsBase: AbstractWeights, AnalyticWeights, FrequencyWeights,
                  ProbabilityWeights, UnitWeights, Weights,
-                 aweights, fweights, inverse_rle, pweights, uweights, weights
+                 aweights, counts, fweights, inverse_rle, pweights, uweights, weights
 import CategoricalArrays as CA
 import StatsFuns
 using Preferences: @load_preference

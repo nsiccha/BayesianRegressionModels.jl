@@ -1562,6 +1562,7 @@ function _rk_ast_emit_joint_monotonic!(definitions, statements, groups, taken, c
         call, betas = _rk_ast_joint_monotonic_component!(definitions, taken,
             group.block, [entry.alpha for entry in entries], priors;
             spelled=[entry.alpha_input for entry in entries],
+            frequencies=[entry.frequencies for entry in entries],
             nincr=first(entries).nincr_input)
         first_read = findfirst(s -> any(e -> s === e.read, entries), statements)
         insert!(statements, first_read, call)
@@ -2825,24 +2826,32 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
         scalar_stmts = Expr[]
         monotonic_alpha(term) = only(vector_priors[term.options.increments].args)
         # A monotonic term's value: its column of a joint block, or its own
-        # component. `prior` is the coefficient's law, `nothing` for a
-        # coefficient-free contrast; `beta` says whether that coefficient pairs.
-        function monotonic!(index, term, prior, head, beta)
+        # component. A coefficient owned by this component always pairs,
+        # including one whose scale comes from a joint budget.
+        function monotonic!(index, term, prior, head)
             push!(owned_vectors, term.options.increments)
+            beta = prior !== nothing
+            frequencies = if beta && (r2d2 !== nothing ||
+                    haskey(joint_priors, (predictor.name, term.addressee)))
+                fit = fit_sources[term.options.source]
+                call = _rk_ast_statistical_call!(defs, taken, :brm_monotonic_counts, fit;
+                    kernel=true)
+                _rk_ast_fitted_value!(stmts, taken, fitted, :brm_monotonic_counts, call)
+            end
             joint = get(monotonic_joint.members, (predictor.name, index), nothing)
             if joint !== nothing
                 read = Expr(:(=), joint.name,
                     Expr(:ref, joint.group.block, joint.group.column, joint.column))
                 push!(stmts, read)
                 push!(joint.group.entries, (; column=joint.column, predictor=predictor.name,
-                    prior, beta, read, alpha=monotonic_alpha(term),
+                    prior, beta, frequencies, read, alpha=monotonic_alpha(term),
                     alpha_input=term.options.alpha_input,
                     nincr_input=term.options.nincr_input, start_term=term))
                 return joint.name
             end
             name = _rk_ast_monotonic_component!(defs, stmts, taken,
                 _rk_ast_monotonic_name(term, predictor, taken), only(term.columns),
-                term.options.alpha_input, prior)
+                term.options.alpha_input, prior; frequencies)
             _rk_coordinate_record!(coordinates, (; kind=:monotonic,
                 declaration=name, predictor=predictor.name,
                 head, source=term.options.source, beta))
@@ -2871,7 +2880,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                 colactual[index] = only(term.columns)
             end
             if kind === :monotonic_summand
-                refactual[index] = monotonic!(index, term, nothing, :mo1, false)
+                refactual[index] = monotonic!(index, term, nothing, :mo1)
             elseif kind === :spline || kind === :hsgp || kind === :gmrf
                 refactual[index] = term.options.id
             elseif kind === :structured
@@ -2977,6 +2986,10 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                     "RK backend: internal: no population prior for " *
                     "`$(predictor.name)` addressee `$(term.addressee)`")
                 priors[key]
+            elseif kind === :monotonic
+                # The component normalizes the scale by the contrast's
+                # sample SD on the fitted rows, conditional on its simplex.
+                (:Normal, (0.0, _rk_ast_r2d2_scale(r2d2, term.addressee, (1.0,))))
             else
                 # R2D2 overrides are Normal-only by construction
                 # (planner gate); normalize to the family shape here. The
@@ -3021,7 +3034,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
                         prior=_rk_ast_population_law(override[1], override[2]...)))
             elseif kind === :monotonic && hs_spec === nothing && override !== nothing
                 # The monotonic component owns its simplex and coefficient.
-                replacements[index] = monotonic!(index, term, override, :mo, paired(term))
+                replacements[index] = monotonic!(index, term, override, :mo)
             elseif hs_spec === nothing && _rk_ast_population_family(override) &&
                     (kind === :intercept ? predictor.row_source !== nothing :
                         kind === :continuous)
@@ -3031,7 +3044,7 @@ function _rk_emit_ast(plan::_RKStructuralPlan, fused_heads::Bool=true;
             else
                 if kind === :monotonic
                     # A horseshoe coefficient scales the owned contrast.
-                    refactual[index] = monotonic!(index, term, nothing, :mo, false)
+                    refactual[index] = monotonic!(index, term, nothing, :mo)
                 end
                 if hs_spec !== nothing
                     coef = _rk_ast_coef_name(

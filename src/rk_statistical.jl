@@ -58,6 +58,13 @@ end
 
 _brm_covariate_var(values) = var(values)
 
+# Sufficient for the sample variance of every draw's monotonic contrast.
+# Keep declared level order (including empty levels) for categorical data.
+function _brm_monotonic_counts(values)
+    nlevels, codes = _brm_level_index(values)
+    Float64.(counts(codes, nlevels))
+end
+
 function brm_hsgp_basis(axes, k, c, iso)
     K = k isa Tuple ? k : (k,)
     C = c isa Tuple ? c : (c,)

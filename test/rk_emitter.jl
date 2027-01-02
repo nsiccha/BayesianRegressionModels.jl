@@ -1738,13 +1738,17 @@ end
         s ~ Exponential(1)
         y .~ Normal.(mu, s)
     end)
-    # The mo contrast is parameter-derived: no data variance exists.
-    @test_throws "combines `mo` with `r2d2`" BRM._brm_rk_plan(@brm df begin
-        mu ~ 1 + x + mo(c)
+    # The live mo coefficient gets its share in formula order. The intercept,
+    # override, dropped single-level term and coefficient-free mo1 take none.
+    plan = BRM._brm_rk_plan(@brm df begin
+        mu ~ 1 + x + mo(c) + z + mo(k1) + mo1(c)
         effect(mu, :) ~ r2d2()
+        effect(mu, x) ~ Normal(0, 0.5)
         s ~ Exponential(1)
         y .~ Normal.(mu, s)
     end)
+    @test only(plan.r2d2_priors).allocation ==
+        Dict(:Intercept => [0], :x => [0], :c_idx => [1], :z => [2])
     # ... while beta-free `mo1` summands coexist (peer skips them).
     plan = BRM._brm_rk_plan(@brm df begin
         mu ~ 1 + x + mo1(c)
