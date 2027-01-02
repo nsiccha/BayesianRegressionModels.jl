@@ -258,9 +258,8 @@ value. For an unobserved member, a matrix of fitted draws can supply any value
 that reads only record data and fitted coordinates, even if another one reads a
 member-specific parameter that requires generation. For stochastic values,
 pass a batch from [`rk_generated_draws`](@ref) to reuse each member's sampled
-parameters across separate reads and compatible frozen design replays. Of the
-values that read such a parameter, a batch holds those a component samples and
-those a keyed component returns. Another one is an error that says how to get it.
+parameters across separate reads and compatible frozen design replays. A batch
+also supplies what a component computes from such a parameter, returned or not.
 """
 function rk_draw_values(rk::RKBRMI, U::AbstractMatrix, names; submodel=nothing)
     names = Tuple(Symbol.(names))
@@ -320,22 +319,6 @@ function _rk_read_draw_columns(rk, U, names, graph, member)
     NamedTuple{names}(Tuple([at(v[source]) for v in values] for source in sources))
 end
 
-# The value `name` of one generated draw, which nests what a component call
-# generates under the call's path. RKPPL draws a call's sampled values and its
-# result, and leaves out a value the call only computes.
-function _rk_generated_value(draw, name::Symbol)
-    path = _rk_draw_path(name)
-    length(path) == 1 && return draw[name]
-    for field in path
-        draw isa NamedTuple && haskey(draw, field) || throw(ArgumentError(
-            "rk_draw_values: a generated draw does not hold `$name`, which a component computes " *
-            "from a parameter that no response reads. To read it, return it from a keyed " *
-            "component, or assign it to a name of the model (`total = left.total`)"))
-        draw = draw[field]
-    end
-    draw
-end
-
 function rk_draw_values(rk::RKBRMI, draws::_RKGeneratedBatch, names; submodel=nothing)
     readout = _rk_checked_readout(rk, draws)
     backend = readout.backend
@@ -361,7 +344,7 @@ function rk_draw_values(rk::RKBRMI, draws::_RKGeneratedBatch, names; submodel=no
     at(values) = deepcopy(isnothing(member) ? values : [value[member] for value in values])
     function column(name)
         if haskey(saved, name)
-            return at([_rk_generated_value(v, saved[name]) for v in readouts])
+            return at([value[saved[name]] for value in readouts])
         end
         haskey(drawn, name) ? at(generated[drawn[name]]) : read[name]
     end

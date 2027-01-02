@@ -519,6 +519,12 @@ member has. Components called once take the same address, `submodel=:left` or
 `submodel=(:left, :part)` for a call inside another component. Ask for the
 address again after `reprocess`.
 
+If a value reads a parameter that no response reaches, the fitted draws do not
+determine it, and `brm_output(…).kind` is `:generated_quantity`. Draw those
+parameters once with `batch = rk_generated_draws(fit, U; seed=1)` and pass
+`batch` in place of `U`. Every value of the member then comes from the same
+draw, on the fit and on a `reprocess` design.
+
 Query a member's observation draws with
 `brm_output_coordinates(descriptor, :y, names; role=:posterior_predictive,
 submodel=(:meters, :left))`. The same call reads a member that observes its
