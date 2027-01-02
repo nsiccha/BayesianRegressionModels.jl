@@ -532,9 +532,9 @@ total_or_cell(v) = length(v) > 9 ? v : sum(v)
     end))
     gap = (:(mi(a) .~ Normal.(loc, 1.0)), :(y .~ Normal.(loc .+ a, sigma)))
     ordinary = (:(y .~ Normal.(loc, sigma)),)
-    model(d, lines, law) = Base.invokelatest(brm(
+    model(d, lines, law) = brm(d,
         Expr(:block, :(sigma ~ Exponential(1)), cells..., lines..., law...);
-        mod=@__MODULE__), d)
+        mod=@__MODULE__)
     lowered(d, lines, law) = RKBRMI(model(d, lines, law); completions=:noncentered)
     view(rk) = brm_nlme_view(rk; subject_group=:region)
     entry(v) = only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)])
@@ -657,9 +657,9 @@ end
     end)
     gap = (:(mi(a) .~ Normal.(loc, 1.0)), :(y .~ Normal.(loc .+ a, sigma)))
     ordinary = (:(y .~ Normal.(loc, sigma)),)
-    lowered(lines, law) = RKBRMI(Base.invokelatest(brm(Expr(:block,
+    lowered(lines, law) = RKBRMI(brm(d, Expr(:block,
             :(sigma ~ Exponential(1)), :(eta ~ 1 + x + (1 | region)), lines..., law...);
-            mod=@__MODULE__), d); completions=:noncentered)
+            mod=@__MODULE__); completions=:noncentered)
     view(rk) = brm_nlme_view(rk; subject_group=:region)
     entry(v) = only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)])
     function attribution(rk)
@@ -730,9 +730,9 @@ end
         t=[[1.0], [1.0, 2.0], [1.0], Float64[]], a=[0.4, 0.8, missing, -0.3])
     gap = (:(mi(a) .~ Normal.(loc, 1.0)), :(y .~ Normal.(loc .+ a, sigma)))
     ordinary = (:(y .~ Normal.(loc, sigma)),)
-    lowered(lines, law) = RKBRMI(Base.invokelatest(brm(Expr(:block,
+    lowered(lines, law) = RKBRMI(brm(d, Expr(:block,
             :(sigma ~ Exponential(1)), :(eta ~ 1 + x + (1 | region)), lines..., law...);
-            mod=@__MODULE__), d); completions=:noncentered)
+            mod=@__MODULE__); completions=:noncentered)
     view(rk) = brm_nlme_view(rk; subject_group=:region)
     function attribution(rk)
         v = view(rk)
@@ -829,8 +829,8 @@ end
         x=[0.3, -0.2, 0.5, 0.1], y=[0.2, -0.4, 0.1, 0.6], a=[0.4, missing, -0.3, 0.8])
     eta = :(eta ~ 1 + x + (1 | region))
     law = (:(mi(a) .~ Normal.(loc, 1.0)), :(y .~ Normal.(loc .+ a, sigma)))
-    lowered(lines...) = RKBRMI(Base.invokelatest(brm(
-            Expr(:block, :(sigma ~ Exponential(1)), lines...); mod=@__MODULE__), d);
+    lowered(lines...) = RKBRMI(brm(d,
+            Expr(:block, :(sigma ~ Exponential(1)), lines...); mod=@__MODULE__);
         completions=:noncentered)
     view(rk; options...) = brm_nlme_view(rk; subject_group=:region, options...)
     entry(v) = only(v.subject[findall(startswith("a.") ∘ string, v.coordinates)])

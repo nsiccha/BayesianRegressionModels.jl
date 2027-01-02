@@ -382,12 +382,12 @@ function check_r2d2_scales(rk, df, Z, X, coefficients)
 end
 
 function check_r2d2_checkpoint()
-    allocated(formula) = Core.eval(@__MODULE__, BayesianRegressionModels._brm("""
+    allocated(formula) = brm("""
         mu ~ $formula
         sigma ~ Exponential(1.0)
         sd(:, a) ~ r2d2(reference_scale=sigma)
         y .~ Normal.(mu, sigma)
-        """))
+        """; mod=@__MODULE__)
     # `g` has the levels of `h`, so a level alone does not name a slope.
     df = merge(data, (; g=mod1.(cld.(1:n, 3), 3) .+ 1))
     h(level) = df.h .== level

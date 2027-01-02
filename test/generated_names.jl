@@ -22,11 +22,11 @@ stanc_ok(sb) = StanBlocks.stanc_check(StanBlocks.stan_code(sb); warn_pedantic=fa
 labels(brmi) = popcoefnames(brmi, :mu)[2:end]
 
 @testset "an expression is spelled in words" begin
-    term_labels(term) = @eval labels((@brm begin
+    term_labels(term) = labels(brm(FRAME, quote
         sigma ~ Exponential(1)
         mu ~ 1 + $term
         y .~ Normal.(mu, sigma)
-    end)(FRAME))
+    end; mod=@__MODULE__))
     spelled(term) = only(term_labels(term))
     @test spelled(:(zscale(log(w)))) === :zscale_log_w
     @test spelled(:(standardize(log(w / 10 + 1)))) === :standardize_log_w_div_10_plus_1

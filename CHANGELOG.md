@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.215
+
+- SBBRMI: a truncated prior on a parameter of a term accepts an open side written as
+  `nothing` or `Inf`, as in `length_scale(mu, hsgp(x)) ~ truncated(LogNormal(0, 1), nothing, 3)`.
+  It is the same model as `truncated(LogNormal(0, 1); upper=3)`. Before, the Stan
+  model was refused with "Found `nothing`" or "Found `Inf`".
+
 ## 0.3.214
 
 - RKBRMI accepts `mo(c)` under an R2D2 budget: in a whole-predictor
