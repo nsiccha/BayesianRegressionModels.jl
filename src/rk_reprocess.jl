@@ -1210,7 +1210,138 @@ _rk_unlocated_statement(statement::AbstractString) = _brm_unlocated_text(stateme
 # first differing statement. `test/rk_fitted_state_versions.jl` holds the
 # programs released versions exported.
 _rk_stored_statement(statement::AbstractString) =
-    _rk_rowed_joint_observation(_rk_tupled_ragged_axes(_rk_unlocated_statement(statement)))
+    _rk_scaled_group_stored_statement(_rk_rowed_joint_observation(
+        _rk_tupled_ragged_axes(_rk_unlocated_statement(statement))))
+
+# Scaled group-level definitions (`brm_scaled_*group_effects`) formerly took
+# their derived scale vector as `tau` directly, so `<block>.tau` was no port in
+# the graph and the overlay read the passed vector (`<block>_tau`). The formal
+# parameter is now `scales` and `tau = scales` defines `<block>.tau`, with the
+# same coordinates, density and gradient. Stored programs keep replaying, and
+# checkpoint identities keep the earlier spelling (`_rk_identity_program`).
+function _rk_scaled_group_def_parts(line::AbstractString)
+    startswith(line, "definition: brm_scaled_") || return nothing
+    ex = Meta.parse(chopprefix(line, "definition: "); raise=false)
+    Meta.isexpr(ex, :(=), 2) && Meta.isexpr(ex.args[1], :call) &&
+        Meta.isexpr(ex.args[2], :block) || return nothing
+    sig = ex.args[1]
+    body = Base.remove_linenums!(ex.args[2])
+    callee = sig.args[1]
+    callee isa Symbol && startswith(string(callee), "brm_scaled_") &&
+        occursin("group_effects", string(callee)) || return nothing
+    (; sig, body, callee)
+end
+
+function _rk_scaled_group_stored_def(line::AbstractString)
+    parts = _rk_scaled_group_def_parts(line)
+    parts === nothing && return line
+    (; sig, body) = parts
+    i = findfirst(==(:tau), sig.args[2:end])
+    i === nothing && return line
+    args = copy(sig.args)
+    args[i + 1] = :scales
+    stmts = Any[Expr(:(=), :tau, :scales); body.args]
+    "definition: " * _rk_program_text(Expr(:(=), Expr(:call, args...), Expr(:block, stmts...)))
+end
+
+function _rk_scaled_group_identity_def(line::AbstractString)
+    parts = _rk_scaled_group_def_parts(line)
+    parts === nothing && return line
+    (; sig, body) = parts
+    i = findfirst(==(:scales), sig.args[2:end])
+    i === nothing && return line
+    !isempty(body.args) && body.args[1] == Expr(:(=), :tau, :scales) || return line
+    args = copy(sig.args)
+    args[i + 1] = :tau
+    "definition: " * _rk_program_text(Expr(:(=), Expr(:call, args...),
+        Expr(:block, body.args[2:end]...)))
+end
+
+function _rk_scaled_group_tau_expr(lhs)
+    lhs isa Symbol && return Symbol(lhs, :_tau)
+    if Meta.isexpr(lhs, :., 2) && lhs.args[2] isa QuoteNode && lhs.args[2].value isa Symbol
+        return Expr(:., lhs.args[1], QuoteNode(Symbol(lhs.args[2].value, :_tau)))
+    end
+    nothing
+end
+
+function _rk_replace_expr(ex, from, to)
+    ex == from && return to
+    ex isa Expr || return ex
+    Expr(ex.head, (_rk_replace_expr(a, from, to) for a in ex.args)...)
+end
+
+function _rk_scaled_group_stored_overlay(line::AbstractString)
+    startswith(line, "overlay: ") || return line
+    ex = Meta.parse(chopprefix(line, "overlay: "); raise=false)
+    Meta.isexpr(ex, :(=), 2) && Meta.isexpr(ex.args[1], :., 2) &&
+        ex.args[1].args[2] == QuoteNode(:b) || return line
+    lhs = ex.args[1].args[1]
+    old_tau = _rk_scaled_group_tau_expr(lhs)
+    old_tau === nothing && return line
+    new_tau = Expr(:., lhs, QuoteNode(:tau))
+    rhs = _rk_replace_expr(ex.args[2], old_tau, new_tau)
+    rhs == ex.args[2] && return line
+    "overlay: " * _rk_program_text(Expr(:(=), ex.args[1], rhs))
+end
+
+_rk_scaled_group_stored_statement(statement::AbstractString) =
+    _rk_scaled_group_stored_overlay(_rk_scaled_group_stored_def(statement))
+
+function _rk_scaled_group_scale_map(emitted::_RKEmittedProgram)
+    scaled_pos = Dict{Symbol,Int}()
+    submodels = Dict{Symbol,Any}()
+    for def in emitted.defs
+        _rk_source_definition(def).kind === :rkppl || continue
+        parts = _rk_definition_parts(def)
+        submodels[parts.name] = parts
+        startswith(string(parts.name), "brm_scaled_") &&
+            occursin("group_effects", string(parts.name)) || continue
+        i = findfirst(==(:scales), parts.parameters)
+        i === nothing && continue
+        stmts = [s for s in parts.statements.args if !(s isa LineNumberNode)]
+        !isempty(stmts) && stmts[1] == Expr(:(=), :tau, :scales) || continue
+        scaled_pos[parts.name] = i
+    end
+    pairs = Pair{Any,Any}[]
+    isempty(scaled_pos) && return pairs
+    qualify(prefix, sym) = prefix === nothing ? sym :
+        sym isa Symbol ? Expr(:., prefix, QuoteNode(sym)) :
+        Meta.isexpr(sym, :., 2) ? Expr(:., qualify(prefix, sym.args[1]), sym.args[2]) : sym
+    function walk(block, prefix)
+        for (lhs, rhs) in _rk_law_calls!(Tuple{Any,Expr}[], block)
+            callee = rhs.args[1]
+            full_lhs = qualify(prefix, lhs)
+            pos = get(scaled_pos, callee, 0)
+            if pos > 0 && length(rhs.args) >= pos + 1
+                push!(pairs, Expr(:., full_lhs, QuoteNode(:tau)) =>
+                    qualify(prefix, rhs.args[pos + 1]))
+            elseif haskey(submodels, callee)
+                walk(submodels[callee].statements, full_lhs)
+            end
+        end
+    end
+    walk(emitted.main, nothing)
+    pairs
+end
+
+function _rk_rewrite_scaled_overlays(lines::Vector{String}, pairs; reverse::Bool=false)
+    isempty(pairs) && return lines
+    map(lines) do line
+        startswith(line, "overlay: ") || return line
+        ex = Meta.parse(chopprefix(line, "overlay: "); raise=false)
+        Meta.isexpr(ex, :(=), 2) && Meta.isexpr(ex.args[1], :., 2) &&
+            ex.args[1].args[2] == QuoteNode(:b) || return line
+        target = Expr(:., ex.args[1].args[1], QuoteNode(:tau))
+        rhs = ex.args[2]
+        for (new_tau, old_tau) in pairs
+            new_tau == target || continue
+            from, to = reverse ? (old_tau, new_tau) : (new_tau, old_tau)
+            rhs = _rk_replace_expr(rhs, from, to)
+        end
+        rhs == ex.args[2] ? line : "overlay: " * _rk_program_text(Expr(:(=), ex.args[1], rhs))
+    end
+end
 
 # The former emitted joint-response convention grouped vectors of columns by
 # row. Read precisely that spelling as explicit row draws; ordinary whole-value
@@ -1289,12 +1420,12 @@ end
 
 function _rk_identity_program(emitted::_RKEmittedProgram, plan)
     emitted = _rk_constant_literals(emitted, plan)
-    lines = map(_rk_unnamed_failures ∘ _rk_joint_identity_statement,
+    lines = map(_rk_scaled_group_identity_def ∘ _rk_unnamed_failures ∘ _rk_joint_identity_statement,
         _rk_program_statements(emitted))
     for (i, definition) in enumerate(emitted.defs)
         lines[i] = _rk_entry_weights_identity(lines[i], definition)
     end
-    lines
+    _rk_rewrite_scaled_overlays(lines, _rk_scaled_group_scale_map(emitted))
 end
 
 # A ragged join's partition statement as BRM wrote it before 0.2.270, the
@@ -1363,7 +1494,8 @@ end
 function _rk_stored_program(program, emitted::_RKEmittedProgram,
         current::Vector{String}=_rk_program_statements(emitted))
     named = _rk_named_failures(map(_rk_stored_statement, program), emitted, current)
-    rewritten = _rk_cell_looped_observations(named, emitted)
+    scaled = _rk_rewrite_scaled_overlays(named, _rk_scaled_group_scale_map(emitted); reverse=true)
+    rewritten = _rk_cell_looped_observations(scaled, emitted)
     _rk_stored_statement_order(_rk_stored_explicit_program(rewritten, emitted, current), current)
 end
 
