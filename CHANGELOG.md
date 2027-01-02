@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.216
+
+- RKBRMI fits a model that reads a value such as `exp.(x * mu.^2)` twice, as in
+  `e = exp.(x * mu.^2); location = e ./ (1 .+ e)`. It stopped with
+  `MethodError: no method matching _cell_broadcast_recipe`. The repair is in
+  ReactiveKernels 0.2.556, which is now the minimum. An environment that also holds
+  MutatingFunctions needs its version 0.1.16 or later.
+- **Export JAX modules again** if ReactiveKernelsJAX 0.1.82 or earlier wrote them,
+  and prepare their data again. Some of them give a wrong value or gradient without an
+  error. The [JAX page](docs/src/jax.md#module-export) has examples. BRM's tests and
+  documentation use ReactiveKernelsJAX 0.1.83 and the JAX revision it names.
+- **Write the C++ of the data entry and of the sampler entry again together**, with
+  their bindings, when you move to ReactiveKernelsCpp 0.1.34 or later. For a data table
+  with repeated rows the prepared record can hold `basis_compact` and `basis_index` in
+  place of a matrix `basis`.
+
 ## 0.3.214
 
 - RKBRMI accepts `mo(c)` under an R2D2 budget: in a whole-predictor
