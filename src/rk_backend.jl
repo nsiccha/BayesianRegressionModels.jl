@@ -817,6 +817,10 @@ struct RKBRMI{P<:BRMI,PL,M,S<:BRMI}
     # A replay's own rows (`_RKReplayRows`), or `nothing` when `parent` is bound
     # to the rows `plan` holds. A replay's `parent` stays the fitted model.
     replay_rows::Any
+    # The generated parameters `model` holds as coordinates, by the names RKPPL's
+    # `generated_sampled_sites` lists. Only a backend of `rk_generated_replay`, or
+    # a replay of one, has any. Such a graph is read, never sampled.
+    keep::Tuple{Vararg{Symbol}}
     # What this process prepared from the backend (`_BRMPreparedSlot`).
     prepared::_BRMPreparedSlot
     # The retained parent is the model the plan lowered: `optional(...)`
@@ -825,11 +829,11 @@ struct RKBRMI{P<:BRMI,PL,M,S<:BRMI}
     function RKBRMI(parent::BRMI, plan, model; program::_RKOnce=_RKOnce(),
             bound::_RKOnce=_RKOnce(), source::BRMI=parent, fitted=nothing,
             model_plan=plan, draw_binding=Ref(nothing), generated_design=nothing,
-            replay_rows=nothing)
+            replay_rows=nothing, keep=())
         parent = _rk_resolved_parent(parent, fitted, replay_rows)
         new{typeof(parent),typeof(plan),typeof(model),typeof(source)}(parent,
             plan, model, program, bound, source, fitted, model_plan, generated_design,
-            replay_rows, _BRMPreparedSlot(draw_binding))
+            replay_rows, keep, _BRMPreparedSlot(draw_binding))
     end
 end
 

@@ -1,14 +1,126 @@
 function BRM._rk_ranked_replay(backend, ranks)
     program = _rk_program(backend)
     bound = _rk_bind_program(program, backend.plan; frozen=_rk_frozen(backend),
-        response_cell_ranks=ranks)
+        response_cell_ranks=ranks, keep=backend.keep)
     model = build_kernel(bound; cache=program.builds)
     coordinate_names(model.layout) == BRM._rk_bound_coordinate_names(backend) ||
         throw(DimensionMismatch("rk_generated_replay: the declared response cell ranks change the parameter coordinates"))
     BRM.RKBRMI(parent(backend), backend.plan, model; program=backend.program,
         bound=BRM._RKOnce(bound), source=BRM.brm_source(backend), fitted=backend.fitted,
         draw_binding=backend.prepared.draw_binding, generated_design=backend.generated_design,
-        replay_rows=backend.replay_rows)
+        replay_rows=backend.replay_rows, keep=backend.keep)
+end
+
+# The binding of `backend` whose graph holds the generated parameters `names` as
+# coordinates with their priors. The plan and the program stay the backend's.
+_rk_kept_binding(backend, names) = _rk_bind_program(_rk_program(backend), backend.plan;
+    frozen=_rk_frozen(backend), graph_plan=backend.model_plan, keep=Tuple(names))
+function _rk_kept_backend(backend, names)
+    isempty(names) && return backend
+    bound = _rk_kept_binding(backend, names)
+    model = build_kernel(bound; cache=_rk_program(backend).builds)
+    fitted = backend.fitted
+    isnothing(fitted) || (fitted = BRM._RKFittedReplay(BRM._rk_restated(fitted.state;
+        coordinates=collect(Symbol, coordinate_names(model.layout)), keep=names),
+        fitted.frozen, fitted.resample))
+    BRM.RKBRMI(parent(backend), backend.plan, model; program=backend.program,
+        bound=BRM._RKOnce(bound), source=BRM.brm_source(backend), fitted,
+        replay_rows=backend.replay_rows, keep=Tuple(names))
+end
+
+# RKPPL leaves a parameter that no observation reads, and every value computed
+# from it, out of a model's graph. The batch holds a draw of each, so the backend
+# of a replay holds them as coordinates and a reader can ask for those values.
+# A left-out response stays out with what reads it: only its values would give
+# its size, and the batch reads them (`rk_draw_values`).
+function BRM._rk_kept_replay(readout, draws, points)
+    isnothing(_rk_replay_generator(readout)) && return readout.backend, points
+    kept = BRM._rk_once!(() -> _rk_kept_target(readout, draws, points), readout.kept)
+    isnothing(kept) && return readout.backend, points
+    from, to = _rk_bound_layout(readout.backend), _rk_bound_layout(kept.backend)
+    packed = Matrix{Float64}(undef, to.total, size(points, 2))
+    for k in axes(points, 2)
+        given = _rk_batch_draw(from, draws, points, k)
+        isnothing(kept.transfer) || (given = BRM._rk_transferred(kept.transfer, given))
+        packed[:, k] = unconstrain(to, given)
+    end
+    # A fitted coordinate keeps its value to the last digit.
+    for (row, source) in kept.same
+        packed[row, :] = points[source, :]
+    end
+    kept.backend, packed
+end
+
+# Every value column `k` of a batch holds, by authored name. What the point holds
+# comes last: on another design it has the values drawn there, and its names are
+# those of `layout`, where the independent draws (`held`) have the fit's.
+function _rk_batch_draw(layout, draws, points, k)
+    given = draws.generated[k]
+    isnothing(draws.readouts) || (given = _rk_draw_merge(draws.readouts.held[k], given))
+    _rk_draw_merge(given, constrain(layout, points[:, k]))
+end
+
+# The backend that holds the batch's generated parameters, how a draw moves to
+# it, and the rows of `points` it takes as they are. `nothing` if none is held.
+function _rk_kept_target(readout, draws, points)
+    (; backend, design) = readout
+    given = isempty(draws.generated) ? nothing :
+        _rk_batch_draw(_rk_bound_layout(backend), draws, points, 1)
+    isempty(_rk_held_sites(readout, backend, given)) && return nothing
+    fit = BRM._rk_joined_backend(isnothing(design) ? backend : design.backend)
+    whole = isnothing(design) ? fit :
+        fit === design.backend ? backend : BRM.reprocess(fit, design.data)
+    names = _rk_held_sites(readout, whole, given)
+    isnothing(design) || (names = _rk_same_size_sites(fit, whole, names))
+    kept = _rk_kept_backend(whole, names)
+    kept === backend && return nothing
+    transfer = whole === backend ? nothing : BRM._rk_replay_transfer(backend, whole)
+    restated = isnothing(transfer) ? Symbol[] :
+        Symbol[keys(transfer.groups)..., (first(first(p)) for p in transfer.population)...]
+    at = Dict(name => i for (i, name) in pairs(BRM._rk_bound_coordinate_names(backend)))
+    same = [i => at[name] for (i, name) in pairs(BRM._rk_bound_coordinate_names(kept))
+        if haskey(at, name) && !(BRM._rk_record_root(name) in restated)]
+    (; backend=kept, transfer, same)
+end
+
+# The generated parameters of `backend` that the batch holds, less those that
+# `drop` names and every one drawn from them, which would bring them back.
+function _rk_kept_sites(drop, backend, names)
+    dropped = filter(drop, names)
+    isempty(dropped) && return names
+    setdiff(names, dropped,
+        ReactiveKernelsPPL.generated_dependents(BRM.rk_bound_plan(backend), dropped))
+end
+# A whole number has no coordinate: RKPPL takes it beside the point, and a replay
+# returns points alone.
+function _rk_held_sites(readout, backend, given)
+    (; carried, responses) = _rk_replay_generator(readout)
+    reuse = isnothing(responses) ? () : responses.reuse
+    names = filter(ReactiveKernelsPPL.generated_sampled_sites(BRM.rk_bound_plan(backend))) do name
+        BRM._rk_record_root(name) in carried || BRM._rk_draw_path(name) in reuse
+    end
+    isnothing(given) && return names
+    _rk_kept_sites(backend, names) do name
+        _rk_whole_number(BRM._rk_at_path(given, BRM._rk_draw_path(name)))
+    end
+end
+_rk_whole_number(_) = false
+_rk_whole_number(::Union{Integer,AbstractArray{<:Integer}}) = true
+_rk_whole_number(cells::AbstractArray{<:AbstractArray}) = any(_rk_whole_number, cells)
+
+# On another design a parameter with one value per row can have other rows than
+# the batch's draw of it. Such a draw says nothing about them.
+function _rk_same_size_sites(fit, design, names)
+    isempty(names) && return names
+    before, now = BRM._rk_completion_rows(fit.plan), BRM._rk_completion_rows(design.plan)
+    sizes(backend) = Dict(Symbol(join(p.path, ".")) => (p.shape, p.element_shapes)
+        for p in parameter_metadata(assign_layout(_rk_kept_binding(backend, names))))
+    from, to = sizes(fit), sizes(design)
+    _rk_kept_sites(design, names) do name
+        root = BRM._rk_record_root(name)
+        get(before, root, nothing) != get(now, root, nothing) ||
+            get(from, name, nothing) != get(to, name, nothing)
+    end
 end
 
 # A generated draw is the fit's draw with the model's generated quantities

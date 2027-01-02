@@ -1044,8 +1044,10 @@ subdir = "packages/ReactiveKernelsJS"
 # its step computes the time gap first and reuses a supplied draw of that
 # series (test/plate_scan.jl). 0.2.196 returns a value that a submodel call only
 # computes when a generated query names it (test/component_member_values.jl).
+# 0.2.199 holds named generated parameters in a graph, as coordinates, for
+# `rk_generated_replay` (test/rk_kept_replay.jl).
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "c94c2eb7c546118f3fe9f965983bd253e19651fa"
+rev = "6b73ce1bf614da7dbfac15045ddc710d82a7f796"
 
 [sources.ReactiveKernelsPPLExamples]
 url = "https://github.com/nsiccha/ReactiveKernels.jl.git"

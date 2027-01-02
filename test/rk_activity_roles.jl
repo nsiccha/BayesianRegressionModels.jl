@@ -614,8 +614,16 @@ end
 
     @test_throws "w is a generated quantity" rk_draw_values(fit, U, (:w,))
     batch = rk_generated_draws(fit, U; seed=7)
-    @test rk_generated_replay(fit, batch).points == U
+    (; backend, points) = rk_generated_replay(fit, batch)
+    # The replay holds the unread parameters too: two free simplex entries, two
+    # scales and one correlation.
+    @test backend.model.layout.total == 3 + 2 + 2 + 1
+    @test points[indexin(coordinate_names(fit.model.layout), coordinate_names(backend.model.layout)), :] == U
     values = rk_draw_values(fit, batch, (:w, :L_res, :sigma))
+    held = rk_draw_values(backend, points, (:w, :L_res, :sigma))
+    @test held.w ≈ values.w
+    @test held.L_res ≈ values.L_res
+    @test held.sigma == values.sigma
     @test values.sigma == rk_draw_values(fit, U, (:sigma,)).sigma
     drawn = rkppl_generated(fit, U, 7)
     for k in axes(U, 2)

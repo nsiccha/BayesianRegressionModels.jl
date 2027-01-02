@@ -263,7 +263,8 @@ function _rk_population_row_query(binder, block, n)
     columns = BRM._rk_source_data_columns(rk.plan, program.inputs; frozen)
     columns[count] = n
     model = Base.merge(BRM._rk_target_model(rk), extra)
-    plan = lower_rkppl(model, columns; conditioned=BRM._rk_conditioned_names(rk.plan), frozen)
+    plan = lower_rkppl(model, columns; conditioned=BRM._rk_conditioned_names(rk.plan), frozen,
+        keep=rk.keep)
     bound = bind_data(plan, columns)
     BRM._rk_plan_coordinate_names(bound) == binder.levels.fit_names || throw(ArgumentError(
         "rk_new_population_effects: the retained row law for `$block` needs the fitted coordinates"))

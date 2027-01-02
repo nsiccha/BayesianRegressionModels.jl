@@ -801,18 +801,21 @@ end
 # A program stating blocks as their law lowers its target, the model with
 # BRM's standard overlay merged in (`_rk_target_model`); RKPPL keeps the
 # overlay's scoped edits only when it lowers the merged model itself.
+#
+# `keep` names generated parameters the graph holds as coordinates
+# (`RKBRMI`'s `keep`). RKPPL refuses to prepare a sampler on such a graph.
 function _rk_lower_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=nothing,
-        extra=nothing)
+        extra=nothing, keep=())
     columns = BRM._rk_source_data_columns(plan, program.inputs; frozen)
     conditioned = BRM._rk_conditioned_names(plan)
     # `extra`: definitions appended to the target by RKPPL `merge`
     # (`rk_centering_cells`), lowered as a model of their own, without the
     # program's lowering cache.
     extra === nothing || return lower_rkppl(Base.merge(_rk_target_model(program), extra),
-        columns; conditioned, frozen), columns
+        columns; conditioned, frozen, keep), columns
     # A merged model takes `frozen` and `cache` from RKPPL 0.1.280.
     lower() = lower_rkppl(_rk_target_model(program), columns; conditioned, frozen,
-        cache=program.plans)
+        cache=program.plans, keep)
     unbound = lower()
     # A workload that opens a fit once stores its lowering, which compiles only
     # the storing. Replay it once while the image is generated, so the image
@@ -824,8 +827,8 @@ end
 # `graph_plan` is the plan whose binding built the graph this binding is
 # prepared on (`RKBRMI`'s `model_plan`): a `reprocess` replay shares its fit's.
 function _rk_bind_program(program::_RKProgram, plan::_RK_PLAN_TYPES; frozen=nothing,
-        response_cell_ranks=(;), graph_plan=plan, extra=nothing)
-    unbound, columns = _rk_lower_program(program, plan; frozen, extra)
+        response_cell_ranks=(;), graph_plan=plan, extra=nothing, keep=())
+    unbound, columns = _rk_lower_program(program, plan; frozen, extra, keep)
     # An omitted response that holds one array per index needs its cell rank.
     # RKPPL gets each cell's size from the law at the current draw.
     # - A gathered response indexes the original rows even when no values were
@@ -886,7 +889,7 @@ Base.@nospecializeinfer _rk_translated(@nospecialize(backend::BRM.RKBRMI)) =
     BRM._rk_once!(_rk_bind_backend, backend, backend.bound)
 Base.@nospecializeinfer _rk_bind_backend(@nospecialize(backend::BRM.RKBRMI)) =
     _rk_bind_program(_rk_program(backend), backend.plan; frozen=_rk_frozen(backend),
-        graph_plan=backend.model_plan)
+        graph_plan=backend.model_plan, keep=backend.keep)
 # The fitted values a data-free backend binds frozen.
 Base.@nospecializeinfer _rk_frozen(@nospecialize(backend::BRM.RKBRMI)) =
     backend.fitted === nothing ? nothing : backend.fitted.frozen
@@ -917,12 +920,12 @@ Base.@nospecializeinfer BRM._rk_frozen_values(@nospecialize(backend::BRM.RKBRMI)
 # the same, as `reprocess` shares a fit's.
 Base.@nospecializeinfer function BRM._rk_fitted_build(emitted::BRM._RKEmittedProgram,
         @nospecialize(plan), @nospecialize(frozen), @nospecialize(previous::Union{Nothing,BRM.RKBRMI});
-        @nospecialize(declaration=emitted.main))
+        @nospecialize(declaration=emitted.main), keep=())
     revisions = _rk_child_revisions(emitted)
     if previous !== nothing && _rk_program(previous).child_revisions == revisions &&
             BRM._rk_same_callables(BRM._rk_retained_program(previous), emitted)
         program = _rk_program(previous)
-        bound = _rk_bind_program(program, plan; frozen, graph_plan=previous.model_plan)
+        bound = _rk_bind_program(program, plan; frozen, graph_plan=previous.model_plan, keep)
         # ReactiveKernels 0.2 declares a graph's data ports with the types of
         # the data it was built for and refuses other values there. A replay
         # that binds a column of another type (a resampled grouping's labels
@@ -934,7 +937,7 @@ Base.@nospecializeinfer function BRM._rk_fitted_build(emitted::BRM._RKEmittedPro
         return previous.program, BRM._RKOnce(bound), model
     end
     program = _rk_fitted_program(emitted, declaration, revisions)
-    bound = _rk_bind_program(program, plan; frozen)
+    bound = _rk_bind_program(program, plan; frozen, keep)
     BRM._RKOnce(program), BRM._RKOnce(bound), build_kernel(bound; cache=program.builds)
 end
 # A graph binds its inputs by name, so the two bindings are compared by name:
@@ -963,11 +966,14 @@ Base.@nospecializeinfer function BRM._rk_literal_bound_data(@nospecialize(backen
     program = _RKProgram(literal, own.definitions, own.shared, BRM._RKOnce(), BRM._RKOnce(),
         BRM._RKSourceInputs(literal), nothing, nothing, own.child_revisions)
     _rk_bound_inputs(_rk_bind_program(program, backend.plan; frozen=_rk_frozen(backend),
-        graph_plan=backend.model_plan))
+        graph_plan=backend.model_plan, keep=backend.keep))
 end
 Base.@nospecializeinfer BRM._rk_emitted_roles(emitted::BRM._RKEmittedProgram,
         @nospecialize(plan), @nospecialize(frozen)) =
     ReactiveKernelsPPL.authored_roles(_rk_bind_program(_RKProgram(emitted), plan; frozen))
+Base.@nospecializeinfer BRM._rk_emitted_coordinates(emitted::BRM._RKEmittedProgram,
+        @nospecialize(plan), @nospecialize(frozen)) =
+    BRM._rk_plan_coordinate_names(_rk_bind_program(_RKProgram(emitted), plan; frozen))
 
 # The model as written: every converted block stated as its law.
 _rk_captured_model(program::_RKProgram) = BRM._rk_once!(program.captured) do
@@ -1214,7 +1220,7 @@ end
 Base.@nospecializeinfer function BRM._rk_centering_build(@nospecialize(rk::BRM.RKBRMI),
         definitions::Expr)
     bound = _rk_bind_program(_rk_program(rk), rk.plan; frozen=_rk_frozen(rk),
-        graph_plan=rk.model_plan, extra=definitions)
+        graph_plan=rk.model_plan, extra=definitions, keep=rk.keep)
     (; model=build_kernel(bound), plan=bound)
 end
 Base.@nospecializeinfer function BRM._rk_centering_values(@nospecialize(rk::BRM.RKBRMI),
@@ -1562,7 +1568,7 @@ end
 # values. Derived columns must not be rebound as supplied inputs.
 function BRM._rk_nlme_partition_context(backend::BRM.RKBRMI, cells, keys, partitioned)
     unbound, columns = _rk_lower_program(_rk_program(backend), backend.plan;
-        frozen=_rk_frozen(backend))
+        frozen=_rk_frozen(backend), keep=backend.keep)
     taken = Set(Symbol.(Base.keys(BRM.rk_bound_data(backend))))
     key_columns = Dict{Symbol,Any}()
     by = Pair{Symbol,Symbol}[]
@@ -1815,7 +1821,7 @@ function BRM._rk_cut_lowering(joint::BRM.RKBRMI, pins::NamedTuple)
     program = _rk_program(joint)
     columns = BRM._rk_source_data_columns(joint.plan, program.emitted)
     lowered = lower_rkppl(Base.merge(_rk_target_model(program), pins), columns;
-        conditioned=BRM._rk_conditioned_names(joint.plan))
+        conditioned=BRM._rk_conditioned_names(joint.plan), keep=joint.keep)
     (; lowered, columns)
 end
 BRM._rk_cut_bind(lowering, pins::NamedTuple) = bind_data(lowering.lowered,

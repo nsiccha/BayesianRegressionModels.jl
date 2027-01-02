@@ -356,11 +356,27 @@ end
 
 Return `(; backend, points)` for a batch from [`rk_generated_draws`](@ref).
 The returned matrix can be edited without changing the batch.
-Each column of `points` is a packed unconstrained draw for `backend`, including
-the parameters of omitted responses. Use this pair with RK graph readers,
-[`rk_design_binder`](@ref), or a posterior-predictive query on
-[`rk_bound_plan`](@ref). A compatible frozen replay of the fit can reuse the
-same batch. BRM supplies the cell rank for gathered responses and for a
+Each column of `points` is a packed unconstrained draw for `backend`. The graph
+holds every parameter of the model: the fitted ones, those of omitted responses,
+and those that no observation reads, such as the parameters of a record's
+component whose readings are absent. Values computed from them are graph values
+too. So `points` can have more rows than the fit has coordinates. Two kinds of
+value stay out, with what is computed from them. Read both with
+[`rk_draw_values`](@ref) from the batch:
+
+- an omitted response itself, because only its values give its size;
+- a parameter that is a whole number, which has no unconstrained coordinate.
+
+A shared `|ID|` block is one block over all its margins, also where the fit
+states the margins it reads apart from the others.
+
+Use this pair with RK graph readers, [`rk_design_binder`](@ref), or a
+posterior-predictive query on [`rk_bound_plan`](@ref). The graph is for reading:
+ReactiveKernelsPPL refuses to prepare a sampler on one that holds a parameter no
+observation reads. Sample the fit instead. A compatible frozen replay of the fit
+can reuse the same batch. If a parameter has one value per row and the design has
+other rows, the batch has no draw for them and the graph leaves that parameter
+out. BRM supplies the cell rank for gathered responses and for a
 response the fit observed with one array per plate index. When an opaque cell
 calculation hides the rank of a response the fit did not observe, pass
 `response_cell_ranks=(y=1,)` for a vector per plate index or `(y=2,)` for a
@@ -372,8 +388,9 @@ function rk_generated_replay(rk::RKBRMI, draws::_RKGeneratedBatch;
         response_cell_ranks::Union{NamedTuple,AbstractDict}=(;))
     readout = _rk_checked_readout(rk, draws)
     points, _ = _rk_replay_columns(rk, draws, readout, (); copy_points=true)
-    backend = isempty(response_cell_ranks) ? readout.backend :
-        _rk_ranked_replay(readout.backend, response_cell_ranks)
+    backend, points = _rk_kept_replay(readout, draws, points)
+    isempty(response_cell_ranks) ||
+        (backend = _rk_ranked_replay(backend, response_cell_ranks))
     (; backend, points)
 end
 
@@ -404,6 +421,9 @@ function _rk_replay_columns(rk, draws, readout, names; copy_points)
     points, outputs
 end
 function _rk_ranked_replay end
+# The backend that also holds the batch's generated parameters, and the batch's
+# columns in its coordinates (ReactiveKernels package extension).
+function _rk_kept_replay end
 
 # Resolve authored fields through the actual property reads emitted by the
 # collection. An earlier declaration may already own a candidate graph name.

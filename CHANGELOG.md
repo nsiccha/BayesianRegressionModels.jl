@@ -12,6 +12,29 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.217
+
+- The graph that `rk_generated_replay` returns holds every parameter of the
+  model, also those that no observation reads, and the values computed from
+  them. In a model with one component per record, a record without readings now
+  has its component's values in the graph. One reader can return them together
+  with those of the other records, also for new levels drawn with
+  `rk_new_population_effects`. Before, only the parameters of an omitted
+  top-level response were added. This also works on a fit reopened from
+  `brm_fitted_state`.
+- **Breaking:** for a model with such parameters, `points` has more rows than the
+  matrix of fitted draws, and `backend` is no longer the fit itself. Take the
+  rows by `coordinate_names(backend.model.layout)`. That backend is for reading,
+  and preparing a sampler on it is refused: sample the fit. A parameter with one
+  value per row fixes the number of rows `backend` can be replayed on. For other
+  rows, call `rk_generated_replay(reprocess(fit, rows), batch)`, which leaves
+  such a parameter out. `rk_generated_draws` and `rk_draw_values` are unchanged.
+- A batch of `rk_generated_draws` on a saved fit (`RKBRMI(brmi, state)`) can be
+  read on `reprocess(fit, rows)`, as on the original fit. This was refused with a
+  message to generate the batch on the training fit.
+- Requires ReactiveKernelsPPL 0.2.199, whose `lower_rkppl` takes the parameters
+  to keep.
+
 ## 0.3.216
 
 - RKBRMI: with ReactiveKernelsJAX 0.1.43 or later, the `prepare_data` of a `jax_source`

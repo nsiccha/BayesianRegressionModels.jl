@@ -308,6 +308,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     end
     replay = _rk_seed_coordinate_records!(RKBRMI(parent(rk), plan, rk.model; program,
         source=brm_source(rk), model_plan=rk.model_plan, generated_design, replay_rows,
+        keep=rk.keep,
         draw_binding=compatible ? rk.prepared.draw_binding : Ref(nothing)), records)
     # Same coordinates, so the fit's draws mean the same thing on the replay.
     # Resampled groups size their effects by the new data's levels; a
@@ -333,6 +334,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
         return _rk_seed_coordinate_records!(RKBRMI(parent(rk), plan,
             _rk_rebuild_model(replay); program=replay.program, bound=replay.bound,
             source=brm_source(rk), model_plan=plan, generated_design, replay_rows,
+            keep=rk.keep,
             draw_binding=compatible ? rk.prepared.draw_binding : Ref(nothing)), records)
     end
     # A forecast replay's coordinates are its own (the design's missing
@@ -341,7 +343,7 @@ Base.@nospecializeinfer function _rk_frozen_reprocess(@nospecialize(rk::RKBRMI),
     # fit's translated program.
     _rk_seed_coordinate_records!(RKBRMI(parent(rk), plan, _rk_rebuild_model(replay);
         program=replay.program, bound=replay.bound, source=brm_source(rk),
-        model_plan=plan, replay_rows), records)
+        model_plan=plan, replay_rows, keep=rk.keep), records)
 end
 
 """
@@ -418,7 +420,8 @@ function _rk_generated_readout(rk)
         isnothing(design) && return _rk_ordinary_readout(rk)
         original = _rk_generated_readout(design.fit)
         backend = reprocess(original.backend, design.data)
-        merge(original, (; backend, coordinates=_rk_bound_coordinate_names(backend)))
+        merge(original, (; backend, coordinates=_rk_bound_coordinate_names(backend),
+            design=(; original.backend, design.data), kept=_RKOnce()))
     end
 end
 
@@ -446,8 +449,20 @@ function _rk_ordinary_readout(rk)
         _rk_build_backend(source; completions=_rk_completion_request(rk.plan),
             car_units=_rk_fitted_car_units(rk.plan))
     end
+    # `kept` is the backend of `rk_generated_replay`, built when a replay asks for it.
     (; fit=rk, target=backend, backend, coordinates=_rk_layout_coordinate_names(backend),
-        generator=_RKOnce())
+        generator=_RKOnce(), design=nothing, kept=_RKOnce())
+end
+
+# `rk` with each shared block stated over all its margins. A fit states the
+# margins it fits apart from the others (`_rk_block_remaining`). A replay that
+# holds both states them as one block, as the model with every response
+# observed does, so a new level's effects are one row of it.
+Base.@nospecializeinfer function _rk_joined_backend(@nospecialize(rk::RKBRMI))
+    any(r -> r.kind === :ranef_completion, _rk_stated_records(rk)) || return rk
+    rk.fitted === nothing || return _rk_joined_fitted(rk)
+    _rk_build_backend(parent(rk); completions=_rk_completion_request(rk.plan),
+        car_units=_rk_fitted_car_units(rk.plan), inactive=())
 end
 
 # The kernel of a backend's own binding (ReactiveKernels package extension).

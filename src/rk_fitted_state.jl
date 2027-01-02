@@ -91,6 +91,12 @@ end
 const _BRM_FITTED_STATE_FORMAT = 2
 const _BRM_FITTED_STATE_VERSION_KEY = (:brm_version, :export)
 
+# The generated parameters a backend of `rk_generated_replay` holds as
+# coordinates (`RKBRMI`'s `keep`). Its state's coordinates include them.
+const _BRM_FITTED_STATE_KEPT_KEY = (:kept, :sites)
+_rk_kept_sites(state::BRMFittedState) =
+    Tuple(get(state.fits, _BRM_FITTED_STATE_KEPT_KEY, Symbol[]))
+
 function _rk_fitted_state_version(state::BRMFittedState)
     v = get(state.fits, _BRM_FITTED_STATE_VERSION_KEY, nothing)
     v isa VersionNumber ? v : nothing
@@ -117,6 +123,7 @@ Base.@nospecializeinfer function brm_fitted_state(@nospecialize(rk::RKBRMI))
     fits = merge!(_rk_recorded_fits(rk), _rk_recorded_missing_rows(rk))
     version = pkgversion(@__MODULE__)
     version === nothing || (fits[_BRM_FITTED_STATE_VERSION_KEY] = version)
+    isempty(rk.keep) || (fits[_BRM_FITTED_STATE_KEPT_KEY] = collect(Symbol, rk.keep))
     BRMFittedState(_BRM_FITTED_STATE_FORMAT, _rk_frozen_values(rk, names),
         sort!(collect(fit_inputs)), reads,
         Dict{Symbol,Symbol}(_rk_plan_fit_inputs(rk.plan)),
@@ -1297,7 +1304,7 @@ end
 Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::BRMI),
         @nospecialize(new_data), state::BRMFittedState; @nospecialize(resample_groups=()),
         prefix="RK data-free replay",
-        @nospecialize(record=nothing), @nospecialize(inactive=nothing))
+        @nospecialize(record=nothing), @nospecialize(inactive=nothing), joined::Bool=false)
     state_version = _rk_fitted_state_version(state)
     if state.format != _BRM_FITTED_STATE_FORMAT
         current_ver = pkgversion(@__MODULE__)
@@ -1412,6 +1419,7 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     # A state whose values this program does not define is of another spelling
     # or another model: it has no roles to read, and the check below refuses it.
     found = recognised === nothing && inactive === nothing ? roles(emitted, plan) : nothing
+    whole = (plan, emitted)
     if found !== nothing
         decision = _rk_split_predictors(plan, found, emitted)
         if !isempty(decision)
@@ -1428,6 +1436,8 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
         state = BRMFittedState((name === :declaration ? declaration : getfield(state, name)
             for name in fieldnames(BRMFittedState))...)
     end
+    # The state is this model's. `joined` asks for the model stated whole.
+    joined && ((plan, emitted) = whole)
     _rk_check_replay_priors(emitted, plan, state.scalars, new_data; prefix, state_version)
     _rk_check_replay_terms(plan, groups; prefix)
     _rk_check_replay_groupings(plan, groups; prefix)
@@ -2248,15 +2258,21 @@ Base.@nospecializeinfer function _rk_fitted_replay_of(@nospecialize(template::BR
             growing=coordinates === :growing)
     groups = Tuple(sort!(collect(groups)))
     frozen = _rk_frozen_subset(state, _rk_resampled_fit_inputs(state, groups))
+    keep = _rk_kept_sites(state)
     program, bound, model = _rk_fitted_build(emitted, plan, frozen, previous;
-        declaration=state.declaration)
+        declaration=state.declaration, keep)
     model_plan = previous !== nothing && model === previous.model ? previous.model_plan : plan
+    # As in `_rk_frozen_reprocess`: a compatible replay reads the fit's batches.
+    compatible = previous !== nothing && isempty(groups) &&
+        (coordinates !== :bridged || _rk_completion_rows(plan) == fit_rows)
+    generated_design = if compatible
+        fit = previous.generated_design === nothing ? previous : previous.generated_design.fit
+        (; fit, data=_brm_sealed_data(new_data))
+    end
     backend = RKBRMI(template, plan, model;
         program, bound, source=template, fitted=_RKFittedReplay(state, frozen, groups), model_plan,
-        replay_rows,
-        draw_binding=previous !== nothing && isempty(groups) &&
-            (coordinates !== :bridged || _rk_completion_rows(plan) == fit_rows) ?
-            previous.prepared.draw_binding : Ref(nothing))
+        replay_rows, keep, generated_design,
+        draw_binding=compatible ? previous.prepared.draw_binding : Ref(nothing))
     if isempty(groups)
         names = _rk_layout_coordinate_names(backend)
         if coordinates === :growing
@@ -2315,6 +2331,34 @@ function _rk_fitted_coordinates_message(prefix, fitted, names)
         "`resample_groups`."
 end
 
+# The state `fitted` holds, for the same preprocessing under other declarations:
+# `program` and `coordinates` of a program that states the blocks otherwise, or
+# holds the generated parameters `keep` as coordinates.
+function _rk_restated(state::BRMFittedState; program=state.program, coordinates, keep=())
+    fits = isempty(keep) ? state.fits :
+        merge(state.fits, Dict{Tuple{Symbol,Symbol},Any}(
+            _BRM_FITTED_STATE_KEPT_KEY => collect(Symbol, keep)))
+    changed = (; program, coordinates, fits)
+    BRMFittedState((get(changed, name, getfield(state, name))
+        for name in fieldnames(BRMFittedState))...)
+end
+
+# A data-free backend with its blocks stated whole (`_rk_joined_backend`), opened
+# from the state such a fit would have exported.
+Base.@nospecializeinfer function _rk_joined_fitted(@nospecialize(rk::RKBRMI))
+    (; state, resample) = rk.fitted
+    rows = rk.replay_rows
+    template = rows === nothing ? brm_source(rk) : rows.brmi
+    data = _rk_brmi_data(template, state)
+    plan, emitted, state, _ = _rk_fitted_replay_plan(template, data, state;
+        resample_groups=resample, prefix="rk_generated_replay", joined=true)
+    frozen = _rk_frozen_subset(state, _rk_resampled_fit_inputs(state, resample))
+    joined = _rk_restated(state; program=_rk_replay_statements(emitted, plan),
+        coordinates=_rk_emitted_coordinates(emitted, plan, frozen))
+    _rk_fitted_replay_of(template, data, joined, resample, nothing,
+        "rk_generated_replay", :fixed)
+end
+
 # The frozen values of a fitted backend's named definitions, the translated
 # program and binding of a data-free plan, and its graph (ReactiveKernels
 # package extension).
@@ -2324,6 +2368,8 @@ function _rk_frozen_subset end
 # The role RKPPL's activity analysis gives each authored name of an emitted
 # program bound as `plan` binds it (ReactiveKernels package extension).
 function _rk_emitted_roles end
+# The coordinates of that program (ReactiveKernels package extension).
+function _rk_emitted_coordinates end
 
 function Base.show(io::IO, state::BRMFittedState)
     nfits = count(key -> first(key) !== :brm_version, keys(state.fits))

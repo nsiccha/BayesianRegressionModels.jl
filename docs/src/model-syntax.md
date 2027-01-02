@@ -525,6 +525,21 @@ parameters once with `batch = rk_generated_draws(fit, U; seed=1)` and pass
 `batch` in place of `U`. Every value of the member then comes from the same
 draw, on the fit and on a `reprocess` design.
 
+To read such a member with a graph reader of your own, for example to predict
+it for new sites together with the others, pass the batch to
+[`rk_generated_replay`](@ref):
+
+```julia
+(; backend, points) = rk_generated_replay(fit, batch)
+```
+
+The graph of `fit` leaves out what no response reads. The graph of `backend`
+holds it, so `:meters_curve` there has an entry for the unmeasured member too.
+Each column of `points` is one draw in the coordinates of `backend`. It has the
+fitted parameters at their values in `U`, and the unmeasured member's own
+parameters at the batch's draw. Use `backend` and `points` wherever you would
+use `fit` and `U` to read or predict. To sample, use `fit`.
+
 Query a member's observation draws with
 `brm_output_coordinates(descriptor, :y, names; role=:posterior_predictive,
 submodel=(:meters, :left))`. The same call reads a member that observes its

@@ -181,7 +181,7 @@ rk-state-2 = [
     "rk_reprocess.jl", "rk_reprocess_rows.jl", "rk_smooth_checkpoints.jl",
 ]
 rk-population = [
-    "rk_held_out.jl", "rk_new_population.jl", "rk_prior_draws.jl", "rk_reporting_parity.jl",
+    "rk_held_out.jl", "rk_kept_replay.jl", "rk_new_population.jl", "rk_prior_draws.jl", "rk_reporting_parity.jl",
     "rk_resample_binder.jl", "rk_same_world.jl",
 ]
 rk-group-1 = [
