@@ -347,8 +347,10 @@ end
             (:(hsgp(x, z; k=(3, 3), iso=false)), :(length_scale(mu, hsgp(x, z)))),
             (:(gp(x)), :(length_scale(mu, gp(x)))))
         program(law) = StanBlocks.stan_code(SBBRMI(term_prior(term, address, law); mod=@__MODULE__))
+        # A positional bound is emitted as a real number, a keyword one as written.
         for (open, one_sided) in (
-                :(truncated(LogNormal(0, 1), nothing, 3)) => :(truncated(LogNormal(0, 1); upper=3)),
+                :(truncated(LogNormal(0, 1), nothing, 3)) => :(truncated(LogNormal(0, 1); upper=3.0)),
+                :(truncated(Normal(0, 1), -Inf, 3)) => :(truncated(Normal(0, 1); upper=3.0)),
                 :(truncated(Normal(0, 1); lower=0.5, upper=Inf)) => :(truncated(Normal(0, 1); lower=0.5)))
             @test program(open) == program(one_sided)
         end

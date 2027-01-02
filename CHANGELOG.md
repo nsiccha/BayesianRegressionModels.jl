@@ -16,7 +16,7 @@ instead of failing at run time.
 
 - SBBRMI: a truncated prior on a parameter of a term accepts an open side written as
   `nothing` or `Inf`, as in `length_scale(mu, hsgp(x)) ~ truncated(LogNormal(0, 1), nothing, 3)`.
-  It builds the same program as `truncated(LogNormal(0, 1); upper=3)`. Before, the Stan
+  It is the same model as `truncated(LogNormal(0, 1); upper=3)`. Before, the Stan
   model was refused with "Found `nothing`" or "Found `Inf`".
 
 ## 0.3.208
