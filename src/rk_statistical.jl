@@ -484,17 +484,24 @@ brm_known_gp_latent(covariance, z) =
 # and its unobserved levels. That order is not in the labels a module reads,
 # so its arm is plain Julia (`_brm_categorical_fit_levels`), decided while
 # emitting: the module takes a categorical grouping's levels and positions as
-# inputs (`m.UNTRANSLATED`).
+# inputs (`m.UNTRANSLATED`). The element type decides it. An export knows a
+# column as an `AbstractVector{String}`, not its container, so it cannot
+# answer `typeof(source) <: CA.CategoricalArray`. `Missing` comes first: C++,
+# whose columns hold none, has no `nonmissingtype`.
 @_brm_source function brm_fit_levels(source::AbstractVector)
-    if typeof(source) <: CA.CategoricalArray
+    if Missing <: eltype(source) &&
+            Base.nonmissingtype(eltype(source)) <: CA.CategoricalValue ||
+            eltype(source) <: CA.CategoricalValue
         levels = _brm_categorical_fit_levels(source)
     else
         levels = _brm_sorted_labels(source)
     end
     levels
 end
-_brm_categorical_fit_levels(source) = CA.categorical(CA.levels(source);
+_brm_categorical_fit_levels(source::CA.CategoricalArray) = CA.categorical(CA.levels(source);
     levels=CA.levels(source), ordered=CA.isordered(source))
+# Categorical values in another container, or no value but `missing`.
+_brm_categorical_fit_levels(source) = _brm_sorted_labels(source)
 @_brm_source function _brm_sorted_labels(source::AbstractVector)
     # `collect`: a range's `unique` and `sort` are ranges, the levels a `Vector`.
     labels = collect(unique(source))

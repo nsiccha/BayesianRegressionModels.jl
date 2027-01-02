@@ -218,8 +218,11 @@ untranslated(src) = something(match(r"^UNTRANSLATED = (.*)$"m, src.text), (; cap
     @test untranslated(src) == "{}"
     g = CategoricalArrays.categorical(["b", "a", "c", "a", "b", "b"];
         levels=["c", "b", "a", "z"])
-    src = check_module(RKBRMI(JM.toy((; g, y))); anchors=false)
+    rk = RKBRMI(JM.toy((; g, y)))
+    src = check_module(rk; anchors=false)
     @test issubset((:g_fit_levels, :g_level), prepare_inputs(src))
+    @test CategoricalArrays.levels(rk_bound_data(rk, src).g_fit_levels) == ["c", "b", "a", "z"]
+    @test rk_bound_data(rk, src).g_level == [2, 3, 1, 3, 2, 2]
     # A replay's labels outside the fitted levels: Julia and the module refuse
     # them with one message.
     rk = RKBRMI(JM.toy((; g=["a", "a", "b"], y=y[1:3])))
@@ -232,6 +235,33 @@ untranslated(src) = something(match(r"^UNTRANSLATED = (.*)$"m, src.text), (; cap
             (point(rk), Tuple(bad[Symbol(first(i))]
                 for i in jax_function(src, "prepare_data").inputs)...); prepare=true)
     end
+end
+
+# The element type decides whether a column is categorical, because an export
+# knows no more of a column than `AbstractVector{String}` (snag
+# `export-rkbrmi-gr-2754cebe`). A `CategoricalArray` keeps its unobserved levels;
+# its values in another container give the observed ones, in the declared order.
+@testset "a grouping's fitted levels by container and element type" begin
+    fit_levels = BayesianRegressionModels.brm_fit_levels
+    categorical, levels = CategoricalArrays.categorical, CategoricalArrays.levels
+    isordered = CategoricalArrays.isordered
+    for labels in (["b", "a", "b"], view(["b", "a", "b"], 1:3),
+            Union{Missing,String}["b", missing, "a"])
+        @test fit_levels(labels) isa Vector{String}
+        @test fit_levels(labels) == ["a", "b"]
+    end
+    @test fit_levels(3:-1:1) isa Vector{Int}
+    for ordered in (false, true), labels in (["b", "a"], Union{Missing,String}["b", missing])
+        g = fit_levels(categorical(labels; levels=["z", "b", "a"], ordered))
+        @test g isa CategoricalArrays.CategoricalVector
+        @test levels(g) == g == ["z", "b", "a"]
+        @test isordered(g) == ordered
+    end
+    g = categorical(["b", "a", "b"]; levels=["z", "b", "a"])
+    for labels in (view(g, 1:3), collect(CategoricalArrays.CategoricalValue, g))
+        @test fit_levels(labels) == ["b", "a"]
+    end
+    @test isempty(fit_levels([missing, missing]))
 end
 
 const PK_DESIGN = (; subject=["s2", "s4"], weight=[72.0, 55.0], dose=[120.0, 100.0],

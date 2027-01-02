@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.216
+
+- RKBRMI: with ReactiveKernelsJAX 0.1.43 or later, the `prepare_data` of a `jax_source`
+  module again computes the fitted levels and row positions (`g_fit_levels`, `g_level`)
+  of a grouping column of strings or numbers, and of an `mm(...)` block. Since that
+  version the module listed them in `UNTRANSLATED` and took them as inputs. The values
+  were right, so only the module's inputs change: export it again and pass the raw
+  columns. A categorical grouping's levels and positions remain inputs, in the declared
+  order with unused levels.
+
 ## 0.3.215
 
 - SBBRMI: a truncated prior on a parameter of a term accepts an open side written as
