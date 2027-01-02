@@ -32,14 +32,13 @@ AlgebraOfVega = "0.2.210"
 BayesianRegressionModels = "0.3"
 HTMXObjects = "0.1.337"
 BridgeStan = "2.9"
-WarmupHMC = "0.3.59"
+WarmupHMC = "0.3.66"
 
 [extras]
 RecipesBase = "3cdcf5f2-1ef4-517c-9805-6587b60abb01"
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
 OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
 OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
-SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
 SparseConnectivityTracer = "9f842d2f-2579-4b1d-911e-f412cf18a3f5"
 
 [sources.DocStringExtensions]
@@ -61,14 +60,10 @@ rev = "27d626b6ee13fc89bac5a318dba45071931c311f"
 subdir = "RecipesBase"
 url = "https://github.com/nsiccha/Plots.jl.git"
 
-[sources.SciMLOperators]
-rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"
-url = "https://github.com/SciML/SciMLOperators.jl.git"
-
 [sources.SparseConnectivityTracer]
 rev = "5470bb186f9ea73efa2807a9fafd11b866d832f8"
 url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl.git"
 
 [sources.WarmupHMC]
-rev = "52db9d9743463d95f965a2c20d0b917f98ff5269"
+rev = "16c0b564042741d0b80d117959dac464f147d12e"
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"

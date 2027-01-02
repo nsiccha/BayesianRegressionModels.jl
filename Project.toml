@@ -116,7 +116,7 @@ SparseMatrixColorings = "0.4.25"
 StanBlocks = "0.2.176"
 StaticArrays = "1"
 Treebars = "0.1.18"
-WarmupHMC = "0.3.59"
+WarmupHMC = "0.3.66"
 julia = "1.10"
 
 [extras]
@@ -131,7 +131,6 @@ WarmupHMC = "60658175-6863-4866-a322-ab51a11c0cfe"
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
 OptimizationBase = "bca83a33-5cc9-4baa-983d-23429ab6bcbb"
 OptimizationOptimJL = "36348300-93cb-4f02-beb5-3c3902f8871e"
-SciMLOperators = "c0aeaf25-5076-4817-a8d5-81caf7dfa961"
 SparseConnectivityTracer = "9f842d2f-2579-4b1d-911e-f412cf18a3f5"
 
 [sources.TreeArrays]
@@ -183,7 +182,7 @@ rev = "e97a101932d2ab172289f9d6f25814cb5ef84a22"
 
 [sources.WarmupHMC]
 url = "https://github.com/nsiccha/WarmupHMC.jl.git"
-rev = "52db9d9743463d95f965a2c20d0b917f98ff5269"
+rev = "16c0b564042741d0b80d117959dac464f147d12e"
 
 [sources.DocStringExtensions]
 url = "https://github.com/JuliaDocs/DocStringExtensions.jl"
@@ -198,10 +197,6 @@ subdir = "lib/OptimizationBase"
 url = "https://github.com/nsiccha/Optimization.jl"
 rev = "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"
 subdir = "lib/OptimizationOptimJL"
-
-[sources.SciMLOperators]
-url = "https://github.com/SciML/SciMLOperators.jl"
-rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"
 
 [sources.SparseConnectivityTracer]
 url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl"

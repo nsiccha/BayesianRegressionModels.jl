@@ -97,14 +97,16 @@ SequentialMonteCarlo = "0.7.0"
 StanBlocks = "0.2.176"
 StatsBase = "0.34"
 Treebars = "0.1.18"
-WarmupHMC = "0.3.59"
+WarmupHMC = "0.3.66"
 julia = "1.10"
 DocStringExtensions = "0.10.2"
 # 3.60 is the first registered release that admits DocStringExtensions 0.10,
 # and WarmupHMC 0.3.53 requires it.
 SciMLBase = "3.60"
 OptimizationOptimJL = "0.4.23"
-SciMLOperators = "1.30.4"
+# 1.30.5 admits DocStringExtensions 0.10 from the registry; WarmupHMC 0.3.64
+# requires it instead of its own source.
+SciMLOperators = "1.30.5"
 SparseConnectivityTracer = "1.2.5"
 
 [sources.LinearSolve]
@@ -296,8 +298,10 @@ url = "https://github.com/nsiccha/WarmupHMC.jl.git"
 # 0.3.54: a poor centering also restarts a window under a CandidateScoringPlan,
 # which BRM problems have (published on WarmupHMC dev).
 # 0.3.59: `completion_warmup_mcmc(rng, lpdf; n_chains)` seeds the chains and sets
-# the quorum (docs/examples/quorum.jl). 52db9d97 is 0.3.61.
-rev = "52db9d9743463d95f965a2c20d0b917f98ff5269"
+# the quorum (docs/examples/quorum.jl).
+# 0.3.66: `IndexedReparametrization(pairs; definition)`, which names BRM's location
+# rules in the saved controls. 16c0b564 is 0.3.66.
+rev = "16c0b564042741d0b80d117959dac464f147d12e"
 
 [sources.SequentialMonteCarlo]
 url = "https://github.com/awllee/SequentialMonteCarlo.jl.git"
@@ -1097,10 +1101,6 @@ subdir = "lib/OptimizationBase"
 url = "https://github.com/nsiccha/Optimization.jl"
 rev = "20b0bb15f3f6b6a82eb4395bc8dc80deab67d4f2"
 subdir = "lib/OptimizationOptimJL"
-
-[sources.SciMLOperators]
-url = "https://github.com/SciML/SciMLOperators.jl"
-rev = "1059c2d049d0270c8ca8283b3375fd01ec0a64c3"
 
 [sources.SparseConnectivityTracer]
 url = "https://github.com/JuliaDiff/SparseConnectivityTracer.jl"
