@@ -482,6 +482,9 @@ function _brm_data_assignment_value(@nospecialize(x::ExprColumn), state, inputs,
     for arg in Any[args..., kwargs...]
         arg isa _BRMAbsentResponse && return arg
     end
+    # A predictor's shape check can reach this call during syntax binding.
+    # Leave caller-defined functions for the backend, as in _brm_probe_value.
+    _brm_check_probe_call(f, args, kwargs)
     value = try
         _brm_assigned_call(f, args, kwargs)
     catch err
