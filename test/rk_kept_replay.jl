@@ -81,6 +81,33 @@ const omitted = @brm begin
     band = spread .* x
 end
 
+# A term that no observation reads, by the kind of parameter it has.
+const unread = (;
+    smooth=(@brm begin
+        theta ~ Normal(0, 1)
+        y .~ Normal.(theta .* x, 0.5)
+        f ~ 1 + hsgp(x; k=3, c=1.5)
+        g = f .* 2
+    end),
+    walk=(@brm begin
+        theta ~ Normal(0, 1)
+        y .~ Normal.(theta .* x, 0.5)
+        f ~ 1 + rw(t)
+        g = f .* 2
+    end),
+    groups=(@brm begin
+        theta ~ Normal(0, 1)
+        y .~ Normal.(theta .* x, 0.5)
+        f ~ 1 + x + (1 + x | subject)
+        g = f .* 2
+    end),
+    simplex=(@brm begin
+        theta ~ Normal(0, 1)
+        y .~ Normal.(theta .* x, 0.5)
+        w ~ Dirichlet(3, 1.0)
+        g = w[1] .* x
+    end))
+
 const per_row = @brm begin
     theta ~ Normal(0, 1)
     y .~ Normal.(theta .* x, 0.5)
@@ -259,9 +286,30 @@ end
     target = rk_generated_replay(reprocess(fit, short), batch)
     @test Set(layout_names(target.backend)) == Set((:theta, :delta))
     @test value_reader(target.backend, (:moved,))(target.points[:, 2]) ≈ drawn.delta[2] .+ short.x
+    # The replay of the fit's own rows refuses them instead of reading other rows' draws.
+    @test_throws "belong to the fit's cells" reprocess(backend, short)
+    @test_throws "belong to the fit's cells" rk_design_binder(backend)(short)
     # A design with the fit's number of rows takes the whole batch.
     same = rk_generated_replay(reprocess(fit, (; x=rows.x .+ 1)), batch)
     @test same.points == points
+end
+
+@stestset "the replay's graph gives the batch's values of an unread term" begin
+    rows = (; x=[0.1, 0.4, 0.9, 1.3, 1.7, 2.0], y=[0.5, 1.0, 1.4, 0.2, 0.1, 0.3],
+        t=1:6, subject=[1, 1, 2, 2, 3, 3])
+    fewer = (; x=[0.3, 0.8], t=[2, 3], subject=[3, 1])
+    for (kind, model) in pairs(RKR.unread)
+        fit = RKBRMI(model(rows))
+        @test layout_names(fit) == [:theta]
+        batch = rk_generated_draws(fit, [0.2 -0.4]; seed=7)
+        for rk in (fit, reprocess(fit, fewer))
+            (; backend, points) = rk_generated_replay(rk, batch)
+            @test length(layout_names(backend)) > 1
+            read = value_reader(backend, (:g,))
+            drawn = rk_draw_values(rk, batch, (:g,)).g
+            @test all(read(points[:, k]) ≈ drawn[k] for k in axes(points, 2))
+        end
+    end
 end
 
 @stestset "a replay's backend is stored and replayed with the parameters it holds" begin
