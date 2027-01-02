@@ -414,7 +414,14 @@ end
     rows = (; x=data.x[1:3], y=data.y[1:3])
     @test reprocess(fit, rows) isa RKBRMI
     # refused: a design cannot change a fitted prior (brm-use reactivekernels.md).
-    @test_throws ErrorException reprocess(fit, merge(rows, (; pos=1.1)))
+    err = try
+        reprocess(fit, merge(rows, (; pos=1.1)))
+        nothing
+    catch e
+        e
+    end
+    @test err isa BRMReplayError
+    @test err.reason === :data_mismatch
 end
 
 @stestset "a design binder binds what a reprocess binds" begin

@@ -73,11 +73,21 @@ end
 _brm_cell_inputs!(outputs, @nospecialize(_x)) = outputs
 _brm_cell_inputs!(outputs, x::NamedColumn) =
     (isnothing(_brm_input_cells(x)) || push!(outputs, name(x)); outputs)
-_brm_cell_inputs!(outputs, @nospecialize(x::Union{Tuple,AbstractArray})) =
-    (x isa AbstractArray{<:Number} ||
-        foreach(value -> _brm_cell_inputs!(outputs, value), x isa Tuple ? _brm_operands(x) : x); outputs)
-_brm_cell_inputs!(outputs, @nospecialize(x::ExprColumn)) =
-    (foreach(child -> _brm_cell_inputs!(outputs, child), _brm_cell_children(x)); outputs)
+function _brm_cell_inputs!(outputs, @nospecialize(x::Tuple))
+    _brm_foreach_item((@nospecialize(value)) -> _brm_cell_inputs!(outputs, value), x)
+    outputs
+end
+function _brm_cell_inputs!(outputs, @nospecialize(x::AbstractArray))
+    x isa AbstractArray{<:Number} && return outputs
+    for value in x
+        _brm_cell_inputs!(outputs, value)
+    end
+    outputs
+end
+function _brm_cell_inputs!(outputs, @nospecialize(x::ExprColumn))
+    _brm_foreach_child((@nospecialize(child)) -> _brm_cell_inputs!(outputs, child), x)
+    outputs
+end
 
 # Whether `x` is written so that it holds one value per cell of an output: the
 # output, a name for one, a selection of its cells, or an entrywise call on one.
