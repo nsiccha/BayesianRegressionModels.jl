@@ -12,6 +12,17 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.208
+
+- RKBRMI: `rk_draw_values(rk, draws, names; submodel)` with a batch of `rk_generated_draws`
+  reads every value a component computes from a parameter that no response reads, whether
+  the component returns it or not. This also holds on a `reprocess` design, for a call
+  inside another component, and for a value that reads a left-out response. 0.3.207 refused
+  a value that the component only computes. **Breaking:** in a model where a component
+  computes a value from a left-out response, a seed of `rk_generated_draws` now gives other
+  draws than in 0.3.207, because the batch keeps that response. The distribution is the same.
+- Requires ReactiveKernelsPPL 0.2.196, whose generated query holds such values.
+
 ## 0.3.207
 
 - RKBRMI: `brm_output(rk, :trend; submodel=(:blocks, :left))` says where the graph holds a

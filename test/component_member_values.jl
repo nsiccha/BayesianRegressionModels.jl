@@ -150,13 +150,19 @@ end
     batch = rk_generated_draws(fit, U; seed=29)
     for spec in design.instruments
         key = (:stations, spec.id)
-        read = rk_draw_values(fit, batch, (:offset, :baseline, :total); submodel=key)
+        read = rk_draw_values(fit, batch, (:offset, :baseline, :shifted, :total); submodel=key)
         for j in axes(U, 2)
             @test read.baseline[j] ≈ spec.times .* U[1, j]
-            @test read.total[j] ≈ sum(read.baseline[j] .+ read.offset[j])
+            @test read.shifted[j] ≈ read.baseline[j] .+ read.offset[j]
+            @test read.total[j] ≈ sum(read.shifted[j])
         end
-        # RKPPL's generated query has no value a call only computes.
-        @test_throws "does not hold" rk_draw_values(fit, batch, (:shifted,); submodel=key)
+        # Alone, and on other times, from the same draw of `offset`.
+        @test rk_draw_values(fit, batch, (:shifted,); submodel=key).shifted == read.shifted
+        late = reprocess(fit, merge(design, (; instruments=map(design.instruments) do s
+            (; s.id, times=s.times .+ 3)
+        end)))
+        later = rk_draw_values(late, batch, (:shifted,); submodel=key).shifted
+        @test all(later[j] ≈ (spec.times .+ 3) .* U[1, j] .+ read.offset[j] for j in axes(U, 2))
         @test rk_draw_values(fit, U, (:baseline,); submodel=key).baseline == read.baseline
         @test brm_output(fit, :baseline; submodel=key).kind === :replayed
         @test brm_output(fit, :shifted; submodel=key).kind === :generated_quantity
@@ -164,15 +170,75 @@ end
     end
 end
 
+# Neither samples anything. `located` returns a value the fit determines.
+@brm function lifted(x, b)
+    raised = x .+ b
+    doubled = 2 .* raised
+    return doubled
+end
+@brm function located(x, b)
+    moved = x .+ b
+    kept = 3 .* x
+    return kept
+end
+@brm function nesting(x)
+    c ~ Normal(0, 1)
+    part ~ lifted(x, c)
+    scaled = part .* c
+    return sum(scaled)
+end
+const unread = @brm begin
+    slope ~ Normal(0, 1)
+    y .~ Normal.(slope, 1)
+    b ~ Normal(slope, 1)
+    up ~ lifted(x, b)
+    at ~ located(x, b)
+    nest ~ nesting(x)
+end
+
+@stestset "Values computed from a parameter no response reads" begin
+    fit = RKBRMI(unread((; x=[1.0, 2.0], y=[0.1, 0.2])))
+    U = [-1.2 0.4]
+    batch = rk_generated_draws(fit, U; seed=3)
+    b = rk_draw_values(fit, batch, (:b,)).b
+    for (rk, x) in ((fit, [1.0, 2.0]), (reprocess(fit, (; x=[0.5, -1.0, 4.0], y=ones(3))), [0.5, -1.0, 4.0]))
+        up = rk_draw_values(rk, batch, (:raised, :doubled); submodel=:up)
+        at = rk_draw_values(rk, batch, (:moved, :kept); submodel=:at)
+        nest = rk_draw_values(rk, batch, (:c, :part, :scaled); submodel=:nest)
+        part = rk_draw_values(rk, batch, (:raised, :doubled); submodel=(:nest, :part))
+        for j in axes(U, 2)
+            @test up.raised[j] ≈ x .+ b[j]
+            @test up.doubled[j] ≈ 2 .* (x .+ b[j])
+            @test at.moved[j] ≈ x .+ b[j]
+            @test at.kept[j] ≈ 3 .* x
+            @test part.raised[j] ≈ x .+ nest.c[j]
+            @test part.doubled[j] == nest.part[j]
+            @test nest.part[j] ≈ 2 .* part.raised[j]
+            @test nest.scaled[j] ≈ nest.part[j] .* nest.c[j]
+        end
+    end
+end
+
 @brm function shift_draw(v)
     offset ~ Normal(0, 1)
-    return v .+ offset
+    moved = v .+ offset
+    twice = 2 .* moved
+    return twice
+end
+# Only a value it does not return reads the response `v`.
+@brm function peek(v, x)
+    offset ~ Normal(0, 1)
+    seen = v .+ offset
+    again = seen .* 2
+    return offset .* x
 end
 const simulated = @brm begin
     mu ~ 1 + x
     ya .~ Normal.(mu, 0.5)
     yb .~ Normal.(mu, 0.5)
+    yc .~ Normal.(mu, 0.5)
     s ~ shift_draw(yb)
+    p ~ peek(yc, x)
     sim = yb .* 1.0
     adjusted = s .* 1.0
 end
@@ -188,8 +254,16 @@ end
         read = rk_draw_values(rk, batch, (:sim, :adjusted))
         @test rk_draw_values(rk, batch, (:offset,); submodel=:s).offset == offset
         for j in axes(U, 2)
-            @test read.adjusted[j] ≈ read.sim[j] .+ offset[j]
+            @test read.adjusted[j] ≈ 2 .* (read.sim[j] .+ offset[j])
         end
+        # What the component computes reads that draw too, also one it does not return.
+        moved = rk_draw_values(rk, batch, (:moved,); submodel=:s).moved
+        @test all(moved[j] ≈ read.sim[j] .+ offset[j] for j in axes(U, 2))
+        # A response that nothing else reads is the same draw in separate reads.
+        seen = rk_draw_values(rk, batch, (:seen,); submodel=:p).seen
+        again = rk_draw_values(rk, batch, (:again,); submodel=:p).again
+        @test again ≈ 2 .* seen
+        @test seen[1] != seen[2]
     end
 end
 

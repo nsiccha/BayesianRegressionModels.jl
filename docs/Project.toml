@@ -75,7 +75,7 @@ subdir = "packages/ReactiveKernelsCpp"
 [sources.ReactiveKernelsPPL]
 # RKPPL's own repository; same commit as test/Project.toml.
 url = "https://github.com/nsiccha/ReactiveKernelsPPL.jl.git"
-rev = "2f6f5ff0fd7643a9b894176899bae01bbc3ac071"
+rev = "c94c2eb7c546118f3fe9f965983bd253e19651fa"
 
 [sources.StanBlocks]
 url = "https://github.com/nsiccha/StanBlocks.jl.git"
