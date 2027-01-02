@@ -172,10 +172,12 @@ function _cdar_level_reparametrizer(frame, ordinary, derived, hsgp, levels, car,
         _cdar_marginal_accessor(p.args[2], paths)) for (i, p) in pairs_only.pairs]
     if !BRM._adaptive_cdar_pairs_first(frame, first.(pairs))
         chains = _cdar_level_chains(frame, first.(pairs); centeredness=state_controls)
-        return state, WarmupHMC.IndexedReparametrization(pairs; chains)
+        return state, WarmupHMC.IndexedReparametrization(pairs; chains,
+            pairs_only.definition)
     end
     chains = _cdar_level_chains(frame; centeredness=state_controls)
-    state, WarmupHMC.OrderedReparametrization(WarmupHMC.IndexedReparametrization(pairs),
+    state, WarmupHMC.OrderedReparametrization(
+        WarmupHMC.IndexedReparametrization(pairs; pairs_only.definition),
         WarmupHMC.IndexedReparametrization(pairs[1:0]; chains))
 end
 

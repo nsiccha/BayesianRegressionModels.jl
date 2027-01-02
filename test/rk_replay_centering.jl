@@ -335,6 +335,14 @@ end
     @test isempty(rk_centering_cells(RKBRMI(numeric(zero_slope))).skipped)
 end
 
+# Saved controls name their location rule first: as WarmupHMC's `definition` on an
+# indexed map, beside the values on BRM's learned order.
+described(rule) = isnothing(rule) ? "no definition" : "the definition $(repr(rule))"
+function refusal(ir, saved, own)
+    ir isa WH.IndexedReparametrization || return "locations on this replay's rows differ"
+    "have $(described(saved)), the supplied map's have $(described(own))"
+end
+
 @stestset "saved controls name the rows a replay's locations follow" begin
     function saved(rk; order=:declared)
         names = layout(rk)
@@ -344,13 +352,15 @@ end
         ir = WH.reparametrizer(problem(controls))
         WH.reparam_controls(ir), WH.reparametrizer(problem(0.0))
     end
-    tagged(rule, s) = (; factor_slopes=rule, values=s isa NamedTuple ? s.values : s)
+    values_of(s) = s isa NamedTuple ? last(s) : s
+    tagged(ir, rule, s) = ir isa WH.IndexedReparametrization ?
+        (; definition=rule, controls=values_of(s)) : (; factor_slopes=rule, values=values_of(s))
     for order in (:declared, :learned)
         plain, plain_ir = saved(RKBRMI(numeric(fit_rows)); order)
         factors, factors_ir = saved(RKBRMI(factor_slopes(fit_rows)); order)
         # Checkpoints of fitted models are what they were.
-        @test !hasproperty(plain, :factor_slopes)
-        @test factors.factor_slopes === :brm_factor_slopes_v1
+        @test plain isa AbstractVector
+        @test factors == tagged(factors_ir, :brm_factor_slopes_v1, factors)
 
         # A replay whose locations did not move resumes its old checkpoint.
         for (model, controls, ir) in ((numeric, plain, plain_ir),
@@ -366,10 +376,10 @@ end
             rk = reprocess(RKBRMI(model(fit_rows)), sparse_groups)
             controls, ir = saved(rk; order)
             before = WH.reparam_controls(ir)
-            @test controls.factor_slopes === :brm_replay_rows_v1
-            for old in (controls.values, tagged(:brm_factor_slopes_v1, controls),
-                        tagged(:unknown, controls))
-                @test_throws "locations on this replay's rows differ" begin
+            @test controls == tagged(ir, :brm_replay_rows_v1, controls)
+            for rule in (nothing, :brm_factor_slopes_v1, :unknown)
+                old = isnothing(rule) ? values_of(controls) : tagged(ir, rule, controls)
+                @test_throws refusal(ir, rule, :brm_replay_rows_v1) begin
                     WH.restore_reparam_controls!(ir, old)
                 end
                 @test WH.reparam_controls(ir) == before
@@ -378,8 +388,8 @@ end
             @test WH.reparam_controls(ir) == controls
         end
         # Nor does a fit take a replay's controls.
-        @test_throws "locations on this replay's rows differ" begin
-            WH.restore_reparam_controls!(plain_ir, tagged(:brm_replay_rows_v1, plain))
+        @test_throws refusal(plain_ir, :brm_replay_rows_v1, nothing) begin
+            WH.restore_reparam_controls!(plain_ir, tagged(plain_ir, :brm_replay_rows_v1, plain))
         end
     end
 end
@@ -399,7 +409,10 @@ end
         cells_moved = locations(before) != locations(replay)
         @test rows_moved || !cells_moved
         if cells_moved || block_means && rows_moved
-            @test_throws "differ" WH.restore_reparam_controls!(ir, saved)
+            # Separate means differ in the fixed map, which is compared first.
+            expected = block_means ? "fixed map's compatibility description differs" :
+                refusal(ir, saved isa NamedTuple ? first(saved) : nothing, :brm_replay_rows_v1)
+            @test_throws expected WH.restore_reparam_controls!(ir, saved)
         else
             WH.restore_reparam_controls!(ir, saved)
             @test WH.reparam_controls(ir) == saved
@@ -409,6 +422,11 @@ end
 
 const level_walk = @brm begin
     mu ~ 1 + x + cdar(t; by=u) + (1 | b)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+const ordered_level_walk = @brm begin
+    mu ~ 1 + x + rw(t) + cdar(t; by=u) + (1 | b)
     sigma ~ Exponential(1.0)
     y .~ Normal.(mu, sigma)
 end
@@ -441,4 +459,31 @@ end
     ir = WH.reparametrizer(problem(reprocess(rk, rows)))
     WH.restore_reparam_controls!(ir, fitted)
     @test WH.reparam_controls(ir) == fitted
+end
+
+@stestset "a cdar level map names the replay's location rule" begin
+    rows = merge(fit_rows, (; u=["u$(1 + div(i - 1, 6))" for i in 1:n]))
+    for (model, ordered) in ((level_walk, false), (ordered_level_walk, true)),
+            block_means in (true, false)
+        replay = reprocess(RKBRMI(model(rows)), moved(rows))
+        names = layout(replay)
+        ir = WH.reparametrizer(adaptive_centering_problem(replay, Coordinates(length(names)),
+            nothing; unc_names=names, centeredness=0.5, fields=true, block_means))
+        # The pairs carry the rule. A stage of chains alone has none.
+        stages = ordered ? ir.indexed.stages : (ir.indexed,)
+        @test [s.definition for s in stages] == [:brm_replay_rows_v1, nothing][1:length(stages)]
+        saved = WH.reparam_controls(ir)
+        pairs = ordered ? first(saved.indexed.stages) : saved.indexed
+        for rule in (nothing, :brm_factor_slopes_v1)
+            old = isnothing(rule) ? pairs.controls : merge(pairs, (; definition=rule))
+            indexed = ordered ?
+                merge(saved.indexed, (; stages=(old, last(saved.indexed.stages)))) : old
+            @test_throws refusal(first(stages), rule, :brm_replay_rows_v1) begin
+                WH.restore_reparam_controls!(ir, merge(saved, (; indexed)))
+            end
+            @test isequal(WH.reparam_controls(ir), saved)
+        end
+        WH.restore_reparam_controls!(ir, saved)
+        @test isequal(WH.reparam_controls(ir), saved)
+    end
 end

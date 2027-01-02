@@ -170,11 +170,11 @@ function _check_split_controls(controls)
             "Supply initial values via centeredness."))
 end
 
-# Every restore passes here: a resumed run, back-transformation, re-scoring and
-# `restore_reparam_controls!`.
-function WarmupHMC._load_reparam_controls!(ir::_BlockMeansReparametrization, controls)
+# WarmupHMC refuses these controls on every path, because the fixed part differs.
+# This method and the resume check below also name the option that reuses them.
+function WarmupHMC.restore_reparam_controls!(ir::_BlockMeansReparametrization, controls)
     _check_split_controls(controls)
-    invoke(WarmupHMC._load_reparam_controls!,
+    invoke(WarmupHMC.restore_reparam_controls!,
            Tuple{WarmupHMC.ComposedReparametrization,Any}, ir, controls)
 end
 

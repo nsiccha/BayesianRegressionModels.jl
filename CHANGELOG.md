@@ -12,6 +12,28 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.214
+
+- WarmupHMC now compares the rule behind the random-effect locations itself, on
+  every path that loads saved controls. BRM passes the rule as the `definition` of
+  WarmupHMC's indexed maps and no longer overrides WarmupHMC's own loader.
+- **Breaking:** the saved form of that rule changes, so some warm-up checkpoints
+  written by earlier BRM versions are refused, even for the same model and data.
+  Let an affected run finish on the BRM version that started it, or start a fresh
+  run. A checkpoint is affected if its locations follow one of these rules:
+  - a factor slope whose location 0.3.175 corrected;
+  - a replay whose locations follow its own rows;
+  - a location that reads a column the model computes from data.
+
+  Checkpoints without such a rule still resume. So do those of correlated blocks
+  under `ranef_order = :learned`, and of random effects beside adapted exact totals.
+  Draws in model coordinates stay valid.
+- For the affected maps `WarmupHMC.reparam_controls` returns `(; definition, controls)`,
+  before `(; factor_slopes, values)`.
+- Requires WarmupHMC 0.3.66. Since 0.3.65 its step-size adaptation weights the first
+  step differently, so a fit with the same seed gives other draws. An environment that
+  pins SciMLOperators 1.30.4 must drop that pin.
+
 ## 0.3.213
 
 - RKBRMI: `rk_draw_values(rk, draws, names; submodel)` with a batch of `rk_generated_draws`

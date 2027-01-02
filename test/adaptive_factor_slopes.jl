@@ -32,6 +32,29 @@ const strings = @brm begin
     y .~ Normal.(mu, sigma)
 end
 
+# The same column, supplied or computed from data. Earlier versions left a computed
+# column out of the locations, so the two name different rules.
+doubled(u) = 2 .* u
+const supplied_column = @brm begin
+    mu ~ 1 + x + factor(h) + (1 + factor(h) | a)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+const computed_column = @brm begin
+    x = doubled(u)
+    mu ~ 1 + x + factor(h) + (1 + factor(h) | a)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+
+# Saved controls name their location rule: as WarmupHMC's `definition` on an
+# indexed map, beside the values on BRM's learned order.
+rule_of(saved) = hasproperty(saved, :definition) ? saved.definition : saved.factor_slopes
+values_of(saved) = hasproperty(saved, :definition) ? saved.controls : saved.values
+described(rule) = isnothing(rule) ? "no definition" : "the definition $(repr(rule))"
+other_definition(saved, own) =
+    "have $(described(saved)), the supplied map's have $(described(own))"
+
 # The map and checkpoint reader need only the dimension of the target.
 struct Coordinates
     n::Int
@@ -91,18 +114,29 @@ function check_checkpoint(model, target, names; changed=true, order=:declared)
     payload(s) = (; dimension=length(names), reparam_sources=s)
     # An old control vector cannot establish which locations its saved
     # position used (checkpoint design decision 16vo11t).
+    indexed = ir isa WH.IndexedReparametrization
+    @test indexed == (order == :declared)
+    # How indexed maps saved a rule before WarmupHMC compared definitions.
+    tagged(values) = (; factor_slopes=:brm_factor_slopes_v1, values)
     if changed
-        @test saved.factor_slopes == :brm_factor_slopes_v1
-        @test_throws "factor-slope" WH.restore_reparam_controls!(dest, saved.values)
-        @test_throws "factor-slope" WH.back_transform(payload(saved.values), b, q)
-        if order == :declared
-            malformed = merge(saved, (; values=reverse(saved.values)))
+        @test rule_of(saved) == :brm_factor_slopes_v1
+        @test hasproperty(saved, :definition) == indexed
+        values = values_of(saved)
+        refusal = indexed ? other_definition(nothing, :brm_factor_slopes_v1) : "factor-slope"
+        for old in (indexed ? (values, tagged(values)) : (values,))
+            @test_throws refusal WH.restore_reparam_controls!(dest, old)
+            @test_throws refusal WH.back_transform(payload(old), b, q)
+        end
+        if indexed
+            malformed = merge(saved, (; controls=reverse(values)))
             @test_throws "checkpoint pair" WH.restore_reparam_controls!(dest, malformed)
         end
-        @test WH.reparam_controls(dest) == start
     else
         @test saved isa AbstractVector
+        refusal = indexed ? "expected indexed pair and chain controls" : "factor-slope"
+        @test_throws refusal WH.restore_reparam_controls!(dest, tagged(saved))
     end
+    @test WH.reparam_controls(dest) == start
     @test WH.back_transform(payload(saved), b, q) ≈ point
     @test WH.reparam_controls(dest) == start
     WH.restore_reparam_controls!(dest, saved)
@@ -287,25 +321,30 @@ function check_split_checkpoint(model, names, h, fourth; changed)
         # off cannot recover the old per-level coordinates.
         unsplit(c) = adaptive_centering_problem(model, target, nothing; unc_names=names,
             centeredness=c, ranef_order=order, block_means=false)
-        legacy = WH.reparam_controls(WH.reparametrizer(unsplit(0.7))).values
+        legacy = values_of(WH.reparam_controls(WH.reparametrizer(unsplit(0.7))))
         advice = "original BRM version or start a fresh run"
-        for problem in (dst, unsplit(0.0))
+        undefined = other_definition(nothing, :brm_factor_slopes_v1)
+        own = order == :declared ? undefined : advice
+        for (problem, restoring, transforming) in (
+                (dst, advice, "not recorded for a ComposedReparametrization"),
+                (unsplit(0.0), own, own))
             ir = WH.reparametrizer(problem)
             before = WH.reparam_controls(ir)
-            @test_throws advice WH.restore_reparam_controls!(ir, legacy)
-            @test_throws advice WH.back_transform(payload(legacy), problem, q)
+            @test_throws restoring WH.restore_reparam_controls!(ir, legacy)
+            @test_throws transforming WH.back_transform(payload(legacy), problem, q)
             @test WH.reparam_controls(ir) == before
         end
         @test_throws "Only if the factor-slope locations are unchanged" begin
             WH.restore_reparam_controls!(b, legacy)
         end
         if changed
-            @test stage.factor_slopes == :brm_factor_slopes_v1
-            indexed = order == :declared ? stage.values :
+            @test rule_of(stage) == :brm_factor_slopes_v1
+            indexed = order == :declared ? stage.controls :
                 merge(saved.indexed, (; stages=(stage.values,)))
             old = merge(saved, (; indexed))
-            @test_throws "factor-slope" WH.restore_reparam_controls!(b, old)
-            @test_throws "factor-slope" WH.back_transform(payload(old), dst, q)
+            refusal = order == :declared ? undefined : "factor-slope"
+            @test_throws refusal WH.restore_reparam_controls!(b, old)
+            @test_throws refusal WH.back_transform(payload(old), dst, q)
             @test WH.reparam_controls(b) == start
         else
             # The correction cancels identically in all contrasts.
@@ -463,12 +502,18 @@ function check_r2d2_checkpoint()
         BS.log_density(target.model, u; propto=false, jacobian=false)
 end
 
-function check_resume()
-    # Missing level 4 in a1 leaves a contrast after the default mean split.
-    rk = RKBRMI(numeric_levels(without_four_in_a1()))
+function check_resume(; block_means)
+    # Missing level 4 in a1 leaves a contrast after the mean split.
+    df = without_four_in_a1()
+    rk = RKBRMI(supplied_column(df))
+    computed = RKBRMI(computed_column(
+        merge(Base.structdiff(df, NamedTuple{(:x,)}), (; u=df.x ./ 2))))
+    @test layout(computed) == layout(rk)
     ad = AutoEnzyme(; mode=Enzyme.Reverse)
     target = rk_logdensity_problem(rk; ad_backend=ad)
-    wrap() = adaptive_centering_problem(rk, target, ad)
+    wrap(model=rk) = adaptive_centering_problem(model, target, ad; block_means)
+    cells(c) = block_means ? c.indexed : c
+    controls_of(problem) = WH.reparam_controls(WH.reparametrizer(problem))
     mktempdir() do dir
         settings = (; n_evaluations=150, stepsize_adaptation_limit=20, max_tree_depth=7,
                     progress=nothing, monitor_ess=false, checkpoint_dir=dir)
@@ -476,18 +521,28 @@ function check_resume()
         fit = WH.adaptive_warmup_mcmc(Xoshiro(0xfe1c24fa), online; n_draws=20, settings...)
         @test all(isfinite, fit.posterior_position)
         saved = deserialize(joinpath(dir, "cp_latest.jls")).reparam_sources
-        @test saved.indexed.factor_slopes == :brm_factor_slopes_v1
-        @test isequal(saved, WH.reparam_controls(WH.reparametrizer(online)))
+        @test cells(saved).definition == :brm_factor_slopes_v1
+        @test isequal(saved, controls_of(online))
+
+        # The same coordinates under another rule: refused, and no control changes.
+        other = wrap(computed)
+        before = controls_of(other)
+        @test cells(before).definition == :brm_computed_columns_v1
+        @test !block_means || isequal(before.fixed, saved.fixed)
+        refusal = other_definition(:brm_factor_slopes_v1, :brm_computed_columns_v1)
+        @test_throws refusal WH.adaptive_warmup_mcmc(Xoshiro(1), other; n_draws=30,
+                                                     resume=true, settings...)
+        @test isequal(controls_of(other), before)
 
         resumed = wrap()
         refit = WH.adaptive_warmup_mcmc(Xoshiro(1), resumed; n_draws=30, resume=true,
                                         settings...)
         @test size(refit.posterior_position, 2) >= 30
         @test all(isfinite, refit.posterior_position)
-        controls = WH.reparam_controls(WH.reparametrizer(resumed)).indexed
-        @test controls.factor_slopes == :brm_factor_slopes_v1
+        controls = cells(controls_of(resumed))
+        @test controls.definition == :brm_factor_slopes_v1
         rows = adaptive_centering_controls(resumed, rk)
-        @test [r.c for r in rows] == [last(c).c for c in controls.values]
+        @test [r.c for r in rows] == [last(c).c for c in controls.controls]
     end
 end
 
@@ -498,8 +553,11 @@ end
     @stestset "R2D2 factor-slope checkpoint compatibility" begin
         check_r2d2_checkpoint()
     end
-    @stestset "RK warmup and resume with a missing level" begin
-        check_resume()
+    @stestset "RK warmup and resume with a missing level: one map" begin
+        check_resume(; block_means=false)
+    end
+    @stestset "RK warmup and resume with a missing level: separate means" begin
+        check_resume(; block_means=true)
     end
     @stestset "Factor slopes on the fitted levels" begin
         check_fitted_levels()

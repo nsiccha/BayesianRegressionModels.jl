@@ -1067,7 +1067,8 @@ function _adaptive_centering_reparametrizer(blocks, locations=nothing)
         log_scale = BRMAdaptiveCenteringArgument(state, p, :log_scale)
         idx => WarmupHMC.Reparametrization(target, source, loc, log_scale)
     end for p in eachindex(state.sources)]
-    state, WarmupHMC.IndexedReparametrization(pairs)
+    state, WarmupHMC.IndexedReparametrization(pairs;
+        definition=_location_definition(state, pairs))
 end
 
 # HSGP basis weights are conditionally independent given their spectral
@@ -2318,7 +2319,8 @@ function _adaptive_joint_centering_reparametrizer(
                  BRMJointAdaptiveCenteringArgument(state, p, :location),
                  BRMJointAdaptiveCenteringArgument(state, p, :log_scale))
              for (p, c) in enumerate(_joint_targets(state, scalar_cells))]
-    state, WarmupHMC.IndexedReparametrization(pairs)
+    state, WarmupHMC.IndexedReparametrization(pairs;
+        definition=_location_definition(state, pairs))
 end
 
 # ---- Learned triangular order (`ranef_order = :learned`) --------------------
@@ -4183,37 +4185,41 @@ function BRM.adaptive_centering_problem(model::BRM.RKBRMI, problem, ad_backend;
             population_blocks), means)
 end
 
-# Checkpoint controls are distinct from the numerical values that initialize
-# and adapt the cells. WarmupHMC loads indexed controls on a private snapshot,
-# also inside ordered stages and compositions. Keep its pair and chain checks.
-const _RanefLocation = Union{BRMAdaptiveCenteringArgument{:location},
-                             BRMR2D2AdaptiveCenteringArgument{:location},
-                             BRMJointAdaptiveCenteringArgument{:location}}
-const _RanefReader = Union{_RanefLocation,_CDARMarginalAccessor{<:_RanefLocation}}
-const _RanefCell = WarmupHMC.Reparametrization{T,S,A} where {T,S,A<:Tuple{_RanefReader,Any}}
-const _RanefMap = WarmupHMC.IndexedReparametrization{<:AbstractVector{<:Pair{Int,<:_RanefCell}}}
+# Saved controls name the rule behind the random-effect locations, because the
+# same sampler position means another model point under another rule. An indexed
+# map carries it as WarmupHMC's `definition`, which every path that loads
+# controls compares, also inside ordered stages and compositions. BRM's own
+# window-selected maps have no such field and save it beside their values.
 const _WindowMap = Union{BRMOrderedCenteringReparametrization,
                          BRMTotalsBesideCenteringReparametrization}
 
+_location_rule(::Nothing) = 0
 _location_rule(s::_BRMRanefCenteringState) = s.location_rule
 _location_rule(s::BRMJointAdaptiveCenteringState) = _location_rule(s.ranef)
-_location_rule(ir::_RanefMap) = isempty(ir.pairs) ? 0 :
-    _location_rule(_accessor_state(last(first(ir.pairs)).args[1]))
 _location_rule(ir::BRMOrderedCenteringReparametrization) = _location_rule(ir.state)
-_location_rule(ir::BRMTotalsBesideCenteringReparametrization) = _location_rule(ir.primary)
+_location_rule(ir::BRMTotalsBesideCenteringReparametrization) =
+    _location_rule(_primary_state(ir.primary))
 
 # By rule (`BRM._AdaptiveRanefLocations`), what the saved controls carry, and what
-# differs. Checkpoints hold the field name `factor_slopes` since 0.3.175.
+# differs. Window maps hold the field name `factor_slopes` since 0.3.175.
 const _LOCATION_RULES = ((:brm_factor_slopes_v1, "factor-slope locations"),
                          (:brm_replay_rows_v1, "locations on this replay's rows"),
                          (:brm_computed_columns_v1, "locations that read a computed column"),
                          (:brm_stan_replay_rows_v1, "locations on this Stan replay's rows"))
-function _checkpoint_controls(ir, values)
+
+# A map without a rule, or without pairs, has no definition: its checkpoints keep
+# their plain form.
+function _location_definition(state, pairs)
+    rule = isempty(pairs) ? 0 : _location_rule(state)
+    rule == 0 ? nothing : first(_LOCATION_RULES[rule])
+end
+
+function _checkpoint_controls(ir::_WindowMap, values)
     rule = _location_rule(ir)
     rule == 0 ? values : (; factor_slopes=first(_LOCATION_RULES[rule]), values)
 end
 
-function _checked_controls(ir, controls)
+function _checked_controls(ir::_WindowMap, controls)
     rule = _location_rule(ir)
     tagged = controls isa NamedTuple && keys(controls) == (:factor_slopes, :values)
     saved = tagged ? something(findfirst(r -> first(r) === controls.factor_slopes,
@@ -4224,12 +4230,6 @@ function _checked_controls(ir, controls)
         "values via centeredness."))
     tagged ? controls.values : controls
 end
-
-WarmupHMC.reparam_controls(ir::_RanefMap) = _checkpoint_controls(ir,
-    invoke(WarmupHMC.reparam_controls, Tuple{WarmupHMC.IndexedReparametrization}, ir))
-WarmupHMC._load_reparam_controls!(ir::_RanefMap, controls) =
-    invoke(WarmupHMC._load_reparam_controls!, Tuple{WarmupHMC.IndexedReparametrization,Any},
-           ir, _checked_controls(ir, controls))
 
 WarmupHMC.reparam_controls(ir::_WindowMap) = _checkpoint_controls(ir, _cell_controls(ir))
 WarmupHMC.restore_reparam_controls!(ir::_WindowMap, controls) =

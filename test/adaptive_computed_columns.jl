@@ -293,13 +293,21 @@ centring_map(b, names; kw...) = WH.reparametrizer(adaptive_centering_problem(b,
 native_map(rk; kw...) = centring_map(rk, String.(BRM._rk_layout_coordinate_names(rk)); kw...)
 # The random-effect cells' part of the controls, which separate grouping means wrap.
 cell_controls(c) = c isa NamedTuple && haskey(c, :indexed) ? c.indexed : c
-tag(c) = (own = cell_controls(c)) isa NamedTuple ? own.factor_slopes : nothing
+# They name their location rule first: as WarmupHMC's `definition` on an indexed
+# map, beside the values on BRM's learned order.
+tag(c) = (own = cell_controls(c)) isa NamedTuple ? first(own) : nothing
+with_cells(c, own) = c === cell_controls(c) ? own : merge(c, (; indexed=own))
 # `c` as a version with another rule saved it, or with none (`nothing`).
 function retagged(c, rule)
     own = cell_controls(c)
-    values = own isa NamedTuple ? own.values : own
-    new = isnothing(rule) ? values : (; factor_slopes=rule, values)
-    c === own ? new : merge(c, (; indexed=new))
+    with_cells(c, isnothing(rule) ? last(own) :
+                  merge(own, NamedTuple{(first(keys(own)),)}((rule,))))
+end
+# What refuses controls saved under `rule`, where `c` are the map's own.
+function refusal(c, rule, differing)
+    haskey(cell_controls(c), :definition) || return "$differing differ"
+    saved = isnothing(rule) ? "no definition" : "the definition $(repr(rule))"
+    "have $saved, the supplied map's have the definition $(repr(tag(c)))"
 end
 
 const beside_factor_slopes = @brm begin
@@ -365,7 +373,8 @@ end
         changed = centring_map(reprocess(fit, map(v -> v[sparse], raw)), numeric; kw...)
         controls = WH.reparam_controls(changed)
         @test tag(controls) === :brm_stan_replay_rows_v1
-        @test_throws "locations on this Stan replay's rows differ" begin
+        @test_throws refusal(controls, :brm_computed_columns_v1,
+                             "locations on this Stan replay's rows") begin
             WH.restore_reparam_controls!(changed, retagged(controls, :brm_computed_columns_v1))
         end
         WH.restore_reparam_controls!(changed, controls)
@@ -458,8 +467,17 @@ end
             controls = WH.reparam_controls(ir)
             @test tag(controls) === :brm_computed_columns_v1
             for rule in (nothing, :brm_factor_slopes_v1, :brm_replay_rows_v1)
-                @test_throws "locations that read a computed column differ" begin
+                @test_throws refusal(controls, rule, "locations that read a computed column") begin
                     WH.restore_reparam_controls!(ir, retagged(controls, rule))
+                end
+                @test WH.reparam_controls(ir) == controls
+            end
+            # How indexed maps saved this same rule before WarmupHMC compared it.
+            own = cell_controls(controls)
+            if haskey(own, :definition)
+                old = with_cells(controls, (; factor_slopes=own.definition, values=own.controls))
+                @test_throws refusal(controls, nothing, "") begin
+                    WH.restore_reparam_controls!(ir, old)
                 end
                 @test WH.reparam_controls(ir) == controls
             end

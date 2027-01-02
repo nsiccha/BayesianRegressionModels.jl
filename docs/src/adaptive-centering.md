@@ -109,6 +109,13 @@ Their controls lack the new marker, so they too require the original BRM
 revision to resume. Alternatively, start a fresh run. Draws already in
 model coordinates remain valid.
 
+BRM versions that require WarmupHMC 0.3.66 save the rule behind such
+locations as the `definition` of WarmupHMC's indexed map. They refuse a
+checkpoint that an earlier version wrote under one of these rules, even if
+the location is the same. Let such a run finish on the version that started
+it. This also applies to a replay whose locations follow its own rows.
+Checkpoints of models without such a location still resume.
+
 From 0.3.191, `reprocess(sb, new_data)` on an `SBBRMI` centres each group
 using its rows in `new_data`. For example, the weight of `x` in a group
 intercept now uses the mean for that group on the new rows. With frozen
