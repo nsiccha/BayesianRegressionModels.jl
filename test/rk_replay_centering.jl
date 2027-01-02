@@ -425,11 +425,6 @@ const level_walk = @brm begin
     sigma ~ Exponential(1.0)
     y .~ Normal.(mu, sigma)
 end
-const ordered_level_walk = @brm begin
-    mu ~ 1 + x + rw(t) + cdar(t; by=u) + (1 | b)
-    sigma ~ Exponential(1.0)
-    y .~ Normal.(mu, sigma)
-end
 
 @stestset "a cdar level frame follows the replay's rows" begin
     rows = merge(fit_rows, (; u=["u$(1 + div(i - 1, 6))" for i in 1:n]))
@@ -461,15 +456,29 @@ end
     @test WH.reparam_controls(ir) == fitted
 end
 
+# The slopes stay cells of their own, and their locations follow the rows. An
+# intercept beside a level walk is part of the walk's fixed frame instead.
+const slopes_beside_level_walk = @brm begin
+    mu ~ 1 + x + z + cdar(t; by=u) + (0 + x | b)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+const slopes_beside_both_walks = @brm begin
+    mu ~ 1 + x + z + rw(t) + cdar(t; by=u) + (0 + x | b)
+    sigma ~ Exponential(1.0)
+    y .~ Normal.(mu, sigma)
+end
+
 @stestset "a cdar level map names the replay's location rule" begin
     rows = merge(fit_rows, (; u=["u$(1 + div(i - 1, 6))" for i in 1:n]))
-    for (model, ordered) in ((level_walk, false), (ordered_level_walk, true)),
+    for (model, ordered) in ((slopes_beside_level_walk, false), (slopes_beside_both_walks, true)),
             block_means in (true, false)
         replay = reprocess(RKBRMI(model(rows)), moved(rows))
         names = layout(replay)
         ir = WH.reparametrizer(adaptive_centering_problem(replay, Coordinates(length(names)),
             nothing; unc_names=names, centeredness=0.5, fields=true, block_means))
         # The pairs carry the rule. A stage of chains alone has none.
+        @test ir.indexed isa (ordered ? WH.OrderedReparametrization : WH.IndexedReparametrization)
         stages = ordered ? ir.indexed.stages : (ir.indexed,)
         @test [s.definition for s in stages] == [:brm_replay_rows_v1, nothing][1:length(stages)]
         saved = WH.reparam_controls(ir)

@@ -518,6 +518,10 @@ function check_resume(; block_means)
         settings = (; n_evaluations=150, stepsize_adaptation_limit=20, max_tree_depth=7,
                     progress=nothing, monitor_ess=false, checkpoint_dir=dir)
         online = wrap()
+        # A definition leaves the map's type alone, so BRM's pullbacks still take it.
+        enzyme = Base.get_extension(BayesianRegressionModels,
+                                    :BayesianRegressionModelsWarmupHMCEnzymeExt)
+        @test block_means || online isa enzyme.PairOnlyProblem
         fit = WH.adaptive_warmup_mcmc(Xoshiro(0xfe1c24fa), online; n_draws=20, settings...)
         @test all(isfinite, fit.posterior_position)
         saved = deserialize(joinpath(dir, "cp_latest.jls")).reparam_sources
