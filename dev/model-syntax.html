@@ -9,12 +9,12 @@
     
     <link rel="preload stylesheet" href="/BayesianRegressionModels.jl/dev/assets/style.D0H7AAGl.css" as="style">
     <link rel="preload stylesheet" href="/BayesianRegressionModels.jl/dev/assets/vp-icons.139f4833.css" as="style">
-    <script type="module" src="/BayesianRegressionModels.jl/dev/assets/chunks/metadata.a04567f0.js"></script>
-    <script type="module" src="/BayesianRegressionModels.jl/dev/assets/app.jaEdN__n.js"></script>
+    <script type="module" src="/BayesianRegressionModels.jl/dev/assets/chunks/metadata.5d713e85.js"></script>
+    <script type="module" src="/BayesianRegressionModels.jl/dev/assets/app.-SFQDpay.js"></script>
     <link rel="preload" href="/BayesianRegressionModels.jl/dev/assets/inter-roman-latin.BGqfVNJZ.woff2" as="font" type="font/woff2" crossorigin="">
     <link rel="modulepreload" href="/BayesianRegressionModels.jl/dev/assets/chunks/framework.CERTQgXo.js">
-    <link rel="modulepreload" href="/BayesianRegressionModels.jl/dev/assets/chunks/theme.FraBhS4b.js">
-    <link rel="modulepreload" href="/BayesianRegressionModels.jl/dev/assets/model-syntax.md.BAc8rfdr.lean.js">
+    <link rel="modulepreload" href="/BayesianRegressionModels.jl/dev/assets/chunks/theme.D48ozjxT.js">
+    <link rel="modulepreload" href="/BayesianRegressionModels.jl/dev/assets/model-syntax.md.BGwoXQKb.lean.js">
     <meta name="robots" content="noindex, nofollow">
     <script src="/BayesianRegressionModels.jl/versions.js"></script>
     <script src="/BayesianRegressionModels.jl/dev/siteinfo.js"></script>
@@ -11127,12 +11127,13 @@
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">Group-level (varying) effects of grouping `g`, `K` correlated margins per level.</span></span>
 <span class="line"></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">The level-by-margin matrix `b`, one row per level of `g` in order, from</span></span>
-<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">the scales `tau` (an input), the Cholesky factor of the margins&#39; correlation `L ~ LKJCholesky(K, eta)`: each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L&#39; * Diagonal(tau))`. RKBRMI samples it non-centred,</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">the scales `tau = scales` (an input), the Cholesky factor of the margins&#39; correlation `L ~ LKJCholesky(K, eta)`: each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L&#39; * Diagonal(tau))`. RKBRMI samples it non-centred,</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">`b = z * transpose(tau .* L)` from standardized effects</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">`z[1:length(levels(g)), 1:K] ~ Normal(0, 1)`, a reparametrization it merges in after</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">the model is written.</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">&quot;&quot;&quot;</span></span>
-<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0;">brm_scaled_correlated_group_effects</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;">(g, K, eta, tau) </span><span style="--shiki-light:#c62739;--shiki-dark:#F97583;">=</span><span style="--shiki-light:#c62739;--shiki-dark:#F97583;"> begin</span></span>
+<span class="line"><span style="--shiki-light:#6F42C1;--shiki-dark:#B392F0;">brm_scaled_correlated_group_effects</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;">(g, K, eta, scales) </span><span style="--shiki-light:#c62739;--shiki-dark:#F97583;">=</span><span style="--shiki-light:#c62739;--shiki-dark:#F97583;"> begin</span></span>
+<span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;">        tau </span><span style="--shiki-light:#c62739;--shiki-dark:#F97583;">=</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;"> scales</span></span>
 <span class="line"><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;">        L </span><span style="--shiki-light:#c62739;--shiki-dark:#F97583;">~</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF;"> LKJCholesky</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;">(K, eta)</span></span>
 <span class="line"><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF;">        eachrow</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;">(b[</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF;">1</span><span style="--shiki-light:#c62739;--shiki-dark:#F97583;">:</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF;">length</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;">(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF;">levels</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;">(g)), </span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF;">1</span><span style="--shiki-light:#c62739;--shiki-dark:#F97583;">:</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;">K]) </span><span style="--shiki-light:#c62739;--shiki-dark:#F97583;">.~</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF;"> MvNormalCholesky</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;">(</span><span style="--shiki-light:#005CC5;--shiki-dark:#79B8FF;">zeros</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;">(K), tau </span><span style="--shiki-light:#c62739;--shiki-dark:#F97583;">.*</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;"> L)</span></span>
 <span class="line"><span style="--shiki-light:#c62739;--shiki-dark:#F97583;">        return</span><span style="--shiki-light:#24292E;--shiki-dark:#E1E4E8;"> b</span></span>
@@ -11621,7 +11622,7 @@
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">- `b_p_site`: Group-level (varying) effects of grouping `g`, `K` correlated margins per level.</span></span>
 <span class="line"></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">  The level-by-margin matrix `b`, one row per level of `g` in order, from</span></span>
-<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">  the scales `tau` (an input), the Cholesky factor of the margins&#39; correlation `L ~ LKJCholesky(K, eta)`: each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L&#39; * Diagonal(tau))`. RKBRMI samples it non-centred,</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">  the scales `tau = scales` (an input), the Cholesky factor of the margins&#39; correlation `L ~ LKJCholesky(K, eta)`: each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L&#39; * Diagonal(tau))`. RKBRMI samples it non-centred,</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">  `b = z * transpose(tau .* L)` from standardized effects</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">  `z[1:length(levels(g)), 1:K] ~ Normal(0, 1)`, a reparametrization it merges in after</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">  the model is written.</span></span>
@@ -12164,7 +12165,7 @@
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    &quot;&quot;&quot;Group-level (varying) effects of grouping `g`, `K` correlated margins per level.</span></span>
 <span class="line"></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    The level-by-margin matrix `b`, one row per level of `g` in order, from</span></span>
-<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    the scales `tau` (an input), the Cholesky factor of the margins&#39; correlation `L ~ LKJCholesky(K, eta)`: each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L&#39; * Diagonal(tau))`. RKBRMI samples it non-centred,</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    the scales `tau = scales` (an input), the Cholesky factor of the margins&#39; correlation `L ~ LKJCholesky(K, eta)`: each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L&#39; * Diagonal(tau))`. RKBRMI samples it non-centred,</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    `b = z * transpose(tau .* L)` from standardized effects</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    `z[1:length(levels(g)), 1:K] ~ Normal(0, 1)`, a reparametrization it merges in after</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    the model is written.</span></span>
@@ -12231,7 +12232,7 @@
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    &quot;&quot;&quot;Group-level (varying) effects of grouping `g`, `K` correlated margins per level.</span></span>
 <span class="line"></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    The level-by-margin matrix `b`, one row per level of `g` in order, from</span></span>
-<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    the scales `tau` (an input), the Cholesky factor of the margins&#39; correlation `L ~ LKJCholesky(K, eta)`: each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L&#39; * Diagonal(tau))`. RKBRMI samples it non-centred,</span></span>
+<span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    the scales `tau = scales` (an input), the Cholesky factor of the margins&#39; correlation `L ~ LKJCholesky(K, eta)`: each row `b[j, :] ~ MvNormal(0, Diagonal(tau) * L * L&#39; * Diagonal(tau))`. RKBRMI samples it non-centred,</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    `b = z * transpose(tau .* L)` from standardized effects</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    `z[1:length(levels(g)), 1:K] ~ Normal(0, 1)`, a reparametrization it merges in after</span></span>
 <span class="line"><span style="--shiki-light:#032F62;--shiki-dark:#9ECBFF;">    the model is written.</span></span>
