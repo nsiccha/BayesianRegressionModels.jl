@@ -6615,38 +6615,62 @@ end
 # so a frozen `reprocess` keeps the training variances (`_rk_fit_twin!`).
 function _rk_fit_variance_columns!(derived, columns, taken, data, terms)
     for term in terms, column in term.columns
+        if term.kind === :monotonic
+            _rk_fit_twin!(derived, columns, taken, data, term.options.source)
+            continue
+        end
         term.kind in (:continuous, :factor) && column isa Symbol &&
             (haskey(data, column) || any(d -> d.name === column, derived)) &&
             _rk_fit_twin!(derived, columns, taken, data, column)
     end
 end
 
+# A monotonic term's data column carries the codes, but its coefficient is
+# labelled by the formula term in the shared population allocation.
+_rk_r2d2_label(term) = term.kind === :monotonic ?
+    _brm_term_label(mo, term.options.start_term) : term.addressee
+
+# The prepared design contains only ordinary columns. Insert each live mo
+# coefficient where its column occurs in the formula, keeping zero shares
+# (intercept and explicit overrides) out of the count.
+function _rk_r2d2_allocation(groups, indices, monotonic, target)
+    shares = copy(indices)
+    allocation = Dict{Symbol,Vector{Int}}()
+    next = 1
+    j = 1
+    for i in 0:length(indices)
+        if i > 0 && !iszero(indices[i])
+            shares[i] = next
+            next += 1
+        end
+        while j <= length(monotonic) && last(monotonic[j]) == i
+            address = first(monotonic[j])
+            haskey(groups, address) && error(
+                "RK backend: predictor `$target` monotonic index `$address` collides with a population column")
+            allocation[address] = [next]
+            next += 1
+            j += 1
+        end
+    end
+    j > length(monotonic) || error("RK backend: inconsistent design width for `$target`")
+    for (address, positions) in groups
+        allocation[address] = shares[positions]
+    end
+    allocation
+end
+
 # Flat whole-predictor R2D2 (SB `_sb_emit_r2d2_params!` /
 # `_sb_emit_r2d2_popefs!` mirror): the shared `_BRMR2D2Plan` (R2 prior,
 # share indices, alpha, tau literal-or-nothing) becomes an
 # `_RKR2D2Prior` plus its Beta-R2 / Dirichlet-phi / optional
-# half-Normal-tau sampled parameters (SB spellings
-# `r2d2_<target>_R2/_phi/_tau_bsv`, minted). Only the share COUNT
-# crosses the boundary (as the Dirichlet length) — the thin layer
-# recomputes the share composition at bind from the same
-# override/no-override structure, so the numbering itself need not
-# agree. Returns `(; prior, scalars, phi)`.
+# half-Normal-tau sampled parameters. The shares follow Stan's formula order.
 Base.@nospecializeinfer function _rk_plan_r2d2_prior(@nospecialize(brmi::BRMI), design, r2plan::_BRMR2D2Plan,
         target::Symbol, available, terms::Vector{_RKTermSpec},
         taken::Set{Symbol}, columns::Dict{Symbol,AbstractVector};
-        data::AbstractDict, derived::Vector{_RKDerivedSpec})
+        data::AbstractDict, derived::Vector{_RKDerivedSpec}, monotonic)
     prefix = "RK backend"
     _rk_fit_variance_columns!(derived, columns, taken, data, terms)
     for term in terms
-        # The mo contrast is parameter-derived, so no data variance
-        # exists (the thin layer rejects it too); gp latents have no
-        # R2D2 term rule thin-layer-side. mo1/dar/spline/hsgp summands
-        # are skipped by the bind-time share composition, like offsets
-        # and ranef gathers.
-        term.kind === :monotonic && error(
-            "$prefix: predictor `$target` combines `mo` with `r2d2`; " *
-            "the mo contrast is parameter-derived, so no data variance " *
-            "exists to decompose (drop one of them)")
         term.kind === :gp && error(
             "$prefix: predictor `$target` combines `gp` with `r2d2`; " *
             "gp latents have no R2D2 term rule in slice 1")
@@ -6678,7 +6702,7 @@ Base.@nospecializeinfer function _rk_plan_r2d2_prior(@nospecialize(brmi::BRMI), 
                 "slice 1 (thin-layer rule)")
         end
     end
-    n_shares = count(!iszero, r2plan.share_indices)
+    n_shares = count(!iszero, r2plan.share_indices) + length(monotonic)
     if n_shares == 0
         # SB mirror (`_sb_r2d2_overrides`): zero shares is a legitimate
         # no-op only with no non-intercept columns at all — but SB's
@@ -6783,8 +6807,7 @@ Base.@nospecializeinfer function _rk_plan_r2d2_prior(@nospecialize(brmi::BRMI), 
     _brm_frozen_replay() === nothing && _brm_check_r2d2_column_variances(prefix,
         target, Symbol[c.label for c in design.columns], r2plan.share_indices,
         Any[c.values for c in design.columns])
-    allocation = Dict(addressee => r2plan.share_indices[idxs]
-        for (addressee, idxs) in groups)
+    allocation = _rk_r2d2_allocation(groups, r2plan.share_indices, monotonic, target)
     (; prior=_RKR2D2Prior(target, r2_name, phi_name, tau, overrides, allocation),
         scalars, phi)
 end
@@ -6823,7 +6846,7 @@ function _rk_fit_joint_r2d2_columns!(derived, columns, taken, data, terms, ranef
             zip(allocation.labels, allocation.share_idx) if share != 0)
         union!(names, (_rk_r2d2_contrast_label(c) for c in allocation.cats))
         _rk_fit_variance_columns!(derived, columns, taken, data,
-            filter(t -> t.addressee in names ||
+            filter(t -> _rk_r2d2_label(t) in names ||
                 any(in(names), get(t.options, :labels, ())), terms))
     end
 end
@@ -7196,10 +7219,11 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
     # A position can expand to several labels or none. The separate integer
     # contrast blocks follow beta_pop in the report, as on StanBlocks.
     labels = [Symbol[] for _ in raw_terms]
-    structured_positions = Int[]
+    structured_positions = Tuple{Int,Int}[]
+    width = 0
     for (i, term) in enumerate(raw_terms)
         if _brm_prepares_term(term)
-            push!(structured_positions, i)
+            push!(structured_positions, (i, width))
             continue
         end
         _brm_is_grouped_term(term) && continue
@@ -7210,6 +7234,7 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
             factor_terms = _rk_shared_factor_spec(term, target, context.data,
                 columns, taken; cellmeans)
             append!(terms, factor_terms)
+            width += length(only(factor_terms).options.labels)
             if term isa NamedColumn && isnothing(_sb_cat_levels(term))
                 append!(labels[i], only(factor_terms).options.labels)
             end
@@ -7219,6 +7244,7 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
             columns, derived, taken, has_intercept, spines; context)
         append!(terms, specs)
         append!(labels[i], (t.addressee for t in specs if t.kind !== :offset))
+        width += length(labels[i])
     end
     gathered_buckets = Set{Tuple{Symbol,Symbol,Union{Nothing,Symbol}}}()
     for term in grouped
@@ -7255,7 +7281,8 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
     scope = link === :identity ? string(target) : string(link, "_", target)
     sole = length(structured) == 1 && isempty(grouped) &&
         all(t -> t isa Integer && iszero(t), ordinary) ? Symbol(scope) : nothing
-    for (pos, raw, prepared) in zip(structured_positions, structured, geometry.terms)
+    monotonic = Pair{Symbol,Int}[]
+    for ((pos, preceding), raw, prepared) in zip(structured_positions, structured, geometry.terms)
         before = length(terms)
         if prepared.callable === gp
             push!(terms, _rk_plan_gp_term!(
@@ -7274,7 +7301,10 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
         elseif prepared.callable === mo
             spec = _rk_plan_mo_term!(
                 prepared, target, columns, taken)
-            spec === nothing || push!(terms, spec)
+            if spec !== nothing
+                push!(terms, spec)
+                push!(monotonic, spec.addressee => preceding)
+            end
         elseif prepared.callable === mo1
             push!(terms, _rk_plan_mo1_term!(
                 prepared, target, columns, taken))
@@ -7363,7 +7393,7 @@ Base.@nospecializeinfer function _rk_plan_predictor(@nospecialize(brmi::BRMI), c
         tolerant_default)
     r2d2 = isnothing(r2plan) ? nothing :
         _rk_plan_r2d2_prior(brmi, design, r2plan, target, available,
-            terms, taken, columns; data=context.data, derived)
+            terms, taken, columns; data=context.data, derived, monotonic)
     _rk_check_model_offset_rows(terms, size(design.matrix, 1), target)
     row_source = _rk_predictor_row_source!(design, context, columns, taken, target)
     order = collect(Symbol, Iterators.flatten(labels))

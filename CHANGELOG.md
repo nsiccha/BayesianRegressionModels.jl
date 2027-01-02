@@ -12,6 +12,18 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.214
+
+- RKBRMI accepts `mo(c)` under an R2D2 budget: in a whole-predictor
+  `effect(lp, :) ~ r2d2(...)` and in the population part of a joint
+  `sd(:, ID) ~ r2d2(..., include=(:population,))`. Before, the first stopped
+  with an error that no data variance exists and the second crashed. As on
+  SBBRMI, each draw divides the coefficient's allocated scale by the sample
+  standard deviation of that draw's monotonic contrast on the fitted rows.
+  A frozen replay on RK keeps the fitted category counts.
+- `brm_coordinate_transport` pairs the coefficient and the increments of such
+  an `mo(c)` with Stan, separately for each predictor.
+
 ## 0.3.213
 
 - RKBRMI: `rk_draw_values(rk, draws, names; submodel)` with a batch of `rk_generated_draws`

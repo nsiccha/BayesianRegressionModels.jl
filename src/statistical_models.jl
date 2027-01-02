@@ -309,6 +309,12 @@ brm_covariate_var(values) = begin
     return variance
 end),
 
+    brm_monotonic_counts = :(
+brm_monotonic_counts(values) = begin
+    frequencies = BayesianRegressionModels._brm_monotonic_counts(values)
+    return frequencies
+end),
+
     brm_matrix_column = :(
 brm_matrix_column(inputs, column) = begin
     matrix = only(inputs)
@@ -595,6 +601,8 @@ const _BRM_STATISTICAL_VALUE_DOCS = (
         Raises an error for fewer than two values or a non-finite value."""),
     brm_covariate_var = @_rk_definition_doc("""
         The sample variance of a covariate's training values, by which an R2D2 budget allocates."""),
+    brm_monotonic_counts = @_rk_definition_doc("""
+        The number of training rows at each ordinal level, in the order of the fitted contrast."""),
     brm_matrix_column = @_rk_definition_doc("""
         Column `column` of the single prepared matrix in `inputs`, as integers."""),
     brm_covariate_observed = @_rk_definition_doc("""

@@ -3873,6 +3873,11 @@ factor design columns, a changed factor reference, sampled latent references,
 partial per-margin ICCs and conflicting allocation statements. The two original synthetic formulas retain
 their separate active sampled reference scales.
 
+`rk_r2d2_monotonic.jl` checks joint and whole-predictor R2D2 budgets on
+monotonic coefficients, including the same term in two predictors. It checks
+the variance at two draws, coefficient and simplex transport, density and
+gradient against Stan, and frozen replay on one row.
+
 `rk_r2d2_replay.jl` checks that a frozen replay of an R2D2 budget, from the fit
 or its saved state, keeps the fit's column variances: its prior density and its
 predictions are the fit's on fewer rows, on one row, on constant columns and
