@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.210
+
+- SBBRMI: a truncated prior on a parameter of a term accepts an open side written as
+  `nothing` or `Inf`, as in `length_scale(mu, hsgp(x)) ~ truncated(LogNormal(0, 1), nothing, 3)`.
+  It builds the same program as `truncated(LogNormal(0, 1); upper=3)`. Before, the Stan
+  model was refused with "Found `nothing`" or "Found `Inf`".
+
 ## 0.3.208
 
 - `@brm` counts the rows of a predictor's computed data columns after selection.

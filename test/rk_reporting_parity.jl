@@ -334,4 +334,23 @@ end
         @test truncations(report) == 1
         @test support(report, id) == support(stan, id) == bounds
     end
+
+    # An open side of a term's prior is no bound either, and no input of its submodel.
+    term_prior(term, address, law) = brm(TERM_DATA, quote
+        mu ~ 1 + $term
+        $address ~ $law
+        y .~ Normal.(mu, 1.0)
+    end; mod=@__MODULE__)
+    @testset "open side: $address" for (term, address) in (
+            (:(hsgp(x; k=3)), :(length_scale(mu, hsgp(x)))),
+            (:(hsgp(x; k=3)), :(sd(mu, hsgp(x)))),
+            (:(hsgp(x, z; k=(3, 3), iso=false)), :(length_scale(mu, hsgp(x, z)))),
+            (:(gp(x)), :(length_scale(mu, gp(x)))))
+        program(law) = StanBlocks.stan_code(SBBRMI(term_prior(term, address, law); mod=@__MODULE__))
+        for (open, one_sided) in (
+                :(truncated(LogNormal(0, 1), nothing, 3)) => :(truncated(LogNormal(0, 1); upper=3)),
+                :(truncated(Normal(0, 1); lower=0.5, upper=Inf)) => :(truncated(Normal(0, 1); lower=0.5)))
+            @test program(open) == program(one_sided)
+        end
+    end
 end
