@@ -32,9 +32,25 @@
     "$prefix: kernel(...) `ragged(…, $group; order=$order)`: `$order` must be a column \
     on `$group`'s $nrows rows; got $(typeof(times))."))
 
-# The labels of a grouping column (a categorical column's values,
-# `preparation_kernel.jl`).
-@_brm_source _brm_group_values(raw::AbstractVector) = raw
+# The labels of a grouping column: the column itself, or a categorical column's
+# values. The element type decides, in one method. An export knows a column as an
+# `AbstractVector{Int}`, not its container, so with a second method for
+# `CA.CategoricalVector` it cannot tell which one Julia selects, and the module
+# takes the partition as an input (snag `export-a-grouped-be2d057a`). `Missing`
+# comes first: C++, whose columns hold none, has no `nonmissingtype`.
+@_brm_source function _brm_group_values(raw::AbstractVector)
+    if Missing <: eltype(raw) &&
+            Base.nonmissingtype(eltype(raw)) <: CA.CategoricalValue ||
+            eltype(raw) <: CA.CategoricalValue
+        values = _brm_categorical_group_values(raw)
+    else
+        values = raw
+    end
+    values
+end
+_brm_categorical_group_values(raw::CA.CategoricalVector) = CA.unwrap.(raw)
+# Categorical values in another container, or no value but `missing`.
+_brm_categorical_group_values(raw::AbstractVector) = raw
 
 # The cells' labels: a vector with one non-missing, unique label per row. No
 # rows are no cells.

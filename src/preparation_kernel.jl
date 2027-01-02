@@ -1,7 +1,5 @@
 # Group identity and event-row partitions shared by kernel emitters.
 # This layer owns no SLIC statements or backend data cleanup.
-# (Any other vector's labels are the vector itself, `ragged_rows.jl`.)
-_brm_group_values(raw::CA.CategoricalVector) = CA.unwrap.(raw)
 
 # Computed values own their result axes. Their inputs can be shared arrays,
 # or live on entirely different axes, and are not a formula's row columns.

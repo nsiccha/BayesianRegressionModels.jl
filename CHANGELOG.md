@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.217
+
+- RKBRMI: with a current ReactiveKernelsJAX (0.1.79), the `prepare_data` of a `jax_source`
+  module again computes which rows each cell of a grouped read `x[rows[i]]` takes, for
+  `rows = groups(group => cells)` with or without `order=` over columns of strings or
+  numbers. Before, the module listed the rows in `UNTRANSLATED` and took them as an
+  input. The values were right, so only the module's inputs change: export it again and
+  pass the raw columns. The rows of a categorical `group` or `cells` column remain an
+  input.
+
 ## 0.3.216
 
 - RKBRMI: with ReactiveKernelsJAX 0.1.43 or later, the `prepare_data` of a `jax_source`

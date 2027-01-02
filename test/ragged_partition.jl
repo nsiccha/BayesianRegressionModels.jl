@@ -245,10 +245,18 @@ const PARTITION_DEFINITIONS = [:_brm_group_values, :_brm_cell_labels,
     recorded = [BRM._brm_definition_name(def) for (def, _, _) in BRM._BRM_SOURCE_DEFINITIONS]
     @test issubset(PARTITION_DEFINITIONS, recorded)
     for name in PARTITION_DEFINITIONS
-        # No untyped copy in the extension: every method is BRM's (a few have
-        # other BRM methods too, `_brm_group_values` of a categorical column).
+        # No untyped copy in the extension.
         @test all(m -> m.module === BRM, methods(getfield(BRM, name)))
         @test count(==(name), recorded) == 1
+    end
+    # No other method for one container of labels either: an export knows a
+    # column's element type only, so it cannot tell which of two methods Julia
+    # selects, and the module takes the rows as an input (snag
+    # `export-a-grouped-be2d057a`). A method of another arity is no candidate.
+    for (def, signature, _) in BRM._BRM_SOURCE_DEFINITIONS
+        name = BRM._brm_definition_name(def)
+        name in PARTITION_DEFINITIONS || continue
+        @test length(methods(getfield(BRM, name), Tuple{signature.parameters[2:end]...})) == 1
     end
     # The graph's calls with the argument types a bound design gives them.
     names, groups, cells, times = [:x, :g, :c, :t], [2, 1, 2], [1, 2], [0.5, 0.2, 0.1]
@@ -264,6 +272,24 @@ const PARTITION_DEFINITIONS = [:_brm_group_values, :_brm_cell_labels,
         @test source isa ReactiveKernels.TraceableSource
         @test length(source.argument_names) == length(args)
     end
+end
+
+@testset "a grouping column's labels by container and element type" begin
+    values = BRM._brm_group_values
+    for labels in (["b", "a"], [2, 1], 3:-1:1, view(["b", "a", "b"], 1:2), Int[], Any["b", 1],
+            Union{Missing,String}["b", missing], [missing, missing])
+        @test values(labels) === labels
+    end
+    for ordered in (false, true), labels in (["b", "a"], Union{Missing,String}["b", missing], [3, 1])
+        g = categorical(labels; ordered)
+        @test typeof(values(g)) === typeof(labels)
+        @test isequal(values(g), labels)
+        @test isequal(values(view(g, 2:2)), labels[2:2])
+    end
+    @test isequal(values(categorical([missing, missing])), [missing, missing])
+    # Categorical values in a plain vector are their own labels.
+    g = collect(CategoricalValue, categorical(["b", "a"]))
+    @test values(g) === g
 end
 
 # The definitions that were `@_brm_traceable` besides the partition (cell-total

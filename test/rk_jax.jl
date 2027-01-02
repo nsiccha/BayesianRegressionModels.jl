@@ -95,6 +95,23 @@ flat_pk_ordered(d) = @brm d begin
         y[obs[i]] .~ Normal.(loc[i], sigma)
     end
 end
+# The same reads in a model without a grouping term.
+joined(d) = @brm d begin
+    sigma ~ Exponential(1)
+    slope ~ Normal(0, 1)
+    rows = groups(g => cells)
+    @plate for i in eachindex(cells)
+        y[rows[i]] .~ Normal.(slope .* x[rows[i]], sigma)
+    end
+end
+joined_ordered(d) = @brm d begin
+    sigma ~ Exponential(1)
+    slope ~ Normal(0, 1)
+    rows = groups(g => cells; order=rank)
+    @plate for i in eachindex(cells)
+        y[rows[i]] .~ Normal.(slope .* cumsum(x[rows[i]]), sigma)
+    end
+end
 # A per-subject `zscale` read in a `@plate`: its anchor is computed in the
 # program, not bound, so it reaches the module's `prepare_data`.
 pk(d) = @brm d begin
@@ -341,4 +358,26 @@ end
         model === JM.flat_pk_two && @test occursin("brm_ragged_rows_shared",
             sprint(Base.show_unquoted, BayesianRegressionModels._rk_emit_ast(rk.plan).main))
     end
+end
+
+# The module takes the raw label columns and no rows, whatever plain vectors hold
+# the labels (snag `export-a-grouped-be2d057a`). With ReactiveKernelsJAX 0.1.79, a
+# method of a partition helper for one container of labels breaks this
+# (`test/ragged_partition.jl`). A categorical column's rows stay an input.
+@testset "a grouped read's module needs only the raw columns" begin
+    x, y = [0.4, -0.3, 1.1, 0.8, -0.6, 0.2], [0.1, -0.2, 0.3, 0.5, -0.1, 0.2]
+    rank = [3, 1, 2, 1, 2, 1]
+    for (g, cells) in (([2, 1, 2, 3, 1, 2], [1, 2, 3]), ([20, 10^9, 20, 7, 7, 20], [10^9, 7, 20]),
+            (["b", "a", "b", "c", "a", "b"], ["c", "a", "b"]))
+        src = check_module(RKBRMI(JM.joined((; g, cells, x, y))); anchors=false)
+        @test prepare_inputs(src) == Set([:g, :cells, :x, :y])
+        @test untranslated(src) == "{}"
+        src = check_module(RKBRMI(JM.joined_ordered((; g, cells, x, y, rank))); anchors=false)
+        @test prepare_inputs(src) == Set([:g, :cells, :x, :y, :rank])
+        @test untranslated(src) == "{}"
+    end
+    g = CategoricalArrays.categorical(["b", "a", "b", "c", "a", "b"]; levels=["z", "c", "b", "a"])
+    rk = RKBRMI(JM.joined((; g, cells=["c", "a", "b"], x, y)))
+    src = check_module(rk; anchors=false)
+    @test occursin("rows", untranslated(src))
 end
