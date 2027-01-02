@@ -25,6 +25,23 @@ function residual_data()
         y2=[1.2, 0.4, -0.2, 0.6])
 end
 
+# Random-effect R2D2M2 budgets: two in one correlated block (over `a`'s two
+# margins and over `b`'s one), and one addressed by a grouping column.
+function group_budgets(data)
+    @brm data begin
+        sigma ~ Exponential(1.0)
+        a ~ 1 + x + z + (1 + x | shared | g)
+        b ~ 1 + w + (1 | shared | h)
+        eta ~ 1 + (1 + x | g)
+        sd(a, shared) ~ r2d2(mean_R2=0.4, prec_R2=3.0, concentration=1.2, reference_scale=sigma)
+        sd(b, shared) ~ r2d2(R2=Beta(2, 3), reference_scale=0.8)
+        cor(:, shared) ~ LKJCholesky(3, 2.0)
+        sd(:, g) ~ r2d2(mean_R2=0.6, prec_R2=4.0, concentration=0.7, reference_scale=sigma)
+        y .~ Normal.(a .+ eta, sigma)
+        y2 .~ Normal.(b, sigma)
+    end
+end
+
 function correlated(data)
     @brm data begin
         eta ~ 1 + g + (1 | subject)
@@ -563,6 +580,21 @@ end
     end
     check_coordinate_transport(coordinate_transport_fixture(plain, "r2d2_plain";
         mod=@__MODULE__))
+end
+
+@stestset "random-effect R2D2M2 budgets" begin
+    data = PublicCoordinateTransport.residual_data()
+    fixture = coordinate_transport_fixture(PublicCoordinateTransport.group_budgets(data),
+        "r2d2_group_budgets")
+    (; pairs, simplexes, correlations) = fixture.transport
+    budgets = [p.address for p in pairs if p.address.kind === :ranef_r2]
+    @test Set((a.id, a.margins) for a in budgets if a.id === :shared) ==
+        Set([(:shared, ((:a, :Intercept), (:a, :x))), (:shared, ((:b, :Intercept),))])
+    @test length(budgets) == 3
+    # `b`'s one-margin budget has a constant share, so no simplex coordinate.
+    @test sort([s.K for s in simplexes]) == [2, 2]
+    @test length(correlations) == 2
+    check_coordinate_transport(fixture)
 end
 
 @stestset "whole-predictor R2D2 residual allocation boundaries" begin

@@ -62,14 +62,14 @@ _rk_record_roots(record) = foldl(_RK_RECORD_DECLARATION_FIELDS; init=Set{Symbol}
     _rk_record_roots!(roots, get(record, field, nothing))
 end
 
-# A joint R2D2 budget prevents pairing a coefficient for transport, but its
-# sampled value still enters random-effect locations. Keep its actual slot in
-# the adaptive inventory only.
+# A coefficient under a joint R2D2M2 budget is left out of the ordinary
+# inventory. Adaptive centring reads its slot for random-effect locations, and
+# the coordinate transport pairs it (`_rk_transport_records`).
 _rk_population_record!(records, paired, record) =
     _rk_coordinate_record!(records, paired ? record : (; record..., adaptive_only=true))
 
-# Multi-membership and joint R2D2M2 records are for adaptive centring.
-# A whole-predictor residual block also has a transport.
+# Multi-membership and joint R2D2M2 records are left out of the ordinary
+# inventory. A whole-predictor residual block is part of it.
 const _RK_ADAPTIVE_RECORD_KINDS = (:mm_ranef, :r2d2_ranef)
 _rk_strip_adaptive_records!(records) =
     filter!(r -> !get(r, :adaptive_only, false) &&
@@ -109,6 +109,10 @@ function _rk_record_in_layout(record, fitted)
     isempty(roots) || !isdisjoint(roots, fitted)
 end
 _rk_complete_records(plan) = _rk_coordinate_records(plan; term_starts=true, adaptive=true)
+# The records the transport pairs: the ordinary inventory, and the blocks and
+# coefficients whose scales a shared R2D2M2 budget allocates.
+_rk_transport_records(rk) =
+    filter!(r -> r.kind !== :mm_ranef, _rk_coordinate_records(rk; adaptive=true))
 _rk_coordinate_records(plan; term_starts=false, adaptive=false) =
     _brm_transport_error(:unsupported_coverage,
     "brm_coordinate_transport: an RK plan of kind `$(nameof(typeof(plan)))` has " *
@@ -191,7 +195,10 @@ of the same [`BRMI`](@ref):
 - `address` — the semantic address both backends agree on, e.g.
   `(; kind=:population, predictor=:mu, coefficient=:x)` or
   `(; kind=:ranef_z, group=:subject, id=:effect, level=3, margin=(:mu, :x))`,
-  or a Student-t block's per-level weight `(; kind=:ranef_mixing, …, level=3)`;
+  or a Student-t block's per-level weight `(; kind=:ranef_mixing, …, level=3)`.
+  An `sd(...) ~ r2d2(...)` budget has its `R2` at `(; kind=:ranef_r2, …, margins)`,
+  its shares at `(; kind=:ranef_shares, …, margins, index)` and each reference
+  scale it samples at `(; kind=:ranef_reference, …, margin)`;
 - `rk` / `stan` — the RK layout coordinate name and the Stan unconstrained
   parameter name;
 - `rk_declaration` / `rk_index` — the RK declaration's complete scope path
@@ -462,6 +469,11 @@ plain random-effect blocks (`(1 | g)`, `(0 + x | g)`, `(1 + x | g)`,
 `(… | id | g)`) with sampled scales, non-centered or centered on the SB side
 (see below), whole-predictor R2D2 budgets and their residual group blocks
 (the scales derive from the budget and have no coordinates of their own),
+blocks scaled by `sd(:, id) ~ r2d2(...)` or a margin's own
+`sd(lp, id) ~ r2d2(...)` (each budget's `R2`, its shares as a `:simplex` block,
+the reference scales BRM samples and the scale of a margin no statement
+addresses, by margin) with the population coefficients and contrasts that
+`include=` adds to the budget,
 stratified blocks `gr(g, by = b)` (each stratum's scales by
 margin and its correlation factor, by the `b` level; the standardized draws by
 (level of `g`, margin)), ungrouped HSGP terms
@@ -556,7 +568,7 @@ function brm_coordinate_transport(rk::RKBRMI, sb::SBBRMI, stan_names::AbstractVe
         "brm_coordinate_transport: build both backends from the same BRMI instance")
     rk_names = Vector{Symbol}(_rk_layout_coordinate_names(rk))
     stan = _brm_stan_coordinate_names(stan_names)
-    records = _rk_coordinate_records(rk)
+    records = _rk_transport_records(rk)
     d = brm_descriptor(sb)
     stan_pos = Dict{String,Int}(n => i for (i, n) in enumerate(stan))
     length(stan_pos) == length(stan) || error(
@@ -657,7 +669,9 @@ function _brm_transport_validate(rk_names, stan, pairs, correlations, simplexes,
               "response cutpoints and " *
               "thresholds, `Ordinal` per-threshold coefficients, authored " *
               "`Dirichlet` simplexes, whole-predictor R2D2 budgets and " *
-              "their residual groups, ordinary-prior " *
+              "their residual groups, random-effect blocks scaled by " *
+              "`sd(...) ~ r2d2(...)` with the coefficients that share their " *
+              "budget, ordinary-prior " *
               "population and categorical coefficients (a repeated component " *
               "member's too), plain non-centered or " *
               "centered random-effect " *
@@ -669,7 +683,7 @@ function _brm_transport_validate(rk_names, stan, pairs, correlations, simplexes,
               "non-centered RK draws `<column>.z_mis` / `.z_free` through their " *
               "law's location and scale), and `car(...)` fields, also " *
               "lowered by their unit border separator (`car_units`). Other " *
-              "constructs (joint R2D2M2 priors, Horseshoe coefficients inside a " *
+              "constructs (R2D2 priors and Horseshoe coefficients inside a " *
               "component call, smooths, GP, hyper-predicted " *
               "HSGP without `by=`, AR, measurement error, multi-membership " *
               "groups, exact-total SB emissions) " *
@@ -826,9 +840,9 @@ function _brm_transport_population_stan(d, predictor, coefficient, stan, stan_po
     block.kind === :horseshoe && return _brm_stan_name(stan_pos,
         _brm_transport_horseshoe_column(block, coefficient),
         (; kind=:population, predictor, coefficient))
-    block.kind in (:ordinary, :r2d2) || _brm_transport_error(:unsupported_coverage,
+    block.kind in (:ordinary, :r2d2, :r2d2m2) || _brm_transport_error(:unsupported_coverage,
         "brm_coordinate_transport: SB population block `$(block.key)` uses a " *
-        "`$(block.kind)` prior scheme; expected ordinary or whole-predictor R2D2 priors")
+        "`$(block.kind)` prior scheme; expected ordinary or R2D2 priors")
     coordinates = _brm_element_coordinates(block.output, stan)
     length(coordinates) == length(block.labels) || error(
         "brm_coordinate_transport: SB population carrier `$(block.output.name)` " *
@@ -1028,13 +1042,16 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         "margins $(Tuple(margins)) on SB and $(record.margins) on RK; its " *
         "effects cannot be mapped margin by margin")
     base = (; group=record.group, id=record.id)
-    # A residual scale is deterministic on both sides. Pair the budget
-    # inputs at their own declarations, once even if multiple groups use them.
+    # A derived scale is deterministic on both sides. A whole-predictor
+    # budget's inputs pair at their own declarations, once even if multiple
+    # groups use them; the block owns the inputs of its `sd(...) ~ r2d2(...)`.
     derived = record.kind === :r2d2_ranef
     derived == (_ranef_scale_kind(block.family) === :r2d2) ||
         _brm_transport_error(:parameterization_mismatch,
             "brm_coordinate_transport: block `$(block.binding)` derives its " *
             "scales from R2D2 on only one backend")
+    derived && !record.residual && _brm_transport_ranef_budgets!(pairs, simplexes,
+        base, record, block, sb_margin, d, stan_pos)
     rk_scales = Symbol[]
     rk_scale_values = Tuple{Symbol,Tuple}[]
     spec = _RANEF_FAMILIES[block.family]
@@ -1167,6 +1184,54 @@ function _brm_transport_pairs!(pairs, correlations, simplexes, centered,
         stan_carrier=carrier, K))
 end
 
+# The R2D2M2 budgets of a block whose scales `sd(...) ~ r2d2(...)` derives: one
+# over the whole block, or one per addressed margin. Each samples its `R2`, the
+# simplex that allocates it, and a reference scale for every margin declared
+# without one (`include=`). A margin no statement addresses samples its own scale.
+# RK's record and SB's allocation scheme both name these by margin.
+function _brm_transport_ranef_budgets!(pairs, simplexes, base, record, block,
+        sb_margin, d, stan_pos)
+    schemes = [b.allocation_scheme for b in values(d.plan.bindings)
+        if haskey(b, :allocation_scheme) && b.allocation_scheme.block[2] === record.id]
+    scalar!(address, rk_name, stan_name) = push!(pairs, BRMCoordinatePair(address,
+        rk_name, _brm_stan_name(stan_pos, string(stan_name), address), rk_name, (),
+        :identity))
+    for budget in unique(spec.r2 for spec in record.r2d2 if haskey(spec, :r2))
+        members = findall(spec -> get(spec, :r2, nothing) === budget, record.r2d2)
+        margins = record.margins[members]
+        specs = record.r2d2[members]
+        found = [s for s in schemes if Set(s.indices) == Set(sb_margin[members])]
+        length(found) == 1 || _brm_transport_error(:parameterization_mismatch,
+            "brm_coordinate_transport: the R2D2 budget over margins $margins of block " *
+            "`$(block.binding)` matches $(length(found)) SB budgets")
+        scheme = only(found)
+        entries = [findfirst(==(sb_margin[k]), scheme.indices) for k in members]
+        (; phi, n) = first(specs)
+        entries == [spec.entry for spec in specs] && n == scheme.n_phi ||
+            _brm_transport_error(:parameterization_mismatch,
+                "brm_coordinate_transport: the R2D2 budget over margins $margins of " *
+                "block `$(block.binding)` allocates its shares differently: RK " *
+                "$n shares, margins at $(Tuple(spec.entry for spec in specs)); SB " *
+                "$(scheme.n_phi) shares, margins at $(Tuple(entries))")
+        scalar!((; kind=:ranef_r2, base..., margins), budget, scheme.r2_name)
+        address = (; kind=:ranef_shares, base..., margins)
+        # A single share is the constant 1 and has no coordinate.
+        n > 1 && _brm_transport_simplex!(pairs, simplexes, address,
+            [Symbol(phi, ".", j) for j in 1:(n - 1)], phi, scheme.phi_name,
+            [_brm_stan_name(stan_pos, string(scheme.phi_name, ".", j), address)
+                for j in 1:(n - 1)])
+        for (margin, spec, entry) in zip(margins, specs, entries)
+            spec.sampled_reference && scalar!((; kind=:ranef_reference, base..., margin),
+                spec.reference, scheme.references[entry])
+        end
+    end
+    for (k, spec) in enumerate(record.r2d2)
+        haskey(spec, :free) && scalar!((; kind=:ranef_scale, base...,
+            margin=record.margins[k]), spec.free,
+            _sb_r2d2_free_scale(block.binding, sb_margin[k]))
+    end
+end
+
 # The Stan carrier of a random-effect block's correlation Cholesky factor.
 _sb_ranef_correlation_carrier(block) = string(block.binding, "_L")
 
@@ -1198,13 +1263,20 @@ function _brm_transport_simplex!(pairs, simplexes, address, rk_names,
     isnothing(count) || count == K || error(
         "brm_coordinate_transport: SB simplex `$(output.name)` has $count " *
         "elements; RK's has $K")
+    _brm_transport_simplex!(pairs, simplexes, address, rk_names, rk_declaration,
+        output.name, names; column)
+end
+
+# The same block from the K-1 free Stan coordinates `names` of `carrier`.
+function _brm_transport_simplex!(pairs, simplexes, address, rk_names,
+        rk_declaration, carrier::Symbol, names::Vector{String}; column=nothing)
     for (j, (rk_name, stan_name)) in enumerate(zip(rk_names, names))
         push!(pairs, BRMCoordinatePair((; address..., index=j), rk_name, stan_name,
             rk_declaration, column === nothing ? (j,) : (j, column), :simplex))
     end
     push!(simplexes, (; address, rk_declaration, column,
-        stan_carrier=String(output.name), K, rk=collect(Symbol, rk_names),
-        stan=collect(String, names)))
+        stan_carrier=String(carrier), K=length(rk_names) + 1,
+        rk=collect(Symbol, rk_names), stan=names))
 end
 
 # A monotonic component: its increments are a simplex block resolved through

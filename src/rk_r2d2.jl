@@ -107,9 +107,11 @@ end
 
 # Budget names follow SBBRMI's `<draws>_r2d2_<group>_R2` / `_phi` spelling;
 # `tau` names the derived scale vector the group component receives. Returns
-# each margin's scale as adaptive centring reads it: `(; reference, r2, phi,
-# entry, n)` for `reference * sqrt(phi[entry] * r2 / (1 - r2))` over an
-# `n`-entry share simplex, or `(; free)` for a margin's own sampled scale.
+# each margin's scale as adaptive centring and the coordinate transport read it:
+# `(; reference, r2, phi, entry, n, sampled_reference)` for
+# `reference * sqrt(phi[entry] * r2 / (1 - r2))` over an `n`-entry share simplex,
+# with `sampled_reference` when this block samples the reference itself, or
+# `(; free)` for a margin's own sampled scale.
 function _rk_ast_ranef_r2d2!(definitions, statements, bucket, tau, bindings, taken,
         predictors, population_priors, fitted, fit_sources; stem_base=tau)
     decomposition = bucket.decomposition
@@ -128,7 +130,8 @@ function _rk_ast_ranef_r2d2!(definitions, statements, bucket, tau, bindings, tak
         references = Dict{Int,Any}()
         for (local_index, margin) in enumerate(group.indices)
             reference = group.references[local_index]
-            if reference === nothing
+            sampled_reference = reference === nothing
+            if sampled_reference
                 reference = _rk_ast_fresh_name(string(stem, "_ref_", margin), taken)
                 push!(statements, Expr(:call, :~, reference,
                     _rk_ast_positive_prior(nothing, bindings, taken)))
@@ -138,7 +141,8 @@ function _rk_ast_ranef_r2d2!(definitions, statements, bucket, tau, bindings, tak
             push!(statements, Expr(:(=), scale,
                 _rk_ast_r2d2m2_scale!(definitions, taken, reference, phi, r2, local_index)))
             scales[margin] = scale
-            specs[margin] = (; reference, r2, phi, entry=local_index, n)
+            specs[margin] = (; reference, r2, phi, entry=local_index, n,
+                sampled_reference)
         end
         decomposition.joint === nothing ||
             _rk_ast_r2d2m2_population!(definitions, statements, taken, predictors,

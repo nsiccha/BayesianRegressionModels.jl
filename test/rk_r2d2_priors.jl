@@ -1,5 +1,6 @@
 # Synthetic shared R2D2M2 laws: normalized density, all native Reverse
-# coordinates, physical same-BRMI Stan parity and complete printed-source replay.
+# coordinates, physical same-BRMI Stan parity, the coordinate transport between
+# the two backends and complete printed-source replay.
 include(joinpath(@__DIR__, "rk_consumer_support.jl"))
 using Statistics: var
 
@@ -198,6 +199,16 @@ end
                 propto=false, jacobian=false)
             value+components(u).jac
         end
+        transport = brm_coordinate_transport(backend,
+            SBBRMI(brmi; mod=PublicR2D2, total_groups=()),
+            BridgeStan.param_unc_names(stan.model))
+        kinds = [p.address.kind for p in transport.pairs]
+        @test count(==(:ranef_r2), kinds) == 1
+        @test count(==(:ranef_shares), kinds) == nphi-1
+        @test count(==(:ranef_reference), kinds) == 2latent
+        @test count(==(:ranef_scale), kinds) == partial
+        @test length(transport.simplexes) == (nphi > 1)
+        @test iszero(transport.logdensity_offset)
         ext = Base.get_extension(BRM,:BayesianRegressionModelsReactiveKernelsExt)
         translated = BRM.rk_bound_plan(backend)
         prior = prepare_query(backend.model,translated,:prior)
@@ -218,6 +229,16 @@ end
             c = components(u)
             @test jacobian(u) ≈ c.jac atol=2e-11
             @test value ≈ stan_oracle(u) atol=2e-10 rtol=2e-10
+            # `physical` names every Stan value from the written-out law, so it
+            # checks the transported point independently of the pairing.
+            stan_u = brm_rk_to_stan(transport,u)
+            @test stan_u ≈ BridgeStan.param_unconstrain(stan.model,physical(u)) atol=1e-12
+            @test isequal(brm_stan_to_rk(transport,stan_u),u)
+            @test brm_check_coordinate_transport(transport,backend,stan.model,u).max_error <= 1e-12
+            stan_value, stan_gradient = BridgeStan.log_density_gradient(stan.model,stan_u;
+                propto=false,jacobian=true)
+            @test value ≈ stan_value atol=2e-11 rtol=2e-11
+            @test gradient ≈ brm_stan_gradient_to_rk(transport,u,stan_gradient) atol=2e-10 rtol=2e-10
             step = 1e-5
             sg = map(eachindex(u)) do j
                 plus, minus = copy(u), copy(u)

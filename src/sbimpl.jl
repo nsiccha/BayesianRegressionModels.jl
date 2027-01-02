@@ -9750,12 +9750,17 @@ function _sb_emit_ranef_r2d2_tau!(stmts, data, bucket_name, n_terms,
     # entries for derived margins.
     for margin_index in eachindex(tau)
         isnothing(tau[margin_index]) || continue
-        free_name = Symbol(bucket_name, :_r2d2_free_tau_, margin_index)
+        free_name = _sb_r2d2_free_scale(bucket_name, margin_index)
         push!(stmts, :($free_name ~ std_normal(; lower=0.)))
         tau[margin_index] = free_name
     end
     Expr(:vect, tau...)
 end
+
+# The sampled scale of a margin that a partial per-margin ICC leaves unaddressed
+# (also read by the coordinate transport).
+_sb_r2d2_free_scale(bucket_name, margin_index) =
+    Symbol(bucket_name, :_r2d2_free_tau_, margin_index)
 
 # ---- R2D2 whole-predictor variance decomposition ----------------------------
 #
