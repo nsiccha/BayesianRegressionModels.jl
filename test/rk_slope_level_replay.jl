@@ -5,6 +5,7 @@ using ReactiveKernels, ReactiveKernelsPPL
 import CategoricalArrays as CA
 
 include("testset_filter.jl")
+include(joinpath(@__DIR__, "rk_graph_value.jl"))
 
 const BRM = BayesianRegressionModels
 
@@ -89,33 +90,26 @@ const models = (;
 keeps_lowering(binder) = !BRM._rk_design_planned(only(values(binder.classes)))
 layout(rk) = BRM._rk_bound_coordinate_names(rk)
 point(rk) = randn(Xoshiro(3), length(layout(rk))) ./ 3
-function value(rk, want, u)
-    bound = rk_bound_data(rk)
-    query = ReactiveKernels.prepare(rk.model.spec;
-        have=(:unconstrained, keys(bound)...), want=(want,), bound)
-    result = Base.invokelatest(query, u)
-    result isa Tuple ? only(result) : result
-end
 
 for (label, model) in pairs(models)
     @stestset "slope levels: $label" begin
         fit = RKBRMI(model(fit_rows))
         state = brm_fitted_state(fit)
         u = point(fit)
-        prior, mu = value(fit, :prior, u), value(fit, :mu, u)
+        prior, mu = graph_value(fit, :prior, u), graph_value(fit, :mu, u)
         # Every row, no row of one level, and one row of each level.
         for rows in (1:n, findall(!=(4), levels), [1], [2], [3])
             design = take(fit_rows, rows)
             for replay in (reprocess(fit, design), RKBRMI(model(design), state))
                 @test layout(replay) == layout(fit)
-                @test value(replay, :prior, u) == prior
-                @test value(replay, :mu, u) ≈ mu[rows] rtol = 1e-12
+                @test graph_value(replay, :prior, u) == prior
+                @test graph_value(replay, :mu, u) ≈ mu[rows] rtol = 1e-12
             end
         end
         # A pool of the new rows' own levels codes the same.
         narrow = merge(take(fit_rows, [3]), (; c=CA.categorical(texts[[3]]),
             k=CA.categorical(levels[[3]])))
-        @test value(reprocess(fit, narrow), :mu, u) ≈ mu[[3]] rtol = 1e-12
+        @test graph_value(reprocess(fit, narrow), :mu, u) ≈ mu[[3]] rtol = 1e-12
         unseen = merge(take(fit_rows, 1:2), (; h=[2, 9], t=["lo", "new"],
             c=CA.categorical(["lo", "new"]), k=CA.categorical([2, 9])))
         @test_throws r"value `(9|new)` is not a training level" reprocess(fit, unseen)
@@ -160,7 +154,7 @@ end
     # A cached binding must check against the fit even when the first design
     # omits the reference. Supply the fitted group effects so mu is comparable.
     u = point(fit)
-    expected, effects = value(fit, :mu, u), value(fit, :b_h, u)
+    expected, effects = graph_value(fit, :mu, u), graph_value(fit, :b_h, u)
     opened = RKBRMI(model(fit_rows), state)
     binder = rk_design_binder(fit; resample_groups=groups)
     @test_throws refusal binder(unseen)
@@ -185,10 +179,10 @@ end
             @test saved.fits[(:predictor_levels, :h)] == [2, 3, 4]
             restored = RKBRMI(model(rows), saved)
             @test layout(restored) == layout(live)
-            @test value(restored, :mu, v) ≈ value(live, :mu, v)
+            @test graph_value(restored, :mu, v) ≈ graph_value(live, :mu, v)
             # A second redraw can bring back fitted levels absent on export.
             again = RKBRMI(model(fit_rows), saved; resample_groups=groups)
-            @test value(again, :mu, u) ≈ expected
+            @test graph_value(again, :mu, u) ≈ expected
             @test_throws refusal RKBRMI(model(unseen), saved; resample_groups=groups)
         end
     end
@@ -223,9 +217,9 @@ end
         free = RKBRMI(model(rows), state; resample_groups=(group,))
         @test layout(live) == layout(free)
         v = point(live)
-        @test value(free, :mu, v) ≈ value(live, :mu, v)
+        @test graph_value(free, :mu, v) ≈ graph_value(live, :mu, v)
         saved = brm_fitted_state(free)
-        @test value(RKBRMI(model(rows), saved), :mu, v) ≈ value(live, :mu, v)
+        @test graph_value(RKBRMI(model(rows), saved), :mu, v) ≈ graph_value(live, :mu, v)
     end
 end
 
@@ -326,9 +320,9 @@ end
     u = point(fit)
     for I in (1:6, [1])
         rows = take(fit_rows, I)
-        expected = value(reprocess(plain, rows), :mu, u)
-        @test value(reprocess(fit, allowed(rows)), :mu, u) ≈ expected
-        @test value(RKBRMI(model(allowed(rows)), state), :mu, u) ≈ expected
+        expected = graph_value(reprocess(plain, rows), :mu, u)
+        @test graph_value(reprocess(fit, allowed(rows)), :mu, u) ≈ expected
+        @test graph_value(RKBRMI(model(allowed(rows)), state), :mu, u) ≈ expected
     end
 end
 
@@ -359,10 +353,10 @@ end
     rows = merge(take(fit_rows, [1]), (; records))
     replay = RKBRMI(model(rows), state; resample_groups=(:unit,))
     @test replay.model.layout.total == fit.model.layout.total
-    @test value(replay, :mu, u) ≈ value(fit, :mu, u)[[1]]
+    @test graph_value(replay, :mu, u) ≈ graph_value(fit, :mu, u)[[1]]
     # A replay is asked about its groups by the fit's names too.
     kept = RKBRMI(model(rows), state)
-    @test value(reprocess(kept, rows; resample_groups=(:unit,)), :mu, u) ≈ value(fit, :mu, u)[[1]]
+    @test graph_value(reprocess(kept, rows; resample_groups=(:unit,)), :mu, u) ≈ graph_value(fit, :mu, u)[[1]]
     @test rk_design_binder(kept; resample_groups=(:unit,)) isa Any
     # The state of another model is named as such, before its levels are read.
     other = @brm begin
@@ -395,7 +389,7 @@ end
     @test delete!(state.fits, (:observed_levels, :c)) === state.fits
     u = point(fit)
     # Rows that hold every level replay as before. Others could lose a coefficient.
-    @test value(RKBRMI(models.categorical(take(fit_rows, 1:3)), state), :mu, u) ≈
-        value(fit, :mu, u)[1:3]
+    @test graph_value(RKBRMI(models.categorical(take(fit_rows, 1:3)), state), :mu, u) ≈
+        graph_value(fit, :mu, u)[1:3]
     @test_throws "changes the fitted RK program" RKBRMI(models.categorical(take(fit_rows, [1])), state)
 end

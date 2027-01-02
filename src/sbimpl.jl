@@ -7979,8 +7979,10 @@ _sb_term_cfg(term_overrides, t, slot) = begin
 end
 
 _sb_term_prior_input(name::Symbol) = Symbol(:brm_prior_input_, name)
-_sb_prior_references(value) = sort!(collect(
-    _brm_operation_references!(Set{Symbol}(), value)))
+# The model values a term's prior reads. An open bound, `Inf` or `nothing`, is a
+# Julia value and no input of the submodel.
+_sb_prior_references(value) = sort!(collect(Iterators.filter(!_brm_is_literal_name,
+    _brm_operation_references!(Set{Symbol}(), value))))
 _sb_bind_prior_references(value, refs) = value
 _sb_bind_prior_references(value::Symbol, refs) =
     value in refs ? _sb_term_prior_input(value) : value

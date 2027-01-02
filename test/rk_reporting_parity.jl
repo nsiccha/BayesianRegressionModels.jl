@@ -271,26 +271,26 @@ end
 # A truncation is stated once, and the support has its bounds however they are
 # written. An open side is no bound.
 @testset "the bounds of a truncated prior" begin
-    declared(law) = @eval @brm begin
+    declared(law) = brm(quote
         sigma ~ $law
         mu ~ 1 + x
         y .~ Normal.(mu, sigma)
-    end
-    effect_prior(law) = @eval @brm begin
+    end; mod=@__MODULE__)
+    effect_prior(law) = brm(quote
         mu ~ 1 + x
         effect(mu, x) ~ $law
         y .~ Normal.(mu, 1.0)
-    end
-    deviation(law) = @eval @brm begin
+    end; mod=@__MODULE__)
+    deviation(law) = brm(quote
         mu ~ 1 + x + (1 | g)
         sd(mu, g) ~ $law
         y .~ Normal.(mu, 1.0)
-    end
-    length_scale_prior(law) = @eval @brm begin
+    end; mod=@__MODULE__)
+    length_scale_prior(law) = brm(quote
         mu ~ 1 + hsgp(x; k=3)
         length_scale(mu, hsgp(x)) ~ $law
         y .~ Normal.(mu, 1.0)
-    end
+    end; mod=@__MODULE__)
     support(d, id) = only(p.support for p in d.priors if p.id == id)
     truncations(d) = count(contains(raw"\mathbf1\{"), d.equations)
 
@@ -333,5 +333,26 @@ end
         @test report.complete
         @test truncations(report) == 1
         @test support(report, id) == support(stan, id) == bounds
+    end
+
+    # An open side of a term's prior is no bound either, and no input of its submodel.
+    term_prior(term, address, law) = brm(TERM_DATA, quote
+        mu ~ 1 + $term
+        $address ~ $law
+        y .~ Normal.(mu, 1.0)
+    end; mod=@__MODULE__)
+    @testset "open side: $address" for (term, address) in (
+            (:(hsgp(x; k=3)), :(length_scale(mu, hsgp(x)))),
+            (:(hsgp(x; k=3)), :(sd(mu, hsgp(x)))),
+            (:(hsgp(x, z; k=(3, 3), iso=false)), :(length_scale(mu, hsgp(x, z)))),
+            (:(gp(x)), :(length_scale(mu, gp(x)))))
+        program(law) = StanBlocks.stan_code(SBBRMI(term_prior(term, address, law); mod=@__MODULE__))
+        # A positional bound is emitted as a real number, a keyword one as written.
+        for (open, one_sided) in (
+                :(truncated(LogNormal(0, 1), nothing, 3)) => :(truncated(LogNormal(0, 1); upper=3.0)),
+                :(truncated(Normal(0, 1), -Inf, 3)) => :(truncated(Normal(0, 1); upper=3.0)),
+                :(truncated(Normal(0, 1); lower=0.5, upper=Inf)) => :(truncated(Normal(0, 1); lower=0.5)))
+            @test program(open) == program(one_sided)
+        end
     end
 end

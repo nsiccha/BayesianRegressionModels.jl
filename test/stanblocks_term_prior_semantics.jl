@@ -542,13 +542,13 @@ end
 cut_scale_prior(a) = Normal(a, 1)
 BayesianRegressionModels.brm_distribution_type(::typeof(cut_scale_prior)) = Normal
 BayesianRegressionModels._sb_stan_dist_name(::typeof(cut_scale_prior)) = :cut_scale
-group(prior) = @eval @brm begin
+group(prior) = brm(quote
     m ~ Normal(0, 1)
     y .~ Normal.(mu, 1)
     mu ~ 0 + (1 | g)
     sd(mu, g) ~ $prior
-end
-build(builder, data) = SBBRMI(Base.invokelatest(builder, data); mod=@__MODULE__)
+end; mod=@__MODULE__)
+build(builder, data) = SBBRMI(builder(data); mod=@__MODULE__)
 end
 
 @testset "a scale prior cut at zero is the same prior with and without a response" begin
@@ -576,13 +576,13 @@ end
     # mass that only the first bound cuts off (StanBlocks 0.2.167).
     @testset "different lower bounds, $law" for (law, expected) in (
             (:(truncated(Normal(m, 1); upper=2)), 2), (:(truncated(Normal(m0, 1); upper=2)), 0))
-        builder = @eval CutScale @brm begin
+        builder = brm(quote
             m ~ Normal(0, 1)
             y .~ Normal.(mu, 1)
             mu ~ 0 + (1 + x | g)
             sd(mu, g, Intercept) ~ $law
             sd(mu, g, x) ~ truncated(Normal(0, 1); lower=0.2)
-        end
+        end; mod=CutScale)
         two = merge(data, (; x=cos.(1:12)))
         for d in (two, merge(two, (; y=fitted_data.y)))
             sb = CutScale.build(builder, d)
@@ -607,12 +607,12 @@ end
 @testset "the one standard deviation of a term, cut at zero, $term" for term in (:(gp(x)), :(hsgp(x)))
     data = (; x=[0.1, 0.4, 0.7, 1.0], u=2.0)
     fitted_data = merge(data, (; y=[0.1, 0.2, 0.3, 0.4]))
-    built(prior, d) = CutScale.build(@eval(CutScale, @brm begin
+    built(prior, d) = CutScale.build(brm(quote
         m ~ Normal(0, 1)
         mu ~ 1 + $term
         sd(mu, $term) ~ $prior
         y .~ Normal.(mu, 1)
-    end), d)
+    end; mod=CutScale), d)
     sampled(sb) = Set(k for (k, v) in pairs(BRM._traced_output_kinds(sb)) if v === :parameter)
     entry(names) = only(findall(endswith("_sigma"), names))
     # A bound that is data is cut at zero as well.
@@ -660,12 +660,12 @@ end
 @testset "a length scale per axis, cut at zero, $term" for term in (:(gp(x, z; iso=false)), :(hsgp(x, z; k=(3, 3), iso=false)))
     data = (; x=[0.1, 0.4, 0.7, 1.0], z=[0.9, 0.2, 0.5, 0.3], u=2.0)
     fitted_data = merge(data, (; y=[0.1, 0.2, 0.3, 0.4]))
-    built(prior, d) = CutScale.build(@eval(CutScale, @brm begin
+    built(prior, d) = CutScale.build(brm(quote
         m ~ Normal(0, 1)
         mu ~ 1 + $term
         length_scale(mu, $(Expr(:call, filter(arg -> !Meta.isexpr(arg, :parameters), term.args)...))) ~ $prior
         y .~ Normal.(mu, 1)
-    end), d)
+    end; mod=CutScale), d)
     scales(names) = findall(name -> occursin(r"_rho\.\d+$", name), names)
     for prior in (:(truncated(Normal(m, 1); upper=2)), :(truncated(Normal(m, 1); upper=u)))
         fitted = instantiate_term_semantics(built(prior, fitted_data))

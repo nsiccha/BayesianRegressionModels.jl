@@ -85,12 +85,12 @@ function check_gather(rk, link, us)
     for u in us
         eta = u[1] .+ u[2] .* data.x
         p = link === :probit ? cdf.(Normal(), eta) : -expm1.(-exp.(eta))
-        @test Base.invokelatest(probability, u) ≈ p
+        @test probability(u) ≈ p
         binary = sum(zip(data.y, eta[data.rows])) do (y, t)
             lp, lq, _, _ = log_tails(Val(link), t)
             y == 0 ? lq : lp
         end
-        @test Base.invokelatest(likelihood, u) ≈ binary + sum(logpdf.(Normal.(p, 1), data.z))
+        @test likelihood(u) ≈ binary + sum(logpdf.(Normal.(p, 1), data.z))
     end
     @test occursin("gather_lp", string(cpp_source(rk; want=:sampler, name=:gather_lp)))
     check_model(rk; values=(:p,), us)
