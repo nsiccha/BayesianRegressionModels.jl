@@ -5371,6 +5371,11 @@ _rk_with_legacy_smooth(f) = task_local_storage(_RK_LEGACY_SMOOTH_PROGRAM, true) 
     _rk_with_noncentred_bodies(f)
 end
 
+# A stored model can have clamped the reference row as well as the data.
+# Keep that choice on the planned term, including inside component calls,
+# so later emissions of the same plan still evaluate the fitted model.
+const _RK_LEGACY_CLAMPED_ANCHOR = gensym(:legacy_clamped_anchor)
+
 # A member of a component repeated over records names every smooth term as
 # SBBRMI names its carrier: for its axes, and for its predictor as well where
 # the axes repeat, also where the predictor is that one term. The member's
@@ -6053,6 +6058,10 @@ function _rk_plan_hsgp_term!(prepared::_BRMPreparedTerm{typeof(hsgp)},
         extrapolate=get(state, :extrapolate, :error),
         at=at === nothing ? nothing : at.source,
         multiply=multiply === nothing ? nothing : multiply.source)
+    if clamped && common.anchor !== nothing &&
+            get(task_local_storage(), _RK_LEGACY_CLAMPED_ANCHOR, false)
+        common = merge(common, (; clamp_anchor=true))
+    end
     # The basis sizes and the numeric settings are inputs of the program, never
     # numbers it spells (user principle `0ikeidi`): `modes` holds each axis's
     # basis count, `settings` each axis's boundary factor `c`, then a fixed

@@ -12,6 +12,16 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.208
+
+- RKBRMI now evaluates the reference row of `hsgp(t; anchor=x0, extrapolate=:clamp)`
+  at `x0`, matching SBBRMI even when every observation lies on one side of it.
+  Prediction rows still clamp to the fitted data range. Previously the nearest
+  endpoint also replaced the anchor, shifting the whole curve for each draw.
+  Stored RK fitted states retain the zero point of the program that produced
+  them. Refit affected RK models to use the corrected anchor. For draws from
+  Stan, rebuild the RK model and recompute the affected predictions.
+
 ## 0.3.207
 
 - RKBRMI: `brm_output(rk, :trend; submodel=(:blocks, :left))` says where the graph holds a

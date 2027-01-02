@@ -1367,12 +1367,22 @@ Base.@nospecializeinfer function _rk_fitted_replay_plan(@nospecialize(template::
     extend = completions === :centered ? nothing : (completions, nothing)
     planning = _RKFrozenPlanning(rebound, state.constants, extend,
         something(inactive, ()))
-    replan() = _brm_with_frozen_replay(planning, frozen)
+    # Keep the zero point of the stored fit. The earlier per-axis graph
+    # also substituted the anchor into an already clamped row. This selects
+    # a candidate only: the whole program must still match below.
+    older_smooth = _rk_older_smooth_program(state.program)
+    clamp_anchor = older_smooth || any(state.program) do line
+        startswith(line, "definition: ") && occursin("(at_anchor, anchor_omega2)", line) &&
+            occursin("clamp.(transpose(anchor), transpose(lower), transpose(upper))", line)
+    end
+    replan() = task_local_storage(_RK_LEGACY_CLAMPED_ANCHOR, clamp_anchor) do
+        _brm_with_frozen_replay(planning, frozen)
+    end
     # A state of the smooth-term spelling through 0.2.440 is planned in that
     # spelling first: its plan names the terms as the state's fits do
     # (src/rk_smooth_replay.jl).
     older_plan = ids = nothing
-    if _rk_older_smooth_program(state.program)
+    if older_smooth
         older_plan, ids = _rk_recording_smooth_ids(() -> _rk_with_legacy_smooth(replan))
         plan, _ = _rk_with_older_smooth_ids(replan, ids)
     else

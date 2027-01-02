@@ -118,6 +118,57 @@ end
     @test isequal(data, before)
 end
 
+@stestset "Clamping HSGP rows leaves an outside anchor in place" begin
+    fitted = @brm begin
+        location ~ 0 + hsgp(t; k=3, extrapolate=:clamp, anchor=0.0)
+        y .~ Normal.(location, 1.0)
+    end
+    grouped = @brm begin
+        location ~ 0 + hsgp(t; k=3, by=g, domain=(-5.0, 1.0), extrapolate=:clamp, anchor=0.0)
+        y .~ Normal.(location, 1.0)
+    end
+    # Zero is below the first range and above the second. In both, the
+    # nearest observation is the first row. Zero weights hide the shift.
+    data = RK_HSGP_OPTION_DATA
+    negative = (; data..., t=-data.t, g=["a", "b", "a", "b"])
+    for (label, builder, frame) in (("below", fitted, data), ("above", grouped, negative))
+        m = builder(frame)
+        rk, problem = consumer_problem(m)
+        sb = SBBRMI(m; mod=@__MODULE__, total_groups=())
+        stan = build_stan(sb, "hsgp-clamp-anchor-" * label).model
+        transport = brm_coordinate_transport(rk, sb, BridgeStan.param_unc_names(stan))
+        n = length(transport)
+        points = (fill(0.13, n), [0.25 * sin(1.7 * i) for i in 1:n])
+        report = brm_backend_agreement(transport, problem, stan, points;
+            value_rtol=1e-10, gradient_rtol=1e-9)
+        @test report.n_compared == length(points)
+        @test report.agree
+        indices = brm_output_coordinates(brm_descriptor(sb), :location,
+            BridgeStan.param_names(stan; include_tp=true))
+        curves(backend) = rk_draw_values(backend, hcat(points...), (:location,)).location
+        values = curves(rk)
+        for (u, curve) in zip(points, values)
+            v = brm_rk_point_to_stan(transport, u)
+            @test curve ≈ BridgeStan.param_constrain(stan, v; include_tp=true)[indices]
+            @test !iszero(first(curve))
+        end
+        # Replay still clamps both ends, even when a query equals the anchor.
+        grid = (; frame..., t=[0.0, frame.t[2], frame.t[3], 10 * last(frame.t)])
+        state = brm_fitted_state(rk)
+        @test all(isapprox.(curves(reprocess(rk, grid)), values))
+        @test all(isapprox.(curves(RKBRMI(builder(grid), state)), values))
+
+        # Before the correction only the emitted anchor expression differed.
+        # Reopening and re-exporting that program must keep its old zero point.
+        old = [replace(s, "transpose(anchor)" =>
+            "clamp.(transpose(anchor), transpose(lower), transpose(upper))") for s in state.program]
+        @test old != state.program
+        restored = RKBRMI(builder(grid), BRM._rk_with_fitted_program(state, old))
+        @test all(iszero ∘ first, curves(restored))
+        @test brm_fitted_state(restored).program == old
+    end
+end
+
 @stestset "HSGP floor at or above the explicit upper bound is refused" begin
     # `t` spans [0.5, 3.5]: a k=3 basis has L = 1.5 * 1.75 = 2.625 and a
     # floor of about 2.54.

@@ -73,6 +73,7 @@ function _rk_hsgp_variant(term)
         # The observed range is fitted; a model-derived axis has none.
         clamped=fitted && _rk_hsgp_clamped(options),
         anchored=get(options, :anchor, nothing) !== nothing,
+        clamp_anchor=fitted && get(options, :clamp_anchor, false),
         orthogonal=periodic ? nothing : _rk_hsgp_orthogonal(options),
         by_level=!periodic && _rk_hsgp_level_projected(options),
         latent=!periodic && options.latent,
@@ -632,8 +633,10 @@ function _rk_ast_hsgp_row_basis_body!(definitions, taken, body, v)
     steps = Pair{Symbol,Any}[]
     value = :eigenfunctions
     if v.anchored
-        anchor = v.clamped ? :(clamp.(transpose(anchor), transpose(lower), transpose(upper))) :
-            :(transpose(anchor))
+        # Only the rows of X extrapolate. The interval already contains
+        # the anchor. Only a replay of an older fit clamps it too.
+        anchor = v.clamp_anchor ?
+            :(clamp.(transpose(anchor), transpose(lower), transpose(upper))) : :(transpose(anchor))
         push!(body.args, :((at_anchor, anchor_omega2) = $raw($anchor, $(settings...))))
         push!(steps, :shifted => :($value .- at_anchor))
         value = :shifted
