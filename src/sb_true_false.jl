@@ -86,13 +86,14 @@ const _SB_FLAG_COUNTS = (findall, findfirst, findlast, sum, count, length, size,
     eachindex, firstindex, lastindex, argmax, argmin, sortperm, cumsum, mean, var, std, dot,
     Base.Colon(), range, _brm_julia_product)
 # What a call holds for the `flags` of its arguments. For a function that is not named
-# above, Julia's inference tells, also for one that the model's author wrote.
-function _sb_call_flags(@nospecialize(f), dotted::Bool, flags, names=())
+# above, Julia's inference tells, also for one that the model's author wrote, by the
+# `kinds` of its arguments (`_sb_kinds`).
+function _sb_call_flags(@nospecialize(f), dotted::Bool, flags, names=(), kinds=nothing)
     f in _SB_FLAG_TESTS && return dotted ? _SBFlagRead : Bool
     all(isnothing, flags) && !_sb_is_authors(f) && return nothing
     !dotted && f in _SB_FLAG_COUNTS && return nothing
     _SBStanResult in flags && return all(T -> isnothing(T) || T === _SBStanResult, flags) ? _SBStanResult : Any
-    _sb_is_authors(f) && return _sb_authors_flags(f, dotted, flags, names)
+    _sb_is_authors(f) && return _sb_authors_flags(f, dotted, flags, names, kinds)
     if f === ifelse && length(flags) == 3
         held = _sb_same_flags(flags[2:3])
         # `ifelse.(mask, true, false)` has the entries of `mask`.
@@ -113,49 +114,52 @@ function _sb_call_flags(@nospecialize(f), dotted::Bool, flags, names=())
     only(results) === Bool && !all(==(Bool), flags) ? _SBFlagRead : only(results)
 end
 # A function that the model's author wrote in Julia can make true/false values from
-# numbers. Its inferred result tells, for numbers, vectors and matrices where its
-# signature leaves the arguments open. One that only Stan has gives what Stan gives.
+# numbers. Its inferred result tells, for the types that its arguments can have. One that
+# only Stan has gives what Stan gives.
 _sb_is_authors(@nospecialize(f)) = f isa Function && !_brm_is_julia_library(f) && !(f isa _BRMJuliaCall) &&
     !(nameof(Base.moduleroot(parentmodule(f))) in (:BayesianRegressionModels, :StanBlocks))
-# `flags` has the arguments, and after them the keywords, `names`.
-function _sb_authors_flags(@nospecialize(f), dotted, flags, names=())
+# The types of a model's value in Julia where BRM does not know its one type: a number, a
+# vector, a matrix, or a list of vectors.
+const _SB_KINDS = Any[Float64, Int, Vector{Float64}, Vector{Int}, Matrix{Float64}, Matrix{Int}, Vector{Vector{Float64}}]
+const _SB_NUMBER_KINDS = Any[Float64, Int]
+# For how many combinations of argument types BRM asks Julia about one call: as an index,
+# and for the type of an argument.
+const _SB_MOST_TRIALS = 256
+const _SB_MOST_ARGUMENT_TRIALS = 16
+# The number of combinations, or one more than `most` of them.
+_sb_count_trials(kinds, most) = foldl((count, types) -> min(count * length(types), most + 1), kinds; init=1)
+# A call that throws, or gives nothing for no entries, tells nothing.
+_sb_tells_nothing(@nospecialize(T)) = T <: Union{Nothing,AbstractArray{Union{}}}
+# `flags` and `kinds` have the arguments, and after them the keywords, `names`.
+function _sb_authors_flags(@nospecialize(f), dotted, flags, names=(), kinds=nothing)
     isempty(methods(f)) && return all(isnothing, flags) ? nothing : _SBStanResult
     dotted && any(T -> T === Any || !isnothing(T) && !(T <: Union{Bool,AbstractArray{Bool}}), flags) && return Any
     n = length(flags) - length(names)
     result(types) = isempty(names) ? Base.promote_op(f, types...) :
         Base.promote_op(Core.kwcall, NamedTuple{Tuple(names),Tuple{types[n+1:end]...}}, typeof(f), types[1:n]...)
-    open = Any[isnothing(T) ? Any : dotted ? Bool : T for T in flags]
-    # The methods that the call can reach.
-    left = Set{Method}(methods(f, Tuple{open[1:n]...}))
-    isempty(left) && return Any
+    tried = map(enumerate(flags)) do (i, T)
+        known = isnothing(kinds) ? _SB_KINDS : kinds[i]
+        known = length(known) == 1 || isnothing(T) ? copy(known) : Any[T]
+        dotted ? unique(Any[_sb_entry_kind(K) for K in known]) : known
+    end
+    open = Any[length(types) == 1 ? only(types) : Any for types in tried]
+    # The methods that the call can reach. Stan also takes whole numbers for real ones,
+    # where Julia can have no method.
+    reached = methods(f, Tuple{open[1:n]...})
+    isempty(reached) && return isnothing(kinds) ? Any : _sb_authors_flags(f, dotted, flags, names)
     held = _sb_type_flags(result(open))
     if held === Any
-        found = Set{Any}()
-        for number in (Float64, Int)
-            tried = dotted ? (number,) : (number, Vector{number}, Matrix{number})
-            length(tried)^count(isnothing, flags) <= 256 || continue
-            for types in Iterators.product((isnothing(T) ? tried : (dotted ? Bool : T,) for T in flags)...)
-                T = result(types)
-                # It throws, or gives nothing for no entries: this trial tells nothing.
-                T <: Nothing && continue
-                push!(found, _sb_type_flags(T))
-                setdiff!(left, methods(f, Tuple{types[1:n]...}))
-            end
+        # Inference needs the types of the arguments that are still open. One method can give
+        # true/false values for some of them and positions for others, so each argument takes
+        # each of its types beside each of the others'.
+        for method in reached, i in 1:n
+            length(tried[i]) == 1 || _sb_add_declared_kind!(tried[i], method, i)
         end
-        # The others by their own signatures, such as one for a list of vectors, or for a
-        # vector of `Float64` and an `Int`.
-        for method in left
-            signature = Base.unwrap_unionall(method.sig).parameters[2:end]
-            length(signature) == n && !any(Base.isvarargtype, signature) || return Any
-            own = Any[typeintersect(T, Base.rewrap_unionall(S, method.sig)) for (T, S) in zip(open, signature)]
-            tried = map(own) do T
-                fit = filter(S -> S <: T, Any[Float64, Int, Vector{Float64}, Vector{Int}])
-                isempty(fit) ? Any[T] : fit
-            end
-            given = prod(length, tried; init=1) > 256 ? Any[] :
-                Any[result(Any[types...; open[n+1:end]]) for types in Iterators.product(tried...)]
-            all(T -> T <: Nothing, given) && (given = Any[result(Any[own; open[n+1:end]])])
-            foreach(T -> T <: Nothing || push!(found, _sb_type_flags(T)), given)
+        _sb_count_trials(tried, _SB_MOST_TRIALS) <= _SB_MOST_TRIALS || return Any
+        found = Set{Any}()
+        for types in Iterators.product(tried...)
+            T = result(types)
+            _sb_tells_nothing(T) || push!(found, _sb_type_flags(T))
         end
         held = length(found) == 1 ? only(found) :
             Vector{Bool} in found && all(T -> _sb_holds_flags(T) && T <: Union{Bool,AbstractArray{Bool}}, found) ?
@@ -163,6 +167,16 @@ function _sb_authors_flags(@nospecialize(f), dotted, flags, names=())
     end
     # Dotted, an array for each entry is a list of them.
     dotted && !isnothing(held) ? (held === Bool ? _SBFlagRead : Any) : held
+end
+# What a dotted call gives its function of an argument.
+_sb_entry_kind(@nospecialize(T)) = T <: Union{AbstractArray,Ref,Tuple} ? eltype(T) : T
+# The type that `method` declares for its argument `i`, such as a text, where none of
+# `types` is one. An argument without true/false values is none of a true/false type.
+function _sb_add_declared_kind!(types, method, i)
+    signature = Base.unwrap_unionall(method.sig).parameters[2:end]
+    T = Base.rewrap_unionall(Base.unwrapva(signature[min(i, end)]), method.sig)
+    any(K -> K <: T, types) || T <: Union{Bool,AbstractArray{Bool}} || push!(types, T)
+    types
 end
 function _sb_type_flags(@nospecialize(T))
     # `findfirst` gives a position or nothing.
@@ -197,6 +211,8 @@ struct _SBFlagNames
     # By the call of a component, what each field that is read of it holds.
     returned::_BRMDeclarationTable{Dict{Symbol,Any}}
     blocks::_BRMDeclarationTable{Any}
+    # The types that each definition can have (`_sb_kinds`).
+    kinds::_BRMDeclarationTable{Any}
     declared::Dict{Symbol,Any}
     writers::Dict{Symbol,Any}
 end
@@ -208,7 +224,8 @@ function _sb_enter_flag_names!(entries)
     _brm_enter_task_local!(_SB_FLAG_NAMES, _SBFlagNames(
         isnothing(outer) ? _BRMDeclarationTable{Any}() : outer.held,
         isnothing(outer) ? _BRMDeclarationTable{Dict{Symbol,Any}}() : outer.returned,
-        isnothing(outer) ? _BRMDeclarationTable{Any}() : outer.blocks, declarations, writers))
+        isnothing(outer) ? _BRMDeclarationTable{Any}() : outer.blocks,
+        isnothing(outer) ? _BRMDeclarationTable{Any}() : outer.kinds, declarations, writers))
 end
 _sb_leave_flag_names!(previous) = _brm_leave_task_local!(_SB_FLAG_NAMES, previous)
 # The build has rewritten the model's statements.
@@ -310,9 +327,9 @@ function _sb_flags(@nospecialize(x::ExprColumn))
     f isa BRMComponent && return _sb_result_flags(x)
     dotted = f isa _BRMBroadcastCall || _brm_is_dotted(x)
     f = f isa _BRMBroadcastCall ? f.f : _sb_cell_function(f)
-    keywords = getkwargs(x)
-    _sb_is_authors(f) && !isempty(keywords) || return _sb_call_flags(f, dotted, map(_sb_flags, args))
-    _sb_call_flags(f, dotted, Any[map(_sb_flags, args)..., map(_sb_flags, values(keywords))...], keys(keywords))
+    _sb_is_authors(f) || return _sb_call_flags(f, dotted, map(_sb_flags, args))
+    given = Any[args..., values(getkwargs(x))...]
+    _sb_call_flags(f, dotted, map(_sb_flags, given), keys(getkwargs(x)), map(_sb_kinds, given))
 end
 _sb_index_reads(@nospecialize(_x)) = nothing
 _sb_index_reads(::Integer) = :one
@@ -320,6 +337,63 @@ _sb_index_reads(::Union{Colon,AbstractVector}) = :many
 _sb_index_reads(x::NamedColumn) = parent(x) isa DataColumn ?
     (parent(parent(x)) isa AbstractArray ? :many : :one) : nothing
 _sb_index_reads(@nospecialize(x::ExprColumn)) = getf(x) === Base.Colon() || getf(x) === findall ? :many : nothing
+
+# The types that a value can have in Julia: its one type for data and for a number, text or
+# function that the model writes out, and `_SB_KINDS` where BRM cannot tell. `Any` alone
+# stands for a value of another sort, such as a tuple: only what Julia infers for every
+# type counts then.
+_sb_kinds(@nospecialize(x)) = Any[x isa Union{Number,AbstractString,AbstractChar,Symbol,Function,Type,
+    AbstractArray{<:Union{Number,AbstractString,Symbol}}} ? typeof(x) : Any]
+_sb_kinds(x::QuoteNode) = _sb_kinds(x.value)
+# A response that new data leaves out has a type of BRM's own.
+_sb_data_kinds(@nospecialize(x)) = Any[x isa AbstractVector && parentmodule(typeof(x)) === @__MODULE__() ?
+    Vector{eltype(x)} : typeof(x)]
+_sb_kinds(@nospecialize(_x::AbstractColumn)) = _SB_KINDS
+function _sb_kinds(x::NamedColumn)
+    names = _sb_flag_names()
+    held() = _sb_source_kinds(parent(x), x)
+    isnothing(names) ? held() : get!(held, names.kinds, x)
+end
+_sb_source_kinds(@nospecialize(_x), column) =
+    _brm_quiet_operand_shape(column) === () ? _SB_NUMBER_KINDS : _SB_KINDS
+_sb_source_kinds(x::DataColumn, _column) = _sb_data_kinds(parent(x))
+# A component that a cell calls has the names of the cell.
+_sb_source_kinds(x::_BRMComponentInput, column) = !isnothing(x.kinds) ? x.kinds :
+    x.value isa AbstractColumn ? _sb_kinds(x.value) : _SB_KINDS
+function _sb_source_kinds(x::ExprColumn{typeof(assign)}, column)
+    kinds = _sb_kinds(last(getargs(x)))
+    kinds === _SB_KINDS ? invoke(_sb_source_kinds, Tuple{Any,Any}, x, column) : kinds
+end
+function _sb_source_kinds(x::ExprColumn{typeof(~)}, column)
+    target, law = getargs(x, 2)
+    target isa NamedColumn && parent(target) isa DataColumn && return _sb_kinds(target)
+    law isa ExprColumn && getf(law) isa BRMComponent && length(_brm_component_results(getf(law))) > 1 && return Any[Any]
+    invoke(_sb_source_kinds, Tuple{Any,Any}, x, column)
+end
+function _sb_kinds(@nospecialize(x::ExprColumn))
+    f, args = getf(x), getargs(x)
+    isempty(getkwargs(x)) || return _SB_KINDS
+    f === getproperty && return _sb_field_kinds(_sb_kinds(first(args)), last(args))
+    dotted = f isa _BRMBroadcastCall || _brm_is_dotted(x)
+    _sb_call_kinds(f isa _BRMBroadcastCall ? f.f : _sb_cell_function(f), dotted, () -> map(_sb_kinds, args))
+end
+_sb_field_kinds(kinds, field::QuoteNode) = _sb_field_kinds(kinds, field.value)
+_sb_field_kinds(kinds, @nospecialize(field)) = length(kinds) == 1 && only(kinds) <: NamedTuple &&
+    isconcretetype(only(kinds)) && hasfield(only(kinds), field) ? Any[fieldtype(only(kinds), field)] : _SB_KINDS
+# Julia's inference tells the types of a call from those of its arguments.
+function _sb_call_kinds(@nospecialize(f), dotted, arguments)
+    f === Ref || f isa Function && (_brm_is_julia_library(f) || _sb_is_authors(f)) || return _SB_KINDS
+    kinds = arguments()
+    f === Ref && length(kinds) == 1 && return Any[Ref{K} for K in only(kinds)]
+    _sb_count_trials(kinds, _SB_MOST_ARGUMENT_TRIALS) <= _SB_MOST_ARGUMENT_TRIALS || return _SB_KINDS
+    results = unique(Any[dotted ? Base.promote_op(broadcast, typeof(f), types...) : Base.promote_op(f, types...)
+        for types in Iterators.product(kinds...)])
+    filter!(!_sb_tells_nothing, results)
+    !isempty(results) && all(isconcretetype, results) ? results : _SB_KINDS
+end
+# One cell's part of a plate's input: a row of a matrix.
+_sb_part_kinds(kinds) = kinds === _SB_KINDS ? kinds : unique(Any[_sb_part_kind(T) for T in kinds])
+_sb_part_kind(@nospecialize(T)) = T <: AbstractMatrix ? Vector{eltype(T)} : T <: AbstractArray ? eltype(T) : T
 
 # ---- Cells: the same for source, where `scope.flags` has the names.
 _sb_flags(@nospecialize(_x), _scope) = nothing
@@ -377,14 +451,43 @@ function _sb_cell_call_flags(@nospecialize(f), dotted, args, scope)
     given = filter(!is_keywords, args)
     flags(values) = Any[_sb_flags(value, scope) for value in values]
     _sb_is_authors(f) || return _sb_call_flags(f, dotted, flags(given))
+    kinds(values) = Any[_sb_kinds(value, scope) for value in values]
     keywords = reduce(vcat, (Meta.isexpr(arg, :parameters) ? arg.args : Any[arg] for arg in filter(is_keywords, args)); init=Any[])
     # `f(xs...)`: BRM does not know the arguments.
     any(arg -> Meta.isexpr(arg, :...), given) && return Any
     all(arg -> arg isa Symbol || Meta.isexpr(arg, :kw, 2), keywords) || return Any
     named(arg) = arg isa Symbol ? arg => arg : arg.args[1] => arg.args[2]
     pairs = map(named, keywords)
-    _sb_call_flags(f, dotted, flags(Any[given; last.(pairs)]), Tuple(first.(pairs)))
+    values = Any[given; last.(pairs)]
+    _sb_call_flags(f, dotted, flags(values), Tuple(first.(pairs)), kinds(values))
 end
+# The types that a value of the cell can have. `scope.kinds` has those of the names that
+# the cell gives or takes by cell, and the others are the model's.
+_sb_kinds(@nospecialize(x), _scope) = _sb_kinds(x)
+function _sb_kinds(x::Symbol, scope::_SBCellScope)
+    x in (:(:), :Colon) && return Any[Colon]
+    kinds = haskey(scope.kinds, x) ? scope.kinds[x] : _sb_name_kinds(x, scope.data)
+    kinds === _SB_KINDS && get(scope.single, x, false) ? _SB_NUMBER_KINDS : kinds
+end
+function _sb_kinds(x::Expr, scope::_SBCellScope)
+    each(values) = () -> Any[_sb_kinds(value === :end ? 1 : value, scope) for value in values]
+    x.head === :brm_plate_index && return Any[Int]
+    x.head === :tuple && return Any[Any]
+    x.head === :ref && return _sb_call_kinds(getindex, false, each(x.args))
+    x.head === :. && length(x.args) == 2 && x.args[2] isa QuoteNode &&
+        return _sb_field_kinds(_sb_kinds(x.args[1], scope), x.args[2])
+    _brm_is_broadcast_call(x) &&
+        return _sb_call_kinds(_sb_flags_function(first(x.args), scope), true, each(x.args[2].args))
+    x.head === :call && !any(arg -> Meta.isexpr(arg, (:parameters, :kw, :...)), x.args) || return _SB_KINDS
+    head = first(x.args)
+    dotted = head isa Symbol && startswith(string(head), '.') && !startswith(string(head), "..")
+    f = _sb_flags_function(dotted ? Symbol(string(head)[2:end]) : head, scope)
+    written = _brmd_written_read(f, x.args[2:end]...)
+    isnothing(written) ? _sb_call_kinds(f, dotted, each(x.args[2:end])) : _sb_kinds(written, scope)
+end
+# What a component that a cell calls reads of it, where the component can ask.
+_sb_argument_kinds(component, call, scope) = !_sb_makes_flags(component) ? Dict{Symbol,Any}() :
+    Dict{Symbol,Any}(name => _sb_kinds(name, scope) for name in _brm_cell_value_refs!(Set{Symbol}(), call))
 # An argument that the model gives a component is lowered before the cell reads it.
 _sb_flags_function(@nospecialize(head), scope) =
     head isa Function ? head : _sb_cell_function(_sb_cell_binding(scope, head))
@@ -444,7 +547,7 @@ function _sb_follow_block(@nospecialize(x::ExprColumn{typeof(~)}))
 end
 # The names the statements read from the model, and one cell's part of each input.
 function _sb_block_scope(body::_BRMInlineBody, inputs)
-    flags, captures = Dict{Symbol,Any}(), Dict{Symbol,Any}()
+    flags, captures, kinds = Dict{Symbol,Any}(), Dict{Symbol,Any}(), Dict{Symbol,Any}()
     integers, vectors = Set{Symbol}(), Set{Symbol}()
     for key in _brm_operation_references!(Set{Symbol}(), body)
         held = _sb_named_flags(key)
@@ -458,17 +561,18 @@ function _sb_block_scope(body::_BRMInlineBody, inputs)
     for (param, input) in zip(signature isa Symbol ? (signature,) : signature.args, inputs)
         held = _sb_part_flags(_sb_flags(input))
         isnothing(held) ? delete!(flags, param) : (flags[param] = held)
+        kinds[param] = _sb_part_kinds(_sb_kinds(input))
         input isa NamedColumn && parent(input) isa DataColumn &&
             parent(parent(input)) isa AbstractVector{<:Integer} && push!(integers, param)
     end
     _SBCellScope(_brm_inline_scope(body), integers, Dict{Symbol,Any}(), captures, :flags, Set{Symbol}(),
-        vectors, Set{Symbol}(), Set{Symbol}(), flags, Dict{Symbol,Bool}())
+        vectors, Set{Symbol}(), Set{Symbol}(), flags, Dict{Symbol,Bool}(), kinds)
 end
 # Goes through the statements and gives what the last one holds.
 _sb_follow_flags!(scope, @nospecialize(x)) = _sb_flags(x, scope)
 function _sb_follow_flags!(scope, x::Expr)
     if x.head === :for
-        foreach(((name, held),) -> _sb_name_flags!(scope, name, held), _sb_item_names(x.args[1], scope))
+        _sb_name_items!(scope, x.args[1], scope)
         # `for j in 2:n` gives one position at a time.
         Meta.isexpr(x.args[1], :(=), 2) && Meta.isexpr(x.args[1].args[2], :call) &&
             first(x.args[1].args[2].args) in (:(:), :eachindex) &&
@@ -482,13 +586,17 @@ function _sb_follow_flags!(scope, x::Expr)
         return held
     end
     drawn = isxcall(x, :~)
-    drawn || Meta.isexpr(x, :(=), 2) || return _sb_flags(x, scope)
+    if !(drawn || Meta.isexpr(x, :(=), 2))
+        # The names that a branch gives are not followed.
+        foreach(name -> scope.kinds[name] = _SB_KINDS, _sb_given_names!(Set{Symbol}(), x))
+        return _sb_flags(x, scope)
+    end
     target, value = drawn ? x.args[2:3] : x.args
     # A response keeps what its data hold.
     drawn && isnothing(_brm_component_cell_head(value, scope)) && return _sb_flags(target, scope)
     held = drawn ? _sb_drawn_flags(value, scope) : _sb_flags(value, scope)
     if target isa Symbol
-        _sb_name_flags!(scope, target, held)
+        _sb_name_flags!(scope, target, held, drawn ? _SB_KINDS : _sb_kinds(value, scope))
     elseif Meta.isexpr(target, :ref) && first(target.args) isa Symbol
         array = first(target.args)
         filled = length(target.args) == 2 ? _sb_list_flags(held) : isnothing(held) ? nothing : Any
@@ -503,9 +611,10 @@ end
 function _sb_name_ahead!(scope::_SBCellScope, cell)
     statements = _sb_statement_list(cell)
     ahead = _sb_names_ahead(statements)
+    foreach(name -> scope.kinds[name] = _SB_KINDS, ahead)
     for _ in ahead
         trial = _SBCellScope(scope.mod, copy(scope.integer_params), scope.data, scope.captures, scope.plate,
-            scope.outputs, scope.vectors, Set{Symbol}(), copy(scope.masks), copy(scope.flags), scope.single)
+            scope.outputs, scope.vectors, Set{Symbol}(), copy(scope.masks), copy(scope.flags), scope.single, copy(scope.kinds))
         foreach(statement -> _sb_follow_flags!(trial, statement), statements)
         new = [name for name in ahead if get(trial.flags, name, nothing) !== get(scope.flags, name, nothing)]
         isempty(new) && break
@@ -531,7 +640,8 @@ end
 function _sb_drawn_flags(@nospecialize(law), scope)
     component = _brm_component_cell_head(law, scope)
     isnothing(component) && return nothing
-    call = _brm_component_cell_ir(component, law, scope.mod, scope.captures, scope.outputs, scope.flags)
+    call = _brm_component_cell_ir(component, law, scope.mod, scope.captures, scope.outputs, scope.flags,
+        _sb_argument_kinds(component, law, scope))
     instance = _brm_component_instance(component, call)
     fields = _brm_component_fields(component)
     isnothing(fields) && return _sb_flags(instance, component.result)
@@ -539,16 +649,25 @@ function _sb_drawn_flags(@nospecialize(law), scope)
 end
 # Inside a generator its own names hide what the cell reads from outside.
 function _sb_generator_scope(scope::_SBCellScope, x::Expr)
-    items = reduce(vcat, (_sb_item_names(spec, scope) for spec in x.args[2:end]); init=Pair{Symbol,Any}[])
-    hidden = Set{Symbol}(first.(items))
+    hidden = Set{Symbol}(name for spec in x.args[2:end] for (name, _) in _sb_item_names(spec, scope))
     inner = _SBCellScope(scope.mod, setdiff(scope.integer_params, hidden), scope.data, scope.captures,
         scope.plate, setdiff(scope.outputs, hidden), setdiff(scope.vectors, hidden), scope.written,
-        copy(scope.masks), copy(scope.flags), scope.single)
-    foreach(((name, held),) -> _sb_name_flags!(inner, name, held), items)
+        copy(scope.masks), copy(scope.flags), scope.single, copy(scope.kinds))
+    foreach(spec -> _sb_name_items!(inner, spec, scope), x.args[2:end])
     inner
 end
-# The cell gives `name` a value. It stores a true/false vector as numbers.
-function _sb_name_flags!(scope::_SBCellScope, name::Symbol, @nospecialize(flags))
+# The names that a loop or generator over `spec` gives, in `inner`.
+function _sb_name_items!(inner, @nospecialize(spec), scope)
+    items = _sb_item_names(spec, scope)
+    over = Meta.isexpr(spec, :(=), 2) && spec.args[1] isa Symbol ? _sb_kinds(spec.args[2], scope) : _SB_KINDS
+    kinds = over === _SB_KINDS ? over : unique(Any[eltype(T) for T in over])
+    foreach(((name, held),) -> _sb_name_flags!(inner, name, held, kinds), items)
+    inner
+end
+# The cell gives `name` a value. It stores a true/false vector as numbers. A name that gets
+# values of several types can have any.
+function _sb_name_flags!(scope::_SBCellScope, name::Symbol, @nospecialize(flags), kinds=_SB_KINDS)
+    scope.kinds[name] = get(scope.kinds, name, kinds) == kinds ? kinds : _SB_KINDS
     _sb_is_mask(flags) ? push!(scope.masks, name) : delete!(scope.masks, name)
     isnothing(flags) ? delete!(scope.flags, name) : (scope.flags[name] = flags)
     scope

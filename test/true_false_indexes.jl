@@ -90,6 +90,33 @@ StanBlocks.@deffun begin
         end
         return n
     end
+    by_type(v::vector[n], i::int)::int[n] = begin
+        r::int[n]
+        for j in 1:n
+            r[j] = v[j] > i
+        end
+        return r
+    end
+    by_type(v::int[n], i::int)::int[2] = begin
+        r::int[2]
+        r[1] = 1
+        r[2] = 2
+        return r
+    end
+    by_type_named(v::vector[n]; i::int)::int[n] = begin
+        r::int[n]
+        for j in 1:n
+            r[j] = v[j] > i
+        end
+        return r
+    end
+    above_six(v::vector[n], i::int, j::int, k::int, l::int, m::int)::int[n] = begin
+        r::int[n]
+        for z in 1:n
+            r[z] = v[z] > i + j + k + l + m
+        end
+        return r
+    end
 end
 # In Julia the first two give true/false values, and the others a position.
 above_by(v; c=0.0) = v .> c
@@ -106,10 +133,34 @@ first_of(_) = error("no first entry")
 of_five(v, i, j, k, l) = min(i + j + k + l, length(v))
 has_large(v::Vector{Float64}) = any(>(1.5), v)
 true_only(v::Vector{Float64}) = [entry > 0 for entry in v]
+# One method that gives true/false values for a vector of `Float64` beside an integer, and
+# positions for any other arguments.
+by_type(v, i) = v isa Vector{Float64} && i isa Integer ? v .> i : [1, 2]
+by_type_named(v; i) = by_type(v, i)
+above_six(v, i, j, k, l, m) = v .> i + j + k + l + m
+above_first(vs...) = vs[1] .> vs[2]
 above(v, c) = v .> c
 or_first(v, i) = v[i] > 0 ? i : 1
 @brm function above_sum(v, a)
     out = a * sum(v[above(v, 0.1)])
+    return out
+end
+@brm function by_type_sum(v, a)
+    out = a * sum(v[by_type(v, 1)])
+    return out
+end
+@brm function by_type_cells(v, a)
+    @plate for j in eachindex(v)
+        r[j] = a * sum(v[by_type(v, 1)]) + v[j]
+    end
+    out = sum(r)
+    return out
+end
+@brm function by_type_member(entry, a)
+    @plate for j in eachindex(entry.v)
+        r[j] = a * sum(entry.v[by_type(entry.v, 1)]) + entry.v[j]
+    end
+    out = sum(r) + a * sum(entry.v[by_type(entry.v, 1)])
     return out
 end
 @brm function one_flag(m)
@@ -287,7 +338,7 @@ const TAKEN = (
     cell=[(:cell, m) for m in [SHARED; OF_CELL; CELL_ONLY]],
     in_cells=[(place, m) for place in (:ragged, :axis, :count, :repeated, :named, :renamed) for m in KINDS],
     components=[(place, m) for place in (:called, :called_named, :called_nested, :called_plate) for m in KINDS],
-    arrays=[], sources=[],
+    arrays=[], sources=[], types=[],
     model=[(place, m) for place in (:model, :model_named, :model_called, :member) for m in SHARED[1:8]])
 # Lines of another shape: the statements before `name[i] = value`, and Julia's cells.
 const OTHERS = [
@@ -403,6 +454,32 @@ const OF_SOURCES = [
             s16[entry.id] ~ observed_member(entry, a)
         end)], :(1.0 .* s16), :([a * sum(r.v[r.seen]) for r in answers])),
 ]
+# A function of the author whose arguments' types decide whether it gives true/false values
+# or positions, in each place.
+const OF_TYPES = [
+    (:own_by_type, [], :(a * sum(x[by_type(x, 15)]) + a * sum(x[by_type(kint, 15)]) + sum(D[by_type(D[:, 2], 4), 1]) .+ eta),
+        :(a * 20 + a * (x[1] + x[2]) + D[3, 1] .+ eta)),
+    (:own_by_type_keyword, [], :(a * sum(x[by_type_named(x; i=15)]) .+ eta), :(20a .+ eta)),
+    (:own_by_type_computed, [:(z17 = 2.0 .* x)], :(a * sum(x[by_type(z17, 3)]) .+ eta), :(30a .+ eta)),
+    (:own_by_type_cells, [filled(:s18, :eta, :(a * sum(x[by_type(x, 15)]) + a * sum(t[i][by_type(t[i], k[i])]) +
+            a * sum(x[by_type(kint, k[i])]) + eta[i]))], :(1.0 .* s18),
+        :([20a + a * sum(t[i][t[i] .> k[i]]) + a * (x[1] + x[2]) + eta[i] for i in 1:3])),
+    (:own_by_type_named_in_cell, [Expr(:macrocall, Symbol("@plate"), LineNumberNode(1, :test), :(for i in eachindex(eta)
+            z = 2.0 .* t[i]
+            m = by_type(z, 3)
+            s19[i] = a * sum(x[m]) + a * sum([sum(x[by_type(x, j)]) for j in 1:2])
+        end))], :(1.0 .* s19), :([a * sum(x[t[i] .> 1.5]) + 60a for i in 1:3])),
+    (:own_by_type_given, [:(s20 ~ by_type_sum(x, a)), :(s21 ~ by_type_cells(x, a))], :(s20 + s21 .+ eta),
+        :(4 * 30a + sum(x) .+ eta)),
+    (:own_by_type_inside, [in_a_cell(:s22, :(by_type_sum(t[i], a)), :(w + eta[i])),
+            in_a_cell(:s23, :(by_type_cells(t[i], a)), :(w + eta[i]))], :(s22 .+ s23),
+        :([4a * sum(t[i][t[i] .> 1]) + sum(t[i]) + 2eta[i] for i in 1:3])),
+    (:own_by_type_of_member, [:(for entry in records
+            s24[entry.id] ~ by_type_member(entry, a)
+        end)], :(1.0 .* s24), :([4a * sum(r.v[r.v .> 1]) + sum(r.v) for r in records])),
+    (:own_of_six, [filled(:s25, :eta, :(a * sum(x[above_six(x, 1, 1, 1, 1, i)]) + eta[i]))],
+        :(a * sum(x[above_six(x, 1, 2, 3, 4, 5)]) .+ s25), :(50a .+ eta)),
+]
 array_case((title, statements, value, julia), j) =
     IndexCase(string(title), Symbol(:r, j), Any[statements..., :($(Symbol(:r, j)) = $value)], julia_value(julia))
 function other_case((title, statements, value, julia), j)
@@ -415,6 +492,7 @@ for group in keys(TAKEN)
         cases = [index_case(place, m, j) for (j, (place, m)) in enumerate(TAKEN[group])]
         group === :model && append!(cases, [[other_case(line, j) for (j, line) in enumerate(OTHERS)]; OF_RECORDS])
         group === :sources && append!(cases, [array_case(line, 100 + j) for (j, line) in enumerate(OF_SOURCES)])
+        group === :types && append!(cases, [array_case(line, 200 + j) for (j, line) in enumerate(OF_TYPES)])
         group === :arrays && append!(cases, [array_case(line, j) for (j, line) in enumerate(OF_ARRAYS)])
         for set in keys(FLAGS)
             d = (; NUMBERS..., FLAGS[set]...)
@@ -435,6 +513,11 @@ refusal(f) = try f(); "" catch err; sprint(showerror, err) end
         @test occursin("true/false values", message(index_case(place, m, 1)))
     end
     @test occursin("true/false values", message(index_case(:called, :(W[i]), 1)))
+    # A number of either kind, which gives true/false values or positions.
+    for place in (:cell, :named), m in (:(by_type(x, eta[i] > 1 ? 1 : 2.5)), :(by_type(a .* x, a)))
+        @test occursin("true/false values", message(index_case(place, m, 1)))
+    end
+    @test occursin("true/false values", message(index_case(:model, :(by_type(x, a)), 1)))
 end
 
 # What a call makes of true/false values, as Julia's inference sees it.
@@ -456,12 +539,51 @@ unknown_entry(m, v) = Any[m, v][1]
     @test named(above_by, (:c,), nothing, nothing) === held(above_by, false, nothing) === Union{Bool,mask}
     # It depends on the argument, so BRM cannot tell.
     @test held(by_kind, false, nothing) === Any
-    @test held(first_of, false, nothing) === held(of_five, false, fill(nothing, 5)...) === nothing
+    @test held(first_of, false, nothing) === nothing
+    # The types of its arguments tell. Where they are open, one argument beside another
+    # decides, and a method that one trial reached is not one that they all agree on.
+    typed(f, types...; dotted=false, names=()) = BayesianRegressionModels._sb_call_flags(f, dotted,
+        Any[nothing for _ in types], names, Any[T isa Type ? Any[T] : T for T in types])
+    open, numbers = BayesianRegressionModels._SB_KINDS, BayesianRegressionModels._SB_NUMBER_KINDS
+    vector = Vector{Float64}
+    @test typed(by_type, vector, Int) === typed(by_type_named, vector, Int; names=(:i,)) === mask
+    @test typed(by_type, vector, Float64) === typed(by_type, Vector{Int}, Int) === typed(by_type, Vector{Int}, open) === nothing
+    @test held(by_type, false, nothing, nothing) === named(by_type_named, (:i,), nothing, nothing) ===
+        typed(by_type, vector, numbers) === typed(by_type, open, Int) === Any
+    # A call for each entry takes entries, and the whole of a `Ref`.
+    @test typed(by_type, Vector{vector}, Int; dotted=true) === typed(by_type, Ref{vector}, Vector{Int}; dotted=true) === Any
+    @test typed(by_type, vector, Int; dotted=true) === nothing
+    @test typed(has_large, Vector{vector}; dotted=true) === Union{Bool,mask}
+    # Stan takes whole numbers for real ones, where this Julia function has no method.
+    @test typed(has_large, Vector{Int}) === Bool
+    # Any number of arguments of known types, and no more trials than the limit otherwise.
+    @test typed(of_five, vector, Int, Int, Int, Int) === typed(of_five, open, Int, Int, Int, numbers) === nothing
+    @test typed(above_six, vector, fill(Int, 5)...) === typed(above_first, fill(vector, 40)...) === mask
+    @test held(of_five, false, fill(nothing, 5)...) === held(above_six, false, fill(nothing, 6)...) ===
+        held(above_first, false, fill(nothing, 40)...) === Any
+    @test BayesianRegressionModels._sb_count_trials(fill([1, 2, 3, 4], 32), 256) == 257
+    # A tuple holds the model's columns. A response that new data leaves out is a vector.
+    kinds(x) = BayesianRegressionModels._sb_kinds(x)
+    column(x) = BayesianRegressionModels.NamedColumn(:c, BayesianRegressionModels.DataColumn(x))
+    @test kinds((column([1.0]), 1)) == kinds(Any[column([1.0])]) == [Any] && typed(by_type, Any, Int) === Any
+    @test kinds(column(BayesianRegressionModels._BRMAbsentResponse{Float64}(:c))) == kinds(column([1.0])) == [vector]
+    # A plate takes the rows of a matrix, and a loop its entries.
+    scope = BayesianRegressionModels._SBCellScope(@__MODULE__, Dict{Symbol,Any}(:D => [1.0 2.0]), (:D,), (:row,), :i, :(D[1]))
+    @test BayesianRegressionModels._sb_kinds(:row, scope) == [vector]
+    BayesianRegressionModels._sb_name_items!(scope, :(entry = D), scope)
+    BayesianRegressionModels._sb_name_items!(scope, :(j = 1:3), scope)
+    @test BayesianRegressionModels._sb_kinds.([:entry, :j, :(D[:, j]), :(D[1, :] .+ j)], Ref(scope)) ==
+        [[Float64], [Int], [vector], [vector]]
+    # A name that gets values of two types.
+    BayesianRegressionModels._sb_name_flags!(scope, :j, nothing, Any[Float64])
+    @test BayesianRegressionModels._sb_kinds(:j, scope) === open
+    @test open == [Float64, Int, vector, Vector{Int}, Matrix{Float64}, Matrix{Int}, Vector{vector}]
     # One value for each vector of a list; and a list of true/false vectors.
     @test held(has_large, true, nothing) === Union{Bool,mask}
     @test held(true_only, true, nothing) === Any
     cell = BayesianRegressionModels._SBCellScope(@__MODULE__, Set{Symbol}(), Dict{Symbol,Any}(), Dict{Symbol,Any}(), :i,
-        Set{Symbol}(), Set{Symbol}(), Set{Symbol}(), Set([:keep]), Dict{Symbol,Any}(:keep => mask), Dict{Symbol,Bool}())
+        Set{Symbol}(), Set{Symbol}(), Set{Symbol}(), Set([:keep]), Dict{Symbol,Any}(:keep => mask), Dict{Symbol,Bool}(),
+        Dict{Symbol,Any}())
     @test all(call -> BayesianRegressionModels._sb_flags(call, cell) === mask, (:(sort(keep; rev=true)), :(sort(keep, rev=true))))
     # Only StanBlocks knows what it gives.
     @test held(first_true, false, mask) === BayesianRegressionModels._SBStanResult
@@ -546,6 +668,27 @@ end
     fit = SBBRMI(model(old); mod=@__MODULE__, total_groups=())
     for (sb, d) in ((fit, old), (reprocess(fit, new; freeze_constants=false), new))
         stan = build_stan(sb, "true_false_default_refit")
+        @test BridgeStan.log_density(stan.model, [0.7]; propto=false) ≈ law(d, 0.7)
+    end
+end
+
+# A component that a cell calls keeps the types of its arguments for new data.
+@stestset "an index that its arguments' types decide follows new data" begin
+    model = brm(quote
+        a ~ Normal(0.0, 1.0)
+        @plate for i in eachindex(eta)
+            w ~ by_type_sum(t[i], a)
+            out[i] = w + eta[i]
+        end
+        y .~ Normal.(out .+ a * sum(x[by_type(x, 1)]), 1.0)
+    end; mod=@__MODULE__)
+    old = (; eta=[1.0, 2.0], t=[[1.0, 3.0, 2.0], [4.0, 1.0]], x=[2.0, 0.5], y=[0.1, 0.2])
+    new = (; eta=[0.5, 1.0], t=[[5.0, 0.5], [2.0, 1.0, 3.0, 0.1]], x=[0.5, 3.0, 4.0], y=[0.3, 0.2])
+    above_one(v) = sum(v[v .> 1])
+    law(d, a) = logpdf(Normal(), a) + sum(logpdf.(Normal.(a .* above_one.(d.t) .+ d.eta .+ a * above_one(d.x), 1.0), d.y))
+    fit = SBBRMI(model(old); mod=@__MODULE__, total_groups=())
+    for (sb, d) in ((fit, old), (reprocess(fit, new; freeze_constants=false), new))
+        stan = build_stan(sb, "true_false_types_refit")
         @test BridgeStan.log_density(stan.model, [0.7]; propto=false) ≈ law(d, 0.7)
     end
 end

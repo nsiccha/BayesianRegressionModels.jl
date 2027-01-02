@@ -379,9 +379,11 @@ struct _BRMComponentInput <: AbstractColumn
     flags::Union{Nothing,Some}
     # The placeholder value of a matrix that a cell passes, as `Some`.
     shape::Union{Nothing,Some}
+    # The types that it can have in Julia (`_sb_kinds`), where a cell told.
+    kinds::Union{Nothing,Vector{Any}}
 end
-_BRMComponentInput(value, cells=nothing; flags=nothing, shape=nothing) =
-    _BRMComponentInput(value, cells, flags, shape)
+_BRMComponentInput(value, cells=nothing; flags=nothing, shape=nothing, kinds=nothing) =
+    _BRMComponentInput(value, cells, flags, shape, kinds)
 _brm_input_cells(@nospecialize(_x)) = nothing
 _brm_input_cells(x::NamedColumn) = _brm_input_cells(parent(x))
 _brm_input_cells(x::_BRMComponentInput) = x.cells

@@ -53,9 +53,9 @@ function _brm_cell_component_reads(statements, scope, field_expr)
     Any[rewrite(statement) for statement in statements]
 end
 
-# `outputs` names the plate outputs that the arguments read by cell, and `flags` what
-# they read of true/false values (`_sb_flags`).
-function _brm_component_cell_ir(component, call, scope, captures=(;), outputs=(), flags=(;))
+# `outputs` names the plate outputs that the arguments read by cell, `flags` what they
+# read of true/false values (`_sb_flags`), and `kinds` their types (`_sb_kinds`).
+function _brm_component_cell_ir(component, call, scope, captures=(;), outputs=(), flags=(;), kinds=(;))
     cells = _BRMCallCells()
     call = _brm_cell_call_arguments!(cells, component, call)
     locals = _BRMScope(scope)
@@ -63,7 +63,8 @@ function _brm_component_cell_ir(component, call, scope, captures=(;), outputs=()
     refs = delete!(_brm_cell_value_refs!(Set{Symbol}(), call), :(:))
     for name in refs
         held = name in outputs || name in cells.names ? Some(nothing) : nothing
-        locals.vars[name] = get(captures, name, NamedColumn(name, _BRMComponentInput(name, held; flags=Some(get(flags, name, nothing)))))
+        locals.vars[name] = get(captures, name, NamedColumn(name, _BRMComponentInput(name, held;
+            flags=Some(get(flags, name, nothing)), kinds=get(kinds, name, nothing))))
     end
     rhs = _brm_interpret(_brm_expand(_x(call), scope), locals)
     isempty(cells.names) && isempty(cells.inputs) && isempty(cells.shapes) && return rhs
