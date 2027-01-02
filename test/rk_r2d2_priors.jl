@@ -105,7 +105,7 @@ end
         graph = ReactiveKernels.kernel_graph(backend.model.spec)
         ports = Set(string(p.name) for recipe in graph.recipes for p in recipe.outputs)
         @test "b_shared_subject_tau" in ports
-        @test "b_shared_subject.tau" in ports
+        @test haskey(backend.model.spec.ports, Symbol("b_shared_subject.tau"))
         if joint
             # Empirical variances depend only on data, so binding evaluates
             # them before the executable recipes. Their names and values

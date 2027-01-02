@@ -355,7 +355,7 @@ end
         @test only(ov_own[tau]) ≈ expected rtol=1e-13
         @test only(ov_own[tau]) == only(ov_own[:b_p_subject_tau])
     end
-    av_own = authored_values(obs_own.model, rk_bound_plan(obs_own), vec(u_own))
+    av_own = authored_values(obs_own.model, rk_bound_plan(obs_own); u0=vec(u_own))
     @test any(r -> r.name === tau, av_own)
 
     # 2. Joint R2D2M2 budget shared with population coefficients and contrasts.
