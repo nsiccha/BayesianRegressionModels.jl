@@ -12,6 +12,22 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.208
+
+- SBBRMI: an index made by a function of yours, `x[select_rows(x, 1)]`, follows the types
+  of its arguments. A Julia method can give true/false values for some types and positions
+  for others, as `v isa Vector{Float64} && i isa Integer ? v .> i : [1, 2]` does. BRM tried
+  one number type for all arguments at once, took such an index for positions, and read
+  `x[[1, 1, 1]]` without an error. Refit a model with such an index. It now uses the type of
+  each argument: of data, of a number that the model writes out, and of a call of these, in
+  a cell and in a component too. Integer positions keep their meaning.
+- SBBRMI: where the type of an argument is open, as for a parameter, and the function gives
+  true/false values for some types and positions for others, the index is refused when the
+  model is built. Before, it could be read as positions. Write `findall(mask)`, or declare
+  the argument types in the Julia method.
+- SBBRMI: such a function can have any number of arguments when BRM knows their types.
+  Before, an index by one with six arguments was refused.
+
 ## 0.3.207
 
 - RKBRMI: `brm_output(rk, :trend; submodel=(:blocks, :left))` says where the graph holds a

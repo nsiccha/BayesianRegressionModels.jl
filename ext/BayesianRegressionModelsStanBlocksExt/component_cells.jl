@@ -3,8 +3,8 @@
 # One cell's call of a component, compiled with the enclosing model's scalar
 # data (`captures`) at its values and every other input symbolic.
 function _sb_component_cell_fit(component, call, scope::Module, captures, outputs=(), flags=(;),
-        single=nothing)
-    rhs = _brm_component_cell_ir(component, call, scope, captures, outputs, flags)
+        kinds=(;), single=nothing)
+    rhs = _brm_component_cell_ir(component, call, scope, captures, outputs, flags, kinds)
     # A replay with new data has the call that the build has checked.
     isnothing(single) || _sb_check_cell_defaults(component, rhs, single)
     instance, formals = _brm_separate_component_inputs(component,
@@ -21,9 +21,9 @@ end
 # itself has no name.
 function _sb_component_cell_call(component, call, scope::_SBCellScope, lhs)
     (; data, captures, plate) = scope
-    outputs, flags = copy(scope.outputs), copy(scope.flags)
+    outputs, flags, kinds = copy(scope.outputs), copy(scope.flags), _sb_argument_kinds(component, call, scope)
     (; rhs, compiled, formals) = _sb_component_cell_fit(component, call, scope.mod, captures,
-        outputs, flags, scope.single)
+        outputs, flags, kinds, scope.single)
     result = _sb_component_cell_return!(scope, component, compiled.parent, lhs)
     # StanBlocks stores no true/false array in a cell.
     if _sb_returns_mask(result) || _sb_returns_mask(compiled.model)
@@ -49,7 +49,7 @@ function _sb_component_cell_call(component, call, scope::_SBCellScope, lhs)
     isempty(columns) || _sb_record_preproc!(data,
         _brm_component_replay_key(_rk_ast_fresh_name(string(stem, "call"), taken)),
         PreprocEntry(:component_cell, _BRMComponentCellReplay(component, call, scope.mod,
-            captures, compiled, columns, outputs, flags), nothing, true))
+            captures, compiled, columns, outputs, flags, kinds), nothing, true))
     model = _sb_slic(body, Dict{Symbol,Any}(), compiled.model)
     Expr(:call, model, Expr(:parameters, inputs...))
 end
@@ -88,7 +88,7 @@ function _sb_replay_component_cell!(new_data, new_preproc, handled, key, entry, 
     if any(name -> !isequal(_brm_data_value(captures[name]),
             _brm_data_value(record.captures[name])), keys(captures))
         fitted = _sb_component_cell_fit(record.component, record.call, record.scope,
-            captures, record.outputs, record.flags).compiled
+            captures, record.outputs, record.flags, record.kinds).compiled
         _sb_cell_formula_syntax(fitted.model.model) ==
             _sb_cell_formula_syntax(record.fitted.model.model) || throw(ArgumentError(
             "component `$(record.component.name)` has different declarations for these " *
@@ -100,7 +100,7 @@ function _sb_replay_component_cell!(new_data, new_preproc, handled, key, entry, 
     end
     new_preproc[key] = PreprocEntry(:component_cell, _BRMComponentCellReplay(record.component,
         record.call, record.scope, captures, fitted, record.columns, record.outputs,
-        record.flags), entry.raw_ref,
+        record.flags, record.kinds), entry.raw_ref,
         entry.dim_coupled)
     nothing
 end

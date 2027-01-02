@@ -211,6 +211,7 @@ struct _BRMComponentCellReplay
     columns::Dict{Symbol,Symbol}
     outputs::Set{Symbol}
     flags::Dict{Symbol,Any}
+    kinds::Dict{Symbol,Any}
 end
 Base.deepcopy_internal(record::_BRMComponentCellReplay, ::IdDict) = record
 _brm_component_replay_key(target) = Symbol(:__brm_component__, target)

@@ -9,7 +9,8 @@ function _sb_collection_cell!(body, data, axis, names, params, scope)
     columns = Dict(param => data[source] for (param, source) in inputs)
     read = _brm_cell_value_refs!(Set{Symbol}(), call)
     rhs = _brm_component_cell_ir(component, call, scope, (;), filter(key -> _sb_names_plate_output(key, data), read),
-        _sb_cell_flags(read, names, params, data))
+        _sb_cell_flags(read, names, params, data), merge!(Dict{Symbol,Any}(key => _sb_name_kinds(key, data)
+            for key in read), _sb_cell_kinds(names, params, data)))
     calls = _brm_collection_cell_calls(component, rhs, columns, length(axis))
     isnothing(calls) && return body
     _sb_check_cell_defaults(component, rhs, _sb_cell_singles(names, params, data))

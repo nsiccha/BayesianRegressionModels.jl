@@ -53,6 +53,8 @@ struct _SBCellScope
     flags::Dict{Symbol,Any}
     # Whether each of the cell's own names holds one number (`_sb_is_one_number`).
     single::Dict{Symbol,Bool}
+    # The types that each of the cell's own names can have in Julia (`_sb_kinds`).
+    kinds::Dict{Symbol,Any}
 end
 function _SBCellScope(mod, data, names, params, plate, cell)
     indices = Set{Symbol}(param for (key, param) in zip(names, params)
@@ -65,7 +67,7 @@ function _SBCellScope(mod, data, names, params, plate, cell)
         _sb_cell_written!(Set{Symbol}(), cell),
         Set{Symbol}(name for (name, held) in flags
             if _sb_is_mask(held) && (name in params || isnothing(_sb_data_flags(get(data, name, nothing))))), flags,
-        _sb_cell_singles(names, params, data))
+        _sb_cell_singles(names, params, data), _sb_cell_kinds(names, params, data))
     _sb_name_ahead!(scope, cell)
 end
 # What the names a cell reads hold of true/false values. A parameter is one cell's part.
@@ -75,6 +77,15 @@ function _sb_cell_flags(captured, names, params, data)
         flags[param] = _sb_part_flags(_sb_name_flags(key, data))
     end
     filter!(entry -> !isnothing(last(entry)), flags)
+end
+# The types of one cell's part of each input (`_sb_kinds`). `data` has a grouped input by
+# cell, under a name of its own, and can hold another type than the model's column.
+_sb_cell_kinds(names, params, data) = Dict{Symbol,Any}(
+    param => _sb_part_kinds(_sb_name_kinds(key, data)) for (key, param) in zip(names, params))
+function _sb_name_kinds(key, data)
+    names = _sb_flag_names()
+    isnothing(names) || !haskey(names.declared, key) ? (haskey(data, key) ? _sb_data_kinds(data[key]) : _SB_KINDS) :
+        _sb_kinds(names.declared[key])
 end
 # The model's definition comes first: the build stores a true/false response as numbers.
 # In a component the data can be its input.
@@ -337,7 +348,7 @@ function _sb_cell_value(x::Expr, scope)
         x.head === :(=) || return Expr(x.head, x.args[1], _sb_cell_value(x.args[2], scope))
         value = _sb_cell_whole_value(x.args[2], scope)
         flags = _sb_flags(x.args[2], scope)
-        _sb_name_flags!(scope, x.args[1], flags)
+        _sb_name_flags!(scope, x.args[1], flags, _sb_kinds(x.args[2], scope))
         return Expr(:(=), x.args[1], _sb_is_mask(flags) ? _sb_mask_numbers(value) : value)
     elseif Meta.isexpr(x, :ref, 2)
         return _sb_flag_read(_sb_cell_index_read(x.args[1], x.args[2], scope), _sb_flags(x, scope))
@@ -396,11 +407,14 @@ _sb_mask_numbers(@nospecialize(x)) = Expr(:call, brm_mask_numbers, _sb_unmasked(
 # gives another name of the cell a new value.
 function _sb_cell_loop(x::Expr, scope)
     over = _sb_cell_iterator(x.args[1], scope)
-    items = _sb_item_names(x.args[1], scope)
-    outside = [name => _sb_flags(name, scope) for (name, _) in items]
-    foreach(((name, held),) -> _sb_name_flags!(scope, name, held), items)
+    outside = [(name, _sb_flags(name, scope), get(scope.kinds, name, nothing))
+        for (name, _) in _sb_item_names(x.args[1], scope)]
+    _sb_name_items!(scope, x.args[1], scope)
     body = _sb_cell_block(x.args[2], scope)
-    foreach(((name, held),) -> _sb_name_flags!(scope, name, held), outside)
+    for (name, held, kinds) in outside
+        _sb_name_flags!(scope, name, held)
+        isnothing(kinds) ? delete!(scope.kinds, name) : (scope.kinds[name] = kinds)
+    end
     Expr(:for, over, body)
 end
 # What a loop or generator runs over, `m in keep`. `inner` also has its names.
