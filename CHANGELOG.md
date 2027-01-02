@@ -12,6 +12,13 @@ as the floor, for example `[compat] BayesianRegressionModels = "0.2.2"`. An
 environment that pins an older BRM commit is then refused when it resolves
 instead of failing at run time.
 
+## 0.3.208
+
+- `@brm` counts the rows of a predictor's computed data columns after selection.
+  With `rows = findall(n .> 0)` and `g = group[rows]`, a predictor such as
+  `logit(p) ~ 1 + (1 | g)` now lines up with trials and responses selected by
+  the same indices, including when a replay selects a different number of rows.
+
 ## 0.3.207
 
 - RKBRMI: `brm_output(rk, :trend; submodel=(:blocks, :left))` says where the graph holds a

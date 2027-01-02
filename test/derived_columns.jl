@@ -850,6 +850,70 @@ with(extra) = merge(sites, extra)
     end
 end
 
+const selection_calls = Ref(0)
+function selected_positions(n)
+    selection_calls[] += 1
+    findall(n .> 0)
+end
+
+@stestset "a grouping on selected rows sizes the predictor on binding and replay" begin
+    data = (; group=[1, 2, 1, 2, 1, 2], n=[2, 0, 3, 1, 0, 4], k=[1, 0, 2, 1, 0, 2])
+    selected = @brm begin
+        rows = findall(n .>= cutoff)
+        g = group[rows]
+        trials = n[rows]
+        successes = k[rows]
+        logit(p) ~ 1 + (1 | g)
+        sd(p, g) ~ Exponential(1)
+        effect(p, Intercept) ~ Normal(0, 1)
+        successes .~ Binomial.(trials, p)
+    end
+    supplied = @brm begin
+        logit(p) ~ 1 + (1 | g)
+        sd(p, g) ~ Exponential(1)
+        effect(p, Intercept) ~ Normal(0, 1)
+        successes .~ Binomial.(trials, p)
+    end
+    full = (; data..., cutoff=0)
+    fit = selected(full)
+    rk, sb = RKBRMI(fit), SBBRMI(fit; mod=@__MODULE__)
+    u = collect(range(-0.4, 0.4; length=rk.model.layout.total))
+    probabilities(model) = only(rk_draw_values(model, reshape(u, :, 1), (:p,)).p)
+    all_p = probabilities(rk)
+    @test length(all_p) == length(data.n)
+    for cutoff in (1, 2)
+        design = (; data..., cutoff)
+        rows = findall(data.n .>= cutoff)
+        expected = supplied((; g=data.group[rows], trials=data.n[rows], successes=data.k[rows]))
+        bound = selected(design)
+        @test BRM.column_data(bound, :g) == data.group[rows]
+        @test BRM._brm_operand_shape(BRM._brm_operation(bound, :p)) == (length(rows),)
+        @test stan_data(reprocess(sb, design)) == stan_data(sb_same_program(bound, expected))
+        replay = reprocess(rk, design)
+        @test probabilities(replay) ≈ all_p[rows]
+        @test rk_density(replay, u) ≈ rk_density(RKBRMI(expected), u) atol=1e-10
+    end
+
+    # Julia broadcast still rejects a full trial vector beside a shorter predictor.
+    @test_throws "have 6 entries and 4 entries" @brm data begin
+        rows = findall(n .> 0)
+        g = group[rows]
+        logit(p) ~ 1 + (1 | g)
+        k .~ Binomial.(n, p)
+    end
+
+    # Inspecting a declaration must not run a caller's helper to count rows.
+    deferred = @brm data begin
+        rows = selected_positions(n)
+        g = group[rows]
+        logit(p) ~ 1 + (1 | g)
+        k .~ Binomial.(n, p)
+    end
+    @test selection_calls[] == 0
+    @test_throws "have 6 entries and 4 entries" RKBRMI(deferred)
+    @test selection_calls[] > 0
+end
+
 @stestset "grouping options and replays over a data-only grouping" begin
     derived = @brm sites begin
         sigma ~ Exponential(1)

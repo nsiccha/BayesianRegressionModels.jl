@@ -29,13 +29,27 @@ end
 
 # Each definition `x` reads contributes its columns once, however often it is read.
 _brm_collect_data_columns!(acc, x) =
-    _brm_collect_data_columns!(acc, x, _BRMVisitedDeclarations())
+    _brm_collect_data_columns!(acc, x,
+        (; visited=_BRMVisitedDeclarations(), assignments=_BRMDataAssignments("@brm")))
 _brm_collect_data_columns!(_acc, _x, _seen) = nothing
-_brm_collect_data_columns!(acc, x::NamedColumn, seen) = begin
+function _brm_collect_data_columns!(acc, x::NamedColumn, seen)
     p = parent(x)
-    p isa DataColumn ? _brm_push_data_column!(acc, name(x), parent(p)) :
-        _brm_first_visit!(seen, x) && _brm_collect_data_columns!(acc, p, seen)
-    nothing
+    if p isa DataColumn
+        _brm_push_data_column!(acc, name(x), parent(p))
+        return nothing
+    end
+    _brm_first_visit!(seen.visited, x) || return nothing
+    # Before backend preparation, a data-only assignment still holds its
+    # expression. Count its result: g[rows] with rows = findall(mask) has
+    # one entry per selected row. A model value still needs the walk.
+    if p isa ExprColumn{typeof(assign)}
+        value = _brm_data_assignment!(seen.assignments, name(x), last(getargs(p, 2)))
+        if value !== nothing
+            value isa AbstractArray && _brm_push_data_column!(acc, name(x), value)
+            return nothing
+        end
+    end
+    _brm_collect_data_columns!(acc, p, seen)
 end
 # A scalar data column — a scalar field of the container or a `constant(...)`
 # declaration — broadcasts over whatever frame reads it, so it names no row axis.
@@ -84,7 +98,7 @@ _brm_collect_data_columns!(acc, x::Union{Tuple,AbstractVector}, seen) = begin
     for a in x; _brm_collect_data_columns!(acc, a, seen); end
     nothing
 end
-# `(name, length)` of each row-wise raw data column `x` reads; a scalar column
+# `(name, length)` of each row-wise data column `x` reads; a scalar column
 # broadcasts and names no row axis. Used to check that a `ragged(x, group)` LP
 # is declared over the same row axis its grouping column describes. Descent
 # stops at a nested `~` ExprColumn: that is a reference to another formula's
@@ -96,7 +110,7 @@ function _brm_collect_data_lengths!(acc, x)
     nothing
 end
 
-# `(name, values)` of every row-wise raw data column a linear predictor's terms
+# `(name, values)` of every row-wise data column a linear predictor's terms
 # read; scalar columns are skipped.
 function _brm_kernel_lp_data_columns(lp_col)
     isnothing(_brm_parameter_length(lp_col)) || return Tuple{Symbol,Any}[]
