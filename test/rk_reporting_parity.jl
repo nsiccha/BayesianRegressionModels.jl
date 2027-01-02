@@ -271,26 +271,26 @@ end
 # A truncation is stated once, and the support has its bounds however they are
 # written. An open side is no bound.
 @testset "the bounds of a truncated prior" begin
-    declared(law) = @eval @brm begin
+    declared(law) = brm(quote
         sigma ~ $law
         mu ~ 1 + x
         y .~ Normal.(mu, sigma)
-    end
-    effect_prior(law) = @eval @brm begin
+    end; mod=@__MODULE__)
+    effect_prior(law) = brm(quote
         mu ~ 1 + x
         effect(mu, x) ~ $law
         y .~ Normal.(mu, 1.0)
-    end
-    deviation(law) = @eval @brm begin
+    end; mod=@__MODULE__)
+    deviation(law) = brm(quote
         mu ~ 1 + x + (1 | g)
         sd(mu, g) ~ $law
         y .~ Normal.(mu, 1.0)
-    end
-    length_scale_prior(law) = @eval @brm begin
+    end; mod=@__MODULE__)
+    length_scale_prior(law) = brm(quote
         mu ~ 1 + hsgp(x; k=3)
         length_scale(mu, hsgp(x)) ~ $law
         y .~ Normal.(mu, 1.0)
-    end
+    end; mod=@__MODULE__)
     support(d, id) = only(p.support for p in d.priors if p.id == id)
     truncations(d) = count(contains(raw"\mathbf1\{"), d.equations)
 

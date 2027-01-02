@@ -4,6 +4,7 @@ using Test, Random, Statistics, BayesianRegressionModels, Distributions
 using ReactiveKernels, ReactiveKernelsPPL
 
 include("testset_filter.jl")
+include(joinpath(@__DIR__, "rk_graph_value.jl"))
 
 const BRM = BayesianRegressionModels
 
@@ -52,13 +53,6 @@ end
 
 layout(rk) = BRM._rk_layout_coordinate_names(rk)
 point(rk) = randn(Xoshiro(3), length(layout(rk))) ./ 3
-function value(rk, want, u)
-    bound = rk_bound_data(rk)
-    query = ReactiveKernels.prepare(rk.model.spec;
-        have=(:unconstrained, keys(bound)...), want=(want,), bound)
-    result = Base.invokelatest(query, u)
-    result isa Tuple ? only(result) : result
-end
 replays(model, fit, state, rows) = (reprocess(fit, rows), RKBRMI(model(rows), state))
 
 @stestset "a budget's replay has the fit's prior and predictions" begin
@@ -71,12 +65,12 @@ replays(model, fit, state, rows) = (reprocess(fit, rows), RKBRMI(model(rows), st
         fit = RKBRMI(model(fit_rows))
         state = brm_fitted_state(fit)
         u = point(fit)
-        prior, mu = value(fit, :prior, u), value(fit, :mu, u)
+        prior, mu = graph_value(fit, :prior, u), graph_value(fit, :mu, u)
         for (rows, design) in designs
             for replay in replays(model, fit, state, design)
                 @test layout(replay) == layout(fit)
-                @test value(replay, :prior, u) == prior
-                rows === nothing || @test value(replay, :mu, u) ≈ mu[rows] rtol = 1e-12
+                @test graph_value(replay, :prior, u) == prior
+                rows === nothing || @test graph_value(replay, :mu, u) ≈ mu[rows] rtol = 1e-12
             end
         end
     end
@@ -110,8 +104,8 @@ end
         mu(b) = (r = Base.invokelatest(read, u, b); r isa Tuple ? only(r) : r)
         drawn = effects[block][:, :, 1]
         # Without group effects the design's rows read the fit's coefficients.
-        without = value(fit, :mu, u) .-
-            [sum(value(fit, block, u)[parse(Int, a[2:end]), :] .* ((1, x)[1:size(drawn, 2)]))
+        without = graph_value(fit, :mu, u) .-
+            [sum(graph_value(fit, block, u)[parse(Int, a[2:end]), :] .* ((1, x)[1:size(drawn, 2)]))
              for (a, x) in zip(fit_rows.a, fit_rows.x)]
         codes = indexin(design.a, sort(unique(design.a)))
         @test mu(zero(drawn)) ≈ without[2:5] rtol = 1e-10
@@ -142,12 +136,12 @@ end
     u = point(fit)
     @test length(layout(fit)) == length(layout(plain))
     for want in (:prior, :log_jacobian, :mu)
-        @test value(fit, want, u) ≈ value(plain, want, u) rtol = 1e-12
+        @test graph_value(fit, want, u) ≈ graph_value(plain, want, u) rtol = 1e-12
     end
     design = take(fit_rows, 14:18)
     for replay in replays(transformed, fit, brm_fitted_state(fit), design)
-        @test value(replay, :prior, u) == value(fit, :prior, u)
-        @test value(replay, :mu, u) ≈ value(reprocess(plain, by_hand(design)), :mu, u) rtol = 1e-12
+        @test graph_value(replay, :prior, u) == graph_value(fit, :prior, u)
+        @test graph_value(replay, :mu, u) ≈ graph_value(reprocess(plain, by_hand(design)), :mu, u) rtol = 1e-12
     end
 end
 
@@ -161,7 +155,7 @@ end
     fit = RKBRMI(model(fit_rows))
     u = point(fit)
     for replay in replays(model, fit, brm_fitted_state(fit), take(fit_rows, 3:3))
-        @test value(replay, :mu, u) ≈ value(fit, :mu, u)[3:3] rtol = 1e-12
+        @test graph_value(replay, :mu, u) ≈ graph_value(fit, :mu, u)[3:3] rtol = 1e-12
     end
 end
 
